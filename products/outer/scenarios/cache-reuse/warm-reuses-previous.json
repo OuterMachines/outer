@@ -1,0 +1,542 @@
+{
+  "id": "warm-reuses-previous",
+  "lane": "L2",
+  "budgetMs": 80000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "cache-reuse",
+    "shows": "A standing Task keeps its worker and reuses every cacheable byte of its first request on the next turn. The public usage meter records the simulated cache read. Cursor also must keep its native conversation id and exact MCP declarations.",
+    "cannotAssert": "Cursor exposes server-held synthetic history rather than its hidden provider system prompt; this comparison is an upper bound without real provider tokenization or cache lifetime."
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "cache-enabled-warm-reuses-previous",
+      "operation": "model.cache",
+      "input": {
+        "enabled": true,
+        "scope": "warm-reuses-previous",
+        "match": {
+          "messageIncludes": ["cache-reuse-warm: "],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/enabled",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "wr-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "wr-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "wr-task",
+                "goal": {
+                  "statement": "cache-reuse-warm: Answer each turn briefly and wait for the next one.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed",
+                "standing": true
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId",
+        "correlationId": "wr-task"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "wr-request-one",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "wr-task" },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "wr-first",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "wr-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/endedAt",
+          "expect": {
+            "present": false
+          }
+        },
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "present": false
+          }
+        },
+        {
+          "pointer": "/attempt/number",
+          "expect": {
+            "equals": 1
+          }
+        },
+        {
+          "pointer": "/place/instances",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/place/instances/0/processes",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "wr-cold-latency",
+      "operation": "env.latency",
+      "input": {
+        "correlationId": "wr-task",
+        "requestId": {
+          "$binding": "wr-request-one"
+        },
+        "taskId": {
+          "$binding": "wr-task"
+        }
+      },
+      "retain": "/worker/identities/0/processId",
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "observed"
+          }
+        },
+        {
+          "pointer": "/worker/state",
+          "expect": {
+            "equals": "first_observed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "wr-answer-one",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "wr-request-one"
+        },
+        "actions": [
+          {
+            "say": "First turn done."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "wr-ended-one",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "wr-task"
+        },
+        "attemptId": {
+          "$binding": "wr-first",
+          "pointer": "/attempt/attemptId"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        },
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "present": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "cache-first",
+      "operation": "model.requests",
+      "input": {
+        "match": {
+          "messageIncludes": ["cache-reuse-warm: "],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/requests/0/requestId",
+          "expect": {
+            "equals": {
+              "$binding": "wr-request-one"
+            }
+          }
+        },
+        {
+          "pointer": "/requests/0/cache/status",
+          "expect": {
+            "equals": "cold"
+          }
+        },
+        {
+          "pointer": "/requests/0/usage/cacheRead",
+          "expect": {
+            "equals": 0
+          }
+        }
+      ],
+      "retain": "/requests/0"
+    },
+    {
+      "id": "wr-turn",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.turn",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "wr-task"
+            }
+          },
+          "body": {
+            "text": "Answer a second turn on the same Task.",
+            "key": "wr-turn"
+          }
+        },
+        "correlationId": "wr-turn"
+      },
+      "retain": "/ok",
+      "assert": [
+        {
+          "pointer": "/ok",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "wr-request-two",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "wr-task" },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "wr-second",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "wr-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/number",
+          "expect": {
+            "equals": 2
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/place/instances/0/processes/0",
+          "expect": {
+            "equals": {
+              "$binding": "wr-first",
+              "pointer": "/place/instances/0/processes/0"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "wr-latency",
+      "operation": "env.latency",
+      "input": {
+        "correlationId": "wr-turn",
+        "requestId": {
+          "$binding": "wr-request-two"
+        },
+        "taskId": {
+          "$binding": "wr-task"
+        },
+        "previousProcessId": {
+          "$binding": "wr-cold-latency"
+        }
+      },
+      "retain": "/elapsedMs",
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "observed"
+          }
+        },
+        {
+          "pointer": "/worker/state",
+          "expect": {
+            "equals": "reused"
+          }
+        }
+      ]
+    },
+    {
+      "id": "wr-answer-two",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "wr-request-two"
+        },
+        "actions": [
+          {
+            "say": "Second turn done."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "wr-ended-two",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "wr-task"
+        },
+        "attemptId": {
+          "$binding": "wr-second",
+          "pointer": "/attempt/attemptId"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        },
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "present": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "cache-warm",
+      "operation": "model.requests",
+      "input": {
+        "match": {
+          "messageIncludes": ["cache-reuse-warm: "],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/requests",
+          "expect": {
+            "length": 2
+          }
+        },
+        {
+          "pointer": "/requests/1/requestId",
+          "expect": {
+            "equals": {
+              "$binding": "wr-request-two"
+            }
+          }
+        },
+        {
+          "pointer": "/requests/1/cache/previousRequestId",
+          "expect": {
+            "equals": {
+              "$binding": "wr-request-one"
+            }
+          }
+        },
+        {
+          "pointer": "/requests/1/cache",
+          "expect": {
+            "cacheReuse": {
+              "previous": "all",
+              "minTokens": 1
+            }
+          }
+        },
+        {
+          "pointer": "/requests/1/cache/reusedPreviousFraction",
+          "expect": {
+            "equals": 1
+          }
+        },
+        {
+          "pointer": "/requests/1/cache/reusedCurrentFraction",
+          "expect": {
+            "atLeast": 0.98
+          }
+        },
+        {
+          "pointer": "/requests/1/cache/firstDifference",
+          "expect": {
+            "present": false
+          }
+        },
+        {
+          "pointer": "/requests/1/usage/cacheRead",
+          "expect": {
+            "atLeast": 1
+          }
+        }
+      ],
+      "retain": "/requests/1"
+    },
+    {
+      "id": "wr-cache-meter",
+      "operation": "api.get",
+      "input": {
+        "path": {
+          "$concat": [
+            "/gateway/v1/internal/users/me/usage?taskId=",
+            {
+              "$binding": "wr-task",
+              "encode": "uri"
+            }
+          ]
+        },
+        "select": "/data/data"
+      },
+      "retain": "/totals/reusedTokens",
+      "assert": [
+        {
+          "pointer": "/totals/reusedTokens",
+          "expect": {
+            "equals": {
+              "$binding": "cache-warm",
+              "pointer": "/cache/estimate/read"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "cache-disabled-warm-reuses-previous",
+      "operation": "model.cache",
+      "input": {
+        "enabled": false
+      },
+      "assert": [
+        {
+          "pointer": "/enabled",
+          "expect": {
+            "equals": false
+          }
+        }
+      ]
+    }
+  ]
+}

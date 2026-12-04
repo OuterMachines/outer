@@ -1,0 +1,290 @@
+{
+  "id": "call-naming-the-sandbox-stays-in-the-sandbox",
+  "lane": "L2",
+  "budgetMs": 40000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment",
+    "The join-a-runner setup unit has joined the runner ci-1 to the Space as the place widgets run 4242"
+  ],
+  "artifacts": {
+    "suite": "joined-places",
+    "shows": "A Task that lists both the sandbox and the joined CI runner runs a call naming the sandbox, and a call naming no place, in the sandbox's Task folder: the joined runner serves neither"
+  },
+  "requires": ["space", "harness", "js-place"],
+  "setup": "joined-places/join-a-runner",
+  "steps": [
+    {
+      "id": "jo-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "jo-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "jo-task",
+                "goal": {
+                  "statement": "Run commands in the sandbox. [jo]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "places": {
+                  "list": [
+                    {
+                      "placeId": "local-computer-sandboxed"
+                    },
+                    {
+                      "placeId": {
+                        "$binding": "js-place"
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "jo-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "jo-task"
+        },
+        "match": {
+          "messageIncludes": ["[jo]"],
+          "toolName": "bash"
+        },
+        "timeoutMs": 8000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "jo-running",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "jo-task"
+        }
+      },
+      "retain": "/attempt/placeId",
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "jo-named",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "jo-request"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "echo jo-$(echo named)-$(uname -s); pwd",
+              "place": "local-computer-sandboxed"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "jo-named-ran",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "jo-task"
+        },
+        "match": {
+          "messageIncludes": ["jo-named-", "/space-folders/"]
+        },
+        "timeoutMs": 8000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "jo-unnamed",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "jo-named-ran"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "echo jo-$(echo unnamed)-$(uname -s); pwd"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "jo-unnamed-ran",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "jo-task"
+        },
+        "match": {
+          "messageIncludes": ["jo-unnamed-"]
+        },
+        "timeoutMs": 6000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "jo-shown",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.transcript",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "jo-task"
+              }
+            }
+          },
+          "select": "/data/items",
+          "filter": {
+            "pointer": "/name",
+            "equals": "bash"
+          }
+        },
+        "pointer": "/1/outputs/result",
+        "expect": {
+          "present": true
+        },
+        "timeoutMs": 4000
+      },
+      "retain": "/1/status",
+      "assert": [
+        {
+          "pointer": "/0/outputs/result",
+          "expect": {
+            "matches": "^(?![\\s\\S]*/runners/)[\\s\\S]*/space-folders/[\\s\\S]*$"
+          }
+        },
+        {
+          "pointer": "/1/outputs/result",
+          "expect": {
+            "matches": "^(?![\\s\\S]*/runners/)[\\s\\S]*/space-folders/[\\s\\S]*$"
+          }
+        }
+      ]
+    },
+    {
+      "id": "jo-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "jo-unnamed-ran"
+        },
+        "actions": [
+          {
+            "say": "jo-done"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "jo-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "jo-task"
+        },
+        "timeoutMs": 6000
+      },
+      "retain": "/task/lifecycle",
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    }
+  ]
+}

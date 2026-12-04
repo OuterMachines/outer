@@ -1,0 +1,1122 @@
+{
+  "id": "check-fails-and-the-work-is-fixed",
+  "lane": "L2",
+  "budgetMs": 280000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "core",
+    "shows": "A Task writes its answer and creates a check as its own child in its workspace; while it waits, the Task that depends on it has no Attempt; the check fails, the Task is woken with that failure, fixes its answer and creates a second check, which passes and is done; it merges its answer, since a Task with unmerged changes does not settle, and only then does it settle, since its dependent waits on it, and its done check settles with it; then its dependent starts and ends done"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "cf-tree",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "cf-tree",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "cf-work",
+                "goal": {
+                  "statement": "Write the answer to answer.txt, then have it checked.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              },
+              {
+                "key": "cf-use",
+                "goal": {
+                  "statement": "Use the checked answer.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed",
+                "dependsOn": [
+                  {
+                    "key": "cf-work"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "select": "/data/created"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 2
+          }
+        },
+        {
+          "pointer": "/0/key",
+          "expect": {
+            "equals": "cf-work"
+          }
+        },
+        {
+          "pointer": "/1/key",
+          "expect": {
+            "equals": "cf-use"
+          }
+        }
+      ]
+    },
+    {
+      "id": "cf-work-request-one",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "cf-tree",
+          "pointer": "/0/taskId"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 15000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "cf-work-running",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "cf-tree",
+          "pointer": "/0/taskId"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/number",
+          "expect": {
+            "equals": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "cf-use-held-at-start",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "cf-tree",
+          "pointer": "/1/taskId"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt",
+          "expect": {
+            "present": false
+          }
+        },
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "present": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "cf-work-writes-one-checkout",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "cf-work-request-one"
+        },
+        "actions": {
+          "$binding": "harness",
+          "pointer": "/outer/checkout/actions"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cf-work-writes-one-checked-out",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "cf-tree",
+          "pointer": "/0/taskId"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 15000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "cf-work-writes-one",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "cf-work-writes-one-checked-out"
+        },
+        "actions": [
+          {
+            "tool": "write",
+            "input": {
+              "path": "folder/answer.txt",
+              "content": "41"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cf-work-written-one",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": [
+            "Write the answer to answer.txt, then have it checked."
+          ],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 15000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "cf-work-creates-check-one",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "cf-work-written-one"
+        },
+        "actions": [
+          {
+            "tool": "create_task",
+            "input": {
+              "nodes": [
+                {
+                  "key": "cf-check-one",
+                  "goal": {
+                    "statement": "Check the answer in answer.txt.",
+                    "details": null
+                  },
+                  "executionSelection": {
+                    "$binding": "harness",
+                    "pointer": "/selection"
+                  },
+                  "place": "local-computer-sandboxed:parent"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cf-work-after-create-one",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": [
+            "Write the answer to answer.txt, then have it checked."
+          ],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 15000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "cf-work-ends-turn-one",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "cf-work-after-create-one"
+        },
+        "actions": [
+          {
+            "say": "Waiting for the check."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cf-work-waits-one",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "cf-tree",
+                "pointer": "/0/taskId"
+              }
+            }
+          },
+          "select": "/data/task"
+        },
+        "pointer": "/status",
+        "expect": {
+          "equals": "waiting"
+        },
+        "timeoutMs": 15000
+      },
+      "retain": "/waitingOn/0",
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "waiting"
+          }
+        },
+        {
+          "pointer": "/waitingOn",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/attempts",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "cf-check-one-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["Check the answer in answer.txt."],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "cf-check-one-running",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "cf-work-waits-one"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/task/rootTaskId",
+          "expect": {
+            "equals": {
+              "$binding": "cf-tree",
+              "pointer": "/0/taskId"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "cf-check-one-in-workspace",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "cf-work-waits-one"
+            }
+          }
+        },
+        "select": "/data/task/place/parentWorkspace"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": {
+              "$binding": "cf-tree",
+              "pointer": "/0/taskId"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "cf-check-one-fails",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "cf-check-one-request"
+        },
+        "actions": [
+          {
+            "fail": "the answer is off by one"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cf-check-one-failed",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "cf-work-waits-one"
+        },
+        "timeoutMs": 15000
+      },
+      "assert": [
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "equals": "failed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "cf-work-request-two",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": [
+            "Write the answer to answer.txt, then have it checked."
+          ],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 15000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "cf-work-second",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "cf-tree",
+          "pointer": "/0/taskId"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/number",
+          "expect": {
+            "equals": 2
+          }
+        },
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "present": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "cf-work-heard-failure",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "cf-tree",
+              "pointer": "/0/taskId"
+            }
+          }
+        },
+        "select": "/data/task/attempts/1/dependencyResults"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/taskId",
+          "expect": {
+            "equals": {
+              "$binding": "cf-work-waits-one"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "cf-use-held-after-failure",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "cf-tree",
+          "pointer": "/1/taskId"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt",
+          "expect": {
+            "present": false
+          }
+        },
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "present": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "cf-work-fixes",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "cf-work-request-two"
+        },
+        "actions": [
+          {
+            "tool": "write",
+            "input": {
+              "path": "folder/answer.txt",
+              "content": "42"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cf-work-written-two",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": [
+            "Write the answer to answer.txt, then have it checked."
+          ],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 15000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "cf-work-creates-check-two",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "cf-work-written-two"
+        },
+        "actions": [
+          {
+            "tool": "create_task",
+            "input": {
+              "nodes": [
+                {
+                  "key": "cf-check-two",
+                  "goal": {
+                    "statement": "Check the answer in answer.txt.",
+                    "details": null
+                  },
+                  "executionSelection": {
+                    "$binding": "harness",
+                    "pointer": "/selection"
+                  },
+                  "place": "local-computer-sandboxed:parent"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cf-work-after-create-two",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": [
+            "Write the answer to answer.txt, then have it checked."
+          ],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 15000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "cf-work-ends-turn-two",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "cf-work-after-create-two"
+        },
+        "actions": [
+          {
+            "say": "Waiting for the second check."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cf-work-waits-two",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "cf-tree",
+                "pointer": "/0/taskId"
+              }
+            }
+          },
+          "select": "/data/task"
+        },
+        "pointer": "/status",
+        "expect": {
+          "equals": "waiting"
+        },
+        "timeoutMs": 15000
+      },
+      "retain": "/waitingOn/0",
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "waiting"
+          }
+        },
+        {
+          "pointer": "/waitingOn",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "cf-check-two-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["Check the answer in answer.txt."],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "cf-use-held-during-second-check",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "cf-tree",
+          "pointer": "/1/taskId"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt",
+          "expect": {
+            "present": false
+          }
+        },
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "present": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "cf-check-two-passes",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "cf-check-two-request"
+        },
+        "actions": [
+          {
+            "say": "The answer is right."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cf-check-two-settled",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "cf-work-waits-two"
+        },
+        "timeoutMs": 15000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    },
+    {
+      "id": "cf-work-request-three",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": [
+            "Write the answer to answer.txt, then have it checked."
+          ],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 15000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "cf-work-merges",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "cf-work-request-three"
+        },
+        "actions": {
+          "$binding": "harness",
+          "pointer": "/outer/merge/actions"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cf-work-merged",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "cf-tree",
+          "pointer": "/0/taskId"
+        },
+        "match": {
+          "messageIncludes": ["Merged your changes into folder"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "cf-work-answers",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "cf-work-merged"
+        },
+        "actions": [
+          {
+            "say": "The answer is 42, and it passed its check."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cf-work-settled",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "cf-tree",
+          "pointer": "/0/taskId"
+        },
+        "timeoutMs": 15000
+      },
+      "assert": [
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "cf-check-two-settled-with-work",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "cf-work-waits-two"
+        },
+        "settled": true,
+        "timeoutMs": 15000
+      },
+      "assert": [
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "cf-work-attempts",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "cf-tree",
+              "pointer": "/0/taskId"
+            }
+          }
+        },
+        "select": "/data/task/attempts"
+      },
+      "retain": "/*/attemptId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 3
+          }
+        }
+      ]
+    },
+    {
+      "id": "cf-use-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["Use the checked answer."],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "cf-use-running",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "cf-tree",
+          "pointer": "/1/taskId"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/number",
+          "expect": {
+            "equals": 1
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "cf-use-answers",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "cf-use-request"
+        },
+        "actions": [
+          {
+            "say": "Used the checked answer."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cf-use-settled",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "cf-tree",
+          "pointer": "/1/taskId"
+        },
+        "timeoutMs": 15000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    }
+  ]
+}

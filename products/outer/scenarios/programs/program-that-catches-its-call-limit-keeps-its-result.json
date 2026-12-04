@@ -1,0 +1,126 @@
+{
+  "id": "program-that-catches-its-call-limit-keeps-its-result",
+  "lane": "L1",
+  "budgetMs": 30000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "programs",
+    "shows": "A program that makes more tool calls than one run may make is refused the calls past the limit, each refusal naming it, and a program that handles the refusals settles succeeded with what it returned, in one Attempt"
+  },
+  "requires": ["space"],
+  "steps": [
+    {
+      "id": "pcl-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "pcl-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "pcl-task",
+                "goal": {
+                  "statement": "Report how many calls were answered.",
+                  "details": null
+                },
+                "executor": {
+                  "kind": "program",
+                  "language": "code_mode",
+                  "source": "const calls = await Promise.allSettled(Array.from({ length: 140 }, () => tools.tool.tool.places({})));\nconst refused = calls.filter((call) => call.status === 'rejected');\nreturn { answered: calls.length - refused.length, refused: refused.length, why: [...new Set(refused.map((call) => String(call.reason?.message ?? call.reason)))] };\n"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pcl-terminal",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "pcl-task"
+        },
+        "timeoutMs": 25000
+      },
+      "assert": [
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pcl-result",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "pcl-task"
+            }
+          }
+        },
+        "select": "/data/task/settlement/terminalOutcome/summary"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "{\"answered\":128,\"refused\":12,\"why\":[\"Tool Program exceeded its tool-call limit of 128.\"]}"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pcl-one-attempt",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "pcl-task"
+            }
+          }
+        },
+        "select": "/data/task/attempts"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,423 @@
+{
+  "id": "plugin-updates-with-the-app",
+  "lane": "L2",
+  "budgetMs": 240000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment",
+    "A newer product distribution, built from the same source with %{marker} appended to the workflows plugin's skill, is prepared at %{newer_distribution_file}"
+  ],
+  "artifacts": {
+    "suite": "plugin-updates",
+    "shows": "A plugin installed in a Space updates to the build that ships with a newer app: a Task on the old build reads the plugin's skill without the newer build's text, the Gateway restarts as the newer app, and the next Task reads the same skill and finds the newer build's text"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "before-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "before-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "before-task",
+                "goal": {
+                  "statement": "Read the skill named skill before you answer. This Task runs before the app update.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "before-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "before-task" },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "capture": [
+        {
+          "as": "before-skill-path",
+          "pointer": "/0/conversation/system",
+          "pattern": "(\\S+/skill/SKILL\\.md)"
+        }
+      ],
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "before-read",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "before-request"
+        },
+        "actions": [
+          {
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/outer/checkout/actions/0/tool"
+            },
+            "input": {
+              "action": "read",
+              "path": {
+                "$binding": "before-skill-path"
+              }
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "before-after-read",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "before-task" },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "before-skill-text",
+      "operation": "model.requests",
+      "input": {
+        "match": {
+          "messageIncludes": [
+            "Read the skill named skill before you answer. This Task runs before the app update.",
+            "name: skill"
+          ],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "occurrencesOf": ["%{marker}"]
+      },
+      "retain": "/count",
+      "assert": [
+        {
+          "pointer": "/count",
+          "expect": {
+            "equals": 1
+          }
+        },
+        {
+          "pointer": "/requests/0/occurrences/0/count",
+          "expect": {
+            "equals": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "before-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "before-after-read"
+        },
+        "actions": [
+          {
+            "say": "Read the skill."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "before-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "before-task"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    },
+    {
+      "id": "app-updated",
+      "operation": "env.restart",
+      "input": {
+        "distribution": {
+          "file": "%{newer_distribution_file}",
+          "root": "%{newer_distribution_root}"
+        },
+        "timeoutMs": 120000
+      },
+      "assert": [
+        {
+          "pointer": "/restarted",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "after-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "after-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "after-task",
+                "goal": {
+                  "statement": "Read the skill named skill before you answer. This Task runs after the app update.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "after-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "after-task" },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "capture": [
+        {
+          "as": "after-skill-path",
+          "pointer": "/0/conversation/system",
+          "pattern": "(\\S+/skill/SKILL\\.md)"
+        }
+      ],
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "after-read",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "after-request"
+        },
+        "actions": [
+          {
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/outer/checkout/actions/0/tool"
+            },
+            "input": {
+              "action": "read",
+              "path": {
+                "$binding": "after-skill-path"
+              }
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "after-after-read",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "after-task" },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "after-skill-text",
+      "operation": "model.requests",
+      "input": {
+        "match": {
+          "messageIncludes": [
+            "Read the skill named skill before you answer. This Task runs after the app update.",
+            "name: skill"
+          ],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "occurrencesOf": ["%{marker}"]
+      },
+      "retain": "/count",
+      "assert": [
+        {
+          "pointer": "/count",
+          "expect": {
+            "equals": 1
+          }
+        },
+        {
+          "pointer": "/requests/0/occurrences/0/count",
+          "expect": {
+            "equals": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "after-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "after-after-read"
+        },
+        "actions": [
+          {
+            "say": "Read the skill."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "after-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "after-task"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    }
+  ]
+}

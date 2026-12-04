@@ -1,0 +1,427 @@
+{
+  "id": "approval-card-names-the-place",
+  "lane": "L1",
+  "budgetMs": 30000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment",
+    "The places setup unit has attached the Apple Linux VM beside the sandbox, which stays the default, and the VM's setup is ready"
+  ],
+  "artifacts": {
+    "suite": "places",
+    "shows": "Under a command rule of the Linux VM that asks, the same touch runs at once in the sandbox, which has no such rule, in its temporary folder since the top of its Task folder takes no new files, and in the VM, where the asked part sits before a command substitution, waits on a card whose words name the VM, the part that asked and the whole command, \"bash in Linux VM on this Mac: touch places-asked.txt, part of ...\"; the person's approval through the ask-answer route the app uses runs it in the VM, which prints Linux, and no card is left"
+  },
+  "requires": ["space", "harness", "pv-warm-result"],
+  "setup": "places/attach-the-linux-vm",
+  "steps": [
+    {
+      "id": "ac-vm-asks",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "configure_place_permissions",
+            "placeId": "apple-virtualization-linux",
+            "choice": "ask_for_approval",
+            "commandRules": [
+              {
+                "prefix": ["touch", "places-asked.txt"],
+                "decision": "ask"
+              }
+            ]
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "ac-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "ac-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "ac-task",
+                "goal": {
+                  "statement": "Run a command in each place; the VM asks first. [ac]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ac-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ac-task"
+        },
+        "match": {
+          "messageIncludes": ["[ac]"],
+          "toolName": "bash"
+        },
+        "timeoutMs": 15000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ac-here",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ac-request"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "cd \"$TMPDIR\" && touch places-asked.txt && echo places-unasked && uname -s"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ac-heard-here",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ac-task"
+        },
+        "match": {
+          "messageIncludes": ["places-unasked\nDarwin"]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ac-no-card-here",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.authorizations",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "ac-task"
+            }
+          }
+        },
+        "select": "/data/pendingCount"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "ac-there",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ac-heard-here"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "touch places-asked.txt && echo places-approved-$(uname -s)",
+              "place": "apple-virtualization-linux"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ac-card",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.authorizations",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "ac-task"
+              }
+            }
+          },
+          "select": "/data"
+        },
+        "pointer": "/pendingCount",
+        "expect": {
+          "equals": 1
+        },
+        "timeoutMs": 10000
+      },
+      "assert": [
+        {
+          "pointer": "/items/0/kind",
+          "expect": {
+            "equals": "pending_approval"
+          }
+        },
+        {
+          "pointer": "/items/0/ask",
+          "expect": {
+            "equals": "bash in Linux VM on this Mac: touch places-asked.txt, part of touch places-asked.txt && echo places-approved-$(uname -s)"
+          }
+        },
+        {
+          "pointer": "/items/0/resolutions/0/action",
+          "expect": {
+            "equals": "approve"
+          }
+        },
+        {
+          "pointer": "/items/0/requestId",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ac-approve",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "internal.spaceThread.answerAsk",
+        "input": {
+          "body": {
+            "scope": {
+              "kind": "root",
+              "rootRef": {
+                "kind": "task",
+                "taskId": {
+                  "$binding": "ac-task"
+                }
+              }
+            },
+            "interactionRequestId": {
+              "$binding": "ac-card",
+              "pointer": "/items/0/requestId"
+            },
+            "response": {
+              "optionId": "approve"
+            }
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ac-heard-there",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ac-task"
+        },
+        "match": {
+          "messageIncludes": ["places-approved-Linux"]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ac-cleared",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.authorizations",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "ac-task"
+            }
+          }
+        },
+        "select": "/data/pendingCount"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "ac-vm-rules-cleared",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "configure_place_permissions",
+            "placeId": "apple-virtualization-linux",
+            "choice": "ask_for_approval",
+            "commandRules": []
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "ac-in-sandbox",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "ac-task"
+        }
+      },
+      "retain": "/attempt/placeId",
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ac-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ac-heard-there"
+        },
+        "actions": [
+          {
+            "say": "ac-done"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ac-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "ac-task"
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/task/lifecycle",
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    }
+  ]
+}

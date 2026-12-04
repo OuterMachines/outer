@@ -1,0 +1,129 @@
+{
+  "id": "task-is-readable-on-peer",
+  "lane": "L1",
+  "budgetMs": 30000,
+  "prerequisites": [
+    "The paired configure unit has completed; both Gateways use isolated roots and the same scripted model server"
+  ],
+  "artifacts": {
+    "suite": "paired-gateways",
+    "shows": "A Task created on first is read through task.get on second, including the exact goal and id. No peer Attempt row is asserted."
+  },
+  "requires": ["paired-space-id", "paired-first-computer", "harness"],
+  "steps": [
+    {
+      "id": "paired-visible-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "paired-visible-task",
+            "space": {
+              "$binding": "paired-space-id"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "paired-visible-task",
+                "goal": {
+                  "statement": "paired-visible-goal",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": {
+                  "$concat": [
+                    "local-computer-sandboxed@",
+                    { "$binding": "paired-first-computer" }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "paired-visible-peer",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "paired-visible-task"
+              }
+            }
+          },
+          "select": "/data/task"
+        },
+        "pointer": "/taskId",
+        "expect": {
+          "equals": {
+            "$binding": "paired-visible-task"
+          }
+        },
+        "timeoutMs": 25000,
+        "retryStatuses": [404]
+      },
+      "assert": [
+        {
+          "pointer": "/taskId",
+          "expect": {
+            "equals": {
+              "$binding": "paired-visible-task"
+            }
+          }
+        },
+        {
+          "pointer": "/goalContent/statement",
+          "expect": {
+            "equals": "paired-visible-goal"
+          }
+        }
+      ],
+      "gateway": "second"
+    },
+    {
+      "id": "paired-visible-stop",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.stop",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "paired-visible-task"
+            }
+          },
+          "body": {
+            "reason": "visibility proof complete"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    }
+  ],
+  "setup": "paired-gateways/prepare-space"
+}

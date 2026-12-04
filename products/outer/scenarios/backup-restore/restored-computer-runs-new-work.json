@@ -1,0 +1,225 @@
+{
+  "id": "restored-computer-runs-new-work",
+  "lane": "L2",
+  "budgetMs": 140000,
+  "prerequisites": [
+    "restored-computer-takes-the-space has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "backup-restore",
+    "shows": "A new Task in the restored Space runs in the restored computer's sandbox and reads, with its own read tool, the file merged into the Space folder before the backup"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "rs-reader",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "rs-reader",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "rs-reader",
+                "goal": {
+                  "statement": "Read the file the earlier Task merged.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rs-reader-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "rs-reader"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "rs-reader-running",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "rs-reader"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/computerId",
+          "expect": {
+            "equals": {
+              "$binding": "rs-restore",
+              "pointer": "/current/computerId"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "rs-reader-read-checkout",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "rs-reader-request" },
+        "actions": {
+          "$binding": "harness",
+          "pointer": "/outer/checkout/actions"
+        }
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "rs-reader-read-checked-out",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "rs-reader" },
+        "match": { "$binding": "harness", "pointer": "/turn" },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "rs-reader-read",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "rs-reader-read-checked-out" },
+        "actions": {
+          "$binding": "harness",
+          "pointer": "/native/readB/actions"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rs-reader-result",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "rs-reader"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ],
+      "capture": [
+        {
+          "as": "rs-merged-bytes",
+          "pointer": "/0/conversation/messages/*/parts/*/text",
+          "pattern": "scenario-b-ok"
+        }
+      ]
+    },
+    {
+      "id": "rs-reader-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "rs-reader-result"
+        },
+        "actions": [
+          {
+            "say": "Read the merged file after the restore."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rs-reader-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "rs-reader"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,215 @@
+{
+  "id": "first-turn-fits-its-budget",
+  "lane": "L1",
+  "budgetMs": 30000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "context-size",
+    "shows": "A Task's first model request carries no more tool, system and message bytes than the harness's contextBudget binding allows, so the context Outer adds to every turn, a harness's own catalog moved into the first message among it, cannot grow without the budget being raised on purpose.",
+    "cannotAssert": "Bytes as the scripted model server receives them, not provider tokens; Cursor shows its server-held history rather than its hidden system prompt; the first message names the Task's folder several times, so its bytes grow with the length of the environment root's path, which the messages budget leaves about 2 KB for."
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "cs-cache",
+      "operation": "model.cache",
+      "input": {
+        "enabled": true,
+        "scope": "context-size",
+        "match": {
+          "messageIncludes": ["context-size: "],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/enabled",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cs-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "cs-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "cs-task",
+                "goal": {
+                  "statement": "context-size: Answer in one word.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId",
+        "correlationId": "cs-task"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cs-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "cs-task"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "cs-running",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "cs-task"
+        }
+      },
+      "retain": "/attempt/attemptId",
+      "assert": [
+        {
+          "pointer": "/attempt/attemptId",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cs-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "cs-request"
+        },
+        "actions": [
+          {
+            "say": "Done."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cs-sizes",
+      "operation": "model.requests",
+      "input": {
+        "match": {
+          "messageIncludes": ["context-size: "],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/requests/0/requestId",
+          "expect": {
+            "equals": {
+              "$binding": "cs-request"
+            }
+          }
+        },
+        {
+          "pointer": "/requests/0/cache/sections/tools/bytes",
+          "expect": {
+            "atMost": {
+              "$binding": "harness",
+              "pointer": "/contextBudget/toolsBytes"
+            }
+          }
+        },
+        {
+          "pointer": "/requests/0/cache/sections/system/bytes",
+          "expect": {
+            "atMost": {
+              "$binding": "harness",
+              "pointer": "/contextBudget/systemBytes"
+            }
+          }
+        },
+        {
+          "pointer": "/requests/0/cache/sections/messages/bytes",
+          "expect": {
+            "atMost": {
+              "$binding": "harness",
+              "pointer": "/contextBudget/messagesBytes"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "cs-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "cs-task"
+        },
+        "attemptId": {
+          "$binding": "cs-running"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    }
+  ]
+}

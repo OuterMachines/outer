@@ -1,0 +1,410 @@
+{
+  "id": "member-reads-the-shared-space",
+  "lane": "L1",
+  "budgetMs": 30000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment",
+    "second-person-leaves-the-owners-tasks-placed has added the second person and settled the owner's Task"
+  ],
+  "artifacts": {
+    "suite": "shared-space",
+    "shows": "Before the owner shares their Space, the second person cannot read it or the owner's Task in it, lists no Space, and cannot share it. Once the owner makes them a member (again returns the same membership, and the owner cannot add themself), each person's own read shows the other: the member's Space list holds the shared Space, owned by the owner, the member reads the owner's settled Task, the member's permissions page says member, and the owner's lists both people",
+    "guards": "A Space a person had joined was missing from their Space list, so they could reach it only by its id"
+  },
+  "requires": ["space", "harness", "sap-person", "sap-task"],
+  "steps": [
+    {
+      "id": "msp-first",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.get",
+        "select": "/data/user/contextIdentity/contextIdentityId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "msp-second-is-someone-else",
+      "operation": "api.invoke",
+      "person": "second",
+      "input": {
+        "operationId": "users.me.get",
+        "select": "/data/user/contextIdentity/contextIdentityId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": {
+              "$binding": "sap-person",
+              "pointer": "/contextIdentityId"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "msp-task-unseen",
+      "operation": "api.invoke",
+      "person": "second",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "sap-task"
+            }
+          }
+        },
+        "select": "/data/task/taskId"
+      },
+      "acceptError": "operation_failed",
+      "assert": [
+        {
+          "pointer": "/error/refusal/status",
+          "expect": {
+            "equals": 404
+          }
+        }
+      ]
+    },
+    {
+      "id": "msp-space-unseen",
+      "operation": "api.invoke",
+      "person": "second",
+      "input": {
+        "operationId": "users.me.spaces.permissions.get",
+        "input": {
+          "path": {
+            "spaceSlug": {
+              "$binding": "space"
+            }
+          }
+        },
+        "select": "/data/viewer"
+      },
+      "acceptError": "operation_failed",
+      "assert": [
+        {
+          "pointer": "/error/refusal/status",
+          "expect": {
+            "equals": 404
+          }
+        }
+      ]
+    },
+    {
+      "id": "msp-list-unseen",
+      "operation": "api.invoke",
+      "person": "second",
+      "input": {
+        "operationId": "spaces.list",
+        "select": "/data/spaces"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "msp-member-cannot-share",
+      "operation": "api.invoke",
+      "person": "second",
+      "input": {
+        "operationId": "users.me.spaces.members.add",
+        "input": {
+          "path": {
+            "spaceSlug": {
+              "$binding": "space"
+            }
+          },
+          "body": {
+            "member": {
+              "$binding": "sap-person"
+            }
+          }
+        },
+        "select": "/data"
+      },
+      "expectRefusal": "not_found",
+      "assert": [
+        {
+          "pointer": "/error/refusal/status",
+          "expect": {
+            "equals": 404
+          }
+        }
+      ]
+    },
+    {
+      "id": "msp-add-member",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.members.add",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "member": {
+              "$binding": "sap-person"
+            }
+          }
+        },
+        "select": "/data"
+      },
+      "assert": [
+        {
+          "pointer": "/spaceId",
+          "expect": {
+            "equals": {
+              "$binding": "space"
+            }
+          }
+        },
+        {
+          "pointer": "/member",
+          "expect": {
+            "equals": {
+              "$binding": "sap-person"
+            }
+          }
+        },
+        {
+          "pointer": "/membershipId",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "msp-add-member-again",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.members.add",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "member": {
+              "$binding": "sap-person"
+            }
+          }
+        },
+        "select": "/data"
+      },
+      "assert": [
+        {
+          "pointer": "/membershipId",
+          "expect": {
+            "equals": {
+              "$binding": "msp-add-member",
+              "pointer": "/membershipId"
+            }
+          }
+        },
+        {
+          "pointer": "/joinedAt",
+          "expect": {
+            "equals": {
+              "$binding": "msp-add-member",
+              "pointer": "/joinedAt"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "msp-member-view",
+      "operation": "api.invoke",
+      "person": "second",
+      "input": {
+        "operationId": "users.me.spaces.permissions.get",
+        "input": {
+          "path": {
+            "spaceSlug": {
+              "$binding": "space"
+            }
+          }
+        },
+        "select": "/data"
+      },
+      "assert": [
+        {
+          "pointer": "/viewer/access",
+          "expect": {
+            "equals": "member"
+          }
+        },
+        {
+          "pointer": "/viewer/principal",
+          "expect": {
+            "equals": {
+              "$binding": "sap-person"
+            }
+          }
+        },
+        {
+          "pointer": "/space/owner/contextIdentityId",
+          "expect": {
+            "equals": {
+              "$binding": "msp-first"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "msp-member-lists-the-space",
+      "operation": "api.invoke",
+      "person": "second",
+      "input": {
+        "operationId": "spaces.list",
+        "select": "/data/spaces"
+      },
+      "assert": [
+        {
+          "pointer": "/*/id",
+          "expect": {
+            "equals": [
+              {
+                "$binding": "space"
+              }
+            ]
+          }
+        },
+        {
+          "pointer": "/0/ownerPrincipal/contextIdentityId",
+          "expect": {
+            "equals": {
+              "$binding": "msp-first"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "msp-owner-view",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.permissions.get",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          }
+        },
+        "select": "/data"
+      },
+      "assert": [
+        {
+          "pointer": "/viewer/access",
+          "expect": {
+            "equals": "owner"
+          }
+        },
+        {
+          "pointer": "/categories/1/entries/*/detail/principal/contextIdentityId",
+          "expect": {
+            "equals": [
+              {
+                "$binding": "msp-first"
+              },
+              {
+                "$binding": "sap-person",
+                "pointer": "/contextIdentityId"
+              }
+            ]
+          }
+        },
+        {
+          "pointer": "/categories/1/entries/*/detail/role",
+          "expect": {
+            "equals": ["owner", "member"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "msp-task-seen",
+      "operation": "api.invoke",
+      "person": "second",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "sap-task"
+            }
+          }
+        },
+        "select": "/data/task"
+      },
+      "assert": [
+        {
+          "pointer": "/taskId",
+          "expect": {
+            "equals": {
+              "$binding": "sap-task"
+            }
+          }
+        },
+        {
+          "pointer": "/identity/personId",
+          "expect": {
+            "equals": {
+              "$binding": "msp-first"
+            }
+          }
+        },
+        {
+          "pointer": "/settlement/terminalOutcome/summary",
+          "expect": {
+            "equals": "sap-owner-result"
+          }
+        }
+      ]
+    },
+    {
+      "id": "msp-owner-not-a-member-of-self",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.members.add",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "member": {
+              "kind": "context_identity",
+              "contextIdentityId": {
+                "$binding": "msp-first"
+              }
+            }
+          }
+        },
+        "select": "/data"
+      },
+      "expectRefusal": "conflict",
+      "assert": [
+        {
+          "pointer": "/error/refusal/status",
+          "expect": {
+            "equals": 409
+          }
+        }
+      ]
+    }
+  ]
+}

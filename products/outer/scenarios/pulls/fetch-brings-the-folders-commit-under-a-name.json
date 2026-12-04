@@ -1,0 +1,746 @@
+{
+  "id": "fetch-brings-the-folders-commit-under-a-name",
+  "lane": "L2",
+  "budgetMs": 300000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "pulls",
+    "shows": "A Task checks out a Git Folder by name; another Task writes a.txt without a checkout and merges it at the call. The first Task's fetch answers that the Folder's latest commit is in its working copy as outer/folder, that no file of the working copy changed and that a.txt changed since its base; its copy's a.txt is as it was and git status is clean, and after a git gc the Task's own git reads the fetched a.txt under outer/folder"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "pf-person",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "pf-person",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "pf-person",
+                "goal": {
+                  "statement": "Work on the Space's files as the messages say. [pf-person]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-person-first",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pf-person"
+        },
+        "match": {
+          "messageIncludes": ["[pf-person]"]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-person-running",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "pf-person"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-person-make",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pf-person-first"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "exec 2>&1; mkdir -p temporary/pf-repo && cd temporary/pf-repo && echo one > a.txt && git init -q -b main . && git config user.name person && git config user.email person@example.invalid && git add -A && git commit -qm seed && echo made=$(pwd -P)=here"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-person-made",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pf-person"
+        },
+        "match": {
+          "messageIncludes": ["[pf-person]", "made=/"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ],
+      "capture": [
+        {
+          "as": "pf-folder",
+          "pointer": "/0/conversation/messages/*/parts/*/text",
+          "pattern": "made=(/[^=\\n]+)=here"
+        }
+      ]
+    },
+    {
+      "id": "pf-committer",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.plugins.accounts.change",
+        "input": {
+          "path": {
+            "pluginId": "git"
+          },
+          "body": {
+            "action": "add",
+            "kindId": "git-commits",
+            "secret": "person <person@example.invalid>",
+            "fields": {
+              "name": "person",
+              "email": "person@example.invalid"
+            }
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-space",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.update",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "workingDirectory": {
+              "$binding": "pf-folder"
+            }
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "pf-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "pf-task",
+                "goal": {
+                  "statement": "Work on the Space's files as the messages say. [pf-task]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-task-first",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pf-task"
+        },
+        "match": {
+          "messageIncludes": ["[pf-task]"]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-task-running",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "pf-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-task-checkout",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pf-task-first"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "checkout",
+              "folders": ["pf-repo"]
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-task-checked-out",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pf-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "[pf-task]",
+            "Checked out pf-repo/ in local-computer-sandboxed: a working copy of your own branch of the Space's folder as it is now."
+          ]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-moves",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "pf-moves",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "pf-moves",
+                "goal": {
+                  "statement": "Work on the Space's files as the messages say. [pf-moves]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-moves-first",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pf-moves"
+        },
+        "match": {
+          "messageIncludes": ["[pf-moves]"]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-moves-write",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pf-moves-first"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "write",
+              "path": "pf-repo/a.txt",
+              "text": "two\n"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-moves-wrote",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pf-moves"
+        },
+        "match": {
+          "messageIncludes": [
+            "[pf-moves]",
+            "pf-repo/a.txt on your own branch of pf-repo/",
+            "No file was copied"
+          ]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-moves-merge",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pf-moves-wrote"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "merge"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-moves-merged",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pf-moves"
+        },
+        "match": {
+          "messageIncludes": [
+            "[pf-moves]",
+            "Merged your changes into pf-repo as "
+          ]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-moves-end",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pf-moves-merged"
+        },
+        "actions": [
+          {
+            "say": "Merged."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-moves-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "pf-moves"
+        },
+        "timeoutMs": 25000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-task-fetch",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pf-task-checked-out"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "fetch"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-task-fetched",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pf-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "[pf-task]",
+            "The Folder's latest commit of pf-repo/ is in your working copy as outer/folder (",
+            "and no file of the working copy changed; 1 path changed since your working copy's base: a.txt."
+          ]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-task-file-as-it-was",
+      "operation": "verify.effect",
+      "input": {
+        "kind": "file",
+        "taskId": {
+          "$binding": "pf-task"
+        },
+        "path": "pf-repo/a.txt",
+        "equals": "one\n"
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "passed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-task-look",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pf-task-fetched"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "exec 2>&1; cd pf-repo; git gc -q --prune=now; echo status=$(git status --short)=; echo fetched=$(git show outer/folder:a.txt)=; cd ..; echo looked"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-task-looked",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pf-task"
+        },
+        "match": {
+          "messageIncludes": ["[pf-task]", "status==", "fetched=two=", "looked"]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-task-end",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pf-task-looked"
+        },
+        "actions": [
+          {
+            "say": "Fetched."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-task-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "pf-task"
+        },
+        "timeoutMs": 25000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-person-end",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pf-person-made"
+        },
+        "actions": [
+          {
+            "say": "Done."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-person-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "pf-person"
+        },
+        "timeoutMs": 25000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    }
+  ]
+}

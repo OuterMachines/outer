@@ -1,0 +1,1005 @@
+{
+  "id": "restore-to-a-version-keeps-what-others-merged",
+  "lane": "L1",
+  "budgetMs": 30000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "versions",
+    "shows": "A Task edits line 3 of a file in a Git Folder without a checkout, saves v1, then edits line 5; another Task edits line 15 and merges it at the call. Restoring the first Task's file to v1 answers that what it replaced is kept as v2, and the Task reads its line 3 as at v1 beside the other Task's line 15; its merge lands that, so the person's file holds both Tasks' lines and not the later line 5: going back to a version did not undo what another Task merged since"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "vn-person",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "vn-person",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "vn-person",
+                "goal": {
+                  "statement": "Work on the Space's files as the messages say. [vn-person]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "vn-person-first",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "vn-person"
+        },
+        "match": {
+          "messageIncludes": ["[vn-person]"]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "vn-person-running",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "vn-person"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "vn-person-make",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "vn-person-first"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "exec 2>&1; mkdir -p temporary/vn-repo && cd temporary/vn-repo && printf 'line 1\\nline 2\\nline 3\\nline 4\\nline 5\\nline 6\\nline 7\\nline 8\\nline 9\\nline 10\\nline 11\\nline 12\\nline 13\\nline 14\\nline 15\\nline 16\\nline 17\\nline 18\\nline 19\\nline 20\\n' > lines.txt && git init -q -b main . && git config user.name person && git config user.email person@example.invalid && git add -A && git commit -qm seed && echo made=$(pwd -P)=here"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "vn-person-made",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "vn-person"
+        },
+        "match": {
+          "messageIncludes": ["[vn-person]", "made=/"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ],
+      "capture": [
+        {
+          "as": "vn-folder",
+          "pointer": "/0/conversation/messages/*/parts/*/text",
+          "pattern": "made=(/[^=\\n]+)=here"
+        }
+      ]
+    },
+    {
+      "id": "vn-committer",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.plugins.accounts.change",
+        "input": {
+          "path": {
+            "pluginId": "git"
+          },
+          "body": {
+            "action": "add",
+            "kindId": "git-commits",
+            "secret": "person <person@example.invalid>",
+            "fields": {
+              "name": "person",
+              "email": "person@example.invalid"
+            }
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "vn-space",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.update",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "workingDirectory": {
+              "$binding": "vn-folder"
+            }
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "vn-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "vn-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "vn-task",
+                "goal": {
+                  "statement": "Work on the Space's files as the messages say. [vn-task]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "vn-task-first",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "vn-task"
+        },
+        "match": {
+          "messageIncludes": ["[vn-task]"]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "vn-task-read",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "vn-task-first"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "read",
+              "path": "vn-repo/lines.txt"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "vn-task-read-said",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "vn-task"
+        },
+        "match": {
+          "messageIncludes": ["[vn-task]", "line 20"]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "vn-task-edit-one",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "vn-task-read-said"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "edit",
+              "path": "vn-repo/lines.txt",
+              "old": "line 3\n",
+              "new": "first cut line 3\n"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "vn-task-edit-one-said",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "vn-task"
+        },
+        "match": {
+          "messageIncludes": ["[vn-task]", "Replaced 1 match of old"]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "vn-task-save",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "vn-task-edit-one-said"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "save",
+              "note": "first cut"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "vn-task-save-said",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "vn-task"
+        },
+        "match": {
+          "messageIncludes": ["[vn-task]", "Saved v1 of your branch of"]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "vn-task-edit-two",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "vn-task-save-said"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "edit",
+              "path": "vn-repo/lines.txt",
+              "old": "line 5\n",
+              "new": "later line 5\n"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "vn-task-edit-two-said",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "vn-task"
+        },
+        "match": {
+          "messageIncludes": ["[vn-task]", "No file was copied"]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "vn-other",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "vn-other",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "vn-other",
+                "goal": {
+                  "statement": "Work on the Space's files as the messages say. [vn-other]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "vn-other-first",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "vn-other"
+        },
+        "match": {
+          "messageIncludes": ["[vn-other]"]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "vn-other-read",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "vn-other-first"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "read",
+              "path": "vn-repo/lines.txt"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "vn-other-read-said",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "vn-other"
+        },
+        "match": {
+          "messageIncludes": ["[vn-other]", "line 20"]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "vn-other-edit",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "vn-other-read-said"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "edit",
+              "path": "vn-repo/lines.txt",
+              "old": "line 15\n",
+              "new": "other line 15\n"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "vn-other-edit-said",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "vn-other"
+        },
+        "match": {
+          "messageIncludes": ["[vn-other]", "Replaced 1 match of old"]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "vn-other-merge",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "vn-other-edit-said"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "merge"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "vn-other-merged",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "vn-other"
+        },
+        "match": {
+          "messageIncludes": [
+            "[vn-other]",
+            "Merged your changes into vn-repo as "
+          ]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "vn-other-end",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "vn-other-merged"
+        },
+        "actions": [
+          {
+            "say": "Merged."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "vn-other-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "vn-other"
+        },
+        "timeoutMs": 25000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    },
+    {
+      "id": "vn-task-restore",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "vn-task-edit-two-said"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "restore",
+              "to": "v1",
+              "paths": ["vn-repo/lines.txt"]
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "vn-task-restore-said",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "vn-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "[vn-task]",
+            "took back vn-repo/lines.txt to v1 of your branch.",
+            "What it replaced is kept as v2 of your branch"
+          ]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "vn-task-read-back",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "vn-task-restore-said"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "read",
+              "path": "vn-repo/lines.txt"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "vn-task-read-back-said",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "vn-task"
+        },
+        "match": {
+          "messageIncludes": ["[vn-task]", "first cut line 3", "other line 15"]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "vn-task-merge",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "vn-task-read-back-said"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "merge"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "vn-task-merged",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "vn-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "[vn-task]",
+            "Merged your changes into vn-repo as "
+          ]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "vn-task-end",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "vn-task-merged"
+        },
+        "actions": [
+          {
+            "say": "Merged."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "vn-task-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "vn-task"
+        },
+        "timeoutMs": 25000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    },
+    {
+      "id": "vn-person-look",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "vn-person-made"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "exec 2>&1; cd temporary/vn-repo; echo first=$(grep -c 'first cut line 3' lines.txt)+other=$(grep -c 'other line 15' lines.txt)+later=$(grep -c 'later line 5' lines.txt)+lines=$(grep -c . lines.txt); cd ../.."
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "vn-person-looked",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "vn-person"
+        },
+        "match": {
+          "messageIncludes": ["[vn-person]", "first=1+other=1+later=0+lines=20"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "vn-person-end",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "vn-person-looked"
+        },
+        "actions": [
+          {
+            "say": "Done."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "vn-person-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "vn-person"
+        },
+        "timeoutMs": 25000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    }
+  ]
+}

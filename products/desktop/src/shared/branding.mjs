@@ -1,0 +1,7 @@
+export const DESKTOP_PRODUCT_NAME = "Outer"
+export const DESKTOP_DEV_PRODUCT_NAME = "Outer Dev"
+export const DESKTOP_BUNDLE_IDENTIFIER = "ai.outer.desktop"
+export const DESKTOP_DEV_BUNDLE_IDENTIFIER = "ai.outer.desktop.dev"
+export const DESKTOP_LINUX_EXECUTABLE_NAME = "outer-desktop"
+export const DESKTOP_LINUX_MAINTAINER = "Outer <maintainer@example.invalid>"
+export const DESKTOP_COPYRIGHT = "Copyright © 2026 John Osman-Short"

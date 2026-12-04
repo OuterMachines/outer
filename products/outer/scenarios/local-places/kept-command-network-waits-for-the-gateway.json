@@ -1,0 +1,297 @@
+{
+  "id": "kept-command-network-waits-for-the-gateway",
+  "lane": "L2",
+  "budgetMs": 246500,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "local-places",
+    "shows": "A sandboxed Pi bash command that reaches a web site through the place's proxy and Outer through the outer client every half second keeps both through a Gateway stop and restart: a connection it opens while Outer is away waits and then goes through, every web request answers 200 and every outer call but at most one in flight at the stop answers 200"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "kn-web",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "configure_web_access",
+            "placeId": "local-computer-sandboxed",
+            "enabled": true
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "kn-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "kn-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "kn-task",
+                "goal": {
+                  "statement": "Run the command, then finish.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "places": {
+                  "list": [
+                    {
+                      "placeId": "local-computer-sandboxed"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "kn-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "kn-task"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "kn-command",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "kn-request"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "d=$(mktemp -d); (for i in $(seq 1 12); do r=$(curl -s -o /dev/null -w '%{http_code} %{time_total}' https://site.test/) || r=\"exit$? $r\"; echo \"net-$i $r\"; sleep 0.5; done) > $d/net & (for i in $(seq 1 12); do a=$(outer api invoke spaces.list --select /status 2>&1 | tr '\\n' ' '); echo \"api-$i $a\"; sleep 0.5; done) > $d/api & wait; cat $d/net $d/api; echo \"kn-summary net-ok=$(grep -c '^net-[0-9]* 200' $d/net) api-ok=$(grep -c '^api-[0-9]* 200' $d/api) net-waited=$(awk '$3 > 2' $d/net | wc -l | tr -d ' ')\"; echo kn-done"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "kn-pause1",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "kn-task"
+        },
+        "match": {
+          "messageIncludes": ["kn-never-appears"]
+        },
+        "timeoutMs": 2500
+      },
+      "expectError": "deadline_exceeded",
+      "assert": [
+        {
+          "pointer": "/error/code",
+          "expect": {
+            "equals": "deadline_exceeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "kn-stop",
+      "operation": "env.gateway-stop",
+      "input": {},
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "kn-away",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "kn-task"
+        },
+        "match": {
+          "messageIncludes": ["kn-never-appears"]
+        },
+        "timeoutMs": 4000
+      },
+      "expectError": "deadline_exceeded",
+      "assert": [
+        {
+          "pointer": "/error/code",
+          "expect": {
+            "equals": "deadline_exceeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "kn-restart",
+      "operation": "env.restart",
+      "input": {
+        "timeoutMs": 60000
+      },
+      "assert": [
+        {
+          "pointer": "/restarted",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "kn-picked-up",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "kn-task"
+        },
+        "match": {
+          "messageIncludes": ["kn-done"]
+        },
+        "timeoutMs": 90000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "kn-went-on",
+      "operation": "model.pending",
+      "input": {
+        "taskId": {
+          "$binding": "kn-task"
+        },
+        "occurrencesOf": ["net-ok=12 api-ok=1", "net-waited=0"]
+      },
+      "assert": [
+        {
+          "pointer": "/requests/0/occurrences/0/count",
+          "expect": {
+            "equals": 1
+          }
+        },
+        {
+          "pointer": "/requests/0/occurrences/1/count",
+          "expect": {
+            "equals": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "kn-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "kn-picked-up"
+        },
+        "actions": [
+          {
+            "say": "kn-finished"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "kn-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "kn-task"
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    }
+  ]
+}

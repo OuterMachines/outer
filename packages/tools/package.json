@@ -1,0 +1,106 @@
+{
+  "$schema": "https://json.schemastore.org/package.json",
+  "name": "@outer/tools",
+  "version": "0.10.0",
+  "type": "module",
+  "description": "First-party Outer tool definitions and tool catalogs.",
+  "license": "Apache-2.0",
+  "scripts": {
+    "typecheck": "effect-tsgo tsrs --noEmit",
+    "build": "bun -e \"const fs = require('node:fs'); fs.rmSync('dist', { recursive: true, force: true })\" && effect-tsgo tsrs --declaration"
+  },
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "development": "./src/index.ts",
+      "default": "./dist/index.js"
+    },
+    "./core": {
+      "types": "./src/core.ts",
+      "development": "./src/core.ts",
+      "default": "./dist/core.js"
+    },
+    "./core-preflight": {
+      "types": "./src/core-preflight.ts",
+      "development": "./src/core-preflight.ts",
+      "default": "./dist/core-preflight.js"
+    },
+    "./mcp-proxy": {
+      "types": "./src/mcp-proxy.ts",
+      "development": "./src/mcp-proxy.ts",
+      "default": "./dist/mcp-proxy.js"
+    },
+    "./shared": {
+      "types": "./src/shared.ts",
+      "development": "./src/shared.ts",
+      "default": "./dist/shared.js"
+    },
+    "./bash-scanner": {
+      "types": "./src/bash/scanner.ts",
+      "development": "./src/bash/scanner.ts",
+      "default": "./dist/bash/scanner.js"
+    }
+  },
+  "files": [
+    "LICENSE",
+    "NOTICE",
+    "dist"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "./core": {
+        "types": "./dist/core.d.ts",
+        "default": "./dist/core.js"
+      },
+      "./core-preflight": {
+        "types": "./dist/core-preflight.d.ts",
+        "default": "./dist/core-preflight.js"
+      },
+      "./mcp-proxy": {
+        "types": "./dist/mcp-proxy.d.ts",
+        "default": "./dist/mcp-proxy.js"
+      },
+      "./shared": {
+        "types": "./dist/shared.d.ts",
+        "default": "./dist/shared.js"
+      },
+      "./bash-scanner": {
+        "types": "./dist/bash/scanner.d.ts",
+        "default": "./dist/bash/scanner.js"
+      }
+    }
+  },
+  "dependencies": {
+    "@outer/processor": "workspace:*",
+    "@outer/utils": "workspace:*",
+    "@effect/platform-bun": "catalog:",
+    "effect": "catalog:",
+    "jszip": "^3.10.1",
+    "pdfjs-dist": "^5.4.296",
+    "tree-sitter-bash": "^0.25.1",
+    "web-tree-sitter": "^0.26.8",
+    "xlsx": "^0.18.5",
+    "@outer/process-environment": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "typescript": "catalog:"
+  },
+  "imports": {
+    "#bash-parser-wasm": {
+      "types": "./src/bash/parser-wasm.ts",
+      "development": "./src/bash/parser-wasm.ts",
+      "default": "./dist/bash/parser-wasm.js"
+    },
+    "#bash-tool": {
+      "types": "./src/bash/tool.ts",
+      "development": "./src/bash/tool.ts",
+      "default": "./dist/bash/tool.js"
+    }
+  }
+}

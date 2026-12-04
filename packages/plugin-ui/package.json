@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json.schemastore.org/package.json",
+  "name": "@outer/plugin-ui",
+  "version": "0.10.0",
+  "type": "module",
+  "description": "Host-provided browser UI helpers for Outer plugin tool renderers.",
+  "license": "Apache-2.0",
+  "scripts": {
+    "typecheck": "effect-tsgo tsrs --noEmit",
+    "build": "effect-tsgo tsrs --declaration --declarationMap"
+  },
+  "exports": {
+    "./highlight": {
+      "types": "./src/highlight.ts",
+      "development": "./src/highlight.ts",
+      "default": "./dist/highlight.js"
+    }
+  },
+  "files": [
+    "LICENSE",
+    "NOTICE",
+    "dist"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "exports": {
+      "./highlight": {
+        "types": "./dist/highlight.d.ts",
+        "default": "./dist/highlight.js"
+      }
+    }
+  },
+  "devDependencies": {
+    "typescript": "catalog:"
+  }
+}

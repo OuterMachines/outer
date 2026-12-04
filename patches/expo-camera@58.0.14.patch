@@ -1,0 +1,59 @@
+diff --git a/ios/CameraViewModule.swift b/ios/CameraViewModule.swift
+index 51baba655952d7fd07607bd08e96b0027734da80..d6ede83c7ec3197ccce023d28a95f54102060359 100644
+--- a/ios/CameraViewModule.swift
++++ b/ios/CameraViewModule.swift
+@@ -2,6 +2,7 @@
+ 
+ import AVFoundation
+ import ExpoModulesCore
++import UIKit
+ import VisionKit
+ 
+ let cameraEvents = ["onCameraReady", "onMountError", "onPictureSaved", "onBarcodeScanned", "onResponsiveOrientationChanged", "onAvailableLensesChanged", "onRecordingProgress"]
+@@ -18,7 +19,7 @@ public final class CameraViewModule: Module, ScannerResultHandler {
+   public func definition() -> ModuleDefinition {
+     Name("ExpoCamera")
+ 
+-    Events("onModernBarcodeScanned")
++    Events("onModernBarcodeScanned", "onModernBarcodeScannerDismissed")
+ 
+     OnCreate {
+       let permissionsManager = self.appContext?.permissions
+@@ -415,6 +416,29 @@ public final class CameraViewModule: Module, ScannerResultHandler {
+       controller.delegate = delegate
+     }
+ 
++    var closeConfiguration: UIButton.Configuration
++    if #available(iOS 26.0, *) {
++      closeConfiguration = .glass()
++    } else {
++      closeConfiguration = .filled()
++      closeConfiguration.baseBackgroundColor = UIColor.black.withAlphaComponent(0.5)
++    }
++    closeConfiguration.cornerStyle = .capsule
++    closeConfiguration.image = UIImage(systemName: "xmark")
++    closeConfiguration.baseForegroundColor = .white
++    let closeButton = UIButton(configuration: closeConfiguration, primaryAction: UIAction { [weak self] _ in
++      self?.dismissScanner()
++    })
++    closeButton.accessibilityLabel = NSLocalizedString("Close scanner", comment: "")
++    closeButton.translatesAutoresizingMaskIntoConstraints = false
++    controller.view.addSubview(closeButton)
++    NSLayoutConstraint.activate([
++      closeButton.topAnchor.constraint(equalTo: controller.view.safeAreaLayoutGuide.topAnchor, constant: 12),
++      closeButton.trailingAnchor.constraint(equalTo: controller.view.safeAreaLayoutGuide.trailingAnchor, constant: -20),
++      closeButton.widthAnchor.constraint(equalToConstant: 44),
++      closeButton.heightAnchor.constraint(equalToConstant: 44)
++    ])
++
+     appContext?.utilities?.currentViewController()?.present(controller, animated: true) { [weak self] in
+       if let delegate = self?.scannerContext?.delegate as? VisionScannerDelegate {
+         controller.presentationController?.delegate = delegate
+@@ -468,6 +492,7 @@ public final class CameraViewModule: Module, ScannerResultHandler {
+       }
+     }
+     scannerContext = nil
++    sendEvent("onModernBarcodeScannerDismissed")
+   }
+ 
+   private func getAvailableVideoCodecs() -> [String] {

@@ -1,0 +1,125 @@
+{
+  "$schema": "https://turbo.build/schema.json",
+  "globalDependencies": [
+    "tsconfig.base.json",
+    "capabilities/plugins/tsconfig.base.json"
+  ],
+  "tasks": {
+    "build": {
+      "dependsOn": ["^build"],
+      "outputs": ["dist/**", "out/**", "compiled/**", "resources/**"]
+    },
+    "@outer/storybook#build": {
+      "dependsOn": ["^build"],
+      "outputs": ["storybook-static/**"]
+    },
+    "@outer/sdk#build": {
+      "dependsOn": ["^build"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "!src/gate/gen/**",
+        "$TURBO_ROOT$/.oxfmtrc.json",
+        "$TURBO_ROOT$/packages/distro/src/gateway/http/openapi.json",
+        "$TURBO_ROOT$/packages/distro/src/gateway/http/openapi-sanitizer.ts",
+        "$TURBO_ROOT$/packages/distro/src/gateway/http/openapi-schema-components.ts",
+        "$TURBO_ROOT$/packages/distro/src/gateway/http/realtime-openapi.ts",
+        "$TURBO_ROOT$/packages/distro/src/gateway/http/site-management-openapi.ts"
+      ],
+      "outputs": [
+        "dist/**",
+        "out/**",
+        "compiled/**",
+        "resources/**",
+        "src/gate/gen/**"
+      ]
+    },
+    "dev": {
+      "cache": false,
+      "persistent": true,
+      "env": [
+        "OUTER_CLI_STATE_DIR",
+        "OUTER_DESKTOP_STATE_ROOT",
+        "OUTER_GATEWAY_HOST",
+        "OUTER_GATEWAY_PORT",
+        "OUTER_LOG_DIR",
+        "OUTER_RUNTIME_ROOT",
+        "OUTER_COMPUTER_LOCAL_BRIDGE_SOCKET",
+        "OUTER_DESKTOP_STARTUP_RUN_ID"
+      ]
+    },
+    "dev:desktop": {
+      "cache": false,
+      "persistent": true,
+      "passThroughEnv": [
+        "OUTER_GATEWAY_LOCAL_BOOTSTRAP_SECRET",
+        "OUTER_GATEWAY_INTERNAL_TOKEN",
+        "OUTER_SECRET_STORE_BACKEND"
+      ],
+      "env": [
+        "OUTER_DESKTOP_BACKEND_MODE",
+        "OUTER_GATEWAY_EXECUTABLE_RELEASE_ROOT",
+        "OUTER_CLI_STATE_DIR",
+        "OUTER_DESKTOP_STATE_ROOT",
+        "OUTER_GATEWAY_HOST",
+        "OUTER_GATEWAY_PORT",
+        "OUTER_LOG_DIR",
+        "OUTER_RUNTIME_ROOT",
+        "OUTER_COMPUTER_LOCAL_BRIDGE_SOCKET",
+        "OUTER_DESKTOP_STARTUP_RUN_ID"
+      ]
+    },
+    "desktop#dev": {
+      "cache": false,
+      "persistent": true,
+      "passThroughEnv": [
+        "OUTER_DESKTOP_WEB_DEV_PORT",
+        "OUTER_GATEWAY_LOCAL_BOOTSTRAP_SECRET",
+        "DISPLAY",
+        "WAYLAND_DISPLAY",
+        "XDG_RUNTIME_DIR",
+        "XDG_SESSION_TYPE",
+        "XDG_CURRENT_DESKTOP",
+        "DESKTOP_SESSION",
+        "KDE_FULL_SESSION",
+        "KDE_SESSION_VERSION",
+        "XAUTHORITY",
+        "DBUS_SESSION_BUS_ADDRESS"
+      ],
+      "with": ["@outer/product-outer#dev:desktop"],
+      "env": [
+        "OUTER_GATEWAY_EXECUTABLE_RELEASE_ROOT",
+        "OUTER_CLI_STATE_DIR",
+        "OUTER_DESKTOP_STATE_ROOT",
+        "OUTER_GATEWAY_HOST",
+        "OUTER_GATEWAY_PORT",
+        "OUTER_LOG_DIR",
+        "OUTER_RUNTIME_ROOT",
+        "OUTER_COMPUTER_LOCAL_BRIDGE_SOCKET",
+        "OUTER_DESKTOP_STARTUP_RUN_ID"
+      ]
+    },
+    "typecheck": {
+      "dependsOn": ["^typecheck"],
+      "outputs": []
+    },
+    "@outer/sdk#typecheck": {
+      "dependsOn": ["^typecheck", "build"],
+      "outputs": []
+    },
+    "start": {
+      "dependsOn": ["build"],
+      "cache": false,
+      "persistent": true
+    },
+    "check": {
+      "dependsOn": ["build"],
+      "cache": false,
+      "outputs": []
+    },
+    "smoke:package": {
+      "dependsOn": ["build"],
+      "cache": false,
+      "outputs": []
+    }
+  }
+}

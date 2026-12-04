@@ -1,0 +1,122 @@
+{
+  "schemaVersion": "outer.product-distribution.v5",
+  "identity": {
+    "id": "outer",
+    "name": "Outer",
+    "description": "The default Outer distributed-intelligence product."
+  },
+  "marketplaceCatalog": "products/outer/marketplace.json",
+  "executionHostPolicy": {
+    "schemaVersion": "execution-host-policy.v2",
+    "policyId": "product:outer-execution-host-policy",
+    "revision": 9,
+    "rules": {
+      "places": {
+        "defaults": ["local-computer", "local-computer-sandboxed"]
+      },
+      "surfacePlacement": {
+        "schemaVersion": "execution-surface-placement-policy-template.v1",
+        "allowedCostClasses": ["free"],
+        "maximumPriceMicrosPerHour": 0,
+        "ranking": ["seat_proximity", "presence_stability", "cost"]
+      },
+      "surfaceOfferAuthority": {
+        "schemaVersion": "execution-surface-offer-authority.v2",
+        "authorityId": "product:outer-local-surface-offer-authority",
+        "revision": 2,
+        "commercialReceipt": {
+          "costClass": "free",
+          "currency": "USD",
+          "priceMicrosPerHour": 0,
+          "source": "product_distribution_receipt"
+        },
+        "observationSources": {
+          "presence": "gateway_runtime_generation",
+          "topology": "current_receipted_host",
+          "assurance": "strict_place_capability_report",
+          "capacity": "live_platform_and_reservation_observation",
+          "durability": "current_sink_observation"
+        },
+        "timing": {
+          "observationFreshnessMs": 5000,
+          "offerLifetimeMs": 30000,
+          "maximumAttemptDurationMs": 3600000,
+          "presenceLeaseMs": 30000,
+          "presenceRenewalIntervalMs": 10000,
+          "clockUncertaintyMs": 1000
+        },
+        "maximumAttemptBoundary": {
+          "kind": "receipted_continuation_same_task_place",
+          "taskOutcome": "continue_without_failure",
+          "seatOutcome": "retain_without_fence",
+          "ownerOutcome": "continue_without_interruption"
+        },
+        "identity": {
+          "offerIdNamespace": "outer.local-execution-surface-offer-id.v1",
+          "initialGeneration": 1,
+          "generationStep": 1
+        },
+        "capabilityProjection": "exact_observed_no_default",
+        "withdrawal": "fence_first_durable",
+        "retirement": "explicit_revision_only"
+      }
+    },
+    "updatedAt": "2026-10-06T22:35:36.000Z"
+  },
+  "runtimePackRequirements": {},
+  "runtimePackSupply": {
+    "schemaVersion": "outer.runtime-pack-product-supply.v1",
+    "runtimeExecutablePacks": [
+      {
+        "packId": "outer.api-client",
+        "provider": {
+          "providerId": "outer-api"
+        },
+        "entrypoint": "outer"
+      }
+    ]
+  },
+  "corePlugins": ["coordinator", "model-prices", "search-ranking"],
+  "defaultPlugins": [
+    "git",
+    "cron",
+    "workflows",
+    "code-mode",
+    "search-ranking",
+    "local-computer",
+    "just-bash",
+    "outer-api",
+    "outer-docs",
+    "coordinator",
+    "memory",
+    "transcription",
+    "images",
+    "documents",
+    "scribe",
+    "reminder",
+    "watchdog",
+    "auto-approve",
+    "passwords",
+    "model-prices",
+    "anthropic",
+    "openai",
+    "browser",
+    "terminals",
+    "network",
+    "tailscale"
+  ],
+  "retiredRuntimePackProviders": [
+    {
+      "providerId": "execution-environment-firecracker",
+      "retiredBy": "2bf5c08599, the places rename: the plugins execution-environment-firecracker, -apple-virtualization and -apple-macos are place-firecracker, place-apple-virtualization and place-apple-macos."
+    },
+    {
+      "providerId": "execution-environment-apple-virtualization",
+      "retiredBy": "2bf5c08599, the places rename: the plugins execution-environment-firecracker, -apple-virtualization and -apple-macos are place-firecracker, place-apple-virtualization and place-apple-macos."
+    },
+    {
+      "providerId": "execution-environment-apple-macos",
+      "retiredBy": "2bf5c08599, the places rename: the plugins execution-environment-firecracker, -apple-virtualization and -apple-macos are place-firecracker, place-apple-virtualization and place-apple-macos."
+    }
+  ]
+}

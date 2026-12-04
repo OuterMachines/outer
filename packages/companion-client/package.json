@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json.schemastore.org/package.json",
+  "name": "@outer/companion-client",
+  "version": "0.10.0",
+  "type": "module",
+  "description": "Platform-neutral paired-client semantics shared by Outer companion surfaces.",
+  "license": "Apache-2.0",
+  "scripts": {
+    "typecheck": "effect-tsgo tsrs --noEmit",
+    "build": "effect-tsgo tsrs -p tsconfig.build.json --declaration --declarationMap"
+  },
+  "imports": {
+    "#*": {
+      "types": "./src/*.ts",
+      "development": "./src/*.ts",
+      "default": "./dist/*.js"
+    }
+  },
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "development": "./src/index.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "LICENSE",
+    "NOTICE",
+    "dist"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      }
+    }
+  },
+  "dependencies": {
+    "@outer/sdk": "workspace:*",
+    "effect": "catalog:",
+    "@outer/gate": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/bun": "catalog:",
+    "@types/node": "catalog:",
+    "typescript": "catalog:"
+  }
+}

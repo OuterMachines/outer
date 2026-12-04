@@ -1,0 +1,611 @@
+{
+  "id": "program-shell-file-and-result",
+  "lane": "L2",
+  "budgetMs": 120000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "programs",
+    "shows": "A shell program child that runs in the folder its agent parent checked out writes a file there while it runs, and settles in one Attempt in the sandbox with a result that gives its exit code, the last lines of its output and where its whole output is; its parent then settles."
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "shell-full-access",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "configure_place_permissions",
+            "placeId": "local-computer-sandboxed",
+            "choice": "full_access",
+            "commandRules": []
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "shell-parent",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "shell-parent",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "shell-parent",
+                "goal": {
+                  "statement": "Check out, then hand the shell work to a child in your folder. [shell]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "shell-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "shell-parent"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "shell-checkout",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "shell-request"
+        },
+        "actions": {
+          "$binding": "harness",
+          "pointer": "/outer/checkout/actions"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "shell-checked-out",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "shell-parent"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "shell-create",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "shell-checked-out"
+        },
+        "actions": [
+          {
+            "tool": "create_task",
+            "input": {
+              "key": "shell-task",
+              "nodes": [
+                {
+                  "key": "shell-task",
+                  "goal": {
+                    "statement": "Write the proof file and report.",
+                    "details": null
+                  },
+                  "place": "local-computer-sandboxed:parent",
+                  "executor": {
+                    "kind": "program",
+                    "language": "shell",
+                    "source": "printf 'program-proof-ok' > folder/proof.txt; sleep 8; printf 'shell done'"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "shell-created",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "shell-parent"
+        },
+        "match": {
+          "messageIncludes": [
+            "Check out, then hand the shell work to a child in your folder. [shell]"
+          ],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "shell-waits",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "shell-parent"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/dependencies/taskIds",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "shell-folder",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "shell-parent"
+              }
+            }
+          },
+          "select": "/data/task/folderBindings/primaryFolderId"
+        },
+        "pointer": "",
+        "expect": {
+          "present": true
+        },
+        "timeoutMs": 10000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "shell-command-started",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.inspection.history",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "shell-waits",
+                "pointer": "/dependencies/taskIds/0"
+              }
+            }
+          },
+          "select": "/data/items"
+        },
+        "pointer": "/0/kind",
+        "expect": {
+          "equals": "conversation.tool-intent"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/0/kind",
+          "expect": {
+            "equals": "conversation.tool-intent"
+          }
+        }
+      ]
+    },
+    {
+      "id": "shell-file",
+      "operation": "wait",
+      "input": {
+        "kind": "effect",
+        "check": {
+          "kind": "file",
+          "taskId": {
+            "$binding": "shell-parent"
+          },
+          "path": {
+            "$concat": ["folder", "/", "proof.txt"]
+          },
+          "equals": "program-proof-ok"
+        },
+        "timeoutMs": 15000
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "passed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "shell-running",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "shell-waits",
+          "pointer": "/dependencies/taskIds/0"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/executorId",
+          "expect": {
+            "equals": "code-mode"
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "shell-terminal",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "shell-waits",
+          "pointer": "/dependencies/taskIds/0"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "shell-result",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "shell-waits",
+              "pointer": "/dependencies/taskIds/0"
+            }
+          }
+        },
+        "select": "/data/task/settlement/terminalOutcome/summary"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "matches": "^exit 0 after "
+          }
+        },
+        {
+          "pointer": "",
+          "expect": {
+            "contains": "\nshell done\nFull output: "
+          }
+        }
+      ]
+    },
+    {
+      "id": "shell-one-attempt",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "shell-waits",
+              "pointer": "/dependencies/taskIds/0"
+            }
+          }
+        },
+        "select": "/data/task/attempts"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "shell-parent-waits",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "shell-created"
+        },
+        "actions": [
+          {
+            "say": "Waiting for the child."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "shell-parent-told",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "shell-parent"
+        },
+        "match": {
+          "messageIncludes": [
+            "Check out, then hand the shell work to a child in your folder. [shell]"
+          ],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "shell-parent-restores",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "shell-parent-told"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "restore",
+              "paths": ["all"],
+              "to": "base"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "shell-parent-restored",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "shell-parent"
+        },
+        "match": {
+          "messageIncludes": ["folder: took back folder/"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "shell-parent-asks-to-settle",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "shell-parent-restored"
+        },
+        "actions": {
+          "$binding": "harness",
+          "pointer": "/outer/settle/actions"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "shell-parent-after-settle",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "shell-parent"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "shell-parent-ends",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "shell-parent-after-settle"
+        },
+        "actions": [
+          {
+            "say": "The child wrote the proof file."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "shell-parent-settled",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "settled": true,
+        "taskId": {
+          "$binding": "shell-parent"
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    }
+  ]
+}

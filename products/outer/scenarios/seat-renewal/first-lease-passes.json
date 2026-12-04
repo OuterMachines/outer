@@ -1,0 +1,34 @@
+{
+  "id": "first-lease-passes-{trial}",
+  "lane": "L2",
+  "budgetMs": 180000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment",
+    "This suite's task-born-after-start-settles-a-turn unit has left its standing Task open with nothing running"
+  ],
+  "artifacts": {
+    "suite": "seat-renewal",
+    "shows": "Nothing is asked of the Task for 170 seconds. The suite runs this pause twice, 340 seconds together, longer than the 300 seconds a Task seat's lease lasts from the Task's birth, so the lease the Task was born with has run out by the end of the second pause"
+  },
+  "requires": ["harness", "renewal-task"],
+  "steps": [
+    {
+      "id": "lease-pause-{trial}",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["never-present-lease-pause-{trial}"]
+        },
+        "timeoutMs": 170000
+      },
+      "expectError": "deadline_exceeded",
+      "assert": [
+        {
+          "pointer": "/error/code",
+          "expect": { "equals": "deadline_exceeded" }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "customConditions": ["development"],
+    "types": ["bun", "node"]
+  },
+  "include": ["transfer-check/**/*.ts", "vitest.transfer-check.config.ts"]
+}

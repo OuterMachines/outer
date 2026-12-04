@@ -1,0 +1,645 @@
+{
+  "id": "child-asking-a-question-wakes-its-parent",
+  "lane": "L2",
+  "budgetMs": 290000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "core",
+    "shows": "A child asks a question with send_message and ends its turn while the question is still open; the question goes to its parent, which is woken at once with the question and told it may answer it; the parent answers it, the person is never asked, the child goes on with the parent's answer, and its result wakes the parent again"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "qa-parent",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "qa-parent",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "qa-parent",
+                "goal": {
+                  "statement": "Have a child ask the person, then report.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "qa-parent-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "qa-parent"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "qa-create-child",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "qa-parent-request"
+        },
+        "actions": [
+          {
+            "tool": "create_task",
+            "input": {
+              "nodes": [
+                {
+                  "key": "child",
+                  "goal": {
+                    "statement": "Ask the person for the color.",
+                    "details": null
+                  },
+                  "executionSelection": {
+                    "$binding": "harness",
+                    "pointer": "/selection"
+                  },
+                  "place": "local-computer-sandboxed"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "qa-parent-after-create",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "qa-parent"
+        },
+        "match": {
+          "messageIncludes": ["Have a child ask the person"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "qa-child-id",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "qa-parent"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/dependencies/taskIds",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "qa-parent-waits",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "qa-parent-after-create"
+        },
+        "actions": [
+          {
+            "say": "Waiting for the child."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "qa-child-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "qa-child-id",
+          "pointer": "/dependencies/taskIds/0"
+        },
+        "match": {
+          "messageIncludes": ["Ask the person for the color."],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "qa-child-asks",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "qa-child-request"
+        },
+        "actions": [
+          {
+            "tool": "send_message",
+            "input": {
+              "question": {
+                "prompt": "Choose the proof color.",
+                "fields": [
+                  {
+                    "kind": "choice",
+                    "id": "color",
+                    "label": "Color",
+                    "options": [
+                      {
+                        "id": "blue",
+                        "label": "Baby blue"
+                      },
+                      {
+                        "id": "green",
+                        "label": "Green"
+                      }
+                    ]
+                  }
+                ]
+              },
+              "text": "Please choose the proof color."
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "qa-parent-is-asked",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "qa-parent"
+        },
+        "match": {
+          "messageIncludes": ["asks you a question", "Choose the proof color."],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "qa-child-after-ask",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "qa-child-id",
+          "pointer": "/dependencies/taskIds/0"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "qa-child-ends",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "qa-child-after-ask"
+        },
+        "actions": [
+          {
+            "say": "qa-child-result: asked the person for the color."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "qa-child-still-asks",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.authorizations",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "qa-child-id",
+              "pointer": "/dependencies/taskIds/0"
+            }
+          }
+        },
+        "select": "/data/pendingCount"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "qa-question",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.authorizations",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "qa-child-id",
+              "pointer": "/dependencies/taskIds/0"
+            }
+          }
+        },
+        "select": "/data/items/0/escalation/requestTaskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "qa-parent-answers",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "qa-parent-is-asked"
+        },
+        "actions": [
+          {
+            "tool": "update_task",
+            "input": {
+              "action": "settle",
+              "taskId": {
+                "$binding": "qa-question"
+              },
+              "answer": {
+                "values": {
+                  "color": ["green"]
+                }
+              }
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "qa-question-answered",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.authorizations",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "qa-child-id",
+                "pointer": "/dependencies/taskIds/0"
+              }
+            }
+          },
+          "select": "/data/pendingCount"
+        },
+        "pointer": "",
+        "expect": {
+          "equals": 0
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "qa-parent-after-answer",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "qa-parent"
+        },
+        "match": {
+          "messageIncludes": ["Answered the question"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "qa-parent-waits-again",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "qa-parent-after-answer"
+        },
+        "actions": [
+          {
+            "say": "The child has its answer."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "qa-child-has-the-answer",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "qa-child-id",
+          "pointer": "/dependencies/taskIds/0"
+        },
+        "match": {
+          "messageIncludes": ["Ask the person for the color."],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "capture": [
+        {
+          "as": "qa-answer-heard",
+          "pointer": "/0/conversation/messages/*/parts/*/text",
+          "pattern": "\"color\":\\[\"green\"\\]"
+        }
+      ],
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "qa-child-finishes",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "qa-child-has-the-answer"
+        },
+        "actions": [
+          {
+            "say": "qa-child-final: the color is green."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "qa-parent-woken-again",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "qa-parent"
+        },
+        "match": {
+          "messageIncludes": ["qa-child-final: the color is green."],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "qa-parent-ends",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "qa-parent-woken-again"
+        },
+        "actions": [
+          {
+            "say": "The child chose green."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "qa-cancel",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.cancel",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "qa-parent"
+            }
+          },
+          "body": {
+            "reason": "The unit is over.",
+            "key": "qa-cancel"
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "qa-child-canceled",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "qa-child-id",
+          "pointer": "/dependencies/taskIds/0"
+        },
+        "settled": true,
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "equals": "canceled"
+          }
+        }
+      ]
+    }
+  ]
+}

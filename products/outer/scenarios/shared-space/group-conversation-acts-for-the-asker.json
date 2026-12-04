@@ -1,0 +1,1009 @@
+{
+  "id": "group-conversation-acts-for-the-asker",
+  "lane": "L2",
+  "budgetMs": 300000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment",
+    "member-reads-the-shared-space has made the second person a member of scenarios",
+    "member-work-waits-for-a-place-that-runs-it has let people in scenarios run work in the owner's sandbox"
+  ],
+  "artifacts": {
+    "suite": "shared-space",
+    "shows": "When the owner sets the Coordinator's Conversation to one for everyone, the member's own conversation ends and the Space has one conversation with no member, which both people type into: each person's message reaches the agent with a From line naming them, and the agent's search answers on the member's turn. A Task it creates without forwarding a message is refused with group_forward_required; one that forwards the member's message acts for the member, runs in the sandbox, takes the agent's follow-up sent while it answers the member, and the member stops it. On the owner's later turn, a message to the member's Task is refused with group_message_current and forwarding the member's earlier message with group_forward_current. Setting the Conversation back to one per person ends the group conversation"
+  },
+  "requires": ["space", "harness", "sap-person", "msp-first"],
+  "steps": [
+    {
+      "id": "gca-group",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.plugins.settings.update",
+        "input": {
+          "path": {
+            "pluginId": "coordinator"
+          },
+          "body": {
+            "space": "scenarios",
+            "settings": {
+              "conversation": "group"
+            }
+          }
+        },
+        "select": "/data"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "gca-personal-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.list",
+          "input": {
+            "query": {
+              "spaceSlug": "scenarios",
+              "status": "canceled"
+            }
+          },
+          "select": "/data/task",
+          "filter": {
+            "pointer": "/declaration/member",
+            "equals": {
+              "$binding": "sap-person",
+              "pointer": "/contextIdentityId"
+            }
+          }
+        },
+        "pointer": "/0/declaration/key",
+        "expect": {
+          "equals": "conversation"
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "gca-group-open",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.list",
+          "input": {
+            "query": {
+              "spaceSlug": "scenarios",
+              "status": "waiting"
+            }
+          },
+          "select": "/data/task",
+          "filter": {
+            "pointer": "/declaration/key",
+            "equals": "conversation"
+          }
+        },
+        "pointer": "/0/declaration/default",
+        "expect": {
+          "equals": true
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "gca-member-home",
+      "operation": "api.invoke",
+      "person": "second",
+      "input": {
+        "operationId": "users.me.spaces.create",
+        "input": {
+          "body": {
+            "slug": "gca-member-home",
+            "displayName": "Home"
+          }
+        },
+        "timeoutMs": 60000,
+        "select": "/data/space/id"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "gca-member-main",
+      "operation": "api.invoke",
+      "person": "second",
+      "input": {
+        "operationId": "gateway.internal.bots.designate",
+        "input": {
+          "path": {
+            "spaceSlug": "gca-member-home"
+          },
+          "body": {
+            "main": true,
+            "look": {
+              "agentName": "Home",
+              "avatar": null,
+              "color": null
+            }
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "gca-member-setup",
+      "operation": "api.invoke",
+      "person": "second",
+      "input": {
+        "operationId": "gateway.internal.userSetup.update",
+        "input": {
+          "body": {
+            "kind": "complete",
+            "flowVersion": 1
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "gca-member-says",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "turns.submit",
+        "input": {
+          "body": {
+            "idempotencyKey": "gca-member-says",
+            "to": {
+              "kind": "space",
+              "spaceId": {
+                "$binding": "space"
+              }
+            },
+            "submission": {
+              "kind": "prompt",
+              "parts": [
+                {
+                  "kind": "text",
+                  "text": "Please write the shopping list. [gca-member]"
+                }
+              ]
+            },
+            "requestedAt": "2026-11-09T00:00:00.000Z"
+          }
+        },
+        "select": "/data/outcome"
+      },
+      "assert": [
+        {
+          "pointer": "/kind",
+          "expect": {
+            "equals": "task_steered"
+          }
+        }
+      ],
+      "person": "second"
+    },
+    {
+      "id": "gca-root",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "gca-member-says",
+              "pointer": "/taskId"
+            }
+          }
+        },
+        "select": "/data/task/declaration"
+      },
+      "assert": [
+        {
+          "pointer": "/key",
+          "expect": {
+            "equals": "conversation"
+          }
+        },
+        {
+          "pointer": "/default",
+          "expect": {
+            "equals": true
+          }
+        },
+        {
+          "pointer": "/member",
+          "expect": {
+            "present": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "gca-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": [
+            "[gca-member]",
+            "From: ",
+            {
+              "$concat": [
+                "(id ",
+                {
+                  "$binding": "sap-person",
+                  "pointer": "/contextIdentityId"
+                },
+                ")"
+              ]
+            }
+          ],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "gca-search",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "gca-request"
+        },
+        "actions": [
+          {
+            "tool": "search_tasks",
+            "input": {
+              "query": "shopping"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "gca-searched",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": [
+            "[gca-member]",
+            "Task item(s) in this Space's subtree"
+          ],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "gca-unforwarded",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "gca-searched"
+        },
+        "actions": [
+          {
+            "tool": "create_task",
+            "input": {
+              "key": "gca-unforwarded",
+              "nodes": [
+                {
+                  "key": "gca-list",
+                  "title": "Shopping list",
+                  "goal": {
+                    "statement": "Write the shopping list.",
+                    "details": null
+                  },
+                  "place": "local-computer-sandboxed"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "gca-refused",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["[gca-member]", "group_forward_required"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "gca-message",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.transcript",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "gca-member-says",
+              "pointer": "/taskId"
+            }
+          }
+        },
+        "select": "/data/items",
+        "filter": {
+          "pointer": "/person/contextIdentityId",
+          "equals": {
+            "$binding": "sap-person",
+            "pointer": "/contextIdentityId"
+          }
+        }
+      },
+      "retain": "/0/turnId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "gca-forwarded",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "gca-refused"
+        },
+        "actions": [
+          {
+            "tool": "create_task",
+            "input": {
+              "key": "gca-forwarded",
+              "nodes": [
+                {
+                  "key": "gca-list",
+                  "title": "Shopping list",
+                  "goal": {
+                    "statement": "Write the shopping list.",
+                    "details": null
+                  },
+                  "place": "local-computer-sandboxed",
+                  "forward": [
+                    {
+                      "$binding": "gca-message"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "gca-created",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["[gca-member]", "Created 1 Task"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "gca-child",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.listTree",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "gca-member-says",
+              "pointer": "/taskId"
+            }
+          }
+        },
+        "select": "/data/task",
+        "filter": {
+          "pointer": "/lineage/0/taskRef/taskId",
+          "equals": {
+            "$binding": "gca-member-says",
+            "pointer": "/taskId"
+          }
+        }
+      },
+      "retain": "/0/taskId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/identity/personId",
+          "expect": {
+            "equals": {
+              "$binding": "sap-person",
+              "pointer": "/contextIdentityId"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "gca-follow-up",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "gca-created"
+        },
+        "actions": [
+          {
+            "tool": "update_task",
+            "input": {
+              "taskId": {
+                "$binding": "gca-child"
+              },
+              "text": "Add eggs too."
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "gca-followed",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["[gca-member]", "Sent a turn to Task"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "gca-started",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "gca-followed"
+        },
+        "actions": [
+          {
+            "say": "Started on the list."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "gca-child-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "gca-child"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "gca-child-running",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "gca-child"
+        }
+      },
+      "retain": "/attempt/placeId",
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "gca-member-stops",
+      "operation": "api.invoke",
+      "person": "second",
+      "input": {
+        "operationId": "task.stop",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "gca-child"
+            }
+          },
+          "body": {
+            "reason": "The member stops their own Task",
+            "key": "gca-member-stops"
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "gca-stopped",
+      "operation": "wait",
+      "person": "second",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "gca-child"
+              }
+            }
+          },
+          "select": "/data/task/status"
+        },
+        "pointer": "",
+        "expect": {
+          "equals": "stopped"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "gca-owner-says",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "turns.submit",
+        "input": {
+          "body": {
+            "idempotencyKey": "gca-owner-says",
+            "to": {
+              "kind": "space",
+              "spaceId": {
+                "$binding": "space"
+              }
+            },
+            "submission": {
+              "kind": "prompt",
+              "parts": [
+                {
+                  "kind": "text",
+                  "text": "Add milk too. [gca-owner]"
+                }
+              ]
+            },
+            "requestedAt": "2026-11-09T00:00:00.000Z"
+          }
+        },
+        "select": "/data/outcome"
+      },
+      "assert": [
+        {
+          "pointer": "/taskId",
+          "expect": {
+            "equals": {
+              "$binding": "gca-member-says",
+              "pointer": "/taskId"
+            }
+          }
+        },
+        {
+          "pointer": "/kind",
+          "expect": {
+            "equals": "task_steered"
+          }
+        }
+      ]
+    },
+    {
+      "id": "gca-owner-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": [
+            "[gca-owner]",
+            "From: ",
+            {
+              "$concat": [
+                "(id ",
+                {
+                  "$binding": "msp-first"
+                },
+                ")"
+              ]
+            }
+          ],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "gca-owner-nudge",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "gca-owner-request"
+        },
+        "actions": [
+          {
+            "tool": "update_task",
+            "input": {
+              "taskId": {
+                "$binding": "gca-child"
+              },
+              "text": "Add bread."
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "gca-owner-nudge-refused",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["[gca-owner]", "group_message_current"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "gca-old-forward",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "gca-owner-nudge-refused"
+        },
+        "actions": [
+          {
+            "tool": "create_task",
+            "input": {
+              "key": "gca-old-forward",
+              "nodes": [
+                {
+                  "key": "gca-old",
+                  "title": "Shopping list again",
+                  "goal": {
+                    "statement": "Write the shopping list again.",
+                    "details": null
+                  },
+                  "forward": [
+                    {
+                      "$binding": "gca-message"
+                    }
+                  ],
+                  "place": "local-computer-sandboxed"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "gca-old-refused",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["[gca-owner]", "group_forward_current"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "gca-owner-heard",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "gca-old-refused"
+        },
+        "actions": [
+          {
+            "say": "Milk is on it."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "gca-personal",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.plugins.settings.update",
+        "input": {
+          "path": {
+            "pluginId": "coordinator"
+          },
+          "body": {
+            "space": "scenarios",
+            "settings": {
+              "conversation": "personal"
+            }
+          }
+        },
+        "select": "/data"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "gca-group-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "gca-member-says",
+                "pointer": "/taskId"
+              }
+            }
+          },
+          "select": "/data/task/status"
+        },
+        "pointer": "",
+        "expect": {
+          "equals": "canceled"
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    }
+  ]
+}

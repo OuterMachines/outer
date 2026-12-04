@@ -1,0 +1,774 @@
+{
+  "id": "links-are-recorded-with-their-preview",
+  "lane": "L2",
+  "budgetMs": 240000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment",
+    "The environment serves the stand-in site site.test"
+  ],
+  "artifacts": {
+    "suite": "message-links",
+    "shows": "An agent's send_message with links records each link with the message: a served port with its Task and the Task's default place, a web page with no preview and no request to the site while the place's web access is off, and with the page's own title and its og:image stored with the message, readable by its digest, once web access is on, from a site that refuses a request with no User-Agent as Cloudflare does; a port of a Task that is not the person's is refused and nothing is sent"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "ml-sites-before",
+      "operation": "env.site-requests",
+      "input": {
+        "hostname": "site.test"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "mloff-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "mloff-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "mloff-task",
+                "goal": {
+                  "statement": "Send the web-access-off links.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mloff-r1",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "mloff-task"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "mloff-inspect",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "mloff-task"
+        }
+      },
+      "retain": "/attempt/placeId",
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mloff-send",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "mloff-r1"
+        },
+        "actions": [
+          {
+            "tool": "send_message",
+            "input": {
+              "text": "Here are the web-access-off links.",
+              "links": [
+                {
+                  "url": "https://site.test/card"
+                },
+                {
+                  "port": 5173,
+                  "title": "Dev server"
+                },
+                {
+                  "url": "https://site.test/plain",
+                  "title": "Plain page"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mloff-r2",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "mloff-task"
+        },
+        "match": {
+          "messageIncludes": ["Sent the message"]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "mloff-end",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "mloff-r2"
+        },
+        "actions": [
+          {
+            "say": "mloff-done"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mloff-settled",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "mloff-task"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/task/lifecycle",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mloff-links",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.transcript",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "mloff-task"
+            }
+          }
+        },
+        "select": "/data/items/1/links/0"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": {
+              "kind": "web",
+              "url": "https://site.test/card",
+              "title": null,
+              "image": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "mloff-port",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.transcript",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "mloff-task"
+            }
+          }
+        },
+        "select": "/data/items/1/links/1/port/placeId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ml-sites-off",
+      "operation": "env.site-requests",
+      "input": {
+        "hostname": "site.test"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "ml-web-on",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "configure_web_access",
+            "placeId": "local-computer-sandboxed",
+            "enabled": true
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "mlon-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "mlon-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "mlon-task",
+                "goal": {
+                  "statement": "Send the web-access-on links.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mlon-r1",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "mlon-task"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "mlon-inspect",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "mlon-task"
+        }
+      },
+      "retain": "/attempt/placeId",
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mlon-send",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "mlon-r1"
+        },
+        "actions": [
+          {
+            "tool": "send_message",
+            "input": {
+              "text": "Here are the web-access-on links.",
+              "links": [
+                {
+                  "url": "https://site.test/card"
+                },
+                {
+                  "port": 5173,
+                  "title": "Dev server"
+                },
+                {
+                  "url": "https://site.test/plain",
+                  "title": "Plain page"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mlon-r2",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "mlon-task"
+        },
+        "match": {
+          "messageIncludes": ["Sent the message"]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "mlon-end",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "mlon-r2"
+        },
+        "actions": [
+          {
+            "say": "mlon-done"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mlon-settled",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "mlon-task"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/task/lifecycle",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mlon-links",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.transcript",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "mlon-task"
+            }
+          }
+        },
+        "select": "/data/items/1/links/0/image/sha256"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "matches": "^sha256:[a-f0-9]{64}$"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mlon-title",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.transcript",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "mlon-task"
+            }
+          }
+        },
+        "select": "/data/items/1/links/0/title"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "site.test card"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mlon-image",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.messageFile",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "mlon-task"
+            },
+            "sha256": {
+              "$binding": "mlon-links"
+            }
+          }
+        },
+        "select": "/data"
+      },
+      "retain": "/mediaType",
+      "assert": [
+        {
+          "pointer": "/mediaType",
+          "expect": {
+            "equals": "image/png"
+          }
+        },
+        {
+          "pointer": "/name",
+          "expect": {
+            "equals": "preview.png"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ml-sites-on",
+      "operation": "env.site-requests",
+      "input": {
+        "hostname": "site.test"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "minLength": 3
+          }
+        },
+        {
+          "pointer": "/*/headers/user-agent",
+          "expect": {
+            "everyEquals": "Mozilla/5.0 (compatible; OuterLinkPreview/1.0)"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mlbad-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "mlbad-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "mlbad-task",
+                "goal": {
+                  "statement": "Link a port of a Task that does not exist.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mlbad-r1",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "mlbad-task"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "mlbad-send",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "mlbad-r1"
+        },
+        "actions": [
+          {
+            "tool": "send_message",
+            "input": {
+              "text": "Bad link.",
+              "links": [
+                {
+                  "port": 3000,
+                  "title": "Nope",
+                  "taskId": "task_doesnotexist"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mlbad-r2",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "mlbad-task"
+        },
+        "match": {
+          "messageIncludes": ["link_task_unknown"]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "mlbad-end",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "mlbad-r2"
+        },
+        "actions": [
+          {
+            "say": "mlbad-done"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mlbad-settled",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "mlbad-task"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/task/lifecycle",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mlbad-none",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.transcript",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "mlbad-task"
+            }
+          }
+        },
+        "select": "/data/items/*/kind"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "noneEquals": "message"
+          }
+        }
+      ]
+    }
+  ]
+}

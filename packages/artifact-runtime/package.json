@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json.schemastore.org/package.json",
+  "name": "@outer/artifact-runtime",
+  "version": "0.10.0",
+  "private": true,
+  "type": "module",
+  "description": "The page kit and in-frame runtime for Outer artifacts, and the Gateway's compiler that turns an artifact folder into one sandboxed HTML file.",
+  "license": "Apache-2.0",
+  "sideEffects": false,
+  "scripts": {
+    "typecheck": "bun x --bun effect-tsgo tsrs --noEmit -p tsconfig.json"
+  },
+  "imports": {
+    "#artifact-runtime/*": {
+      "types": "./src/*.ts",
+      "development": "./src/*.ts",
+      "default": "./src/*.ts"
+    },
+    "#artifact-runtime/kit": {
+      "types": "./src/kit.tsx",
+      "development": "./src/kit.tsx",
+      "default": "./src/kit.tsx"
+    },
+    "#artifact-runtime/runtime-source": {
+      "types": "./scripts/runtime-source.ts",
+      "development": "./scripts/runtime-source.ts",
+      "default": "./scripts/runtime-source.ts"
+    },
+    "#artifact-runtime/runtime-entry": {
+      "types": "./src/runtime.tsx",
+      "development": "./src/runtime.tsx",
+      "default": "./src/runtime.tsx"
+    }
+  },
+  "exports": {
+    "./compile": {
+      "types": "./src/compile.ts",
+      "development": "./src/compile.ts",
+      "default": "./src/compile.ts"
+    }
+  },
+  "dependencies": {
+    "@outer/gate": "workspace:*",
+    "effect": "catalog:",
+    "react": "catalog:",
+    "react-dom": "catalog:"
+  },
+  "devDependencies": {
+    "@types/bun": "catalog:",
+    "@types/react": "catalog:",
+    "@types/react-dom": "catalog:",
+    "typescript": "catalog:"
+  }
+}

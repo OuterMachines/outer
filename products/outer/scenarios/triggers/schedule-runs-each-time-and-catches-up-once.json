@@ -1,0 +1,351 @@
+{
+  "id": "schedule-runs-each-time-and-catches-up-once",
+  "lane": "L2",
+  "budgetMs": 240000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "triggers",
+    "shows": "An agent sets up a standing Task with an interval schedule, which waits for the person to allow it; once allowed it runs at each due time with the schedule's label and event, and after its computer sleeps across several due times it runs once for them, not once for each"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "sl-creator",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "sl-creator",
+            "space": { "$binding": "space" },
+            "roots": true,
+            "trees": [
+              {
+                "key": "sl-creator",
+                "goal": {
+                  "statement": "Set up a schedule that ticks. [schedule-setup]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [{ "pointer": "", "expect": { "present": true } }]
+    },
+    {
+      "id": "sl-creator-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["Set up a schedule that ticks. [schedule-setup]"],
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
+        },
+        "timeoutMs": 40000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "sl-create",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "sl-creator-request" },
+        "actions": [
+          {
+            "tool": "create_task",
+            "input": {
+              "nodes": [
+                {
+                  "key": "sl-listener",
+                  "goal": {
+                    "statement": "Answer each tick of the schedule. [schedule-listener]",
+                    "details": null
+                  },
+                  "executionSelection": {
+                    "$binding": "harness",
+                    "pointer": "/selection"
+                  },
+                  "place": "local-computer-sandboxed",
+                  "standing": true,
+                  "triggers": [
+                    {
+                      "key": "sl-tick",
+                      "source": {
+                        "kind": "schedule",
+                        "schedule": {
+                          "kind": "interval",
+                          "anchorAt": "2026-01-01T00:00:00.000Z",
+                          "everyMs": 10000
+                        },
+                        "timezone": "UTC"
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "sl-creator-told",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["Set up a schedule that ticks. [schedule-setup]"],
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
+        },
+        "timeoutMs": 25000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "sl-creator-asks",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "sl-creator-told" },
+        "actions": [{ "say": "Asked the person to allow the schedule." }]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "sl-asked",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.authorizations",
+          "input": { "path": { "taskId": { "$binding": "sl-creator" } } },
+          "select": "/data"
+        },
+        "pointer": "/pendingCount",
+        "expect": { "equals": 1 },
+        "timeoutMs": 20000
+      },
+      "retain": "/items/0/requestId",
+      "assert": [
+        {
+          "pointer": "/items/0/kind",
+          "expect": { "equals": "pending_approval" }
+        },
+        {
+          "pointer": "/items/0/ask",
+          "expect": { "contains": "Every 10 seconds" }
+        }
+      ]
+    },
+    {
+      "id": "sl-allow",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "internal.spaceThread.answerAsk",
+        "input": {
+          "body": {
+            "scope": {
+              "kind": "root",
+              "rootRef": {
+                "kind": "task",
+                "taskId": { "$binding": "sl-creator" }
+              }
+            },
+            "interactionRequestId": { "$binding": "sl-asked" },
+            "response": { "optionId": "approve" }
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [{ "pointer": "", "expect": { "equals": true } }]
+    },
+    {
+      "id": "sl-creator-woken",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["Set up a schedule that ticks. [schedule-setup]"],
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
+        },
+        "timeoutMs": 25000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "sl-creator-done",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "sl-creator-woken" },
+        "actions": [{ "say": "The schedule is set." }]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "sl-listener",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.list",
+        "input": { "query": { "spaceSlug": "scenarios" } },
+        "select": "/data/task",
+        "filter": { "pointer": "/triggers/0/key", "equals": "sl-tick" }
+      },
+      "retain": "/0/taskId",
+      "assert": [
+        { "pointer": "", "expect": { "length": 1 } },
+        {
+          "pointer": "/0/triggers/0/label",
+          "expect": { "equals": "Every 10 seconds" }
+        },
+        { "pointer": "/0/triggers/0/nextAt", "expect": { "present": true } }
+      ]
+    },
+    {
+      "id": "sl-first",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": [
+            "Answer each tick of the schedule. [schedule-listener]",
+            "Your trigger \"sl-tick\" fired (Every 10 seconds).",
+            "\"kind\":\"schedule\"",
+            "\"occurrenceAt\""
+          ]
+        },
+        "timeoutMs": 30000,
+        "taskId": { "$binding": "sl-listener" }
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "sl-first-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "sl-first" },
+        "actions": [{ "say": "Handled the tick." }]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "sl-second",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": [
+            "Your trigger \"sl-tick\" fired (Every 10 seconds)."
+          ]
+        },
+        "timeoutMs": 25000,
+        "taskId": { "$binding": "sl-listener" }
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "sl-second-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "sl-second" },
+        "actions": [{ "say": "Handled the tick." }]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "sl-two-runs",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": { "path": { "taskId": { "$binding": "sl-listener" } } },
+        "select": "/data/task/attempts"
+      },
+      "assert": [{ "pointer": "", "expect": { "length": 2 } }]
+    },
+    {
+      "id": "sl-sleep",
+      "operation": "env.freeze",
+      "input": { "state": "frozen" },
+      "assert": [{ "pointer": "/frozen", "expect": { "equals": true } }]
+    },
+    {
+      "id": "sl-asleep-across-due-times",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "sl-listener" },
+        "match": { "messageIncludes": ["Your trigger"] },
+        "timeoutMs": 32000
+      },
+      "expectError": "deadline_exceeded",
+      "assert": [{ "pointer": "", "expect": { "present": true } }]
+    },
+    {
+      "id": "sl-wake",
+      "operation": "env.freeze",
+      "input": { "state": "thawed" },
+      "assert": [{ "pointer": "/frozen", "expect": { "equals": false } }]
+    },
+    {
+      "id": "sl-caught-up",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": [
+            "Your trigger \"sl-tick\" fired (Every 10 seconds)."
+          ]
+        },
+        "timeoutMs": 15000,
+        "taskId": { "$binding": "sl-listener" }
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "sl-caught-up-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "sl-caught-up" },
+        "actions": [{ "say": "Handled the missed tick." }]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "sl-one-run-for-the-missed-times",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": { "path": { "taskId": { "$binding": "sl-listener" } } },
+        "select": "/data/task/attempts"
+      },
+      "assert": [{ "pointer": "", "expect": { "length": 3 } }]
+    },
+    {
+      "id": "sl-settle",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.settle",
+        "input": {
+          "path": { "taskId": { "$binding": "sl-listener" } },
+          "body": { "reason": "The schedule was shown." }
+        },
+        "select": "/data/task/status"
+      },
+      "assert": [{ "pointer": "", "expect": { "equals": "settled" } }]
+    }
+  ]
+}

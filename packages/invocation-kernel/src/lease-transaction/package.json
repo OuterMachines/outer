@@ -1,0 +1,7 @@
+{
+  "private": true,
+  "type": "module",
+  "imports": {
+    "#task-lease-set": "./task-lease-set.ts"
+  }
+}

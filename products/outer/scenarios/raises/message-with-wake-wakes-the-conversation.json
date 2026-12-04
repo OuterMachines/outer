@@ -1,0 +1,420 @@
+{
+  "id": "message-with-wake-wakes-the-conversation",
+  "lane": "L2",
+  "budgetMs": 150000,
+  "prerequisites": ["raises-conversation has run"],
+  "artifacts": {
+    "suite": "raises",
+    "shows": "A Task under the conversation that writes to it, with or without wake, gives the conversation's agent a turn from that Task holding the message, and the message stays out of the conversation until that agent passes it on"
+  },
+  "requires": ["space", "harness", "rcv-message"],
+  "steps": [
+    {
+      "id": "ww-child",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "ww-child",
+            "space": {
+              "$binding": "space"
+            },
+            "parent": {
+              "$binding": "rcv-message"
+            },
+            "trees": [
+              {
+                "key": "ww-child",
+                "title": "Wake check child",
+                "goal": {
+                  "statement": "Wake check child sends two messages.",
+                  "details": null
+                },
+                "place": "local-computer-sandboxed",
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "wwc-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["Wake check child sends two messages."]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ww-quiet-send",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "wwc-request"
+        },
+        "actions": [
+          {
+            "tool": "send_message",
+            "input": {
+              "text": "wake check without wake",
+              "to": {
+                "kind": "conversation",
+                "taskId": {
+                  "$binding": "rcv-message"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ww-after-quiet",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": [
+            "Wake check child sends two messages.",
+            "it went to the Task they talk to"
+          ]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ww-quiet-relayed",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": [
+            "\"Wake check child\" wrote a message for the person",
+            "wake check without wake"
+          ]
+        },
+        "timeoutMs": 20000,
+        "taskId": {
+          "$binding": "rcv-message"
+        }
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ww-quiet-not-shown",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.transcript",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "rcv-message"
+            }
+          }
+        },
+        "select": "/data/items",
+        "filter": {
+          "pointer": "/kind",
+          "equals": "message"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/*/text",
+          "expect": {
+            "noneEquals": "wake check without wake"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ww-quiet-seen",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ww-quiet-relayed"
+        },
+        "actions": [
+          {
+            "say": "Seen."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ww-wake-send",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ww-after-quiet"
+        },
+        "actions": [
+          {
+            "tool": "send_message",
+            "input": {
+              "text": "wake check with wake",
+              "to": {
+                "kind": "conversation",
+                "taskId": {
+                  "$binding": "rcv-message"
+                }
+              },
+              "wake": true
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "wwc-woken",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": [
+            "\"Wake check child\" wrote a message for the person",
+            "wake check with wake"
+          ]
+        },
+        "timeoutMs": 20000,
+        "taskId": {
+          "$binding": "rcv-message"
+        }
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ww-wake-not-shown",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.transcript",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "rcv-message"
+            }
+          }
+        },
+        "select": "/data/items",
+        "filter": {
+          "pointer": "/kind",
+          "equals": "message"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/*/text",
+          "expect": {
+            "noneEquals": "wake check with wake"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ww-front-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "wwc-woken"
+        },
+        "actions": [
+          {
+            "say": "Seen."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ww-child-told",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": [
+            "Wake check child sends two messages.",
+            "it went to the Task they talk to"
+          ]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ww-child-done",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ww-child-told"
+        },
+        "actions": [
+          {
+            "say": "Both sent."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ww-child-finished",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "ww-child"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ww-front-result",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "rcv-message"
+        },
+        "match": {
+          "messageIncludes": ["Both sent."]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ww-front-result-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ww-front-result"
+        },
+        "actions": [
+          {
+            "say": "Good."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    }
+  ]
+}

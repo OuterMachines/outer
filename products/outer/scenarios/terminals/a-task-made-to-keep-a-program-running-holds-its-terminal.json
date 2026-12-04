@@ -1,0 +1,336 @@
+{
+  "id": "a-task-made-to-keep-a-program-running-holds-its-terminal",
+  "lane": "L2",
+  "budgetMs": 90000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "terminals",
+    "shows": "A root Task made to keep a program running opens a terminal running it and ends its turn: the Task stays open with no model call pending and does not settle, outer terminal ls shows its terminal still running, and the person's Stop ends the Task and the program"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "rk-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "rk-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "rk-task",
+                "goal": {
+                  "statement": "Keep a program running in a terminal. [rk]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "places": {
+                  "list": [
+                    {
+                      "placeId": "local-computer-sandboxed"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rk-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "rk-task"
+        },
+        "match": {
+          "messageIncludes": ["[rk]"],
+          "toolName": "codemode"
+        },
+        "timeoutMs": 8000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "rk-open",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "rk-request"
+        },
+        "actions": [
+          {
+            "tool": "codemode",
+            "input": {
+              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; await call('opened', () => tools.mcp__outer__mcp_terminals_terminal_open({ label: 'rk-kept', command: \"(trap \\\"printf rk-ended > temporary/rk-ended.txt; exit\\\" HUP TERM; sleep 600 & wait) & wait\" })); console.log(out.join(' | '))"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rk-opened",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "rk-task"
+        },
+        "match": {
+          "messageIncludes": ["opened {", "(rk-kept) in ", "running "]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "rk-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "rk-opened"
+        },
+        "actions": [
+          {
+            "say": "rk-running"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rk-turn-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "rk-task"
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/task/lifecycle",
+      "assert": [
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "present": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "rk-listed",
+      "operation": "env.outer",
+      "input": {
+        "args": ["terminal", "ls", "--space", "scenarios"],
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/exitCode",
+          "expect": {
+            "equals": 0
+          }
+        },
+        {
+          "pointer": "/stdout",
+          "expect": {
+            "contains": "(rk-kept) in "
+          }
+        },
+        {
+          "pointer": "/stdout",
+          "expect": {
+            "contains": ": running "
+          }
+        }
+      ]
+    },
+    {
+      "id": "rk-quiet",
+      "operation": "model.pending",
+      "input": {
+        "taskId": {
+          "$binding": "rk-task"
+        },
+        "match": {
+          "messageIncludes": ["[rk]"]
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/count",
+          "expect": {
+            "equals": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "rk-still-open",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "rk-task"
+        },
+        "timeoutMs": 4000
+      },
+      "retain": "/task/lifecycle",
+      "assert": [
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "present": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "rk-stop",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.stop",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "rk-task"
+            }
+          },
+          "body": {
+            "reason": "The person stops it",
+            "key": "rk-stop"
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rk-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "effect",
+        "check": {
+          "kind": "file",
+          "taskId": {
+            "$binding": "rk-task"
+          },
+          "path": "temporary/rk-ended.txt",
+          "equals": "rk-ended"
+        },
+        "timeoutMs": 10000
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "passed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rk-gone",
+      "operation": "env.outer",
+      "input": {
+        "args": ["terminal", "ls", "--space", "scenarios"],
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/stdout",
+          "expect": {
+            "matches": "^(?![\\s\\S]*rk-kept)[\\s\\S]*$"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rk-cancel",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.cancel",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "rk-task"
+            }
+          },
+          "body": {
+            "reason": "The person is done with it",
+            "key": "rk-cancel"
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,344 @@
+{
+  "id": "result-text-finds-its-task",
+  "lane": "L2",
+  "budgetMs": 130000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "search",
+    "shows": "A Task asks with update_task settle to settle and settles with a result whose text appears nowhere else. The person then asks the Space's conversation to find it: its model calls search_tasks with a word from that result, and the tool's answer names the Task. The search index held the result that the Task's last record writes brought"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "sr-main",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "gateway.internal.bots.designate",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "look": {
+              "agentName": "Scenarios",
+              "avatar": null,
+              "color": null
+            },
+            "main": true
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "sr-found",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "sr-found",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "sr-found",
+                "goal": {
+                  "statement": "Answer once, then finish.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sr-found-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "sr-found" },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "sr-found-asks-to-settle",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "sr-found-request" },
+        "actions": { "$binding": "harness", "pointer": "/outer/settle/actions" }
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "sr-found-after-settle",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "sr-found" },
+        "match": { "$binding": "harness", "pointer": "/turn" },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "sr-found-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "sr-found-after-settle" },
+        "actions": [
+          {
+            "say": "The measured value is quartzfindingone."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sr-found-settled",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "settled": true,
+        "taskId": {
+          "$binding": "sr-found"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "sr-ask",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "turns.submit",
+        "input": {
+          "body": {
+            "idempotencyKey": "sr-ask",
+            "to": {
+              "kind": "space",
+              "spaceId": {
+                "$binding": "space"
+              }
+            },
+            "submission": {
+              "kind": "prompt",
+              "parts": [
+                {
+                  "kind": "text",
+                  "text": "Find the earlier work for sr-search."
+                }
+              ]
+            },
+            "requestedAt": "2026-10-12T00:00:00.000Z"
+          }
+        },
+        "select": "/data/outcome"
+      },
+      "retain": "",
+      "assert": [
+        {
+          "pointer": "/rootId",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sr-finder-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["Find the earlier work for sr-search."]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "sr-finder-attempt",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "sr-ask",
+          "pointer": "/rootId"
+        }
+      },
+      "retain": "/attempt/attemptId",
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/attemptId",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sr-finder-search",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "sr-finder-request"
+        },
+        "actions": [
+          {
+            "tool": "search_tasks",
+            "input": {
+              "query": "quartzfindingone"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sr-finder-result",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": [
+            "Find the earlier work for sr-search.",
+            {
+              "$binding": "sr-found"
+            }
+          ]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "sr-finder-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "sr-finder-result"
+        },
+        "actions": [
+          {
+            "say": "Found it."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sr-finder-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "sr-ask",
+          "pointer": "/rootId"
+        },
+        "attemptId": {
+          "$binding": "sr-finder-attempt"
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    }
+  ]
+}

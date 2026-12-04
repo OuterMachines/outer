@@ -1,0 +1,215 @@
+{
+  "id": "released-place-ends-its-runner",
+  "lane": "L2",
+  "budgetMs": 60000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment",
+    "The join-a-runner setup unit has joined the runner ci-1 to the Space as the place widgets run 4242"
+  ],
+  "artifacts": {
+    "suite": "joined-places",
+    "shows": "A runner joined with --until-released keeps its job until the Space's owner releases its place: the release ends the runner with exit code 0 and its log says it was released, and the place lists as gone with the reason and leaves the Space's places"
+  },
+  "requires": ["space", "js-place", "js-token"],
+  "setup": "joined-places/join-a-runner",
+  "steps": [
+    {
+      "id": "jx-runner",
+      "operation": "env.place-runner",
+      "input": {
+        "runner": "ci-2",
+        "start": {
+          "token": {
+            "$binding": "js-token",
+            "pointer": "/secret"
+          },
+          "variables": {
+            "GITHUB_REPOSITORY": "acme/widgets",
+            "GITHUB_RUN_ID": "4305",
+            "GITHUB_REF": "refs/heads/main",
+            "GITHUB_SHA": "abc123"
+          },
+          "timeout": "30m"
+        }
+      },
+      "retain": "/joinedAs",
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "running"
+          }
+        },
+        {
+          "pointer": "/joinedAs",
+          "expect": {
+            "equals": "widgets run 4305"
+          }
+        }
+      ]
+    },
+    {
+      "id": "jx-place",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "users.me.spaces.joinedPlaces.list",
+          "input": {
+            "path": {
+              "spaceSlug": "scenarios"
+            }
+          },
+          "select": "/data/places",
+          "filter": {
+            "pointer": "/labels/GITHUB_RUN_ID",
+            "equals": "4305"
+          }
+        },
+        "pointer": "/0/state",
+        "expect": {
+          "equals": "running"
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/placeId",
+      "assert": [
+        {
+          "pointer": "/0/state",
+          "expect": {
+            "equals": "running"
+          }
+        }
+      ]
+    },
+    {
+      "id": "jx-release",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.joinedPlaces.release",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios",
+            "placeId": {
+              "$binding": "jx-place"
+            }
+          },
+          "body": {
+            "reason": "The CI job finished."
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "jx-exited",
+      "operation": "env.place-runner",
+      "input": {
+        "runner": "ci-2",
+        "waitForExitMs": 20000
+      },
+      "retain": "/exitCode",
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "exited"
+          }
+        },
+        {
+          "pointer": "/exitCode",
+          "expect": {
+            "equals": 0
+          }
+        },
+        {
+          "pointer": "/log",
+          "expect": {
+            "contains": "outer-exec-server join: released: The CI job finished."
+          }
+        }
+      ]
+    },
+    {
+      "id": "jx-gone",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "users.me.spaces.joinedPlaces.list",
+          "input": {
+            "path": {
+              "spaceSlug": "scenarios"
+            }
+          },
+          "select": "/data/places",
+          "filter": {
+            "pointer": "/placeId",
+            "equals": {
+              "$binding": "jx-place"
+            }
+          }
+        },
+        "pointer": "/0/state",
+        "expect": {
+          "equals": "gone"
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/state",
+      "assert": [
+        {
+          "pointer": "/0/state",
+          "expect": {
+            "equals": "gone"
+          }
+        },
+        {
+          "pointer": "/0/goneReason",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "jx-left",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.get",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          }
+        },
+        "select": "/data/places/*/placeId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "noneEquals": {
+              "$binding": "jx-place"
+            }
+          }
+        },
+        {
+          "pointer": "",
+          "expect": {
+            "contains": {
+              "$binding": "js-place"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

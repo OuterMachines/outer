@@ -1,0 +1,276 @@
+{
+  "id": "stopped-rex-is-answered-at-once",
+  "lane": "L1",
+  "budgetMs": 30000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment",
+    "The attach-rex setup unit has attached Rex on this computer to the Space and its Rex server runs"
+  ],
+  "artifacts": {
+    "suite": "rex-place",
+    "shows": "Once Rex's server stops, the computer's app places list Rex asleep and a Task's rex_look call is answered at once that Rex's server is not running and Outer does not start it; nothing starts a Rex server; once the person starts Rex again the place reads running"
+  },
+  "requires": ["space", "harness", "rx-attached"],
+  "setup": "rex-place/attach-rex",
+  "steps": [
+    {
+      "id": "rz-stop",
+      "operation": "env.rex",
+      "input": {
+        "server": "stopped"
+      },
+      "retain": "/exitCode",
+      "assert": [
+        {
+          "pointer": "/exitCode",
+          "expect": {
+            "atLeast": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "rz-asleep",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "appPlaces.list",
+          "select": "/data/places",
+          "filter": {
+            "pointer": "/pluginId",
+            "equals": "rex"
+          }
+        },
+        "pointer": "/0/state",
+        "expect": {
+          "equals": "asleep"
+        },
+        "timeoutMs": 5000
+      },
+      "retain": "/0/state",
+      "assert": [
+        {
+          "pointer": "/0/detail",
+          "expect": {
+            "contains": "Rex's server is not running on"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rz-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "rz-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "rz-task",
+                "goal": {
+                  "statement": "Look at Rex while its server is stopped. [rz]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rz-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "rz-task"
+        },
+        "match": {
+          "messageIncludes": ["[rz]"],
+          "toolName": "codemode"
+        },
+        "timeoutMs": 8000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "rz-look",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "rz-request"
+        },
+        "actions": [
+          {
+            "tool": "codemode",
+            "input": {
+              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; await call('looked', () => tools.mcp__outer__mcp_rex_rex_look({\"op\": \"ls\"})); console.log(out.join('\\n'))"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rz-answered",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "rz-task"
+        },
+        "match": {
+          "messageIncludes": ["Rex's server is not running on"]
+        },
+        "timeoutMs": 6000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "rz-not-started",
+      "operation": "env.rex",
+      "input": {
+        "args": ["server", "status", "--json"]
+      },
+      "retain": "/exitCode",
+      "assert": [
+        {
+          "pointer": "/exitCode",
+          "expect": {
+            "atLeast": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "rz-start",
+      "operation": "env.rex",
+      "input": {
+        "server": "running"
+      },
+      "retain": "/exitCode",
+      "assert": [
+        {
+          "pointer": "/exitCode",
+          "expect": {
+            "equals": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "rz-running",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "appPlaces.list",
+          "select": "/data/places",
+          "filter": {
+            "pointer": "/pluginId",
+            "equals": "rex"
+          }
+        },
+        "pointer": "/0/state",
+        "expect": {
+          "equals": "running"
+        },
+        "timeoutMs": 5000
+      },
+      "retain": "/0/state",
+      "assert": [
+        {
+          "pointer": "/0/state",
+          "expect": {
+            "equals": "running"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rz-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "rz-answered"
+        },
+        "actions": [
+          {
+            "say": "rz-done"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rz-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "rz-task"
+        },
+        "timeoutMs": 6000
+      },
+      "retain": "/task/lifecycle",
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    }
+  ]
+}

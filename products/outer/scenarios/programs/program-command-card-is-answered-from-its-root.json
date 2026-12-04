@@ -1,0 +1,516 @@
+{
+  "id": "program-command-card-is-answered-from-its-root",
+  "lane": "L2",
+  "budgetMs": 80000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "programs",
+    "shows": "Under the sandbox's ask policy a program child's run() command that a Space command rule asks about raises a card that waits with the Space's conversation, the program tree's point of contact, and is not the person's to answer until the conversation shows it; once shown, the person's approval through the ask-answer route the client uses, from the program's root, is taken, and the command runs and the child settles with its output. The unit holds the conversation's turns itself while it runs, since configure's rule for raised problems answers every later turn of a conversation that has had one, and puts configure's rules back at its end",
+    "finding": "A program's run() approval carried its runner's session thread as the request's thread, which the answer check read as the root Task, so the person's Approve was refused with reply_refused and the program never went on"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "pc-hold-conversation",
+      "operation": "model.rules",
+      "input": {
+        "rules": [
+          {
+            "id": {
+              "$binding": "harness",
+              "pointer": "/compaction/rule"
+            },
+            "match": {
+              "$binding": "harness",
+              "pointer": "/compaction/request"
+            },
+            "actions": [
+              {
+                "say": {
+                  "$binding": "harness",
+                  "pointer": "/compaction/reply"
+                }
+              }
+            ]
+          },
+          {
+            "id": "background-scribe",
+            "match": {
+              "messageIncludes": ["Your trigger \"every-30-minutes\" fired"]
+            },
+            "actions": [
+              {
+                "say": "Nothing new since the last run."
+              }
+            ]
+          },
+          {
+            "id": "background-reminder",
+            "match": {
+              "messageIncludes": ["Your trigger \"every-hour\" fired"]
+            },
+            "actions": [
+              {
+                "say": "Nothing was forgotten."
+              }
+            ]
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/configured",
+          "expect": {
+            "equals": 3
+          }
+        }
+      ]
+    },
+    {
+      "id": "pc-asks",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "configure_place_permissions",
+            "placeId": "local-computer-sandboxed",
+            "choice": "ask_for_approval",
+            "commandRules": [
+              {
+                "prefix": ["touch", "temporary/pc-asked.txt"],
+                "decision": "ask"
+              }
+            ]
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "pc-tree",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "pc-tree",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "pc-root",
+                "goal": {
+                  "statement": "Settle once the program child below has run. [pc]",
+                  "details": null
+                },
+                "executor": {
+                  "kind": "program",
+                  "language": "code_mode",
+                  "source": "return 'pc root settled'"
+                },
+                "place": "local-computer-sandboxed",
+                "children": [
+                  {
+                    "key": "pc-child",
+                    "goal": {
+                      "statement": "Run one command that asks first. [pc]",
+                      "details": null
+                    },
+                    "executor": {
+                      "kind": "program",
+                      "language": "code_mode",
+                      "source": "const ran = await run('touch temporary/pc-asked.txt && echo pc-ran'); return ran.stdout"
+                    },
+                    "place": "local-computer-sandboxed"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pc-card",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.authorizations",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "pc-tree"
+              }
+            }
+          },
+          "select": "/data"
+        },
+        "pointer": "/pendingCount",
+        "expect": {
+          "equals": 1
+        },
+        "timeoutMs": 18000
+      },
+      "assert": [
+        {
+          "pointer": "/items/0/kind",
+          "expect": {
+            "equals": "pending_approval"
+          }
+        },
+        {
+          "pointer": "/items/0/resolutions/0/action",
+          "expect": {
+            "equals": "approve"
+          }
+        },
+        {
+          "pointer": "/items/0/requestId",
+          "expect": {
+            "present": true
+          }
+        },
+        {
+          "pointer": "/items/0/taskId",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pc-asking",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "pc-card",
+          "pointer": "/items/0/taskId"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/endedAt",
+          "expect": {
+            "present": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "pc-told",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": [
+            "\"Run one command that asks first. [pc]\", asks the person:"
+          ]
+        },
+        "timeoutMs": 15000
+      },
+      "retain": "/0/taskId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pc-held",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "internal.spaceThread.answerAsk",
+        "input": {
+          "body": {
+            "scope": {
+              "kind": "root",
+              "rootRef": {
+                "kind": "task",
+                "taskId": {
+                  "$binding": "pc-tree"
+                }
+              }
+            },
+            "interactionRequestId": {
+              "$binding": "pc-card",
+              "pointer": "/items/0/requestId"
+            },
+            "response": {
+              "optionId": "approve"
+            }
+          }
+        },
+        "select": "/ok"
+      },
+      "expectRefusal": "ask_not_in_scope",
+      "assert": [
+        {
+          "pointer": "/error/refusal/status",
+          "expect": {
+            "equals": 403
+          }
+        }
+      ]
+    },
+    {
+      "id": "pc-shown",
+      "operation": "model.respond",
+      "input": {
+        "taskId": {
+          "$binding": "pc-told"
+        },
+        "actions": [
+          {
+            "tool": "send_message",
+            "input": {
+              "text": "A program in this Space asks to run a command. [pc]",
+              "question": {
+                "passOn": {
+                  "$binding": "pc-card",
+                  "pointer": "/items/0/escalation/requestTaskId"
+                }
+              }
+            }
+          }
+        ],
+        "timeoutMs": 10000
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pc-shown-ends",
+      "operation": "model.respond",
+      "input": {
+        "taskId": {
+          "$binding": "pc-told"
+        },
+        "timeoutMs": 10000,
+        "actions": [
+          {
+            "say": "The card is in front of the person."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pc-approve",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "internal.spaceThread.answerAsk",
+        "input": {
+          "body": {
+            "scope": {
+              "kind": "root",
+              "rootRef": {
+                "kind": "task",
+                "taskId": {
+                  "$binding": "pc-tree"
+                }
+              }
+            },
+            "interactionRequestId": {
+              "$binding": "pc-card",
+              "pointer": "/items/0/requestId"
+            },
+            "response": {
+              "optionId": "approve"
+            }
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pc-child-settled",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "pc-card",
+          "pointer": "/items/0/taskId"
+        },
+        "timeoutMs": 12000
+      },
+      "assert": [
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pc-child-result",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "pc-card",
+              "pointer": "/items/0/taskId"
+            }
+          }
+        },
+        "select": "/data/task/settlement/terminalOutcome/summary"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "matches": "pc-ran"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pc-cleared",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.authorizations",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "pc-tree"
+            }
+          }
+        },
+        "select": "/data/pendingCount"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "pc-rules-restored",
+      "operation": "model.rules",
+      "input": {
+        "rules": [
+          {
+            "id": {
+              "$binding": "harness",
+              "pointer": "/compaction/rule"
+            },
+            "match": {
+              "$binding": "harness",
+              "pointer": "/compaction/request"
+            },
+            "actions": [
+              {
+                "say": {
+                  "$binding": "harness",
+                  "pointer": "/compaction/reply"
+                }
+              }
+            ]
+          },
+          {
+            "id": "background-scribe",
+            "match": {
+              "messageIncludes": ["Your trigger \"every-30-minutes\" fired"]
+            },
+            "actions": [
+              {
+                "say": "Nothing new since the last run."
+              }
+            ]
+          },
+          {
+            "id": "background-reminder",
+            "match": {
+              "messageIncludes": ["Your trigger \"every-hour\" fired"]
+            },
+            "actions": [
+              {
+                "say": "Nothing was forgotten."
+              }
+            ]
+          },
+          {
+            "id": "background-raises",
+            "match": {
+              "messageIncludes": ["raised a problem"]
+            },
+            "actions": [
+              {
+                "say": "Noted."
+              }
+            ]
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/configured",
+          "expect": {
+            "equals": 4
+          }
+        }
+      ]
+    }
+  ]
+}

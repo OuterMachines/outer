@@ -1,0 +1,200 @@
+{
+  "id": "first-task-after-restart-is-offered-memory",
+  "lane": "L2",
+  "budgetMs": 170000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "memory",
+    "shows": "After a Gateway restart, the first sandboxed Task's first session already finds the Space's MCP tools through its code mode, Memory's remember among them",
+    "guards": "A fault that reached main on 2026-10-27: after a Gateway restart the first Task's plan listed the Space's MCP tools before anything had prepared the Space's MCP servers, so it was offered none of them, Memory's included"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "rs-restart",
+      "operation": "env.restart",
+      "input": {
+        "timeoutMs": 60000
+      },
+      "retain": "/restarted",
+      "assert": [
+        {
+          "pointer": "/restarted",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rs-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "rs-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "rs-task",
+                "goal": {
+                  "statement": "Answer once, then finish. [rs-task]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rs-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "rs-task"
+        },
+        "match": {
+          "messageIncludes": ["[rs-task]"]
+        },
+        "timeoutMs": 60000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "rs-offered",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "rs-request"
+        },
+        "actions": [
+          {
+            "tool": "codemode",
+            "input": {
+              "code": "text((await searchTools('remember a memory note', { limit: 8 })).map((found) => found.name).join(','))"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rs-found",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "rs-task"
+        },
+        "match": {
+          "messageIncludes": ["[rs-task]", "mcp__outer__mcp_memory_remember"]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "rs-in-sandbox",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "rs-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rs-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "rs-found"
+        },
+        "actions": [
+          {
+            "say": "rs-task-result"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rs-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "rs-task"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    }
+  ]
+}

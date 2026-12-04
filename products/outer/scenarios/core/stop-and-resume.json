@@ -1,0 +1,276 @@
+{
+  "id": "stop-and-resume",
+  "lane": "L2",
+  "budgetMs": 90000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "core",
+    "shows": "Stop ends the live Attempt as stopped and leaves the Task open; a model reply that arrives afterwards changes nothing and nothing asks the model again; a new turn starts another Attempt on the same worker process, which reaches the model, asks with update_task settle to settle and settles the Task with its own answer. The Task's view reads running, with one running Attempt and no settlement, while its request is held, and stopped and still open after the stop"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "stop-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "stop-task",
+            "space": { "$binding": "space" },
+            "roots": true,
+            "trees": [
+              {
+                "key": "stop-task",
+                "goal": {
+                  "statement": "Answer when the scripted reply arrives.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [{ "pointer": "", "expect": { "present": true } }]
+    },
+    {
+      "id": "stop-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "stop-task" },
+        "match": { "$binding": "harness", "pointer": "/turn" },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "stop-running",
+      "operation": "inspect",
+      "input": { "taskId": { "$binding": "stop-task" } },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": { "equals": "local-computer-sandboxed" }
+        },
+        { "pointer": "/attempt/endedAt", "expect": { "present": false } },
+        { "pointer": "/task/outcome", "expect": { "present": false } },
+        { "pointer": "/attempt/number", "expect": { "equals": 1 } },
+        {
+          "pointer": "/place/instances/0/processes",
+          "expect": { "length": 1 }
+        }
+      ]
+    },
+    {
+      "id": "stop-view-running",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": { "path": { "taskId": { "$binding": "stop-task" } } }
+      },
+      "retain": "/ok",
+      "assert": [
+        { "pointer": "/data/task/status", "expect": { "equals": "running" } },
+        { "pointer": "/data/task/settlement", "expect": { "equals": null } },
+        { "pointer": "/data/task/attempts", "expect": { "length": 1 } },
+        {
+          "pointer": "/data/task/attempts/0/status",
+          "expect": { "equals": "running" }
+        }
+      ]
+    },
+    {
+      "id": "stop-action",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.stop",
+        "input": {
+          "path": { "taskId": { "$binding": "stop-task" } },
+          "body": { "reason": "Scenario stop", "key": "stop-action" }
+        },
+        "select": "/ok"
+      },
+      "assert": [{ "pointer": "", "expect": { "equals": true } }]
+    },
+    {
+      "id": "stop-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": { "$binding": "stop-task" },
+        "attemptId": {
+          "$binding": "stop-running",
+          "pointer": "/attempt/attemptId"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        { "pointer": "/attempt/outcome", "expect": { "equals": "stopped" } },
+        { "pointer": "/task/outcome", "expect": { "present": false } }
+      ]
+    },
+    {
+      "id": "stop-view-stopped",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": { "path": { "taskId": { "$binding": "stop-task" } } }
+      },
+      "retain": "/ok",
+      "assert": [
+        { "pointer": "/data/task/status", "expect": { "equals": "stopped" } },
+        { "pointer": "/data/task/settlement", "expect": { "equals": null } },
+        { "pointer": "/data/task/attempts", "expect": { "length": 1 } }
+      ]
+    },
+    {
+      "id": "stop-late-reply",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "stop-request" },
+        "actions": [{ "say": "This reply arrived after the stop." }]
+      },
+      "acceptError": "operation_failed",
+      "assert": [
+        { "pointer": "/responded", "expect": { "oneOf": [true, null] } },
+        {
+          "pointer": "/error/code",
+          "expect": { "oneOf": [null, "operation_failed"] }
+        }
+      ]
+    },
+    {
+      "id": "stop-no-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "stop-task" },
+        "match": { "$binding": "harness", "pointer": "/turn" },
+        "timeoutMs": 300
+      },
+      "expectError": "deadline_exceeded",
+      "assert": [
+        {
+          "pointer": "/error/code",
+          "expect": { "equals": "deadline_exceeded" }
+        }
+      ]
+    },
+    {
+      "id": "stop-resume",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.turn",
+        "input": {
+          "path": { "taskId": { "$binding": "stop-task" } },
+          "body": { "text": "Resume and finish.", "key": "stop-resume" }
+        }
+      },
+      "retain": "/ok",
+      "assert": [{ "pointer": "/ok", "expect": { "equals": true } }]
+    },
+    {
+      "id": "stop-request-two",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "stop-task" },
+        "match": { "$binding": "harness", "pointer": "/turn" },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "stop-resumed",
+      "operation": "inspect",
+      "input": { "taskId": { "$binding": "stop-task" } },
+      "assert": [
+        { "pointer": "/attempt/number", "expect": { "equals": 2 } },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": { "equals": "local-computer-sandboxed" }
+        },
+        {
+          "pointer": "/place/instances/0/processes/0",
+          "expect": {
+            "equals": {
+              "$binding": "stop-running",
+              "pointer": "/place/instances/0/processes/0"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "stop-asks-to-settle",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "stop-request-two" },
+        "actions": { "$binding": "harness", "pointer": "/outer/settle/actions" }
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "stop-after-settle",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "stop-task" },
+        "match": { "$binding": "harness", "pointer": "/turn" },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "stop-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "stop-after-settle" },
+        "actions": [{ "say": "Resumed and finished." }]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "stop-settled",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": { "$binding": "stop-task" },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        { "pointer": "/task/outcome", "expect": { "equals": "succeeded" } }
+      ]
+    },
+    {
+      "id": "stop-public",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": { "path": { "taskId": { "$binding": "stop-task" } } },
+        "select": "/data/task"
+      },
+      "retain": "/status",
+      "assert": [
+        { "pointer": "/status", "expect": { "equals": "settled" } },
+        {
+          "pointer": "/settlement/terminalOutcome/summary",
+          "expect": { "equals": "Resumed and finished." }
+        },
+        { "pointer": "/attempts", "expect": { "length": 2 } }
+      ]
+    }
+  ]
+}

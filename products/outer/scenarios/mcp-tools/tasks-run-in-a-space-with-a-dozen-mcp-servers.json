@@ -1,0 +1,844 @@
+{
+  "id": "tasks-run-in-a-space-with-a-dozen-mcp-servers",
+  "lane": "L1",
+  "budgetMs": 30000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "mcp-tools",
+    "shows": "A Space with twelve command MCP servers turned on lists their tools, and a program Task started after that runs in the sandbox and settles with what it returned",
+    "guards": "A fault that reached main on 2026-11-17 (4edf84b621): the list of tool sources in program_run's description could take it past the 4,096 characters Outer publishes, so in a Space with about a dozen MCP servers every program Task, and every Task of a harness that uses program_run, failed with \"Outer's program_run tool description is 4242 characters\""
+  },
+  "requires": ["space"],
+  "steps": [
+    {
+      "id": "mms-servers",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "gateway.internal.accountSettings.change",
+        "input": {
+          "body": {
+            "files": [
+              {
+                "path": "mcp.json",
+                "content": "{\"mcpServers\": {\"inventory-service-number-01\": {\"command\": \"/usr/bin/python3\", \"args\": [\"-c\", \"import sys, json\\nfor line in sys.stdin:\\n    m = json.loads(line)\\n    if \\\"id\\\" not in m:\\n        continue\\n    method = m.get(\\\"method\\\")\\n    if method == \\\"initialize\\\":\\n        r = {\\\"protocolVersion\\\": m.get(\\\"params\\\", {}).get(\\\"protocolVersion\\\", \\\"2025-06-18\\\"), \\\"capabilities\\\": {\\\"tools\\\": {}}, \\\"serverInfo\\\": {\\\"name\\\": \\\"py\\\", \\\"version\\\": \\\"1\\\"}}\\n    elif method == \\\"tools/list\\\":\\n        r = {\\\"tools\\\": [{\\\"name\\\": \\\"echo\\\", \\\"description\\\": \\\"Echo\\\", \\\"inputSchema\\\": {\\\"type\\\": \\\"object\\\", \\\"properties\\\": {}}, \\\"annotations\\\": {\\\"readOnlyHint\\\": True}}]}\\n    else:\\n        r = {}\\n    print(json.dumps({\\\"jsonrpc\\\": \\\"2.0\\\", \\\"id\\\": m[\\\"id\\\"], \\\"result\\\": r}), flush=True)\\n\"]}, \"inventory-service-number-02\": {\"command\": \"/usr/bin/python3\", \"args\": [\"-c\", \"import sys, json\\nfor line in sys.stdin:\\n    m = json.loads(line)\\n    if \\\"id\\\" not in m:\\n        continue\\n    method = m.get(\\\"method\\\")\\n    if method == \\\"initialize\\\":\\n        r = {\\\"protocolVersion\\\": m.get(\\\"params\\\", {}).get(\\\"protocolVersion\\\", \\\"2025-06-18\\\"), \\\"capabilities\\\": {\\\"tools\\\": {}}, \\\"serverInfo\\\": {\\\"name\\\": \\\"py\\\", \\\"version\\\": \\\"1\\\"}}\\n    elif method == \\\"tools/list\\\":\\n        r = {\\\"tools\\\": [{\\\"name\\\": \\\"echo\\\", \\\"description\\\": \\\"Echo\\\", \\\"inputSchema\\\": {\\\"type\\\": \\\"object\\\", \\\"properties\\\": {}}, \\\"annotations\\\": {\\\"readOnlyHint\\\": True}}]}\\n    else:\\n        r = {}\\n    print(json.dumps({\\\"jsonrpc\\\": \\\"2.0\\\", \\\"id\\\": m[\\\"id\\\"], \\\"result\\\": r}), flush=True)\\n\"]}, \"inventory-service-number-03\": {\"command\": \"/usr/bin/python3\", \"args\": [\"-c\", \"import sys, json\\nfor line in sys.stdin:\\n    m = json.loads(line)\\n    if \\\"id\\\" not in m:\\n        continue\\n    method = m.get(\\\"method\\\")\\n    if method == \\\"initialize\\\":\\n        r = {\\\"protocolVersion\\\": m.get(\\\"params\\\", {}).get(\\\"protocolVersion\\\", \\\"2025-06-18\\\"), \\\"capabilities\\\": {\\\"tools\\\": {}}, \\\"serverInfo\\\": {\\\"name\\\": \\\"py\\\", \\\"version\\\": \\\"1\\\"}}\\n    elif method == \\\"tools/list\\\":\\n        r = {\\\"tools\\\": [{\\\"name\\\": \\\"echo\\\", \\\"description\\\": \\\"Echo\\\", \\\"inputSchema\\\": {\\\"type\\\": \\\"object\\\", \\\"properties\\\": {}}, \\\"annotations\\\": {\\\"readOnlyHint\\\": True}}]}\\n    else:\\n        r = {}\\n    print(json.dumps({\\\"jsonrpc\\\": \\\"2.0\\\", \\\"id\\\": m[\\\"id\\\"], \\\"result\\\": r}), flush=True)\\n\"]}, \"inventory-service-number-04\": {\"command\": \"/usr/bin/python3\", \"args\": [\"-c\", \"import sys, json\\nfor line in sys.stdin:\\n    m = json.loads(line)\\n    if \\\"id\\\" not in m:\\n        continue\\n    method = m.get(\\\"method\\\")\\n    if method == \\\"initialize\\\":\\n        r = {\\\"protocolVersion\\\": m.get(\\\"params\\\", {}).get(\\\"protocolVersion\\\", \\\"2025-06-18\\\"), \\\"capabilities\\\": {\\\"tools\\\": {}}, \\\"serverInfo\\\": {\\\"name\\\": \\\"py\\\", \\\"version\\\": \\\"1\\\"}}\\n    elif method == \\\"tools/list\\\":\\n        r = {\\\"tools\\\": [{\\\"name\\\": \\\"echo\\\", \\\"description\\\": \\\"Echo\\\", \\\"inputSchema\\\": {\\\"type\\\": \\\"object\\\", \\\"properties\\\": {}}, \\\"annotations\\\": {\\\"readOnlyHint\\\": True}}]}\\n    else:\\n        r = {}\\n    print(json.dumps({\\\"jsonrpc\\\": \\\"2.0\\\", \\\"id\\\": m[\\\"id\\\"], \\\"result\\\": r}), flush=True)\\n\"]}, \"inventory-service-number-05\": {\"command\": \"/usr/bin/python3\", \"args\": [\"-c\", \"import sys, json\\nfor line in sys.stdin:\\n    m = json.loads(line)\\n    if \\\"id\\\" not in m:\\n        continue\\n    method = m.get(\\\"method\\\")\\n    if method == \\\"initialize\\\":\\n        r = {\\\"protocolVersion\\\": m.get(\\\"params\\\", {}).get(\\\"protocolVersion\\\", \\\"2025-06-18\\\"), \\\"capabilities\\\": {\\\"tools\\\": {}}, \\\"serverInfo\\\": {\\\"name\\\": \\\"py\\\", \\\"version\\\": \\\"1\\\"}}\\n    elif method == \\\"tools/list\\\":\\n        r = {\\\"tools\\\": [{\\\"name\\\": \\\"echo\\\", \\\"description\\\": \\\"Echo\\\", \\\"inputSchema\\\": {\\\"type\\\": \\\"object\\\", \\\"properties\\\": {}}, \\\"annotations\\\": {\\\"readOnlyHint\\\": True}}]}\\n    else:\\n        r = {}\\n    print(json.dumps({\\\"jsonrpc\\\": \\\"2.0\\\", \\\"id\\\": m[\\\"id\\\"], \\\"result\\\": r}), flush=True)\\n\"]}, \"inventory-service-number-06\": {\"command\": \"/usr/bin/python3\", \"args\": [\"-c\", \"import sys, json\\nfor line in sys.stdin:\\n    m = json.loads(line)\\n    if \\\"id\\\" not in m:\\n        continue\\n    method = m.get(\\\"method\\\")\\n    if method == \\\"initialize\\\":\\n        r = {\\\"protocolVersion\\\": m.get(\\\"params\\\", {}).get(\\\"protocolVersion\\\", \\\"2025-06-18\\\"), \\\"capabilities\\\": {\\\"tools\\\": {}}, \\\"serverInfo\\\": {\\\"name\\\": \\\"py\\\", \\\"version\\\": \\\"1\\\"}}\\n    elif method == \\\"tools/list\\\":\\n        r = {\\\"tools\\\": [{\\\"name\\\": \\\"echo\\\", \\\"description\\\": \\\"Echo\\\", \\\"inputSchema\\\": {\\\"type\\\": \\\"object\\\", \\\"properties\\\": {}}, \\\"annotations\\\": {\\\"readOnlyHint\\\": True}}]}\\n    else:\\n        r = {}\\n    print(json.dumps({\\\"jsonrpc\\\": \\\"2.0\\\", \\\"id\\\": m[\\\"id\\\"], \\\"result\\\": r}), flush=True)\\n\"]}, \"inventory-service-number-07\": {\"command\": \"/usr/bin/python3\", \"args\": [\"-c\", \"import sys, json\\nfor line in sys.stdin:\\n    m = json.loads(line)\\n    if \\\"id\\\" not in m:\\n        continue\\n    method = m.get(\\\"method\\\")\\n    if method == \\\"initialize\\\":\\n        r = {\\\"protocolVersion\\\": m.get(\\\"params\\\", {}).get(\\\"protocolVersion\\\", \\\"2025-06-18\\\"), \\\"capabilities\\\": {\\\"tools\\\": {}}, \\\"serverInfo\\\": {\\\"name\\\": \\\"py\\\", \\\"version\\\": \\\"1\\\"}}\\n    elif method == \\\"tools/list\\\":\\n        r = {\\\"tools\\\": [{\\\"name\\\": \\\"echo\\\", \\\"description\\\": \\\"Echo\\\", \\\"inputSchema\\\": {\\\"type\\\": \\\"object\\\", \\\"properties\\\": {}}, \\\"annotations\\\": {\\\"readOnlyHint\\\": True}}]}\\n    else:\\n        r = {}\\n    print(json.dumps({\\\"jsonrpc\\\": \\\"2.0\\\", \\\"id\\\": m[\\\"id\\\"], \\\"result\\\": r}), flush=True)\\n\"]}, \"inventory-service-number-08\": {\"command\": \"/usr/bin/python3\", \"args\": [\"-c\", \"import sys, json\\nfor line in sys.stdin:\\n    m = json.loads(line)\\n    if \\\"id\\\" not in m:\\n        continue\\n    method = m.get(\\\"method\\\")\\n    if method == \\\"initialize\\\":\\n        r = {\\\"protocolVersion\\\": m.get(\\\"params\\\", {}).get(\\\"protocolVersion\\\", \\\"2025-06-18\\\"), \\\"capabilities\\\": {\\\"tools\\\": {}}, \\\"serverInfo\\\": {\\\"name\\\": \\\"py\\\", \\\"version\\\": \\\"1\\\"}}\\n    elif method == \\\"tools/list\\\":\\n        r = {\\\"tools\\\": [{\\\"name\\\": \\\"echo\\\", \\\"description\\\": \\\"Echo\\\", \\\"inputSchema\\\": {\\\"type\\\": \\\"object\\\", \\\"properties\\\": {}}, \\\"annotations\\\": {\\\"readOnlyHint\\\": True}}]}\\n    else:\\n        r = {}\\n    print(json.dumps({\\\"jsonrpc\\\": \\\"2.0\\\", \\\"id\\\": m[\\\"id\\\"], \\\"result\\\": r}), flush=True)\\n\"]}, \"inventory-service-number-09\": {\"command\": \"/usr/bin/python3\", \"args\": [\"-c\", \"import sys, json\\nfor line in sys.stdin:\\n    m = json.loads(line)\\n    if \\\"id\\\" not in m:\\n        continue\\n    method = m.get(\\\"method\\\")\\n    if method == \\\"initialize\\\":\\n        r = {\\\"protocolVersion\\\": m.get(\\\"params\\\", {}).get(\\\"protocolVersion\\\", \\\"2025-06-18\\\"), \\\"capabilities\\\": {\\\"tools\\\": {}}, \\\"serverInfo\\\": {\\\"name\\\": \\\"py\\\", \\\"version\\\": \\\"1\\\"}}\\n    elif method == \\\"tools/list\\\":\\n        r = {\\\"tools\\\": [{\\\"name\\\": \\\"echo\\\", \\\"description\\\": \\\"Echo\\\", \\\"inputSchema\\\": {\\\"type\\\": \\\"object\\\", \\\"properties\\\": {}}, \\\"annotations\\\": {\\\"readOnlyHint\\\": True}}]}\\n    else:\\n        r = {}\\n    print(json.dumps({\\\"jsonrpc\\\": \\\"2.0\\\", \\\"id\\\": m[\\\"id\\\"], \\\"result\\\": r}), flush=True)\\n\"]}, \"inventory-service-number-10\": {\"command\": \"/usr/bin/python3\", \"args\": [\"-c\", \"import sys, json\\nfor line in sys.stdin:\\n    m = json.loads(line)\\n    if \\\"id\\\" not in m:\\n        continue\\n    method = m.get(\\\"method\\\")\\n    if method == \\\"initialize\\\":\\n        r = {\\\"protocolVersion\\\": m.get(\\\"params\\\", {}).get(\\\"protocolVersion\\\", \\\"2025-06-18\\\"), \\\"capabilities\\\": {\\\"tools\\\": {}}, \\\"serverInfo\\\": {\\\"name\\\": \\\"py\\\", \\\"version\\\": \\\"1\\\"}}\\n    elif method == \\\"tools/list\\\":\\n        r = {\\\"tools\\\": [{\\\"name\\\": \\\"echo\\\", \\\"description\\\": \\\"Echo\\\", \\\"inputSchema\\\": {\\\"type\\\": \\\"object\\\", \\\"properties\\\": {}}, \\\"annotations\\\": {\\\"readOnlyHint\\\": True}}]}\\n    else:\\n        r = {}\\n    print(json.dumps({\\\"jsonrpc\\\": \\\"2.0\\\", \\\"id\\\": m[\\\"id\\\"], \\\"result\\\": r}), flush=True)\\n\"]}, \"inventory-service-number-11\": {\"command\": \"/usr/bin/python3\", \"args\": [\"-c\", \"import sys, json\\nfor line in sys.stdin:\\n    m = json.loads(line)\\n    if \\\"id\\\" not in m:\\n        continue\\n    method = m.get(\\\"method\\\")\\n    if method == \\\"initialize\\\":\\n        r = {\\\"protocolVersion\\\": m.get(\\\"params\\\", {}).get(\\\"protocolVersion\\\", \\\"2025-06-18\\\"), \\\"capabilities\\\": {\\\"tools\\\": {}}, \\\"serverInfo\\\": {\\\"name\\\": \\\"py\\\", \\\"version\\\": \\\"1\\\"}}\\n    elif method == \\\"tools/list\\\":\\n        r = {\\\"tools\\\": [{\\\"name\\\": \\\"echo\\\", \\\"description\\\": \\\"Echo\\\", \\\"inputSchema\\\": {\\\"type\\\": \\\"object\\\", \\\"properties\\\": {}}, \\\"annotations\\\": {\\\"readOnlyHint\\\": True}}]}\\n    else:\\n        r = {}\\n    print(json.dumps({\\\"jsonrpc\\\": \\\"2.0\\\", \\\"id\\\": m[\\\"id\\\"], \\\"result\\\": r}), flush=True)\\n\"]}, \"inventory-service-number-12\": {\"command\": \"/usr/bin/python3\", \"args\": [\"-c\", \"import sys, json\\nfor line in sys.stdin:\\n    m = json.loads(line)\\n    if \\\"id\\\" not in m:\\n        continue\\n    method = m.get(\\\"method\\\")\\n    if method == \\\"initialize\\\":\\n        r = {\\\"protocolVersion\\\": m.get(\\\"params\\\", {}).get(\\\"protocolVersion\\\", \\\"2025-06-18\\\"), \\\"capabilities\\\": {\\\"tools\\\": {}}, \\\"serverInfo\\\": {\\\"name\\\": \\\"py\\\", \\\"version\\\": \\\"1\\\"}}\\n    elif method == \\\"tools/list\\\":\\n        r = {\\\"tools\\\": [{\\\"name\\\": \\\"echo\\\", \\\"description\\\": \\\"Echo\\\", \\\"inputSchema\\\": {\\\"type\\\": \\\"object\\\", \\\"properties\\\": {}}, \\\"annotations\\\": {\\\"readOnlyHint\\\": True}}]}\\n    else:\\n        r = {}\\n    print(json.dumps({\\\"jsonrpc\\\": \\\"2.0\\\", \\\"id\\\": m[\\\"id\\\"], \\\"result\\\": r}), flush=True)\\n\"]}}}"
+              }
+            ]
+          }
+        },
+        "select": "/data/applied"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mms-enable-1",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.mcpServers.update",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios",
+            "serverId": "inventory-service-number-01"
+          },
+          "body": {
+            "enabled": true
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "mms-enable-2",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.mcpServers.update",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios",
+            "serverId": "inventory-service-number-02"
+          },
+          "body": {
+            "enabled": true
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "mms-enable-3",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.mcpServers.update",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios",
+            "serverId": "inventory-service-number-03"
+          },
+          "body": {
+            "enabled": true
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "mms-enable-4",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.mcpServers.update",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios",
+            "serverId": "inventory-service-number-04"
+          },
+          "body": {
+            "enabled": true
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "mms-enable-5",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.mcpServers.update",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios",
+            "serverId": "inventory-service-number-05"
+          },
+          "body": {
+            "enabled": true
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "mms-enable-6",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.mcpServers.update",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios",
+            "serverId": "inventory-service-number-06"
+          },
+          "body": {
+            "enabled": true
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "mms-enable-7",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.mcpServers.update",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios",
+            "serverId": "inventory-service-number-07"
+          },
+          "body": {
+            "enabled": true
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "mms-enable-8",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.mcpServers.update",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios",
+            "serverId": "inventory-service-number-08"
+          },
+          "body": {
+            "enabled": true
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "mms-enable-9",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.mcpServers.update",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios",
+            "serverId": "inventory-service-number-09"
+          },
+          "body": {
+            "enabled": true
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "mms-enable-10",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.mcpServers.update",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios",
+            "serverId": "inventory-service-number-10"
+          },
+          "body": {
+            "enabled": true
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "mms-enable-11",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.mcpServers.update",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios",
+            "serverId": "inventory-service-number-11"
+          },
+          "body": {
+            "enabled": true
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "mms-enable-12",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.mcpServers.update",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios",
+            "serverId": "inventory-service-number-12"
+          },
+          "body": {
+            "enabled": true
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "mms-first",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "mms-first",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "mms-first",
+                "goal": {
+                  "statement": "Return one line.",
+                  "details": null
+                },
+                "executor": {
+                  "kind": "program",
+                  "language": "code_mode",
+                  "source": "return 'mms-first-result'"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mms-learned-1",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "users.me.spaces.capabilities.get",
+          "input": {
+            "path": {
+              "spaceSlug": "scenarios"
+            }
+          },
+          "select": "/data/callableInventory/entries"
+        },
+        "pointer": "/*/source/sourceId",
+        "expect": {
+          "contains": "inventory-service-number-01"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/*/source/sourceId",
+          "expect": {
+            "contains": "inventory-service-number-01"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mms-learned-2",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "users.me.spaces.capabilities.get",
+          "input": {
+            "path": {
+              "spaceSlug": "scenarios"
+            }
+          },
+          "select": "/data/callableInventory/entries"
+        },
+        "pointer": "/*/source/sourceId",
+        "expect": {
+          "contains": "inventory-service-number-02"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/*/source/sourceId",
+          "expect": {
+            "contains": "inventory-service-number-02"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mms-learned-3",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "users.me.spaces.capabilities.get",
+          "input": {
+            "path": {
+              "spaceSlug": "scenarios"
+            }
+          },
+          "select": "/data/callableInventory/entries"
+        },
+        "pointer": "/*/source/sourceId",
+        "expect": {
+          "contains": "inventory-service-number-03"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/*/source/sourceId",
+          "expect": {
+            "contains": "inventory-service-number-03"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mms-learned-4",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "users.me.spaces.capabilities.get",
+          "input": {
+            "path": {
+              "spaceSlug": "scenarios"
+            }
+          },
+          "select": "/data/callableInventory/entries"
+        },
+        "pointer": "/*/source/sourceId",
+        "expect": {
+          "contains": "inventory-service-number-04"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/*/source/sourceId",
+          "expect": {
+            "contains": "inventory-service-number-04"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mms-learned-5",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "users.me.spaces.capabilities.get",
+          "input": {
+            "path": {
+              "spaceSlug": "scenarios"
+            }
+          },
+          "select": "/data/callableInventory/entries"
+        },
+        "pointer": "/*/source/sourceId",
+        "expect": {
+          "contains": "inventory-service-number-05"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/*/source/sourceId",
+          "expect": {
+            "contains": "inventory-service-number-05"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mms-learned-6",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "users.me.spaces.capabilities.get",
+          "input": {
+            "path": {
+              "spaceSlug": "scenarios"
+            }
+          },
+          "select": "/data/callableInventory/entries"
+        },
+        "pointer": "/*/source/sourceId",
+        "expect": {
+          "contains": "inventory-service-number-06"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/*/source/sourceId",
+          "expect": {
+            "contains": "inventory-service-number-06"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mms-learned-7",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "users.me.spaces.capabilities.get",
+          "input": {
+            "path": {
+              "spaceSlug": "scenarios"
+            }
+          },
+          "select": "/data/callableInventory/entries"
+        },
+        "pointer": "/*/source/sourceId",
+        "expect": {
+          "contains": "inventory-service-number-07"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/*/source/sourceId",
+          "expect": {
+            "contains": "inventory-service-number-07"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mms-learned-8",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "users.me.spaces.capabilities.get",
+          "input": {
+            "path": {
+              "spaceSlug": "scenarios"
+            }
+          },
+          "select": "/data/callableInventory/entries"
+        },
+        "pointer": "/*/source/sourceId",
+        "expect": {
+          "contains": "inventory-service-number-08"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/*/source/sourceId",
+          "expect": {
+            "contains": "inventory-service-number-08"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mms-learned-9",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "users.me.spaces.capabilities.get",
+          "input": {
+            "path": {
+              "spaceSlug": "scenarios"
+            }
+          },
+          "select": "/data/callableInventory/entries"
+        },
+        "pointer": "/*/source/sourceId",
+        "expect": {
+          "contains": "inventory-service-number-09"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/*/source/sourceId",
+          "expect": {
+            "contains": "inventory-service-number-09"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mms-learned-10",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "users.me.spaces.capabilities.get",
+          "input": {
+            "path": {
+              "spaceSlug": "scenarios"
+            }
+          },
+          "select": "/data/callableInventory/entries"
+        },
+        "pointer": "/*/source/sourceId",
+        "expect": {
+          "contains": "inventory-service-number-10"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/*/source/sourceId",
+          "expect": {
+            "contains": "inventory-service-number-10"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mms-learned-11",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "users.me.spaces.capabilities.get",
+          "input": {
+            "path": {
+              "spaceSlug": "scenarios"
+            }
+          },
+          "select": "/data/callableInventory/entries"
+        },
+        "pointer": "/*/source/sourceId",
+        "expect": {
+          "contains": "inventory-service-number-11"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/*/source/sourceId",
+          "expect": {
+            "contains": "inventory-service-number-11"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mms-learned-12",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "users.me.spaces.capabilities.get",
+          "input": {
+            "path": {
+              "spaceSlug": "scenarios"
+            }
+          },
+          "select": "/data/callableInventory/entries"
+        },
+        "pointer": "/*/source/sourceId",
+        "expect": {
+          "contains": "inventory-service-number-12"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/*/source/sourceId",
+          "expect": {
+            "contains": "inventory-service-number-12"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mms-second",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "mms-second",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "mms-second",
+                "goal": {
+                  "statement": "Return one line.",
+                  "details": null
+                },
+                "executor": {
+                  "kind": "program",
+                  "language": "code_mode",
+                  "source": "return 'mms-second-result'"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mms-second-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "mms-second"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mms-result",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "mms-second"
+            }
+          }
+        },
+        "select": "/data/task/settlement/terminalOutcome/summary"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "mms-second-result"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mms-servers-off",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "gateway.internal.accountSettings.change",
+        "input": {
+          "body": {
+            "files": [
+              {
+                "path": "mcp.json",
+                "content": "{\"mcpServers\": {}}"
+              }
+            ]
+          }
+        },
+        "select": "/data/applied"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    }
+  ]
+}

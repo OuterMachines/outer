@@ -1,0 +1,76 @@
+diff --git a/dist/DependencyDeputy.js b/dist/DependencyDeputy.js
+index 72902cfce0c89d073ec1930d4a1e972759931ca1..b52c70ce31dbe7d8365026d14be36133a072d4a7 100644
+--- a/dist/DependencyDeputy.js
++++ b/dist/DependencyDeputy.js
+@@ -1,4 +1,6 @@
+-import { isBuiltin } from 'node:module';
++import { isBuiltin as isRuntimeBuiltin } from 'node:module';
++const bunOnlyBuiltins = new Set(['undici', 'ws']);
++const isBuiltin = (specifier) => isRuntimeBuiltin(specifier) && !bunOnlyBuiltins.has(specifier);
+ import { DT_SCOPE, IGNORE_DEFINITELY_TYPED, IGNORED_DEPENDENCIES, IGNORED_GLOBAL_BINARIES, IGNORED_RUNTIME_DEPENDENCIES, ROOT_WORKSPACE_NAME, } from "./constants.js";
+ import { getDependencyMetaData } from "./manifest/index.js";
+ import { PackagePeeker } from "./PackagePeeker.js";
+diff --git a/dist/typescript/get-imports-and-exports.js b/dist/typescript/get-imports-and-exports.js
+index 573b9fded632c69f0daa64e40855336a74ebd1de..9f4b721d2b30edc39321a7d526f7e08cf3cf69ca 100644
+--- a/dist/typescript/get-imports-and-exports.js
++++ b/dist/typescript/get-imports-and-exports.js
+@@ -1,4 +1,6 @@
+-import { isBuiltin } from 'node:module';
++import { isBuiltin as isRuntimeBuiltin } from 'node:module';
++const bunOnlyBuiltins = new Set(['undici', 'ws']);
++const isBuiltin = (specifier) => isRuntimeBuiltin(specifier) && !bunOnlyBuiltins.has(specifier);
+ import { IMPORT_FLAGS, IMPORT_STAR, OPAQUE, PROTOCOL_VIRTUAL, SIDE_EFFECTS } from "../constants.js";
+ import { addNsValue, addValue, createImports } from "../util/module-graph.js";
+ import { getPackageNameFromFilePath, isStartsLikePackageName, sanitizeSpecifier } from "../util/modules.js";
+diff --git a/dist/typescript/resolve-module-names.js b/dist/typescript/resolve-module-names.js
+index eb60b32bc84076bbc8dd4aa5fe8417951e52fe8b..d16078b9d24eaab9fb268c08fdd9b00ac136f871 100644
+--- a/dist/typescript/resolve-module-names.js
++++ b/dist/typescript/resolve-module-names.js
+@@ -1,5 +1,7 @@
+ import { existsSync } from 'node:fs';
+-import { isBuiltin } from 'node:module';
++import { isBuiltin as isRuntimeBuiltin } from 'node:module';
++const bunOnlyBuiltins = new Set(['undici', 'ws']);
++const isBuiltin = (specifier) => isRuntimeBuiltin(specifier) && !bunOnlyBuiltins.has(specifier);
+ import { DEFAULT_EXTENSIONS, DTS_EXTENSIONS } from "../constants.js";
+ import { sanitizeSpecifier } from "../util/modules.js";
+ import { timerify } from "../util/Performance.js";
+diff --git a/dist/util/glob-core.js b/dist/util/glob-core.js
+index 63d49c5d728173d390edd4d4980e5c6a1e738c95..3128e8ad495483cb59f029c4fd49266f8f594c71 100644
+--- a/dist/util/glob-core.js
++++ b/dist/util/glob-core.js
+@@ -207,8 +207,10 @@ export async function glob(_patterns, options) {
+     if (willCache)
+         cachedGlobIgnores.set(options.dir, compact(_ignore));
+     const ignorePatterns = (cachedIgnores || _ignore).concat(negatedPatterns.map(pattern => pattern.slice(1)));
+-    const { dir, label, ...fgOptions } = { ...options, ignore: ignorePatterns };
+-    const paths = await fg.glob(patterns, fgOptions);
++    const cwdPrefix = `${toPosix(options.cwd)}/`;
++    const relativeToCwd = (pattern) => (pattern.startsWith(cwdPrefix) ? pattern.slice(cwdPrefix.length) : pattern);
++    const { dir, label, ...fgOptions } = { ...options, ignore: ignorePatterns.map(relativeToCwd) };
++    const paths = await fg.glob(patterns.map(relativeToCwd), fgOptions);
+     debugLogObject(relative(options.cwd, dir), label ? `Finding ${label}` : 'Finding paths', () => ({
+         patterns,
+         ...fgOptions,
+diff --git a/dist/util/resolve.js b/dist/util/resolve.js
+index a86b07247deeb2943a6e9392323f22c6f40a5870..e28d6d8e30500727e1acbbdc97501510a8666abf 100644
+--- a/dist/util/resolve.js
++++ b/dist/util/resolve.js
+@@ -14,7 +14,7 @@ const createSyncModuleResolver = (extensions, alias) => {
+     const baseOptions = {
+         extensions,
+         extensionAlias,
+-        conditionNames: ['require', 'import', 'node', 'default'],
++        conditionNames: ['development', 'require', 'import', 'node', 'default'],
+         nodePath: false,
+         ...aliasOpt,
+     };
+@@ -38,7 +38,7 @@ export const _createSyncModuleResolver = (extensions) => timerify(createSyncModu
+ const createSyncResolver = (extensions) => {
+     const resolver = new ResolverFactory({
+         extensions,
+-        conditionNames: ['require', 'import', 'node', 'default'],
++        conditionNames: ['development', 'require', 'import', 'node', 'default'],
+         nodePath: false,
+     });
+     resolverInstances.push(resolver);

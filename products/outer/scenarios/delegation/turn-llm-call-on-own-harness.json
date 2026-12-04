@@ -1,0 +1,620 @@
+{
+  "id": "turn-llm-call-on-own-harness",
+  "lane": "L2",
+  "budgetMs": 220000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "delegation",
+    "step": "execution-core 4A",
+    "shows": "A harness turn calls llm() without naming a harness, so the call goes to the Attempt's own harness and model. First in a Space with a second harness enabled beside the Attempt's own, then, with that second harness turned off, in a Space whose only harness is the Attempt's own. Each time the scripted model receives the call's own request, the script gets back what the model said, and the Task's usage holds the call's debit priced like the turn's own model calls, with none unpriced"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "ol-opencode-main",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.enable",
+        "input": {
+          "path": {
+            "pluginId": "opencode"
+          },
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "commandId": "ol-opencode-main",
+            "reason": "isolated scripted model scenario",
+            "occurredAt": "2026-10-12T00:00:00.000Z",
+            "space": "scenarios"
+          }
+        },
+        "select": "/data/action"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ol-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "ol-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "ol-task",
+                "goal": {
+                  "statement": "Ask the model one thing through llm and report it. [own-llm]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ol-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": [
+            "Ask the model one thing through llm and report it. [own-llm]"
+          ],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ol-asks",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ol-request"
+        },
+        "actions": [
+          {
+            "tool": "codemode",
+            "input": {
+              "code": "let asked; try { const called = await tools.mcp__outer__llm({ prompt: 'own-llm-ping' }); asked = called && called.isError ? 'refused: ' + called.content.map((part) => part.text).join('') : called } catch (error) { asked = 'refused: ' + String(error && error.message) } console.log(JSON.stringify({ own: asked }))"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ol-llm-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["own-llm-ping"]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ol-llm-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ol-llm-request"
+        },
+        "actions": [
+          {
+            "usage": {
+              "input": 900,
+              "output": 21,
+              "cacheRead": 600,
+              "cacheWrite": 100
+            }
+          },
+          {
+            "say": "own-llm-pong"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ol-answer",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": [
+            "Ask the model one thing through llm and report it. [own-llm]",
+            "Script completed"
+          ],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "capture": [
+        {
+          "as": "ol-answer-shows",
+          "pointer": "/0/conversation/messages/*/parts/*/text",
+          "pattern": "\"own\":.*own-llm-pong"
+        }
+      ],
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ol-done",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ol-answer"
+        },
+        "actions": [
+          {
+            "say": "The model said own-llm-pong."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ol-task-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "ol-task"
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/task/lifecycle",
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ol-usage",
+      "operation": "api.get",
+      "input": {
+        "path": {
+          "$concat": [
+            "/gateway/v1/internal/users/me/usage?taskId=",
+            {
+              "$binding": "ol-task",
+              "encode": "uri"
+            }
+          ]
+        },
+        "select": "/data/data"
+      },
+      "retain": "/cost/pricedDebits",
+      "assert": [
+        {
+          "pointer": "/cost/unpricedDebits",
+          "expect": {
+            "length": 0
+          }
+        },
+        {
+          "pointer": "/cost/pricedDebits/*/providerId",
+          "expect": {
+            "everyEquals": "anthropic"
+          }
+        },
+        {
+          "pointer": "/cost/pricedDebits/*/billing",
+          "expect": {
+            "everyEquals": "metered"
+          }
+        },
+        {
+          "pointer": "/cost/pricedDebits/*/usdMicros",
+          "expect": {
+            "contains": 1190
+          }
+        }
+      ]
+    },
+    {
+      "id": "ol-opencode-main-off",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.disable",
+        "input": {
+          "path": {
+            "pluginId": "opencode"
+          },
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "commandId": "ol-opencode-main-off",
+            "reason": "isolated scripted model scenario",
+            "occurredAt": "2026-10-12T00:00:00.000Z",
+            "space": "scenarios"
+          }
+        },
+        "select": "/data/action"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ol-only-own-harness",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "select_execution",
+            "choiceId": "[\"opencode\",\"opencode\",\"anthropic-api-key/claude-haiku-4-5\"]"
+          }
+        },
+        "select": "/data/selectedChoiceId"
+      },
+      "expectError": "operation_failed",
+      "assert": [
+        {
+          "pointer": "/error/refusal/status",
+          "expect": {
+            "equals": 400
+          }
+        },
+        {
+          "pointer": "/error/message",
+          "expect": {
+            "contains": "not connected in this Space"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ol-one-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "ol-one-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "ol-one-task",
+                "goal": {
+                  "statement": "Ask the model one thing through llm and report it. [own-llm-one-harness]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ol-one-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": [
+            "Ask the model one thing through llm and report it. [own-llm-one-harness]"
+          ],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ol-one-asks",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ol-one-request"
+        },
+        "actions": [
+          {
+            "tool": "codemode",
+            "input": {
+              "code": "let asked; try { const called = await tools.mcp__outer__llm({ prompt: 'own-llm-one-ping' }); asked = called && called.isError ? 'refused: ' + called.content.map((part) => part.text).join('') : called } catch (error) { asked = 'refused: ' + String(error && error.message) } console.log(JSON.stringify({ own: asked }))"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ol-one-llm-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["own-llm-one-ping"]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ol-one-llm-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ol-one-llm-request"
+        },
+        "actions": [
+          {
+            "usage": {
+              "input": 900,
+              "output": 21,
+              "cacheRead": 600,
+              "cacheWrite": 100
+            }
+          },
+          {
+            "say": "own-llm-one-pong"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ol-one-answer",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": [
+            "Ask the model one thing through llm and report it. [own-llm-one-harness]",
+            "Script completed"
+          ],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "capture": [
+        {
+          "as": "ol-one-answer-shows",
+          "pointer": "/0/conversation/messages/*/parts/*/text",
+          "pattern": "\"own\":.*own-llm-one-pong"
+        }
+      ],
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ol-one-done",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ol-one-answer"
+        },
+        "actions": [
+          {
+            "say": "The model said own-llm-one-pong."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ol-one-task-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "ol-one-task"
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/task/lifecycle",
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ol-one-usage",
+      "operation": "api.get",
+      "input": {
+        "path": {
+          "$concat": [
+            "/gateway/v1/internal/users/me/usage?taskId=",
+            {
+              "$binding": "ol-one-task",
+              "encode": "uri"
+            }
+          ]
+        },
+        "select": "/data/data"
+      },
+      "retain": "/cost/pricedDebits",
+      "assert": [
+        {
+          "pointer": "/cost/unpricedDebits",
+          "expect": {
+            "length": 0
+          }
+        },
+        {
+          "pointer": "/cost/pricedDebits/*/providerId",
+          "expect": {
+            "everyEquals": "anthropic"
+          }
+        },
+        {
+          "pointer": "/cost/pricedDebits/*/billing",
+          "expect": {
+            "everyEquals": "metered"
+          }
+        },
+        {
+          "pointer": "/cost/pricedDebits/*/usdMicros",
+          "expect": {
+            "contains": 1190
+          }
+        }
+      ]
+    }
+  ]
+}

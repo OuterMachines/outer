@@ -1,0 +1,55 @@
+import * as stylex from "@stylexjs/stylex"
+import { themeVars as t } from "#theme-vars.stylex"
+
+export const styles = stylex.create({
+  connectionStatus: { color: t.foregroundSubtle, opacity: 0.65 },
+  fields: { display: "flex", flexDirection: "column", gap: 10, paddingTop: 8 },
+  fieldGroup: { display: "flex", flexDirection: "column", gap: 6 },
+  field: { paddingInline: 4, paddingBlock: 6, gap: 0 },
+  settingsControls: {
+    display: "flex",
+    alignItems: "center",
+    gap: 6,
+    flexShrink: 0,
+  },
+  fieldHeader: {
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+    minHeight: 26,
+    paddingInlineEnd: 2,
+  },
+  fieldLabel: { paddingInlineStart: 10 },
+  description: { paddingInline: 10, paddingTop: 2, paddingBottom: 4 },
+  modelName: { fontWeight: 500 },
+  modelDetails: { color: t.foregroundMuted, fontWeight: 400, fontSize: 11 },
+  reasoningPicker: {
+    fontSize: 11,
+    fontWeight: 400,
+    color: t.foregroundMuted,
+    minHeight: 26,
+    paddingInline: 8,
+    borderRadius: 6,
+  },
+  picker: {
+    minHeight: 36,
+    paddingBlock: 6,
+    paddingInline: 10,
+    borderWidth: 0,
+    borderRadius: 6,
+    backgroundColor: { default: "transparent", ":hover": "transparent" },
+    color: t.foregroundBase,
+    fontFamily: t.fontUiFamily,
+    fontSize: 13,
+    lineHeight: "20px",
+    boxShadow: "none",
+  },
+  actions: {
+    paddingTop: 8,
+    display: "flex",
+    flexDirection: "column",
+    alignItems: "flex-end",
+    gap: 8,
+  },
+})

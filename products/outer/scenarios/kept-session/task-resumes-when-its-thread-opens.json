@@ -1,0 +1,925 @@
+{
+  "id": "task-resumes-when-its-thread-opens",
+  "lane": "L2",
+  "budgetMs": 280000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment, so the Space scenarios exists and runs in local-computer-sandboxed",
+    "The harness runs its own process beside the Task's worker, starts it before the prompt and keeps one spare process (Claude)"
+  ],
+  "artifacts": {
+    "suite": "visit-resumes",
+    "shows": "The Space's conversation answers a message, so its session is kept and the Space has greeted. A standing Task that is not the conversation then answers a first turn, and its harness process ends between turns, so its session is gone and the Gateway says it closed. The person opens the Space and then the Task's thread, and the app tells the Gateway with the runtime socket's thread.opened. That brings the Task's session back before the person writes: a new harness process starts under the Space's worker, it is the one that serves the next turn, and that turn's request reaches the model with the first reply in it and the whole first request as its unchanged prefix, so the harness picked its own session up. Before the change nothing told the Gateway a thread had opened, and the next turn started the harness itself",
+    "cannotAssert": "How long the turn takes to reach the model; it is reported by to-latency and not asserted. Which listed process is the Task's harness process is taken from its place: the Task's first Attempt runs in the spare place a fresh Task takes, so under that exec server its worker comes first, then the Task's harness process, and last the next spare Claude process the harness keeps; the session thread.opened brings back opens in the Space's place, so under the conversation's exec server its worker comes first, then the conversation's harness process, then the Task's. to-first-settled and to-reading-settled wait three seconds for the short-lived processes a Claude session starts beside itself to end, since no public operation names them",
+    "reports": [
+      {
+        "step": "to-latency",
+        "pointer": "/elapsedMs",
+        "label": "Message to model in ms after the thread was opened on an ended session"
+      }
+    ]
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "to-cache-on",
+      "operation": "model.cache",
+      "input": {
+        "enabled": true,
+        "scope": "task-resumes-when-its-thread-opens",
+        "match": {
+          "messageIncludes": ["thread-opens-"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/enabled",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "to-conversation",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "turns.submit",
+        "input": {
+          "body": {
+            "idempotencyKey": "to-conversation",
+            "to": {
+              "kind": "space",
+              "spaceId": {
+                "$binding": "space"
+              }
+            },
+            "submission": {
+              "kind": "prompt",
+              "parts": [
+                {
+                  "kind": "text",
+                  "text": "thread-conversation: answer briefly."
+                }
+              ]
+            },
+            "requestedAt": "2026-11-22T00:00:00.000Z"
+          }
+        },
+        "select": "/data/outcome"
+      },
+      "retain": "/rootId",
+      "assert": [
+        {
+          "pointer": "/rootId",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "to-conversation-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "to-conversation"
+        },
+        "match": {
+          "messageIncludes": ["thread-conversation"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 45000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "to-conversation-attempt",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "to-conversation"
+        }
+      },
+      "retain": "/attempt/attemptId",
+      "assert": [
+        {
+          "pointer": "/attempt/attemptId",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "to-conversation-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "to-conversation-request"
+        },
+        "actions": [
+          {
+            "say": "thread-conversation-reply"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "to-conversation-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "to-conversation"
+        },
+        "attemptId": {
+          "$binding": "to-conversation-attempt"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "to-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "to-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "to-task",
+                "goal": {
+                  "statement": "Answer thread-opens-one briefly and wait for the next turn.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed",
+                "standing": true
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "to-request-one",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "to-task"
+        },
+        "match": {
+          "messageIncludes": ["thread-opens-one"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 45000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "to-first",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "to-task"
+        }
+      },
+      "retain": "/attempt/attemptId",
+      "assert": [
+        {
+          "pointer": "/attempt/number",
+          "expect": {
+            "equals": 1
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "to-answer-one",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "to-request-one"
+        },
+        "actions": [
+          {
+            "say": "thread-opens-reply-one"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "to-first-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "to-task"
+        },
+        "attemptId": {
+          "$binding": "to-first"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/attempt/outcome",
+      "assert": [
+        {
+          "pointer": "/attempt/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "to-first-settled",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "spaces.list",
+          "input": {}
+        },
+        "pointer": "/data/spaces/0/id",
+        "expect": {
+          "equals": {
+            "$binding": "space"
+          }
+        },
+        "steadyForMs": 3000,
+        "timeoutMs": 13000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "to-worker",
+      "operation": "process.list",
+      "input": {
+        "taskId": {
+          "$binding": "to-task"
+        }
+      },
+      "retain": "/processes/0/pid",
+      "assert": [
+        {
+          "pointer": "/processes",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "to-harness-one",
+      "operation": "process.list",
+      "input": {
+        "descendantsOf": {
+          "$binding": "to-worker"
+        }
+      },
+      "retain": "/processes/1/processId",
+      "assert": [
+        {
+          "pointer": "/processes",
+          "expect": {
+            "length": 3
+          }
+        },
+        {
+          "pointer": "/processes/1/role",
+          "expect": {
+            "equals": "gateway_descendant"
+          }
+        }
+      ]
+    },
+    {
+      "id": "to-log-mark",
+      "operation": "env.logs",
+      "input": {
+        "maxCharacters": 1
+      },
+      "retain": "/cursor",
+      "assert": [
+        {
+          "pointer": "/cursor",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "to-harness-ended",
+      "operation": "process.interrupt",
+      "input": {
+        "processId": {
+          "$binding": "to-harness-one"
+        },
+        "signal": "SIGKILL"
+      },
+      "assert": [
+        {
+          "pointer": "/delivered",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "to-harness-gone",
+      "operation": "wait",
+      "input": {
+        "kind": "process",
+        "processId": {
+          "$binding": "to-harness-one"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/ended",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "to-session-let-go",
+      "operation": "wait",
+      "input": {
+        "kind": "log",
+        "match": "harness_session_closed",
+        "after": {
+          "$binding": "to-log-mark"
+        },
+        "timeoutMs": 15000
+      },
+      "assert": [
+        {
+          "pointer": "/lines/0",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "to-after-kill",
+      "operation": "process.list",
+      "input": {
+        "descendantsOf": {
+          "$binding": "to-worker"
+        }
+      },
+      "retain": "/processes",
+      "assert": [
+        {
+          "pointer": "/processes",
+          "expect": {
+            "length": 2
+          }
+        }
+      ]
+    },
+    {
+      "id": "to-space-place",
+      "operation": "process.list",
+      "input": {
+        "taskId": {
+          "$binding": "to-conversation"
+        }
+      },
+      "retain": "/processes/0/pid",
+      "assert": [
+        {
+          "pointer": "/processes",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "to-space-before",
+      "operation": "process.list",
+      "input": {
+        "descendantsOf": {
+          "$binding": "to-space-place"
+        }
+      },
+      "retain": "/processes",
+      "assert": [
+        {
+          "pointer": "/processes",
+          "expect": {
+            "length": 2
+          }
+        }
+      ]
+    },
+    {
+      "id": "to-visit",
+      "operation": "socket.open",
+      "input": {
+        "spaceSlug": "scenarios"
+      },
+      "retain": "/connectionId",
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "open"
+          }
+        },
+        {
+          "pointer": "/spaceSlug",
+          "expect": {
+            "equals": "scenarios"
+          }
+        }
+      ]
+    },
+    {
+      "id": "to-thread-opened",
+      "operation": "socket.command",
+      "input": {
+        "connectionId": {
+          "$binding": "to-visit"
+        },
+        "method": "thread.opened",
+        "params": {
+          "taskId": {
+            "$binding": "to-task"
+          }
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/reply/opened",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "to-reading",
+      "operation": "wait",
+      "input": {
+        "kind": "process",
+        "descendantsOf": {
+          "$binding": "to-space-place"
+        },
+        "except": [
+          {
+            "$binding": "to-space-before",
+            "pointer": "/0/pid"
+          },
+          {
+            "$binding": "to-space-before",
+            "pointer": "/1/pid"
+          }
+        ],
+        "present": true,
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "to-reading-settled",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "spaces.list",
+          "input": {}
+        },
+        "pointer": "/data/spaces/0/id",
+        "expect": {
+          "equals": {
+            "$binding": "space"
+          }
+        },
+        "steadyForMs": 3000,
+        "timeoutMs": 13000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "to-worker-before",
+      "operation": "process.list",
+      "input": {
+        "taskId": {
+          "$binding": "to-task"
+        }
+      },
+      "retain": "/processes/0/pid",
+      "assert": [
+        {
+          "pointer": "/processes",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/processes/0/pid",
+          "expect": {
+            "equals": {
+              "$binding": "to-space-place"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "to-harness-before",
+      "operation": "process.list",
+      "input": {
+        "descendantsOf": {
+          "$binding": "to-worker-before"
+        }
+      },
+      "retain": "/processes",
+      "assert": [
+        {
+          "pointer": "/processes",
+          "expect": {
+            "length": 3
+          }
+        }
+      ]
+    },
+    {
+      "id": "to-turn-two",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.turn",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "to-task"
+            }
+          },
+          "body": {
+            "text": "Now answer thread-opens-two.",
+            "key": "to-turn-two"
+          }
+        },
+        "correlationId": "to-turn-two"
+      },
+      "assert": [
+        {
+          "pointer": "/ok",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "to-request-two",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "to-task"
+        },
+        "match": {
+          "messageIncludes": ["thread-opens-two", "thread-opens-reply-one"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 45000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "to-harness-at-request",
+      "operation": "process.list",
+      "input": {
+        "descendantsOf": {
+          "$binding": "to-worker-before"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/processes",
+          "expect": {
+            "equals": {
+              "$binding": "to-harness-before"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "to-second",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "to-task"
+        }
+      },
+      "retain": "/attempt/attemptId",
+      "assert": [
+        {
+          "pointer": "/attempt/number",
+          "expect": {
+            "equals": 2
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "to-latency",
+      "operation": "env.latency",
+      "input": {
+        "correlationId": "to-turn-two",
+        "requestId": {
+          "$binding": "to-request-two"
+        },
+        "taskId": {
+          "$binding": "to-task"
+        }
+      },
+      "retain": "/status",
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "to-answer-two",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "to-request-two"
+        },
+        "actions": [
+          {
+            "say": "thread-opens-reply-two"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "to-second-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "to-task"
+        },
+        "attemptId": {
+          "$binding": "to-second"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/attempt/outcome",
+      "assert": [
+        {
+          "pointer": "/attempt/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "to-native-session",
+      "operation": "model.requests",
+      "input": {
+        "match": {
+          "messageIncludes": ["thread-opens-"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        }
+      },
+      "retain": "/count",
+      "assert": [
+        {
+          "pointer": "/requests",
+          "expect": {
+            "length": 2
+          }
+        },
+        {
+          "pointer": "/requests/1/requestId",
+          "expect": {
+            "equals": {
+              "$binding": "to-request-two"
+            }
+          }
+        },
+        {
+          "pointer": "/requests/1/cache/previousRequestId",
+          "expect": {
+            "equals": {
+              "$binding": "to-request-one"
+            }
+          }
+        },
+        {
+          "pointer": "/requests/1/cache/reusedPreviousFraction",
+          "expect": {
+            "equals": 1
+          }
+        },
+        {
+          "pointer": "/requests/1/cache/firstDifference",
+          "expect": {
+            "present": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "to-cache-off",
+      "operation": "model.cache",
+      "input": {
+        "enabled": false
+      },
+      "assert": [
+        {
+          "pointer": "/enabled",
+          "expect": {
+            "equals": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "to-closed",
+      "operation": "socket.close",
+      "input": {
+        "connectionId": {
+          "$binding": "to-visit"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "to-cancel",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.cancel",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "to-task"
+            }
+          },
+          "body": {
+            "reason": "The unit is over",
+            "key": "to-cancel"
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    }
+  ]
+}

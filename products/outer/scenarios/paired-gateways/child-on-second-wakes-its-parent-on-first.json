@@ -1,0 +1,382 @@
+{
+  "id": "child-on-second-wakes-its-parent-on-first",
+  "lane": "L2",
+  "budgetMs": 250000,
+  "prerequisites": [
+    "The paired configure unit and the prepare-space setup have completed; both Gateways use isolated roots and the same scripted model server"
+  ],
+  "artifacts": {
+    "suite": "paired-gateways",
+    "shows": "Task B on first creates a child whose place is second's sandbox: the child's harness thinks on first, the Space's manager computer, with second's sandbox as its default place, its Attempt reads as first's from second, and B is woken on first with the child's result in its second Attempt",
+    "guards": "Before 2026-10-27 a Task made on one computer for another computer's place never ran: the other computer answered that it ran it and ran nothing, and a parent there was never woken by a child that ended on the other computer"
+  },
+  "requires": [
+    "paired-space-id",
+    "paired-first-computer",
+    "paired-second-computer",
+    "harness"
+  ],
+  "steps": [
+    {
+      "id": "ccp-second-offers-arrive",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "users.me.spaces.executionSettings.get",
+          "input": { "path": { "spaceSlug": "scenarios" } },
+          "select": "/data/places",
+          "filter": {
+            "pointer": "/computer/computerId",
+            "equals": { "$binding": "paired-second-computer" }
+          }
+        },
+        "pointer": "/0/placeId",
+        "expect": { "equals": "local-computer-sandboxed" },
+        "timeoutMs": 25000,
+        "retryStatuses": [404, 409, 503]
+      },
+      "assert": [
+        {
+          "pointer": "/0/placeId",
+          "expect": { "equals": "local-computer-sandboxed" }
+        }
+      ]
+    },
+    {
+      "id": "ccp-b",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "ccp-b",
+            "space": {
+              "$binding": "paired-space-id"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "ccp-b",
+                "goal": {
+                  "statement": "ccp B on first hands work to second.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": {
+                  "$concat": [
+                    "local-computer-sandboxed@",
+                    { "$binding": "paired-first-computer" }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ccp-b-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ccp-b"
+        },
+        "match": {
+          "messageIncludes": ["ccp B on first hands work to second."],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ccp-b-creates",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ccp-b-request"
+        },
+        "actions": [
+          {
+            "tool": "create_task",
+            "input": {
+              "nodes": [
+                {
+                  "key": "remote",
+                  "goal": {
+                    "statement": "ccp child runs on second for B.",
+                    "details": null
+                  },
+                  "executionSelection": {
+                    "$binding": "harness",
+                    "pointer": "/selection"
+                  },
+                  "place": {
+                    "$concat": [
+                      "local-computer-sandboxed@",
+                      { "$binding": "paired-second-computer" }
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ccp-b-after-create",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ccp-b"
+        },
+        "match": {
+          "messageIncludes": ["ccp B on first hands work to second."],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ccp-b-depends",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "ccp-b"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/dependencies/taskIds",
+          "expect": {
+            "length": 1
+          }
+        }
+      ],
+      "retain": "/dependencies/taskIds/0"
+    },
+    {
+      "id": "ccp-b-ends-turn",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ccp-b-after-create"
+        },
+        "actions": [
+          {
+            "say": "Waiting for the remote child."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ccp-child-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ccp-b-depends"
+        },
+        "match": {
+          "messageIncludes": ["ccp child runs on second for B."],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 60000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ],
+      "gateway": "second"
+    },
+    {
+      "id": "ccp-child-running",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "ccp-b-depends"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/computerId",
+          "expect": {
+            "equals": {
+              "$binding": "paired-first-computer"
+            }
+          }
+        }
+      ],
+      "gateway": "second"
+    },
+    {
+      "id": "ccp-child-answers",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ccp-child-request"
+        },
+        "actions": [
+          {
+            "say": "ccp-child-result: ran on second."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ccp-b-woken",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ccp-b"
+        },
+        "match": {
+          "messageIncludes": [
+            "ccp B on first hands work to second.",
+            "ccp-child-result: ran on second."
+          ],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 60000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ccp-b-woken-here",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "ccp-b"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/number",
+          "expect": {
+            "equals": 2
+          }
+        },
+        {
+          "pointer": "/attempt/computerId",
+          "expect": {
+            "equals": {
+              "$binding": "paired-first-computer"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "ccp-b-answers",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ccp-b-woken"
+        },
+        "actions": [
+          {
+            "say": "B heard it."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    }
+  ],
+  "setup": "paired-gateways/prepare-space"
+}

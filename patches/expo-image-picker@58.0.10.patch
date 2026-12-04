@@ -1,0 +1,42 @@
+diff --git a/ios/ImagePickerHandler.swift b/ios/ImagePickerHandler.swift
+index 476910ded2a9f53ce18563b3f8c005717cb451e4..9e5ce7329aba4f02a7b59dfe07f47159b6316711 100644
+--- a/ios/ImagePickerHandler.swift
++++ b/ios/ImagePickerHandler.swift
+@@ -52,25 +52,28 @@ internal class ImagePickerHandler: NSObject,
+   // MARK: - UIImagePickerControllerDelegate
+ 
+   func imagePickerController(_ picker: UIImagePickerController, didFinishPickingMediaWithInfo info: MediaInfo) {
+-    handlePickedMedia(mediaInfo: info)
+-    picker.dismiss(animated: true)
++    picker.dismiss(animated: true) {
++      self.handlePickedMedia(mediaInfo: info)
++    }
+   }
+ 
+   func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
+-    handlePickingCancellation()
+-    picker.dismiss(animated: true)
++    picker.dismiss(animated: true) {
++      self.handlePickingCancellation()
++    }
+   }
+ 
+   // MARK: - PHPickerViewControllerDelegate
+ 
+   func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+     // The PHPickerViewController returns empty collection when canceled
+-    if results.isEmpty {
+-      handlePickingCancellation()
+-    } else {
+-      handlePickedMedia(selection: results)
++    picker.dismiss(animated: true) {
++      if results.isEmpty {
++        self.handlePickingCancellation()
++      } else {
++        self.handlePickedMedia(selection: results)
++      }
+     }
+-    picker.dismiss(animated: true)
+   }
+ 
+   // MARK: - UIAdaptivePresentationControllerDelegate

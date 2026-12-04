@@ -1,0 +1,41 @@
+{
+  "schemaVersion": 1,
+  "platforms": {
+    "linux": {
+      "x64": {
+        "stagedGatewayLogicalBytes": 1500000000,
+        "installedAppLogicalBytes": 1800000000,
+        "appAsarBytes": 75000000,
+        "dmgBytes": 425000000,
+        "updaterZipBytes": 425000000,
+        "appImageBytes": 475000000,
+        "debBytes": 425000000
+      },
+      "arm64": {
+        "stagedGatewayLogicalBytes": 1500000000,
+        "installedAppLogicalBytes": 1800000000,
+        "appAsarBytes": 75000000,
+        "dmgBytes": 425000000,
+        "updaterZipBytes": 425000000,
+        "appImageBytes": 475000000,
+        "debBytes": 425000000
+      }
+    },
+    "darwin": {
+      "arm64": {
+        "stagedGatewayLogicalBytes": 1500000000,
+        "installedAppLogicalBytes": 1800000000,
+        "appAsarBytes": 75000000,
+        "dmgBytes": 600000000,
+        "updaterZipBytes": 600000000
+      },
+      "x64": {
+        "stagedGatewayLogicalBytes": 1500000000,
+        "installedAppLogicalBytes": 1800000000,
+        "appAsarBytes": 75000000,
+        "dmgBytes": 600000000,
+        "updaterZipBytes": 600000000
+      }
+    }
+  }
+}

@@ -1,0 +1,419 @@
+{
+  "id": "disabled-plugin-ends-warm-place",
+  "lane": "L2",
+  "budgetMs": 150000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "plugin-withdrawal",
+    "shows": "A standing Task is warm and idle with its worker alive. Its harness plugin is disabled through the public plugin route, and then that worker has ended. The plugin is enabled again: the Task's next turn runs on a worker that is not the old one, and succeeds"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "withdrawn-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "withdrawn-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "withdrawn-task",
+                "goal": {
+                  "statement": "Answer each turn briefly and wait for the next one.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed",
+                "standing": true
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId",
+        "correlationId": "withdrawn-task"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "withdrawn-request-1",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "withdrawn-task" },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "withdrawn-attempt-1",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "withdrawn-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "withdrawn-worker",
+      "operation": "env.latency",
+      "input": {
+        "correlationId": "withdrawn-task",
+        "requestId": {
+          "$binding": "withdrawn-request-1"
+        },
+        "taskId": {
+          "$binding": "withdrawn-task"
+        }
+      },
+      "retain": "/worker/identities/0/processId",
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "observed"
+          }
+        },
+        {
+          "pointer": "/worker/state",
+          "expect": {
+            "equals": "first_observed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "withdrawn-answer-1",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "withdrawn-request-1"
+        },
+        "actions": [
+          {
+            "say": "Turn 1 done."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "withdrawn-ended-1",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "withdrawn-task"
+        },
+        "attemptId": {
+          "$binding": "withdrawn-attempt-1",
+          "pointer": "/attempt/attemptId"
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "withdrawn-alive",
+      "operation": "process.list",
+      "input": {},
+      "assert": [
+        {
+          "pointer": "/processes",
+          "expect": {
+            "minLength": 2
+          }
+        },
+        {
+          "pointer": "/processes/*/processId",
+          "expect": {
+            "contains": {
+              "$binding": "withdrawn-worker"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "withdrawn-disable",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.disable",
+        "input": {
+          "path": {
+            "pluginId": {
+              "$binding": "harness",
+              "pointer": "/selection/processorId"
+            }
+          },
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "commandId": "withdrawn-disable",
+            "reason": "plugin withdrawal scenario",
+            "occurredAt": "2026-10-13T00:00:00.000Z",
+            "space": "scenarios"
+          }
+        },
+        "select": "/data/action"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "disable"
+          }
+        }
+      ]
+    },
+    {
+      "id": "withdrawn-gone",
+      "operation": "wait",
+      "input": {
+        "kind": "process",
+        "processId": {
+          "$binding": "withdrawn-worker"
+        },
+        "timeoutMs": 15000
+      },
+      "assert": [
+        {
+          "pointer": "/ended",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "withdrawn-enable",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.enable",
+        "input": {
+          "path": {
+            "pluginId": {
+              "$binding": "harness",
+              "pointer": "/selection/processorId"
+            }
+          },
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "commandId": "withdrawn-enable",
+            "reason": "plugin withdrawal scenario",
+            "occurredAt": "2026-10-13T00:00:00.000Z",
+            "space": "scenarios"
+          }
+        },
+        "select": "/data/action"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "enable"
+          }
+        }
+      ]
+    },
+    {
+      "id": "withdrawn-turn-2",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.turn",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "withdrawn-task"
+            }
+          },
+          "body": {
+            "text": "Answer turn 2 on the same Task.",
+            "key": "withdrawn-turn-2"
+          }
+        },
+        "correlationId": "withdrawn-turn-2"
+      },
+      "retain": "/ok",
+      "assert": [
+        {
+          "pointer": "/ok",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "withdrawn-request-2",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "withdrawn-task" },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 40000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "withdrawn-fresh-worker",
+      "operation": "env.latency",
+      "input": {
+        "correlationId": "withdrawn-turn-2",
+        "requestId": {
+          "$binding": "withdrawn-request-2"
+        },
+        "taskId": {
+          "$binding": "withdrawn-task"
+        },
+        "previousProcessId": {
+          "$binding": "withdrawn-worker"
+        }
+      },
+      "retain": "/worker/identities/0/processId",
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "observed"
+          }
+        },
+        {
+          "pointer": "/worker/state",
+          "expect": {
+            "equals": "changed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "withdrawn-placed",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "withdrawn-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/number",
+          "expect": {
+            "equals": 2
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "withdrawn-answer-2",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "withdrawn-request-2"
+        },
+        "actions": [
+          {
+            "say": "Turn 2 done."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "withdrawn-ended-2",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "withdrawn-task"
+        },
+        "attemptId": {
+          "$binding": "withdrawn-placed",
+          "pointer": "/attempt/attemptId"
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    }
+  ]
+}

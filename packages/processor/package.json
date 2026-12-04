@@ -1,0 +1,108 @@
+{
+  "$schema": "https://json.schemastore.org/package.json",
+  "name": "@outer/processor",
+  "version": "0.10.0",
+  "type": "module",
+  "description": "Processor authoring helpers and runtime utilities for Outer integrations.",
+  "license": "Apache-2.0",
+  "scripts": {
+    "typecheck": "effect-tsgo tsrs --noEmit",
+    "build": "bun -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && effect-tsgo tsrs --declaration"
+  },
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "development": "./src/index.ts",
+      "default": "./dist/index.js"
+    },
+    "./tool": {
+      "types": "./src/tool.ts",
+      "development": "./src/tool.ts",
+      "default": "./dist/tool.js"
+    },
+    "./runtime": {
+      "types": "./src/runtime.ts",
+      "development": "./src/runtime.ts",
+      "default": "./dist/runtime.js"
+    },
+    "./turn": {
+      "types": "./src/turn.ts",
+      "development": "./src/turn.ts",
+      "default": "./dist/turn.js"
+    },
+    "./model-transport": {
+      "types": "./src/model-transport.ts",
+      "development": "./src/model-transport.ts",
+      "default": "./dist/model-transport.js"
+    },
+    "./harness-runtime": {
+      "types": "./src/harness-runtime.ts",
+      "development": "./src/harness-runtime.ts",
+      "default": "./dist/harness-runtime.js"
+    },
+    "./executor": {
+      "types": "./src/executor.ts",
+      "development": "./src/executor.ts",
+      "default": "./dist/executor.js"
+    },
+    "./program-settle-rule": {
+      "types": "./src/program-settle-rule.ts",
+      "development": "./src/program-settle-rule.ts",
+      "default": "./dist/program-settle-rule.js"
+    }
+  },
+  "files": [
+    "LICENSE",
+    "NOTICE",
+    "dist"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "./tool": {
+        "types": "./dist/tool.d.ts",
+        "default": "./dist/tool.js"
+      },
+      "./runtime": {
+        "types": "./dist/runtime.d.ts",
+        "default": "./dist/runtime.js"
+      },
+      "./turn": {
+        "types": "./dist/turn.d.ts",
+        "default": "./dist/turn.js"
+      },
+      "./model-transport": {
+        "types": "./dist/model-transport.d.ts",
+        "default": "./dist/model-transport.js"
+      },
+      "./harness-runtime": {
+        "types": "./dist/harness-runtime.d.ts",
+        "default": "./dist/harness-runtime.js"
+      },
+      "./executor": {
+        "types": "./dist/executor.d.ts",
+        "default": "./dist/executor.js"
+      },
+      "./program-settle-rule": {
+        "types": "./dist/program-settle-rule.d.ts",
+        "default": "./dist/program-settle-rule.js"
+      }
+    }
+  },
+  "dependencies": {
+    "@outer/gate": "workspace:*",
+    "@outer/invocation-runtime-protocol": "workspace:*",
+    "@outer/settlement": "workspace:*",
+    "@outer/transcript": "workspace:*",
+    "@outer/utils": "workspace:*",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "typescript": "catalog:"
+  }
+}

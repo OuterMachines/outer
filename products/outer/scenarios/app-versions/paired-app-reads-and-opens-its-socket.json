@@ -1,0 +1,130 @@
+{
+  "id": "paired-app-reads-and-opens-its-socket",
+  "lane": "L1",
+  "budgetMs": 30000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "app-versions",
+    "shows": "The owner makes a client pairing; an app with its own device key pairs with its code and is admitted at once; the pairing then reads as used by that app, a second app using the same code is refused as used, and the first app reads its own connection as active with the scenarios Space and opens its runtime socket, which is told it is connected"
+  },
+  "requires": ["space"],
+  "steps": [
+    {
+      "id": "pa-pairing",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.devicePairings.create",
+        "input": { "body": { "kind": "client" } },
+        "select": "/data"
+      },
+      "assert": [
+        { "pointer": "/kind", "expect": { "equals": "client" } },
+        {
+          "pointer": "/code",
+          "expect": { "matches": "^[A-Z2-9]{4}-[A-Z2-9]{4}$" }
+        }
+      ]
+    },
+    {
+      "id": "pa-request",
+      "operation": "env.pair-app",
+      "input": {
+        "name": "paired-app",
+        "code": { "$binding": "pa-pairing", "pointer": "/code" }
+      },
+      "assert": [
+        { "pointer": "/status", "expect": { "equals": "paired" } },
+        { "pointer": "/connectionId", "expect": { "present": true } }
+      ]
+    },
+    {
+      "id": "pa-used",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.devicePairings.get",
+        "input": {
+          "path": {
+            "pairingId": { "$binding": "pa-pairing", "pointer": "/pairingId" }
+          }
+        },
+        "select": "/data"
+      },
+      "assert": [
+        { "pointer": "/status", "expect": { "equals": "used" } },
+        { "pointer": "/added/kind", "expect": { "equals": "client" } },
+        {
+          "pointer": "/added/name",
+          "expect": { "equals": "Environment driver paired-app" }
+        }
+      ]
+    },
+    {
+      "id": "pa-reused",
+      "operation": "env.pair-app",
+      "input": {
+        "name": "paired-app-again",
+        "code": { "$binding": "pa-pairing", "pointer": "/code" }
+      },
+      "expectRefusal": "pairing_code_used",
+      "assert": [
+        {
+          "pointer": "/error/refusal/code",
+          "expect": { "equals": "pairing_code_used" }
+        },
+        { "pointer": "/error/refusal/status", "expect": { "equals": 409 } }
+      ]
+    },
+    {
+      "id": "pa-reads",
+      "operation": "api.invoke",
+      "app": "paired-app",
+      "input": {
+        "operationId": "apps.connection.current",
+        "select": "/data/connection"
+      },
+      "assert": [
+        {
+          "pointer": "/appId",
+          "expect": { "equals": "outer-environment-driver-paired-app" }
+        },
+        { "pointer": "/status", "expect": { "equals": "active" } },
+        { "pointer": "/spaceSlugs", "expect": { "contains": "scenarios" } }
+      ]
+    },
+    {
+      "id": "pa-socket",
+      "operation": "socket.open",
+      "app": "paired-app",
+      "input": { "spaceSlug": "scenarios" },
+      "assert": [{ "pointer": "/state", "expect": { "equals": "open" } }]
+    },
+    {
+      "id": "pa-connected",
+      "operation": "wait",
+      "app": "paired-app",
+      "input": {
+        "kind": "socket",
+        "connectionId": {
+          "$binding": "pa-socket",
+          "pointer": "/connectionId"
+        },
+        "type": "server.connected",
+        "timeoutMs": 15000
+      },
+      "assert": [
+        {
+          "pointer": "/frame/event/type",
+          "expect": { "equals": "server.connected" }
+        }
+      ]
+    },
+    {
+      "id": "pa-unpair",
+      "operation": "env.unpair-app",
+      "input": { "name": "paired-app" },
+      "assert": [{ "pointer": "/unpaired", "expect": { "equals": true } }]
+    }
+  ]
+}

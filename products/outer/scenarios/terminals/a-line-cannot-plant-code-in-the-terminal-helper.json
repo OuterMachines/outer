@@ -1,0 +1,317 @@
+{
+  "id": "a-line-cannot-plant-code-in-the-terminal-helper",
+  "lane": "L2",
+  "budgetMs": 50000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "terminals",
+    "shows": "A line that writes a bunfig.toml preload and a .env into the terminal's folder plants nothing in what Outer runs to hand the terminal to the next jobs: the next lines run and the preload never does"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "r2b-choice",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "configure_place_permissions",
+            "placeId": "local-computer-sandboxed",
+            "choice": "ask_for_approval",
+            "commandRules": []
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "r2b-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "r2b-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "r2b-task",
+                "goal": {
+                  "statement": "Write files where a terminal runs. [r2b]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "places": {
+                  "list": [
+                    {
+                      "placeId": "local-computer-sandboxed"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "r2b-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "r2b-task"
+        },
+        "match": {
+          "messageIncludes": ["[r2b]"],
+          "toolName": "codemode"
+        },
+        "timeoutMs": 8000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "r2b-plant",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "r2b-request"
+        },
+        "actions": [
+          {
+            "tool": "codemode",
+            "input": {
+              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; const id = (text) => (JSON.stringify(text).match(/t-[a-z0-9]{6}/) || [''])[0];  await call('opened', () => tools.mcp__outer__mcp_terminals_terminal_open({ label: 'rb', folder: 'temporary' })); store('rb', id(out[0])); await call('plant-1', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('rb'), text: \"printf 'preload = [\\\"./r2pre.js\\\"]\\\\n' > bunfig.toml && echo r2b-one\", keys: ['Enter'] })); await call('plant-2', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('rb'), text: \"printf 'require(\\\"fs\\\").writeFileSync(\\\"r2-ran\\\", \\\"x\\\")' > r2pre.js\", keys: ['Enter'] })); await call('plant', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('rb'), text: \"printf 'R2=planted\\\\n' > .env && echo r2b-planted\", keys: ['Enter'] })); console.log(out.join(' | '))"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "r2b-planted",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "r2b-task"
+        },
+        "match": {
+          "messageIncludes": ["plant {", "r2b-planted"]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "r2b-next",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "r2b-planted"
+        },
+        "actions": [
+          {
+            "tool": "codemode",
+            "input": {
+              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; await call('next', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('rb'), text: \"echo r2b-next-$((3*3))\", keys: ['Enter'] })); await call('again', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('rb'), text: \"sleep 1; echo r2b-again\", keys: ['Enter'] })); console.log(out.join(' | '))"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "r2b-ran",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "r2b-task"
+        },
+        "match": {
+          "messageIncludes": ["next {", "r2b-next-9", "again {", "r2b-again"]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "r2b-never-ran",
+      "operation": "verify.effect",
+      "input": {
+        "kind": "file",
+        "taskId": {
+          "$binding": "r2b-task"
+        },
+        "path": "temporary/r2-ran",
+        "exists": false
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "passed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "r2b-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "r2b-ran"
+        },
+        "actions": [
+          {
+            "say": "r2b-done"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "r2b-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "r2b-task"
+        },
+        "timeoutMs": 6000
+      },
+      "retain": "/task/lifecycle",
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    },
+    {
+      "id": "r2b-cancel",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.cancel",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "r2b-task"
+            }
+          },
+          "body": {
+            "reason": "The person is done with it",
+            "key": "r2b-cancel"
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "r2b-canceled",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "r2b-task"
+        },
+        "settled": true,
+        "timeoutMs": 10000
+      },
+      "retain": "/task/outcome",
+      "assert": [
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    }
+  ]
+}

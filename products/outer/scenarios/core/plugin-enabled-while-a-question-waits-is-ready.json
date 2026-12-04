@@ -1,0 +1,258 @@
+{
+  "id": "plugin-enabled-while-a-question-waits-is-ready",
+  "lane": "L1",
+  "budgetMs": 30000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment",
+    "The passwords plugin is not enabled in the Space when the unit starts"
+  ],
+  "artifacts": {
+    "suite": "core",
+    "shows": "Plugins, enable-and-disable: a Task asks the person a question and its Attempt ends waiting for the answer; while the question is still unanswered, the passwords plugin turned on in the same Space takes effect and its MCP tools read ready, and the Task still waits on the person",
+    "guards": "A fault that reached main on 2026-10-17: the runtime refresh gate counted an Attempt that had ended waiting on a person as live, so after any question a plugin turned on in the Space never took effect"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "pwq-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "pwq-task",
+            "space": { "$binding": "space" },
+            "roots": true,
+            "trees": [
+              {
+                "key": "pwq-task",
+                "goal": {
+                  "statement": "Ask the person one question, then wait for the answer.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [{ "pointer": "", "expect": { "present": true } }]
+    },
+    {
+      "id": "pwq-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "pwq-task" },
+        "match": { "$binding": "harness", "pointer": "/turn" },
+        "timeoutMs": 6000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "pwq-running",
+      "operation": "inspect",
+      "input": { "taskId": { "$binding": "pwq-task" } },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": { "equals": "local-computer-sandboxed" }
+        },
+        { "pointer": "/attempt/endedAt", "expect": { "present": false } }
+      ]
+    },
+    {
+      "id": "pwq-ask",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "pwq-request" },
+        "actions": [
+          {
+            "tool": "send_message",
+            "input": {
+              "question": {
+                "prompt": "Choose the proof shape.",
+                "fields": [
+                  {
+                    "kind": "choice",
+                    "id": "shape",
+                    "label": "Shape",
+                    "options": [
+                      { "id": "circle", "label": "Circle" },
+                      { "id": "square", "label": "Square" }
+                    ]
+                  }
+                ]
+              },
+              "text": "Please choose the proof shape."
+            }
+          }
+        ]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "pwq-after-ask",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "pwq-task" },
+        "match": { "$binding": "harness", "pointer": "/turn" },
+        "timeoutMs": 5000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "pwq-end-turn",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "pwq-after-ask" },
+        "actions": [{ "say": "The question is waiting for your answer." }]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "pwq-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": { "$binding": "pwq-task" },
+        "attemptId": {
+          "$binding": "pwq-running",
+          "pointer": "/attempt/attemptId"
+        },
+        "timeoutMs": 5000
+      },
+      "assert": [
+        { "pointer": "/attempt/outcome", "expect": { "equals": "waiting" } },
+        { "pointer": "/task/outcome", "expect": { "present": false } }
+      ]
+    },
+    {
+      "id": "pwq-pending",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.authorizations",
+        "input": { "path": { "taskId": { "$binding": "pwq-task" } } },
+        "select": "/data"
+      },
+      "retain": "/pendingCount",
+      "assert": [
+        { "pointer": "/pendingCount", "expect": { "equals": 1 } },
+        {
+          "pointer": "/items/0/kind",
+          "expect": { "equals": "pending_question" }
+        }
+      ]
+    },
+    {
+      "id": "pwq-enable",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.enable",
+        "input": {
+          "path": { "pluginId": "passwords" },
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "commandId": "pwq-enable",
+            "reason": "a plugin turned on while a question waits",
+            "occurredAt": "2026-10-18T00:00:00.000Z",
+            "space": "scenarios",
+            "grants": { "passwords": true }
+          }
+        },
+        "select": "/data/action"
+      },
+      "assert": [{ "pointer": "", "expect": { "equals": "enable" } }]
+    },
+    {
+      "id": "pwq-ready",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "gateway.internal.mcp.capabilities",
+          "input": { "body": { "spaceSlug": "scenarios" } },
+          "select": "/data/servers",
+          "filter": { "pointer": "/serverId", "equals": "passwords" }
+        },
+        "pointer": "/0/runtimeState",
+        "expect": { "equals": "ready" },
+        "timeoutMs": 6000
+      },
+      "retain": "/0/runtimeState",
+      "assert": [
+        { "pointer": "/0/serverId", "expect": { "equals": "passwords" } },
+        { "pointer": "/0/runtimeState", "expect": { "equals": "ready" } }
+      ]
+    },
+    {
+      "id": "pwq-still-waiting",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.authorizations",
+        "input": { "path": { "taskId": { "$binding": "pwq-task" } } },
+        "select": "/data"
+      },
+      "retain": "/pendingCount",
+      "assert": [
+        { "pointer": "/pendingCount", "expect": { "equals": 1 } },
+        {
+          "pointer": "/items/0/kind",
+          "expect": { "equals": "pending_question" }
+        }
+      ]
+    },
+    {
+      "id": "pwq-cancel",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.cancel",
+        "input": {
+          "path": { "taskId": { "$binding": "pwq-task" } },
+          "body": { "reason": "Scenario cancel", "key": "pwq-cancel" }
+        },
+        "select": "/ok"
+      },
+      "assert": [{ "pointer": "", "expect": { "equals": true } }]
+    },
+    {
+      "id": "pwq-canceled",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": { "$binding": "pwq-task" },
+        "timeoutMs": 4000
+      },
+      "assert": [
+        { "pointer": "/task/outcome", "expect": { "equals": "canceled" } }
+      ]
+    },
+    {
+      "id": "pwq-disable",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.disable",
+        "input": {
+          "path": { "pluginId": "passwords" },
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "commandId": "pwq-disable",
+            "reason": "the Space is put back as the unit found it",
+            "occurredAt": "2026-10-18T00:00:00.000Z",
+            "space": "scenarios"
+          }
+        },
+        "select": "/data/action"
+      },
+      "assert": [{ "pointer": "", "expect": { "equals": "disable" } }]
+    }
+  ]
+}

@@ -1,0 +1,390 @@
+{
+  "id": "card-code-made-where-the-card-is-held",
+  "lane": "L2",
+  "budgetMs": 240000,
+  "prerequisites": [
+    "The paired configure unit and the prepare-space setup have completed; both Gateways use isolated roots and the same scripted model server"
+  ],
+  "artifacts": {
+    "suite": "device-card-code",
+    "shows": "A Task held on first drafts a Connect a device card (draft_config subject device, kind client). The app on second asks second for the card's code, naming the card: second asks first, the computer holding the card's Task, which makes the code. The answer names first, the pairing is recorded on first and not on second, a phone pairs with that code at first, and second reads that pairing as used through first",
+    "guards": "Until 2026-12-03 the card's code was made by whichever computer the app showing the card was connected to. On Jack's Mac a card drafted in a conversation held on omarchy got a code made on the Mac, and omarchy refused it with pairing_code_invalid"
+  },
+  "requires": ["paired-space-id", "paired-first-computer", "harness"],
+  "steps": [
+    {
+      "id": "dc-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "dc-task",
+            "space": {
+              "$binding": "paired-space-id"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "dc-task",
+                "goal": {
+                  "statement": "dc Draft a Connect a device card for the person's phone.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": {
+                  "$concat": [
+                    "local-computer-sandboxed@",
+                    {
+                      "$binding": "paired-first-computer"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "dc-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "dc-task"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "dc-draft",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "dc-request"
+        },
+        "actions": [
+          {
+            "tool": "draft_config",
+            "input": {
+              "subject": "device",
+              "action": "create",
+              "values": {
+                "kind": "client"
+              },
+              "note": "Connect your phone to Outer."
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "dc-after-call",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "dc-task"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "dc-end-turn",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "dc-after-call"
+        },
+        "actions": [
+          {
+            "say": "The card waits for you."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "dc-card",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.authorizations",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "dc-task"
+              }
+            }
+          },
+          "select": "/data"
+        },
+        "pointer": "/pendingCount",
+        "expect": {
+          "equals": 1
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/items/0/requestId",
+      "assert": [
+        {
+          "pointer": "/items/0/requestId",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "dc-task-on-second",
+      "gateway": "second",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "dc-task"
+              }
+            }
+          },
+          "select": "/data/task"
+        },
+        "pointer": "/taskId",
+        "expect": {
+          "equals": {
+            "$binding": "dc-task"
+          }
+        },
+        "timeoutMs": 30000,
+        "retryStatuses": [404]
+      },
+      "assert": [
+        {
+          "pointer": "/taskId",
+          "expect": {
+            "equals": {
+              "$binding": "dc-task"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "dc-code-for-card",
+      "gateway": "second",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.devicePairings.create",
+        "input": {
+          "body": {
+            "kind": "client",
+            "interactionRequestId": {
+              "$binding": "dc-card"
+            }
+          }
+        },
+        "select": "/data"
+      },
+      "assert": [
+        {
+          "pointer": "/kind",
+          "expect": {
+            "equals": "client"
+          }
+        },
+        {
+          "pointer": "/code",
+          "expect": {
+            "present": true
+          }
+        },
+        {
+          "pointer": "/computer/computerId",
+          "expect": {
+            "equals": {
+              "$binding": "paired-first-computer"
+            }
+          }
+        },
+        {
+          "pointer": "/madeHere",
+          "expect": {
+            "present": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "dc-recorded-on-first",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.devicePairings.get",
+        "input": {
+          "path": {
+            "pairingId": {
+              "$binding": "dc-code-for-card",
+              "pointer": "/pairingId"
+            }
+          }
+        },
+        "select": "/data"
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "waiting"
+          }
+        }
+      ]
+    },
+    {
+      "id": "dc-not-on-second",
+      "gateway": "second",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.devicePairings.get",
+        "input": {
+          "path": {
+            "pairingId": {
+              "$binding": "dc-code-for-card",
+              "pointer": "/pairingId"
+            }
+          }
+        },
+        "select": "/data"
+      },
+      "expectError": "operation_failed",
+      "assert": [
+        {
+          "pointer": "/error/refusal/status",
+          "expect": {
+            "equals": 404
+          }
+        }
+      ]
+    },
+    {
+      "id": "dc-phone-pairs-at-first",
+      "operation": "env.pair-app",
+      "input": {
+        "name": "card-phone",
+        "code": {
+          "$binding": "dc-code-for-card",
+          "pointer": "/code"
+        },
+        "timeoutMs": 60000
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "paired"
+          }
+        },
+        {
+          "pointer": "/connectionId",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "dc-used-read-through-second",
+      "gateway": "second",
+      "operation": "api.get",
+      "input": {
+        "path": {
+          "$concat": [
+            "/gateway/v1/internal/users/me/device-pairings/",
+            {
+              "$binding": "dc-code-for-card",
+              "pointer": "/pairingId",
+              "encode": "uri"
+            },
+            "?computer=",
+            {
+              "$binding": "paired-first-computer",
+              "encode": "uri"
+            }
+          ]
+        },
+        "select": "/data/data"
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "used"
+          }
+        },
+        {
+          "pointer": "/added/kind",
+          "expect": {
+            "equals": "client"
+          }
+        }
+      ]
+    }
+  ],
+  "setup": "paired-gateways/prepare-space"
+}

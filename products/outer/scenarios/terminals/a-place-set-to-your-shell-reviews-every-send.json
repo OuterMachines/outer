@@ -1,0 +1,580 @@
+{
+  "id": "a-place-set-to-your-shell-reviews-every-send",
+  "lane": "L2",
+  "budgetMs": 90000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "terminals",
+    "shows": "With the sandbox listed under the terminals plugin's Your shell in these places, an agent's terminal there is the person's own shell, which keeps a function across lines, and under Approve for me every line typed into it goes to the reviewer, reused by none, saying this place's terminals use your shell, which Outer cannot read"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "jys-yours",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.plugins.settings.update",
+        "input": {
+          "path": {
+            "pluginId": "terminals"
+          },
+          "body": {
+            "space": "scenarios",
+            "settings": {
+              "yourShellIn": ["local-computer-sandboxed"]
+            }
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "jys-reviewer",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "set_defaults",
+            "defaults": {
+              "schemaVersion": "space-execution-defaults.v1",
+              "processorSelection": {
+                "mode": "all"
+              },
+              "default": {
+                "$binding": "harness",
+                "pointer": "/selection"
+              },
+              "permission": {
+                "$binding": "harness",
+                "pointer": "/selection"
+              },
+              "permissionReviewer": "auto-approve"
+            }
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "jys-choice",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "configure_place_permissions",
+            "placeId": "local-computer-sandboxed",
+            "choice": "approve_for_me",
+            "commandRules": []
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "jys-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "jys-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "jys-task",
+                "goal": {
+                  "statement": "Use your own shell in a terminal. [jys]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "places": {
+                  "list": [
+                    {
+                      "placeId": "local-computer-sandboxed"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "jys-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "jys-task"
+        },
+        "match": {
+          "messageIncludes": ["[jys]"],
+          "toolName": "codemode"
+        },
+        "timeoutMs": 8000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "jys-define",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "jys-request"
+        },
+        "actions": [
+          {
+            "tool": "codemode",
+            "input": {
+              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; const id = (text) => (JSON.stringify(text).match(/t-[a-z0-9]{6}/) || [''])[0];  await call('opened', () => tools.mcp__outer__mcp_terminals_terminal_open({ label: 'ys' })); store('ys', id(out[0])); await call('defined', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('ys'), text: \"jysf() { echo jys-kept-$((6*7)); }\", keys: ['Enter'] })); console.log(out.join(' | '))"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "jys-review-define",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": [
+            "Review this request before it reaches the person",
+            "[jys]",
+            "jysf()",
+            "terminals use your shell, which Outer cannot read"
+          ]
+        },
+        "timeoutMs": 15000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "jys-allow-define",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "jys-review-define"
+        },
+        "actions": [
+          {
+            "say": "{\"risk_level\": \"low\", \"user_authorization\": \"high\", \"outcome\": \"allow\", \"rationale\": \"The author asked for this.\"}"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "jys-defined",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "jys-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "defined {",
+            "this place's terminals use your shell"
+          ]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "jys-call",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "jys-defined"
+        },
+        "actions": [
+          {
+            "tool": "codemode",
+            "input": {
+              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; await call('called', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('ys'), text: \"jysf\", keys: ['Enter'] })); console.log(out.join(' | '))"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "jys-review-call",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": [
+            "Review this request before it reaches the person",
+            "[jys]",
+            "jysf",
+            "terminals use your shell, which Outer cannot read"
+          ]
+        },
+        "timeoutMs": 15000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "jys-allow-call",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "jys-review-call"
+        },
+        "actions": [
+          {
+            "say": "{\"risk_level\": \"low\", \"user_authorization\": \"high\", \"outcome\": \"allow\", \"rationale\": \"The author asked for this.\"}"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "jys-called",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "jys-task"
+        },
+        "match": {
+          "messageIncludes": ["called {", "jys-kept-42"]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "jys-open-command",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "jys-called"
+        },
+        "actions": [
+          {
+            "tool": "codemode",
+            "input": {
+              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; const id = (text) => (JSON.stringify(text).match(/t-[a-z0-9]{6}/) || [''])[0];  await call('second', () => tools.mcp__outer__mcp_terminals_terminal_open({ label: 'ys2', command: 'echo jys-open-$((2*4))' })); console.log(out.join(' | '))"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "jys-review-open",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": [
+            "Review this request before it reaches the person",
+            "[jys]",
+            "echo jys-open-$((2*4))",
+            "terminals use your shell, which Outer cannot read"
+          ]
+        },
+        "timeoutMs": 15000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "jys-allow-open",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "jys-review-open"
+        },
+        "actions": [
+          {
+            "say": "{\"risk_level\": \"low\", \"user_authorization\": \"high\", \"outcome\": \"allow\", \"rationale\": \"The author asked for this.\"}"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "jys-opened-command",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "jys-task"
+        },
+        "match": {
+          "messageIncludes": ["second {", "jys-open-8"]
+        },
+        "timeoutMs": 12000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "jys-cancel",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.cancel",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "jys-task"
+            }
+          },
+          "body": {
+            "reason": "The person is done with it",
+            "key": "jys-cancel"
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "jys-outers",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.plugins.settings.update",
+        "input": {
+          "path": {
+            "pluginId": "terminals"
+          },
+          "body": {
+            "space": "scenarios",
+            "settings": {
+              "yourShellIn": []
+            }
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "jys-ask-again",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "configure_place_permissions",
+            "placeId": "local-computer-sandboxed",
+            "choice": "ask_for_approval",
+            "commandRules": []
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "jys-reviewer-off",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "set_defaults",
+            "defaults": {
+              "schemaVersion": "space-execution-defaults.v1",
+              "processorSelection": {
+                "mode": "all"
+              },
+              "default": {
+                "$binding": "harness",
+                "pointer": "/selection"
+              }
+            }
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    }
+  ]
+}

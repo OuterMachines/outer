@@ -1,0 +1,306 @@
+{
+  "id": "rex-look-refuses-to-act",
+  "lane": "L1",
+  "budgetMs": 30000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment",
+    "The attach-rex setup unit has attached Rex on this computer to the Space and its Rex server runs"
+  ],
+  "artifacts": {
+    "suite": "rex-place",
+    "shows": "rex_look runs only the looks it lists, which Outer builds into a rex command itself: an op that acts and rex's own words in args are refused by the tool's own schema, a block method that types is refused by the place server, each at once with no card, and nothing is made or typed in Rex"
+  },
+  "requires": ["space", "harness", "rx-attached"],
+  "setup": "rex-place/attach-rex",
+  "steps": [
+    {
+      "id": "lr-ask",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.plugins.settings.update",
+        "input": {
+          "path": {
+            "pluginId": "rex"
+          },
+          "body": {
+            "space": "scenarios",
+            "settings": {
+              "places": ["rex"],
+              "permission": "ask",
+              "readOnly": false
+            }
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "lr-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "lr-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "lr-task",
+                "goal": {
+                  "statement": "Try to act through rex_look. [lr]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "lr-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "lr-task"
+        },
+        "match": {
+          "messageIncludes": ["[lr]"],
+          "toolName": "codemode"
+        },
+        "timeoutMs": 8000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "lr-title",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "lr-task"
+            }
+          }
+        },
+        "select": "/data/task/title"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "lr-short",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "lr-task"
+            }
+          }
+        },
+        "select": "/data/task/shortId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "lr-try",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "lr-request"
+        },
+        "actions": [
+          {
+            "tool": "codemode",
+            "input": {
+              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; await call('op', () => tools.mcp__outer__mcp_rex_rex_look({\"op\": \"send\", \"block\": \"Tests\"})); await call('method', () => tools.mcp__outer__mcp_rex_rex_look({\"op\": \"block_call\", \"block\": \"Tests\", \"method\": \"write\"})); await call('words', () => tools.mcp__outer__mcp_rex_rex_look({ args: ['send', 'rex-place-look'] })); console.log(out.join('\\n'))"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "lr-refused",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "lr-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "block_call looks only with the methods",
+            "op: expected one of",
+            "args: unknown field"
+          ]
+        },
+        "timeoutMs": 8000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "lr-no-card",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.authorizations",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "lr-task"
+            }
+          }
+        },
+        "select": "/data/pendingCount"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "lr-nothing",
+      "operation": "env.rex",
+      "input": {
+        "args": [
+          "session",
+          "inspect",
+          "--json",
+          "--",
+          {
+            "$concat": [
+              "Outer: ",
+              {
+                "$binding": "lr-title"
+              },
+              " (",
+              {
+                "$binding": "lr-short"
+              },
+              ")"
+            ]
+          }
+        ]
+      },
+      "retain": "/exitCode",
+      "assert": [
+        {
+          "pointer": "/exitCode",
+          "expect": {
+            "atLeast": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "lr-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "lr-refused"
+        },
+        "actions": [
+          {
+            "say": "lr-done"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "lr-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "lr-task"
+        },
+        "timeoutMs": 6000
+      },
+      "retain": "/task/lifecycle",
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,606 @@
+{
+  "id": "commit-identity-chosen-once-for-git-and-jujutsu",
+  "lane": "L1",
+  "budgetMs": 30000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "account-families",
+    "shows": "A name and email for commits added on Git's page, Commit Person <commit@people.test>, is chosen for Git in the Space; Jujutsu, turned on after, starts on the same identity, since a plugin newly turned on in a Space takes the account the other plugins of its family there use. A sandboxed Task's commits in the Space's Jujutsu Folder, read with jj log, and in a Git repository it makes in its temporary folder, read with git log, are both committed as Commit Person <commit@people.test>"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "cc-identity",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.plugins.accounts.change",
+        "input": {
+          "path": {
+            "pluginId": "git"
+          },
+          "body": {
+            "action": "add",
+            "kindId": "git-commits",
+            "secret": "Commit Person <commit@people.test>",
+            "fields": {
+              "name": "Commit Person",
+              "email": "commit@people.test"
+            }
+          }
+        },
+        "select": "/data/accountId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cc-once",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.plugins.accounts.change",
+        "input": {
+          "path": {
+            "pluginId": "git"
+          },
+          "body": {
+            "action": "choose_for_space",
+            "space": "scenarios",
+            "accountId": {
+              "$binding": "cc-identity"
+            }
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "cc-install-jj",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.install",
+        "input": {
+          "path": {
+            "pluginId": "jujutsu"
+          },
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "commandId": "cc-install-jj",
+            "reason": "isolated scripted model scenario",
+            "occurredAt": "2026-11-29T00:00:00.000Z"
+          }
+        },
+        "timeoutMs": 20000,
+        "select": "/data/action"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "install"
+          }
+        }
+      ]
+    },
+    {
+      "id": "cc-enable-jj",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.enable",
+        "input": {
+          "path": {
+            "pluginId": "jujutsu"
+          },
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "commandId": "cc-enable-jj",
+            "reason": "isolated scripted model scenario",
+            "occurredAt": "2026-11-29T00:00:00.000Z",
+            "space": "scenarios"
+          }
+        },
+        "timeoutMs": 20000,
+        "select": "/data/action"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "enable"
+          }
+        }
+      ]
+    },
+    {
+      "id": "cc-git-row",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.plugins.space.get",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          }
+        },
+        "select": "/data/plugins",
+        "filter": {
+          "pointer": "/pluginId",
+          "equals": "git"
+        }
+      },
+      "retain": "/0/account/login",
+      "assert": [
+        {
+          "pointer": "/0/account/login",
+          "expect": {
+            "equals": "Commit Person <commit@people.test>"
+          }
+        }
+      ]
+    },
+    {
+      "id": "cc-jj-row",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.plugins.space.get",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          }
+        },
+        "select": "/data/plugins",
+        "filter": {
+          "pointer": "/pluginId",
+          "equals": "jujutsu"
+        }
+      },
+      "retain": "/0/account/login",
+      "assert": [
+        {
+          "pointer": "/0/account/login",
+          "expect": {
+            "equals": "Commit Person <commit@people.test>"
+          }
+        },
+        {
+          "pointer": "/0/account/using/identity",
+          "expect": {
+            "equals": "Commit Person <commit@people.test>"
+          }
+        }
+      ]
+    },
+    {
+      "id": "cc-maker",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "cc-maker",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "cc-maker",
+                "goal": {
+                  "statement": "Make the repository the messages say, then finish. [cc-maker]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "places": {
+                  "list": [
+                    {
+                      "placeId": "local-computer-sandboxed"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cc-maker-first",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "cc-maker"
+        },
+        "match": {
+          "messageIncludes": ["[cc-maker]"]
+        },
+        "timeoutMs": 5000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "cc-maker-make",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "cc-maker-first"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "exec 2>&1; export PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin:/home/linuxbrew/.linuxbrew/bin\"; mkdir -p temporary/cc-repo && cd temporary/cc-repo && echo one > a.txt && git init -q -b main . && git config user.name seed && git config user.email seed@example.invalid && jj git init --colocate . && jj --config user.name=seed --config user.email=seed@example.invalid commit -m seed && echo made=$(pwd -P)=here"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cc-maker-made",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "cc-maker"
+        },
+        "match": {
+          "messageIncludes": ["[cc-maker]", "made=/"]
+        },
+        "timeoutMs": 5000
+      },
+      "retain": "/0/requestId",
+      "capture": [
+        {
+          "as": "cc-folder",
+          "pointer": "/0/conversation/messages/*/parts/*/text",
+          "pattern": "made=(/[^=\\n]+)=here"
+        }
+      ],
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "cc-maker-end",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "cc-maker-made"
+        },
+        "actions": [
+          {
+            "say": "cc-maker-done"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cc-space",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.update",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "workingDirectory": {
+              "$binding": "cc-folder"
+            }
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "cc-commit",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "cc-commit",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "cc-commit",
+                "goal": {
+                  "statement": "Commit in the Space's folder and outside it as the messages say. [cc-commit]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "places": {
+                  "list": [
+                    {
+                      "placeId": "local-computer-sandboxed"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cc-commit-first",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "cc-commit"
+        },
+        "match": {
+          "messageIncludes": ["[cc-commit]"]
+        },
+        "timeoutMs": 5000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "cc-commit-checkout",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "cc-commit-first"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "checkout",
+              "folders": ["cc-repo"]
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cc-commit-checked-out",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "cc-commit"
+        },
+        "match": {
+          "messageIncludes": [
+            "[cc-commit]",
+            "Checked out cc-repo/ in local-computer-sandboxed"
+          ]
+        },
+        "timeoutMs": 5000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "cc-commit-commit",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "cc-commit-checked-out"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "exec 2>&1; export PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin:/home/linuxbrew/.linuxbrew/bin\"; cd cc-repo && echo two > b.txt && jj --no-pager commit -m jj-change >/dev/null && echo \"jj=$(jj --no-pager log -r @- --no-graph -T 'committer.name() ++ \" <\" ++ committer.email() ++ \">\"')\"; cd ..; mkdir -p temporary/cc-plain && cd temporary/cc-plain && git init -q -b main . && echo x > x.txt && git add x.txt && git commit -qm git-change && echo \"git=$(git log -1 --format='%cn <%ce>')\"; echo cc-logged"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cc-commit-logged",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "cc-commit"
+        },
+        "match": {
+          "messageIncludes": [
+            "[cc-commit]",
+            "jj=Commit Person <commit@people.test>",
+            "git=Commit Person <commit@people.test>",
+            "cc-logged"
+          ]
+        },
+        "timeoutMs": 5000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "cc-commit-end",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "cc-commit-logged"
+        },
+        "actions": [
+          {
+            "say": "cc-commit-done"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cc-commit-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "cc-commit"
+        },
+        "timeoutMs": 2500
+      },
+      "retain": "/task/lifecycle",
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "cc-maker-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "cc-maker"
+        },
+        "timeoutMs": 2500
+      },
+      "retain": "/task/lifecycle",
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    }
+  ]
+}

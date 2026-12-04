@@ -1,0 +1,294 @@
+{
+  "id": "message-after-a-restart-reaches-its-task",
+  "lane": "L2",
+  "budgetMs": 150000,
+  "prerequisites": [
+    "The paired configure unit and the prepare-space setup have completed; both Gateways use isolated roots and the same scripted model server"
+  ],
+  "artifacts": {
+    "suite": "paired-gateways-long",
+    "shows": "A message sent to a Task right after its computer restarted, while the paired computer that was handed the Task fetches from it slowly, reaches the model within 40 seconds",
+    "guards": "On 2026-11-14 three computers restarted together. The computer handed the Tasks spent each hand-over ask fetching their records before taking any, the asking computer hung up after 3 seconds, and nothing was taken for six minutes; messages sent meanwhile were refused as \"moving between computers\" and then waited out the queue's own backoff, eight and a half minutes in all. In this unit the message took 65 seconds before the fix"
+  },
+  "requires": ["paired-space-id", "harness"],
+  "setup": "paired-gateways/prepare-space",
+  "steps": [
+    {
+      "id": "mar-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "mar-task",
+            "space": {
+              "$binding": "paired-space-id"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "mar-task",
+                "goal": {
+                  "statement": "mar answers each message it is sent.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mar-first-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "mar-task"
+        },
+        "match": {
+          "messageIncludes": ["mar answers each message it is sent."],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "mar-first-answers",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "mar-first-request"
+        },
+        "actions": [
+          {
+            "say": "mar is ready."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mar-first-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "mar-task"
+              }
+            }
+          },
+          "select": "/data/task/attempts/0/status"
+        },
+        "pointer": "",
+        "expect": {
+          "equals": "completed"
+        },
+        "timeoutMs": 20000,
+        "retryStatuses": [400, 404, 409, 503]
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "completed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mar-task-on-second",
+      "operation": "env.compare",
+      "input": {
+        "taskId": {
+          "$binding": "mar-task"
+        },
+        "target": "second",
+        "timeoutMs": 30000
+      },
+      "retain": "/status",
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "complete"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mar-second-fetches-slowly",
+      "gateway": "first",
+      "operation": "env.link",
+      "input": {
+        "delayMs": 1000
+      },
+      "retain": "/delayMs",
+      "assert": [
+        {
+          "pointer": "/delayMs",
+          "expect": {
+            "equals": 1000
+          }
+        }
+      ]
+    },
+    {
+      "id": "mar-first-restarts",
+      "operation": "env.restart",
+      "input": {
+        "timeoutMs": 60000
+      },
+      "assert": [
+        {
+          "pointer": "/restarted",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mar-message",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "turns.submit",
+        "input": {
+          "body": {
+            "idempotencyKey": "mar-message",
+            "to": {
+              "kind": "task",
+              "taskId": {
+                "$binding": "mar-task"
+              }
+            },
+            "submission": {
+              "kind": "prompt",
+              "parts": [
+                {
+                  "kind": "text",
+                  "text": "mar message sent right after the restart."
+                }
+              ]
+            },
+            "requestedAt": "2026-10-12T00:00:00.000Z"
+          }
+        },
+        "select": "/data/outcome/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": {
+              "$binding": "mar-task"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "mar-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "mar-task"
+        },
+        "match": {
+          "messageIncludes": ["mar message sent right after the restart."],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 40000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "mar-second-fetches-normally",
+      "gateway": "first",
+      "operation": "env.link",
+      "input": {
+        "delayMs": 0
+      },
+      "retain": "/delayMs",
+      "assert": [
+        {
+          "pointer": "/delayMs",
+          "expect": {
+            "equals": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "mar-answers",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "mar-request"
+        },
+        "actions": [
+          {
+            "say": "mar answered after the restart."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    }
+  ]
+}

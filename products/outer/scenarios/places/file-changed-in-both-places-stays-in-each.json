@@ -1,0 +1,559 @@
+{
+  "id": "file-changed-in-both-places-stays-in-each",
+  "lane": "L2",
+  "budgetMs": 120000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment",
+    "The places setup unit has attached the Apple Linux VM beside the sandbox, which stays the default, and the VM's setup is ready"
+  ],
+  "artifacts": {
+    "suite": "places",
+    "shows": "When a file changes both in the Linux VM and in a Pi Task's own copy, the VM keeps its change and is not overwritten by the next call, the Task's copy keeps its own, the clash is named once, and another file the Task wrote still reaches the VM"
+  },
+  "requires": ["space", "harness", "pv-warm-result"],
+  "setup": "places/attach-the-linux-vm",
+  "steps": [
+    {
+      "id": "cb-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "cb-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "cb-task",
+                "goal": {
+                  "statement": "Change one file in the Linux VM and in the Task's own copy. [cb]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cb-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "cb-task"
+        },
+        "match": {
+          "messageIncludes": ["[cb]"],
+          "toolName": "bash"
+        },
+        "timeoutMs": 15000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "cb-checkout",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "cb-request"
+        },
+        "actions": {
+          "$binding": "harness",
+          "pointer": "/outer/checkout/actions"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cb-checked-out",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "cb-task"
+        },
+        "match": {
+          "messageIncludes": ["[cb]"],
+          "toolName": "bash"
+        },
+        "timeoutMs": 15000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "cb-vm-checkout",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "cb-checked-out"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "checkout",
+              "folders": "all",
+              "place": "apple-virtualization-linux"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cb-vm-checked-out",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "cb-task"
+        },
+        "match": {
+          "messageIncludes": ["[cb]"],
+          "toolName": "bash"
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "cb-vm-writes-later",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "cb-vm-checked-out"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "(nohup sh -c 'sleep 3; printf from-the-vm > folder/both.txt' >/dev/null 2>&1 &); echo cb-vm-$((40+2))",
+              "place": "apple-virtualization-linux"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cb-vm-started",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "cb-task"
+        },
+        "match": {
+          "messageIncludes": ["cb-vm-42"]
+        },
+        "timeoutMs": 15000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "cb-task-writes",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "cb-vm-started"
+        },
+        "actions": [
+          {
+            "tool": "write",
+            "input": {
+              "path": "folder/both.txt",
+              "content": "from-the-task"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cb-task-wrote",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "cb-task"
+        },
+        "match": {
+          "messageIncludes": ["both.txt"]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "cb-task-writes-other",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "cb-task-wrote"
+        },
+        "actions": [
+          {
+            "tool": "write",
+            "input": {
+              "path": "folder/other.txt",
+              "content": "other-from-the-task"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cb-task-wrote-other",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "cb-task"
+        },
+        "match": {
+          "messageIncludes": ["other.txt"]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "cb-wait-for-the-vm",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "cb-task-wrote-other"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "sleep 6; echo cb-slept-$((40+2))"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cb-slept",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "cb-task"
+        },
+        "match": {
+          "messageIncludes": ["cb-slept-42"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "cb-vm-reads",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "cb-slept"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "printf 'first-%s-%s' \"$(cat folder/both.txt)\" \"$(cat folder/other.txt)\"",
+              "place": "apple-virtualization-linux"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cb-vm-kept-its-own",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "cb-task"
+        },
+        "match": {
+          "messageIncludes": ["first-from-the-vm-other-from-the-task"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "cb-vm-reads-again",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "cb-vm-kept-its-own"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "printf 'again-%s' \"$(cat folder/both.txt)\"",
+              "place": "apple-virtualization-linux"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cb-vm-still-its-own",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "cb-task"
+        },
+        "match": {
+          "messageIncludes": ["again-from-the-vm"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "cb-told-once",
+      "operation": "model.requests",
+      "input": {
+        "taskId": {
+          "$binding": "cb-task"
+        },
+        "match": {
+          "messageIncludes": ["again-from-the-vm"]
+        },
+        "occurrencesOf": ["both.txt changed both in"]
+      },
+      "retain": "/count",
+      "assert": [
+        {
+          "pointer": "/count",
+          "expect": {
+            "equals": 1
+          }
+        },
+        {
+          "pointer": "/requests/0/occurrences/0/count",
+          "expect": {
+            "equals": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "cb-task-kept-its-own",
+      "operation": "verify.effect",
+      "input": {
+        "kind": "file",
+        "taskId": {
+          "$binding": "cb-task"
+        },
+        "path": "folder/both.txt",
+        "equals": "from-the-task"
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "passed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "cb-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "cb-vm-still-its-own"
+        },
+        "actions": [
+          {
+            "say": "cb-done"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cb-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "cb-task"
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/task/lifecycle",
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    }
+  ]
+}

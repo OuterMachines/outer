@@ -1,0 +1,394 @@
+{
+  "id": "joined-runner-is-listed-with-its-labels",
+  "lane": "L1",
+  "budgetMs": 30000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment",
+    "The join-a-runner setup unit has joined the runner ci-1 to the Space as the place widgets run 4242"
+  ],
+  "artifacts": {
+    "suite": "joined-places",
+    "shows": "A joined CI runner shows as a running place of the Space with its job's labels in the joined places list, in the Space's execution settings and in a Task's places tool, and its token counts it as running"
+  },
+  "requires": ["space", "harness", "js-place", "js-token"],
+  "setup": "joined-places/join-a-runner",
+  "steps": [
+    {
+      "id": "jl-joined",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.joinedPlaces.list",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          }
+        },
+        "select": "/data/places",
+        "filter": {
+          "pointer": "/placeId",
+          "equals": {
+            "$binding": "js-place"
+          }
+        }
+      },
+      "retain": "/0/state",
+      "assert": [
+        {
+          "pointer": "/0/state",
+          "expect": {
+            "equals": "running"
+          }
+        },
+        {
+          "pointer": "/0/labels/GITHUB_REPOSITORY",
+          "expect": {
+            "equals": "acme/widgets"
+          }
+        },
+        {
+          "pointer": "/0/labels/GITHUB_RUN_ID",
+          "expect": {
+            "equals": "4242"
+          }
+        },
+        {
+          "pointer": "/0/labels/GITHUB_REF",
+          "expect": {
+            "equals": "refs/heads/main"
+          }
+        },
+        {
+          "pointer": "/0/labels/GITHUB_SHA",
+          "expect": {
+            "equals": "abc123"
+          }
+        },
+        {
+          "pointer": "/0/goneReason",
+          "expect": {
+            "equals": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "jl-settings",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.get",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          }
+        },
+        "select": "/data/places",
+        "filter": {
+          "pointer": "/placeId",
+          "equals": {
+            "$binding": "js-place"
+          }
+        }
+      },
+      "retain": "/0/joined/state",
+      "assert": [
+        {
+          "pointer": "/0/displayName",
+          "expect": {
+            "equals": "widgets run 4242"
+          }
+        },
+        {
+          "pointer": "/0/joined/state",
+          "expect": {
+            "equals": "running"
+          }
+        },
+        {
+          "pointer": "/0/joined/labels/GITHUB_REPOSITORY",
+          "expect": {
+            "equals": "acme/widgets"
+          }
+        },
+        {
+          "pointer": "/0/joined/labels/GITHUB_RUN_ID",
+          "expect": {
+            "equals": "4242"
+          }
+        },
+        {
+          "pointer": "/0/isDefault",
+          "expect": {
+            "equals": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "jl-tokens",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.placeTokens.list",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          }
+        },
+        "select": "/data/tokens",
+        "filter": {
+          "pointer": "/tokenId",
+          "equals": {
+            "$binding": "js-token",
+            "pointer": "/token/tokenId"
+          }
+        }
+      },
+      "retain": "/0/state",
+      "assert": [
+        {
+          "pointer": "/0/state",
+          "expect": {
+            "equals": "live"
+          }
+        },
+        {
+          "pointer": "/0/placesRunning",
+          "expect": {
+            "atLeast": 1
+          }
+        },
+        {
+          "pointer": "/0/usesSpent",
+          "expect": {
+            "atLeast": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "jl-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "jl-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "jl-task",
+                "goal": {
+                  "statement": "List your places. [jl]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "places": {
+                  "list": [
+                    {
+                      "placeId": "local-computer-sandboxed"
+                    },
+                    {
+                      "placeId": {
+                        "$binding": "js-place"
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "jl-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "jl-task"
+        },
+        "match": {
+          "messageIncludes": ["[jl]"],
+          "toolName": "bash"
+        },
+        "timeoutMs": 8000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "jl-running",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "jl-task"
+        }
+      },
+      "retain": "/attempt/placeId",
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "jl-list",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "jl-request"
+        },
+        "actions": [
+          {
+            "tool": "places",
+            "input": {}
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "jl-listed",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "jl-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "widgets run 4242",
+            "acme/widgets",
+            "refs/heads/main"
+          ]
+        },
+        "timeoutMs": 6000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "jl-shown",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.transcript",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "jl-task"
+              }
+            }
+          },
+          "select": "/data/items",
+          "filter": {
+            "pointer": "/name",
+            "equals": "places"
+          }
+        },
+        "pointer": "/0/outputs/result",
+        "expect": {
+          "present": true
+        },
+        "timeoutMs": 4000
+      },
+      "retain": "/0/status",
+      "assert": [
+        {
+          "pointer": "/0/outputs/result",
+          "expect": {
+            "contains": "widgets run 4242"
+          }
+        },
+        {
+          "pointer": "/0/outputs/result",
+          "expect": {
+            "contains": "acme/widgets"
+          }
+        }
+      ]
+    },
+    {
+      "id": "jl-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "jl-listed"
+        },
+        "actions": [
+          {
+            "say": "jl-done"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "jl-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "jl-task"
+        },
+        "timeoutMs": 6000
+      },
+      "retain": "/task/lifecycle",
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    }
+  ]
+}

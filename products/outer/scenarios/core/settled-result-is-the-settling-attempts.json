@@ -1,0 +1,658 @@
+{
+  "id": "settled-result-is-the-settling-attempts",
+  "lane": "L1",
+  "budgetMs": 30000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "shows": "A child Task whose message turn says text A and starts a Task of its own, then is woken by that Task's result and settles with text B, hands its parent B, and its outputs show A superseded and B current",
+    "guards": "Until 2026-12-03 an Attempt woken by a Task's results recorded no output, so the earlier turn's text stayed the Task's current output: the parent was handed A and the app showed A while the settlement said B, and on Jack's computers Otto was handed \"I haven't seen the results yet\" and ran the checks again itself"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "sa-tree",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "sa-tree",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "sa-waiter",
+                "goal": {
+                  "statement": "Wait for the work below and report it. [settled-result]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed",
+                "children": [
+                  {
+                    "key": "sa-work",
+                    "goal": {
+                      "statement": "Do the work with a child and report it. [settled-result]",
+                      "details": null
+                    },
+                    "executionSelection": {
+                      "$binding": "harness",
+                      "pointer": "/selection"
+                    },
+                    "place": "local-computer-sandboxed"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "select": "/data/created"
+      },
+      "retain": "",
+      "assert": [
+        {
+          "pointer": "/*/key",
+          "expect": {
+            "equals": ["sa-waiter", "sa-work"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "sa-work-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "sa-tree",
+          "pointer": "/1/taskId"
+        },
+        "match": {
+          "messageIncludes": [
+            "Do the work with a child and report it. [settled-result]"
+          ],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 3500
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "sa-work-first",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "sa-tree",
+          "pointer": "/1/taskId"
+        }
+      },
+      "retain": "/attempt/number",
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/number",
+          "expect": {
+            "equals": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "sa-work-creates",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "sa-work-request"
+        },
+        "actions": [
+          {
+            "tool": "create_task",
+            "input": {
+              "nodes": [
+                {
+                  "key": "sa-child",
+                  "goal": {
+                    "statement": "Answer once for the work above. [settled-result]",
+                    "details": null
+                  },
+                  "place": "local-computer-sandboxed"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sa-work-created",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "sa-tree",
+          "pointer": "/1/taskId"
+        },
+        "match": {
+          "messageIncludes": [
+            "Do the work with a child and report it. [settled-result]"
+          ],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 3500
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "sa-work-goal-ends",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "sa-work-created"
+        },
+        "actions": [
+          {
+            "say": "settled-result goal turn: the child is started."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sa-child",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "sa-tree",
+              "pointer": "/1/taskId"
+            }
+          }
+        },
+        "select": "/data/task/dependsOn"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "sa-work-told",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.turn",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "sa-tree",
+              "pointer": "/1/taskId"
+            }
+          },
+          "body": {
+            "text": "Where is the work? [settled-result]",
+            "key": "sa-work-told"
+          }
+        }
+      },
+      "retain": "/ok",
+      "assert": [
+        {
+          "pointer": "/ok",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sa-work-asked",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "sa-tree",
+          "pointer": "/1/taskId"
+        },
+        "match": {
+          "messageIncludes": ["Where is the work? [settled-result]"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 3500
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "sa-work-second",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "sa-tree",
+          "pointer": "/1/taskId"
+        }
+      },
+      "retain": "/attempt/number",
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/number",
+          "expect": {
+            "equals": 2
+          }
+        }
+      ]
+    },
+    {
+      "id": "sa-work-says-a",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "sa-work-asked"
+        },
+        "actions": [
+          {
+            "say": "settled-result-A: the child is started; its result is not back yet."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sa-child-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "sa-child",
+          "pointer": "/0/taskId"
+        },
+        "match": {
+          "messageIncludes": [
+            "Answer once for the work above. [settled-result]"
+          ],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 3500
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "sa-child-answers",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "sa-child-request"
+        },
+        "actions": [
+          {
+            "say": "settled-result child: the answer is 42."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sa-work-woken",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "sa-tree",
+          "pointer": "/1/taskId"
+        },
+        "match": {
+          "messageIncludes": ["settled-result child: the answer is 42."],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 3500
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "sa-work-third",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "sa-tree",
+          "pointer": "/1/taskId"
+        }
+      },
+      "retain": "/attempt/number",
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/number",
+          "expect": {
+            "equals": 3
+          }
+        }
+      ]
+    },
+    {
+      "id": "sa-work-settles",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "sa-work-woken"
+        },
+        "actions": {
+          "$binding": "harness",
+          "pointer": "/outer/settle/actions"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sa-work-settling",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "sa-tree",
+          "pointer": "/1/taskId"
+        },
+        "match": {
+          "messageIncludes": [
+            "Do the work with a child and report it. [settled-result]"
+          ],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 3500
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "sa-work-says-b",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "sa-work-settling"
+        },
+        "actions": [
+          {
+            "say": "settled-result-B: the child is back and its answer is checked."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sa-waiter-told",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "sa-tree",
+          "pointer": "/0/taskId"
+        },
+        "match": {
+          "messageIncludes": [
+            "Wait for the work below and report it. [settled-result]"
+          ],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 3500
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/0/parts/0/text",
+          "expect": {
+            "matches": "Result: settled-result-B: the child is back"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/0/parts/0/text",
+          "expect": {
+            "matches": "^(?![\\s\\S]*settled-result-A)"
+          }
+        }
+      ]
+    },
+    {
+      "id": "sa-work-result",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.outputs",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "sa-tree",
+              "pointer": "/1/taskId"
+            }
+          }
+        },
+        "select": "/data/outputs"
+      },
+      "retain": "/*/status",
+      "assert": [
+        {
+          "pointer": "/*/summary",
+          "expect": {
+            "equals": [
+              "settled-result-A: the child is started; its result is not back yet.",
+              "settled-result-B: the child is back and its answer is checked."
+            ]
+          }
+        },
+        {
+          "pointer": "/*/status",
+          "expect": {
+            "equals": ["superseded", "current"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "sa-work-settled",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "sa-tree",
+              "pointer": "/1/taskId"
+            }
+          }
+        },
+        "select": "/data/task/settlement/terminalOutcome/summary"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "settled-result-B: the child is back and its answer is checked."
+          }
+        }
+      ]
+    },
+    {
+      "id": "sa-waiter-answers",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "sa-waiter-told"
+        },
+        "actions": [
+          {
+            "say": "settled-result: the work is back."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sa-waiter-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "sa-tree",
+          "pointer": "/0/taskId"
+        },
+        "timeoutMs": 3500
+      },
+      "retain": "/task/lifecycle",
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    }
+  ]
+}

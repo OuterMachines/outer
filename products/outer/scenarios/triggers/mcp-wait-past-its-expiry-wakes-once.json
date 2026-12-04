@@ -1,0 +1,293 @@
+{
+  "id": "mcp-wait-past-its-expiry-wakes-once",
+  "lane": "L2",
+  "budgetMs": 148000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment, which serves the stand-in site events.test"
+  ],
+  "artifacts": {
+    "suite": "mcp-events",
+    "shows": "A Task whose MCP event wait passes its expiry before the event comes is woken once, told the wait expired, its trigger closed, and a later event wakes nothing"
+  },
+  "requires": ["space", "harness", "me-learned"],
+  "steps": [
+    {
+      "id": "mx",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "mx",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "mx",
+                "goal": {
+                  "statement": "Wait a short while for a note. [mx]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mx-req",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["[mx]"]
+        },
+        "timeoutMs": 30000,
+        "taskId": {
+          "$binding": "mx"
+        }
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mx-waits",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "mx-req"
+        },
+        "actions": [
+          {
+            "tool": "update_task",
+            "input": {
+              "action": "add_trigger",
+              "trigger": {
+                "key": "mx-note",
+                "expiresAt": {
+                  "$secondsFromNow": 25
+                },
+                "source": {
+                  "kind": "source",
+                  "bundle": "outer",
+                  "event": "mcp.event",
+                  "mcp": {
+                    "server": "events",
+                    "event": "note.posted",
+                    "arguments": {
+                      "channel": "mx"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mx-told",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["[mx]", "Added trigger mx-note"]
+        },
+        "timeoutMs": 20000,
+        "taskId": {
+          "$binding": "mx"
+        }
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mx-ends",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "mx-told"
+        },
+        "actions": [
+          {
+            "say": "I wait a short while."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mx-expired",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["[mx]", "Your wait \"mx-note\" expired at"]
+        },
+        "timeoutMs": 60000,
+        "taskId": {
+          "$binding": "mx"
+        }
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mx-closed",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "mx"
+            }
+          }
+        },
+        "select": "/data/task"
+      },
+      "retain": "/status",
+      "assert": [
+        {
+          "pointer": "/triggers",
+          "expect": {
+            "present": false
+          }
+        },
+        {
+          "pointer": "/attempts",
+          "expect": {
+            "length": 2
+          }
+        },
+        {
+          "pointer": "/attempts/0/settlement/terminalOutcome/summary",
+          "expect": {
+            "contains": "the wait expired at"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mx-finishes",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "mx-expired"
+        },
+        "actions": [
+          {
+            "say": "No note came."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mx-emit-late",
+      "operation": "env.mcp-events",
+      "input": {
+        "hostname": "events.test",
+        "emit": {
+          "name": "note.posted",
+          "channel": "mx",
+          "eventId": "mx-late",
+          "data": {
+            "text": "too late"
+          }
+        }
+      },
+      "retain": "/seq",
+      "assert": [
+        {
+          "pointer": "/seq",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mx-not-woken",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["too late"]
+        },
+        "timeoutMs": 8000,
+        "taskId": {
+          "$binding": "mx"
+        }
+      },
+      "expectError": "deadline_exceeded",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    }
+  ]
+}

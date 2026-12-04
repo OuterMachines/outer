@@ -1,0 +1,11 @@
+{
+  "id": "warm-ten-turns-tenth",
+  "template": "warm-ten-turns-template",
+  "substitutions": {
+    "name": "tenth",
+    "task": "10",
+    "position": "tenth",
+    "alive": "ten"
+  },
+  "requires": ["warm-ended-1-09"]
+}

@@ -1,0 +1,200 @@
+{
+  "id": "canceled-task-attempt-ends-on-peer",
+  "lane": "L2",
+  "budgetMs": 60000,
+  "prerequisites": [
+    "The paired configure unit has completed; both Gateways use isolated roots and the same scripted model server"
+  ],
+  "artifacts": {
+    "suite": "paired-gateways",
+    "shows": "A Task created on first and canceled there while its Attempt runs shows that Attempt canceled on second too, not running, so second counts no live Attempt for a Task that ended"
+  },
+  "requires": ["paired-space-id", "paired-first-computer", "harness"],
+  "setup": "paired-gateways/prepare-space",
+  "steps": [
+    {
+      "id": "ctp-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "ctp-task",
+            "space": {
+              "$binding": "paired-space-id"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "ctp-task",
+                "goal": {
+                  "statement": "Run until canceled. [ctp]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": {
+                  "$concat": [
+                    "local-computer-sandboxed@",
+                    {
+                      "$binding": "paired-first-computer"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ctp-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ctp-task"
+        },
+        "match": {
+          "messageIncludes": ["[ctp]"]
+        },
+        "timeoutMs": 15000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "/0/requestId",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ctp-running-on-second",
+      "operation": "wait",
+      "gateway": "second",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "ctp-task"
+              }
+            }
+          },
+          "select": "/data/task"
+        },
+        "pointer": "/attempts/0/status",
+        "expect": {
+          "equals": "running"
+        },
+        "timeoutMs": 15000,
+        "retryStatuses": [404]
+      },
+      "retain": "/attempts/0/status",
+      "assert": [
+        {
+          "pointer": "/attempts/0/status",
+          "expect": {
+            "equals": "running"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ctp-cancel",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.cancel",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "ctp-task"
+            }
+          },
+          "body": {
+            "reason": "End the Task while it runs",
+            "key": "ctp-cancel"
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ctp-canceled-on-first",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "ctp-task"
+        },
+        "settled": true,
+        "timeoutMs": 10000
+      },
+      "retain": "/task/outcome",
+      "assert": [
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "equals": "canceled"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ctp-ended-on-second",
+      "operation": "wait",
+      "gateway": "second",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "ctp-task"
+              }
+            }
+          },
+          "select": "/data/task"
+        },
+        "pointer": "/status",
+        "expect": {
+          "equals": "canceled"
+        },
+        "timeoutMs": 15000
+      },
+      "retain": "/attempts/0/status",
+      "assert": [
+        {
+          "pointer": "/attempts/0/status",
+          "expect": {
+            "equals": "canceled"
+          }
+        }
+      ]
+    }
+  ]
+}

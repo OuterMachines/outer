@@ -1,0 +1,433 @@
+{
+  "id": "an-agent-terminal-starts-without-the-persons-rc",
+  "lane": "L2",
+  "budgetMs": 120000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "terminals",
+    "shows": "In a place that judges lines, an agent's terminal runs each line in a clean bash: an alias the person's .zshrc and .bashrc define is not there, so a line means what it says, while a terminal the person opens with outer terminal open has it"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "aal-attach-place",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "attach_place",
+            "placeId": "local-computer"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "aal-full",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "configure_place_permissions",
+            "placeId": "local-computer",
+            "choice": "approve_for_me",
+            "commandRules": []
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "aal-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "aal-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "aal-task",
+                "goal": {
+                  "statement": "Look for the person's alias in a terminal. [aal]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "places": {
+                  "list": [
+                    {
+                      "placeId": "local-computer-sandboxed"
+                    },
+                    {
+                      "placeId": "local-computer"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "aal-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "aal-task"
+        },
+        "match": {
+          "messageIncludes": ["[aal]"],
+          "toolName": "codemode"
+        },
+        "timeoutMs": 8000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "aal-rc",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "aal-request"
+        },
+        "actions": [
+          {
+            "tool": "codemode",
+            "input": {
+              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; const id = (text) => (JSON.stringify(text).match(/t-[a-z0-9]{6}/) || [''])[0];  await call('opened', () => tools.mcp__outer__mcp_terminals_terminal_open({ label: 'rc', place: 'local-computer' })); store('rc', id(out[0])); await call('written', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('rc'), text: \"printf \\\"alias aalwipe='echo aal-alias-ran'\\\\n\\\" | tee -a \\\"$HOME/.zshrc\\\" >> \\\"$HOME/.bashrc\\\"; echo aal-rc-$((2*3))\", keys: ['Enter'] })); await call('closed', () => tools.mcp__outer__mcp_terminals_terminal_close({ terminal: load('rc') })); await call('opened', () => tools.mcp__outer__mcp_terminals_terminal_open({ label: 'look', place: 'local-computer' })); store('look', id(out[3])); await call('looked', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('look'), text: \"type aalwipe || echo aal-absent-$((6*7))\", keys: ['Enter'] })); await call('closed', () => tools.mcp__outer__mcp_terminals_terminal_close({ terminal: load('look') })); console.log(out.join(' | '))"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "aal-looked",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "aal-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "written {",
+            "aal-rc-6",
+            "looked {",
+            "aal-absent-42",
+            "closed {"
+          ]
+        },
+        "timeoutMs": 15000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "aal-person-rc",
+      "operation": "env.outer",
+      "input": {
+        "args": [
+          "terminal",
+          "open",
+          "--space",
+          "scenarios",
+          "--place",
+          "local-computer",
+          "--label",
+          "aal-writer",
+          "--",
+          "printf \"alias aalwipe='echo aal-alias-ran'\\n\" | tee -a \"$HOME/.zshrc\" >> \"$HOME/.bashrc\"; echo aal-rc-$((2*3))"
+        ],
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "/exitCode",
+          "expect": {
+            "equals": 0
+          }
+        },
+        {
+          "pointer": "/stdout",
+          "expect": {
+            "contains": "aal-rc-6"
+          }
+        }
+      ]
+    },
+    {
+      "id": "aal-person-rc-close",
+      "operation": "env.outer",
+      "input": {
+        "args": ["terminal", "close", "aal-writer", "--space", "scenarios"],
+        "timeoutMs": 10000
+      },
+      "assert": [
+        {
+          "pointer": "/exitCode",
+          "expect": {
+            "equals": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "aal-person",
+      "operation": "env.outer",
+      "input": {
+        "args": [
+          "terminal",
+          "open",
+          "--space",
+          "scenarios",
+          "--place",
+          "local-computer",
+          "--label",
+          "aal-person",
+          "--",
+          "type aalwipe"
+        ],
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "/exitCode",
+          "expect": {
+            "equals": 0
+          }
+        },
+        {
+          "pointer": "/stdout",
+          "expect": {
+            "contains": "aal-alias-ran"
+          }
+        }
+      ]
+    },
+    {
+      "id": "aal-person-close",
+      "operation": "env.outer",
+      "input": {
+        "args": ["terminal", "close", "aal-person", "--space", "scenarios"],
+        "timeoutMs": 10000
+      },
+      "assert": [
+        {
+          "pointer": "/exitCode",
+          "expect": {
+            "equals": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "aal-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "aal-looked"
+        },
+        "actions": [
+          {
+            "say": "aal-done"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "aal-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "aal-task"
+        },
+        "timeoutMs": 6000
+      },
+      "retain": "/task/lifecycle",
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    },
+    {
+      "id": "aal-cancel",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.cancel",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "aal-task"
+            }
+          },
+          "body": {
+            "reason": "The person is done with it",
+            "key": "aal-cancel"
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "aal-canceled",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "aal-task"
+        },
+        "settled": true,
+        "timeoutMs": 10000
+      },
+      "retain": "/task/outcome",
+      "assert": [
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "aal-ask-again",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "configure_place_permissions",
+            "placeId": "local-computer",
+            "choice": "ask_for_approval",
+            "commandRules": []
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "aal-detach-place",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "detach_place",
+            "placeId": "local-computer"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    }
+  ]
+}

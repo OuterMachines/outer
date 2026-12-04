@@ -1,0 +1,605 @@
+{
+  "id": "task-view-keeps-every-turn-in-order",
+  "lane": "L2",
+  "budgetMs": 160000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "task-view",
+    "shows": "After four turns on one standing Task its view holds four turns in order, each with its sequence, the Task's id and its text, and four Attempts"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "ordered",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "ordered",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "ordered",
+                "goal": {
+                  "statement": "Answer each turn briefly and wait for the next turn.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed",
+                "standing": true
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ordered-pending",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "ordered" },
+        "timeoutMs": 20000,
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ],
+      "retain": "/0/requestId"
+    },
+    {
+      "id": "ordered-before",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "ordered"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/attemptId",
+          "expect": {
+            "present": true
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ordered-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ordered-pending"
+        },
+        "actions": [
+          {
+            "say": "First turn complete."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ordered-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "ordered"
+        },
+        "attemptId": {
+          "$binding": "ordered-before",
+          "pointer": "/attempt/attemptId"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ordered-turn-2",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.turn",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "ordered"
+            }
+          },
+          "body": {
+            "text": "Second turn: log tide two.",
+            "key": "ordered-turn-2"
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ordered-turn-2-pending",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "ordered" },
+        "timeoutMs": 20000,
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ],
+      "retain": "/0/requestId"
+    },
+    {
+      "id": "ordered-turn-2-before",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "ordered"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/attemptId",
+          "expect": {
+            "present": true
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ordered-turn-2-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ordered-turn-2-pending"
+        },
+        "actions": [
+          {
+            "say": "Turn 2 logged."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ordered-turn-2-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "ordered"
+        },
+        "attemptId": {
+          "$binding": "ordered-turn-2-before",
+          "pointer": "/attempt/attemptId"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ordered-turn-3",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.turn",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "ordered"
+            }
+          },
+          "body": {
+            "text": "Third turn: log tide three.",
+            "key": "ordered-turn-3"
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ordered-turn-3-pending",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "ordered" },
+        "timeoutMs": 20000,
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ],
+      "retain": "/0/requestId"
+    },
+    {
+      "id": "ordered-turn-3-before",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "ordered"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/attemptId",
+          "expect": {
+            "present": true
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ordered-turn-3-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ordered-turn-3-pending"
+        },
+        "actions": [
+          {
+            "say": "Turn 3 logged."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ordered-turn-3-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "ordered"
+        },
+        "attemptId": {
+          "$binding": "ordered-turn-3-before",
+          "pointer": "/attempt/attemptId"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ordered-turn-4",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.turn",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "ordered"
+            }
+          },
+          "body": {
+            "text": "Fourth turn: log tide four.",
+            "key": "ordered-turn-4"
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ordered-turn-4-pending",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "ordered" },
+        "timeoutMs": 20000,
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ],
+      "retain": "/0/requestId"
+    },
+    {
+      "id": "ordered-turn-4-before",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "ordered"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/attemptId",
+          "expect": {
+            "present": true
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ordered-turn-4-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ordered-turn-4-pending"
+        },
+        "actions": [
+          {
+            "say": "Turn 4 logged."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ordered-turn-4-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "ordered"
+        },
+        "attemptId": {
+          "$binding": "ordered-turn-4-before",
+          "pointer": "/attempt/attemptId"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ordered-turns",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "ordered"
+            }
+          }
+        }
+      },
+      "retain": "/ok",
+      "assert": [
+        {
+          "pointer": "/data/task/content/turns",
+          "expect": {
+            "length": 4
+          }
+        },
+        {
+          "pointer": "/data/task/content/turns/0/sequence",
+          "expect": {
+            "equals": 0
+          }
+        },
+        {
+          "pointer": "/data/task/content/turns/0/taskId",
+          "expect": {
+            "equals": {
+              "$binding": "ordered"
+            }
+          }
+        },
+        {
+          "pointer": "/data/task/content/turns/0/turnId",
+          "expect": {
+            "present": true
+          }
+        },
+        {
+          "pointer": "/data/task/content/turns/1/sequence",
+          "expect": {
+            "equals": 1
+          }
+        },
+        {
+          "pointer": "/data/task/content/turns/1/taskId",
+          "expect": {
+            "equals": {
+              "$binding": "ordered"
+            }
+          }
+        },
+        {
+          "pointer": "/data/task/content/turns/1/submission/parts/0/text",
+          "expect": {
+            "equals": "Second turn: log tide two."
+          }
+        },
+        {
+          "pointer": "/data/task/content/turns/2/sequence",
+          "expect": {
+            "equals": 2
+          }
+        },
+        {
+          "pointer": "/data/task/content/turns/2/taskId",
+          "expect": {
+            "equals": {
+              "$binding": "ordered"
+            }
+          }
+        },
+        {
+          "pointer": "/data/task/content/turns/2/submission/parts/0/text",
+          "expect": {
+            "equals": "Third turn: log tide three."
+          }
+        },
+        {
+          "pointer": "/data/task/content/turns/3/sequence",
+          "expect": {
+            "equals": 3
+          }
+        },
+        {
+          "pointer": "/data/task/content/turns/3/taskId",
+          "expect": {
+            "equals": {
+              "$binding": "ordered"
+            }
+          }
+        },
+        {
+          "pointer": "/data/task/content/turns/3/submission/parts/0/text",
+          "expect": {
+            "equals": "Fourth turn: log tide four."
+          }
+        },
+        {
+          "pointer": "/data/task/attempts",
+          "expect": {
+            "length": 4
+          }
+        }
+      ]
+    }
+  ]
+}

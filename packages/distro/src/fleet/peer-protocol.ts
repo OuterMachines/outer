@@ -1,0 +1,499 @@
+import {
+  PEER_PROTOCOL_HEADER,
+  PEER_PROTOCOL_OLDEST,
+  PEER_PROTOCOL_RANGE_HEADER,
+  PEER_PROTOCOL_VERSION,
+  type PairedComputerUpdate,
+  type PeerProtocolRefusal,
+  PeerProtocolRefusalSchema,
+  PeerProtocolVersionSchema,
+} from "@outer/gate/contracts/computer-pairing"
+import type { SqliteGatewayDatabaseService } from "@outer/gate-adapters/sqlite"
+import { and, gt, isNotNull } from "drizzle-orm"
+import { Clock, Data, Effect, Option, Schema } from "effect"
+import { outerCommandOutbox } from "#outer/database/command-outbox-schema"
+
+type PeerProtocolRange = {
+  readonly oldest: number
+  readonly newest: number
+}
+
+const SPOKEN: PeerProtocolRange = {
+  oldest: PEER_PROTOCOL_OLDEST,
+  newest: PEER_PROTOCOL_VERSION,
+}
+
+export class PeerProtocolRefused extends Data.TaggedError(
+  "PeerProtocolRefused",
+)<{
+  readonly message: string
+  readonly refusal: PeerProtocolRefusal
+}> {}
+
+type HeardProtocol = {
+  readonly range: PeerProtocolRange
+  readonly since: string
+}
+
+const heardProtocols = new WeakMap<object, Map<string, HeardProtocol>>()
+
+type PeerHeardOlderListener = (
+  peerComputerId: string,
+  heard: "protocol" | "addresses",
+) => Effect.Effect<void>
+
+const heardOlderListeners = new WeakMap<object, PeerHeardOlderListener>()
+
+export function whenPeerHeardOlder(
+  database: SqliteGatewayDatabaseService,
+  listener: PeerHeardOlderListener,
+) {
+  heardOlderListeners.set(database.db, listener)
+}
+
+function heardOn(database: SqliteGatewayDatabaseService) {
+  const known = heardProtocols.get(database.db)
+  if (known !== undefined) return known
+  const created = new Map<string, HeardProtocol>()
+  heardProtocols.set(database.db, created)
+  return created
+}
+
+export function peerProtocolRefusedInCause(cause: unknown) {
+  let current = cause
+  for (let depth = 0; depth < 8; depth++) {
+    if (current instanceof PeerProtocolRefused) return Option.some(current)
+    if (!(current instanceof Error)) return Option.none<PeerProtocolRefused>()
+    current = current.cause
+  }
+  return Option.none<PeerProtocolRefused>()
+}
+
+const decodeVersionNumber = Schema.decodeUnknownOption(
+  PeerProtocolVersionSchema,
+)
+
+const decodeVersion = (stated: string | undefined) =>
+  decodeVersionNumber(Number(stated))
+
+function statedRange(
+  version: number,
+  range: string | undefined,
+): PeerProtocolRange {
+  const [oldest, newest] = (range ?? "").split("-").map(decodeVersion)
+  return oldest !== undefined &&
+    newest !== undefined &&
+    Option.isSome(oldest) &&
+    Option.isSome(newest) &&
+    oldest.value <= version &&
+    version <= newest.value
+    ? { oldest: oldest.value, newest: newest.value }
+    : { oldest: version, newest: version }
+}
+
+function commonPeerProtocol(left: PeerProtocolRange, right: PeerProtocolRange) {
+  const newest = Math.min(left.newest, right.newest)
+  return newest >= Math.max(left.oldest, right.oldest)
+    ? Option.some(newest)
+    : Option.none<number>()
+}
+
+function spokenText() {
+  return SPOKEN.oldest === SPOKEN.newest
+    ? `peer protocol ${SPOKEN.newest}`
+    : `peer protocols ${SPOKEN.oldest} to ${SPOKEN.newest}`
+}
+
+function refusalBetween(input: {
+  readonly answering: { readonly computerId: string; readonly protocol: number }
+  readonly asking: { readonly computerId: string; readonly protocol: number }
+  readonly shared: number | undefined
+}): PeerProtocolRefusal {
+  const older =
+    input.asking.protocol < input.answering.protocol
+      ? input.asking
+      : input.answering
+  return {
+    code: "peer_protocol_mismatch",
+    message:
+      input.shared === undefined
+        ? `Computer ${input.asking.computerId} speaks peer protocol ${input.asking.protocol} and computer ${input.answering.computerId} speaks peer protocol ${input.answering.protocol}, so they exchange nothing until computer ${older.computerId} is updated to the newer Outer.`
+        : `Computer ${input.asking.computerId} asked at peer protocol ${input.asking.protocol}, which computer ${input.answering.computerId} does not speak; both speak ${input.shared}, so it asks again at ${input.shared}.`,
+    answering: input.answering,
+    asking: input.asking,
+    update: { computerId: older.computerId },
+  }
+}
+
+function updateMessage(input: {
+  readonly paired: PeerProtocolRange
+  readonly name: string
+}) {
+  return input.paired.newest < SPOKEN.oldest
+    ? `Update Outer on ${input.name}: it speaks peer protocol ${input.paired.newest} and this computer speaks ${spokenText()}, so the two exchange nothing until then.`
+    : `Update Outer on this computer: ${input.name} speaks peer protocol ${input.paired.oldest} or newer and this computer speaks ${spokenText()}, so the two exchange nothing until then.`
+}
+
+export function peerProtocolRefusalSentence(
+  refused: PeerProtocolRefused,
+  peer: { readonly computerId: string; readonly name: string },
+) {
+  const { answering, asking, update } = refused.refusal
+  const theirs = answering.computerId === peer.computerId ? answering : asking
+  const ours = theirs === answering ? asking : answering
+  return update.computerId === peer.computerId
+    ? `Update Outer on ${peer.name}: it speaks peer protocol ${theirs.protocol} and this computer speaks peer protocol ${ours.protocol}, so the two exchange nothing until then.`
+    : `Update Outer on this computer: ${peer.name} speaks peer protocol ${theirs.protocol} and this computer speaks peer protocol ${ours.protocol}, so the two exchange nothing until then.`
+}
+
+function makeParkedCommandsDue(database: SqliteGatewayDatabaseService) {
+  return Effect.gen(function* () {
+    const at = new Date(yield* Clock.currentTimeMillis).toISOString()
+    yield* database.db
+      .update(outerCommandOutbox)
+      .set({ nextAttemptAt: at })
+      .where(
+        and(
+          gt(outerCommandOutbox.nextAttemptAt, at),
+          isNotNull(outerCommandOutbox.lastError),
+        ),
+      )
+      .run()
+  }).pipe(
+    Effect.catch((cause) =>
+      Effect.logWarning(
+        "Commands held for a paired computer's update could not be made due; each waits for its own wake.",
+        { cause },
+      ),
+    ),
+  )
+}
+
+function hear(
+  database: SqliteGatewayDatabaseService,
+  peerComputerId: string,
+  range: PeerProtocolRange,
+) {
+  return Effect.gen(function* () {
+    const heard = heardOn(database)
+    const prior = heard.get(peerComputerId)
+    if (
+      prior?.range.oldest === range.oldest &&
+      prior.range.newest === range.newest
+    )
+      return
+    heard.set(peerComputerId, {
+      range,
+      since: new Date(yield* Clock.currentTimeMillis).toISOString(),
+    })
+    if (Option.isSome(commonPeerProtocol(SPOKEN, range))) {
+      yield* makeParkedCommandsDue(database)
+      return
+    }
+    yield* Effect.logWarning(
+      updateMessage({ paired: range, name: `Computer ${peerComputerId}` }),
+      { peerComputerId, oldest: range.oldest, newest: range.newest },
+    )
+    const listener = heardOlderListeners.get(database.db)
+    if (range.newest < SPOKEN.oldest && listener !== undefined)
+      yield* listener(peerComputerId, "protocol")
+  })
+}
+
+export function heardPeerRangeSinceMillis(
+  database: SqliteGatewayDatabaseService,
+  peerComputerId: string,
+): number | undefined {
+  const since = heardOn(database).get(peerComputerId)?.since
+  return since === undefined ? undefined : Date.parse(since)
+}
+
+export type PeerProtocolGap = "none" | "paired-older" | "paired-newer"
+
+export function peerProtocolGap(
+  database: SqliteGatewayDatabaseService,
+  peerComputerId: string,
+): PeerProtocolGap {
+  const heard = heardOn(database).get(peerComputerId)
+  if (
+    heard === undefined ||
+    Option.isSome(commonPeerProtocol(SPOKEN, heard.range))
+  )
+    return "none"
+  return heard.range.newest < SPOKEN.oldest ? "paired-older" : "paired-newer"
+}
+
+export function olderPeerAddressesHeld(
+  database: SqliteGatewayDatabaseService,
+  peerComputerId: string,
+) {
+  const listener = heardOlderListeners.get(database.db)
+  return listener !== undefined &&
+    peerProtocolGap(database, peerComputerId) === "paired-older"
+    ? listener(peerComputerId, "addresses")
+    : Effect.void
+}
+
+export function peerGapSentence(
+  database: SqliteGatewayDatabaseService,
+  peer: { readonly computerId: string; readonly name: string },
+): string | undefined {
+  const gap = peerProtocolGap(database, peer.computerId)
+  return gap === "paired-older"
+    ? `Update Outer on ${peer.name}: it speaks an older peer protocol than this computer, so the two exchange nothing until then.`
+    : gap === "paired-newer"
+      ? `Update Outer on this computer: ${peer.name} speaks a newer peer protocol, so the two exchange nothing until then.`
+      : undefined
+}
+
+export function peerHeard(
+  database: SqliteGatewayDatabaseService,
+  peerComputerId: string,
+) {
+  const heard = heardOn(database).get(peerComputerId)
+  return (
+    heard !== undefined &&
+    Option.isSome(commonPeerProtocol(SPOKEN, heard.range))
+  )
+}
+
+export function peersSpeakAtLeast(
+  database: SqliteGatewayDatabaseService,
+  peerComputerIds: ReadonlyArray<string>,
+  protocol: number,
+) {
+  return peerComputerIds.every(
+    (peerComputerId) =>
+      (heardOn(database).get(peerComputerId)?.range.newest ?? 0) >= protocol,
+  )
+}
+
+export function peerRefused(
+  database: SqliteGatewayDatabaseService,
+  peerComputerId: string,
+) {
+  const heard = heardOn(database).get(peerComputerId)
+  return (
+    heard !== undefined &&
+    Option.isNone(commonPeerProtocol(SPOKEN, heard.range))
+  )
+}
+
+function agreedOn(
+  database: SqliteGatewayDatabaseService,
+  peerComputerId: string,
+): number {
+  const heard = heardOn(database).get(peerComputerId)
+  return heard === undefined
+    ? SPOKEN.newest
+    : Option.getOrElse(
+        commonPeerProtocol(SPOKEN, heard.range),
+        () => SPOKEN.newest,
+      )
+}
+
+export function peerProtocolInUse(
+  database: SqliteGatewayDatabaseService,
+  peerComputerId: string,
+): number {
+  return agreedOn(database, peerComputerId)
+}
+
+export function atAgreedPeerProtocol<A, E, R>(
+  database: SqliteGatewayDatabaseService,
+  peerComputerId: string,
+  exchange: (agreed: number) => Effect.Effect<A, E, R>,
+): Effect.Effect<A, E, R> {
+  return Effect.suspend(() => {
+    const agreed = agreedOn(database, peerComputerId)
+    return exchange(agreed).pipe(
+      Effect.catchIf(
+        (cause) =>
+          Option.isSome(peerProtocolRefusedInCause(cause)) &&
+          peerHeard(database, peerComputerId) &&
+          agreedOn(database, peerComputerId) !== agreed,
+        () => exchange(agreedOn(database, peerComputerId)),
+      ),
+    )
+  })
+}
+
+export function askedPeerProtocol(
+  headers: Readonly<Record<string, string | undefined>>,
+): number {
+  return Option.getOrElse(
+    Option.filter(
+      decodeVersion(headers[PEER_PROTOCOL_HEADER]),
+      (version) => SPOKEN.oldest <= version && version <= SPOKEN.newest,
+    ),
+    () => SPOKEN.newest,
+  )
+}
+
+export function peerProtocolHeaders(agreed: number) {
+  return {
+    [PEER_PROTOCOL_HEADER]: String(agreed),
+    [PEER_PROTOCOL_RANGE_HEADER]: `${SPOKEN.oldest}-${SPOKEN.newest}`,
+  }
+}
+
+export function answerPeerProtocol<E, R>(input: {
+  readonly database: SqliteGatewayDatabaseService
+  readonly headers: Readonly<Record<string, string | undefined>>
+  readonly asking: string
+  readonly answering: Effect.Effect<string, E, R>
+}) {
+  return Effect.gen(function* () {
+    const version = Option.getOrElse(
+      decodeVersion(input.headers[PEER_PROTOCOL_HEADER]),
+      () => 0,
+    )
+    const stated = statedRange(
+      version,
+      input.headers[PEER_PROTOCOL_RANGE_HEADER],
+    )
+    yield* hear(input.database, input.asking, stated)
+    if (SPOKEN.oldest <= version && version <= SPOKEN.newest) return null
+    const shared = Option.getOrUndefined(commonPeerProtocol(SPOKEN, stated))
+    return refusalBetween({
+      answering: {
+        computerId: yield* input.answering,
+        protocol: SPOKEN.newest,
+      },
+      asking: { computerId: input.asking, protocol: version },
+      shared,
+    })
+  })
+}
+
+export function askPeerProtocol(input: {
+  readonly database: SqliteGatewayDatabaseService
+  readonly peerComputerId: string
+  readonly localComputerId: string
+}) {
+  return Effect.suspend(() => {
+    const heard = heardOn(input.database).get(input.peerComputerId)
+    if (
+      heard === undefined ||
+      Option.isSome(commonPeerProtocol(SPOKEN, heard.range))
+    )
+      return Effect.void
+    const refusal = refusalBetween({
+      answering: {
+        computerId: input.peerComputerId,
+        protocol: heard.range.newest,
+      },
+      asking: { computerId: input.localComputerId, protocol: SPOKEN.newest },
+      shared: undefined,
+    })
+    return Effect.fail(
+      new PeerProtocolRefused({ message: refusal.message, refusal }),
+    )
+  })
+}
+
+export const PEER_PROTOCOL_SPOKEN: PeerProtocolRange = SPOKEN
+
+export function heardOnHello(
+  database: SqliteGatewayDatabaseService,
+  peerComputerId: string,
+  stated: PeerProtocolRange | undefined,
+) {
+  return stated === undefined || stated.oldest > stated.newest
+    ? Effect.void
+    : hear(database, peerComputerId, stated)
+}
+
+export const PEER_PROTOCOL_ANSWERED_RANGE = `${SPOKEN.oldest}-${SPOKEN.newest}`
+
+export function heardOnPairing(input: {
+  readonly database: SqliteGatewayDatabaseService
+  readonly peerComputerId: string
+  readonly headers: Readonly<Record<string, string | undefined>>
+}) {
+  const range = answeredRange(input.headers[PEER_PROTOCOL_RANGE_HEADER])
+  return range === undefined
+    ? Effect.void
+    : hear(input.database, input.peerComputerId, range)
+}
+
+function answeredRange(
+  stated: string | undefined,
+): PeerProtocolRange | undefined {
+  const [oldest, newest] = (stated ?? "").split("-").map(decodeVersion)
+  return oldest !== undefined &&
+    newest !== undefined &&
+    Option.isSome(oldest) &&
+    Option.isSome(newest) &&
+    oldest.value <= newest.value
+    ? { oldest: oldest.value, newest: newest.value }
+    : undefined
+}
+
+export function heardPeerProtocol(input: {
+  readonly database: SqliteGatewayDatabaseService
+  readonly peerComputerId: string
+  readonly status: number
+  readonly headers?: Readonly<Record<string, string | undefined>>
+  readonly body: Effect.Effect<string, unknown>
+}) {
+  return Effect.gen(function* () {
+    if (input.status !== 426) {
+      const range = answeredRange(input.headers?.[PEER_PROTOCOL_RANGE_HEADER])
+      if (range !== undefined)
+        yield* hear(input.database, input.peerComputerId, range)
+      return
+    }
+    const refusal = yield* input.body.pipe(
+      Effect.flatMap(
+        Schema.decodeUnknownEffect(
+          Schema.fromJsonString(PeerProtocolRefusalSchema),
+        ),
+      ),
+      Effect.option,
+    )
+    if (Option.isNone(refusal)) return
+    const answered = refusal.value.answering.protocol
+    const asked = refusal.value.asking.protocol
+    const known = heardOn(input.database).get(input.peerComputerId)
+    const stated = answeredRange(input.headers?.[PEER_PROTOCOL_RANGE_HEADER])
+    yield* hear(
+      input.database,
+      input.peerComputerId,
+      stated ??
+        (known !== undefined &&
+        known.range.newest === answered &&
+        (asked < known.range.oldest || asked > known.range.newest)
+          ? known.range
+          : { oldest: answered, newest: answered }),
+    )
+    yield* Effect.fail(
+      new PeerProtocolRefused({
+        message: refusal.value.message,
+        refusal: refusal.value,
+      }),
+    )
+  })
+}
+
+export function pairedComputerUpdate(input: {
+  readonly database: SqliteGatewayDatabaseService
+  readonly peer: { readonly computerId: string; readonly displayName: string }
+}): PairedComputerUpdate | undefined {
+  const heard = heardOn(input.database).get(input.peer.computerId)
+  if (
+    heard === undefined ||
+    Option.isSome(commonPeerProtocol(SPOKEN, heard.range))
+  )
+    return undefined
+  return {
+    computer: heard.range.newest < SPOKEN.oldest ? "paired" : "this",
+    thisProtocol: SPOKEN.newest,
+    pairedProtocol: heard.range.newest,
+    message: updateMessage({
+      paired: heard.range,
+      name: input.peer.displayName,
+    }),
+    since: heard.since,
+  }
+}

@@ -1,0 +1,374 @@
+{
+  "id": "edit-refuses-what-it-must-not-change",
+  "lane": "L1",
+  "budgetMs": 30000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "core",
+    "shows": "task_files edit refuses a file that is not UTF-8 and leaves its bytes as they were, and write refuses a path inside .GIT, whatever its letter case"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "er-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "er-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "er-task",
+                "goal": {
+                  "statement": "Try edits that must be refused. [erf]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "er-first",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "er-task"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 9000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "er-write",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "er-first"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "write",
+              "path": "folder/er-plain.txt",
+              "text": "plain\n",
+              "checkout": ["folder"]
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "er-written",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "er-task"
+        },
+        "match": {
+          "messageIncludes": ["Made folder/er-plain.txt"]
+        },
+        "timeoutMs": 6000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "er-latin",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "er-written"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "printf 'caf\\351 one\\n' > folder/er-latin1.txt; echo er-latin-made"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "er-latin-made",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "er-task"
+        },
+        "match": {
+          "messageIncludes": ["er-latin-made"]
+        },
+        "timeoutMs": 6000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "er-edit",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "er-latin-made"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "edit",
+              "path": "folder/er-latin1.txt",
+              "old": "one",
+              "new": "two"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "er-edit-refused",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "er-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "folder/er-latin1.txt is not UTF-8 text",
+            "nothing was changed"
+          ]
+        },
+        "timeoutMs": 3000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "er-latin-kept",
+      "operation": "verify.effect",
+      "input": {
+        "kind": "file",
+        "taskId": {
+          "$binding": "er-task"
+        },
+        "path": "folder/er-latin1.txt",
+        "sha256": "f72dc7d68f1f3fac93fb3c4368d6c4bca68cbf128c7c87fdc43d6ddcefb7eae8"
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "passed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "er-git",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "er-edit-refused"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "write",
+              "path": "folder/.GIT/config",
+              "text": "[core]\n"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "er-git-refused",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "er-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "folder/.GIT/config is inside .GIT, which task_files does not change"
+          ]
+        },
+        "timeoutMs": 3000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "er-read-git",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "er-git-refused"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "read",
+              "path": "folder/.Git/HEAD"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "er-read-git-refused",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "er-task"
+        },
+        "match": {
+          "messageIncludes": ["is inside .Git, which task_files does not read"]
+        },
+        "timeoutMs": 3000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "er-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "er-read-git-refused"
+        },
+        "actions": [
+          {
+            "say": "All refused."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,96 @@
+export type {
+  ProcessorAttachmentRef,
+  ProcessorModelContent,
+  ProcessorModelInputImageContent,
+  ProcessorModelInputTextContent,
+} from "./core/model-content.js"
+export {
+  decodeProcessorModelContentOption,
+  ProcessorModelContentSchema,
+  TOOL_FILE_REFERENCE_PREFIX,
+  TOOL_RESULT_IMAGE_MAX_BYTES,
+  TOOL_RESULT_IMAGES_MAX,
+  TOOL_RESULT_IMAGES_MAX_TOTAL_BYTES,
+  toolFileReference,
+  toolFileReferencePath,
+  TURN_IMAGES_MAX,
+  TURN_IMAGES_MAX_TOTAL_BYTES,
+} from "./core/model-content.js"
+export type {
+  ProcessorModelTransportCloseInput,
+  ProcessorModelTransportEvent,
+  ProcessorModelTransportGrantView,
+  ProcessorModelTransportMutationResult,
+  ProcessorModelTransportOpenInput,
+  ProcessorModelTransportOpenOptions,
+  ProcessorModelTransportOpenResult,
+  ProcessorModelTransportRoute,
+  ProcessorModelTransportRuntime,
+  ProcessorModelTransportSendInput,
+  ProcessorModelTransportUsage,
+} from "./model-transport.js"
+export {
+  OUTER_MODEL_TRANSPORT_ACCOUNT_PLACEHOLDER,
+  OUTER_MODEL_TRANSPORT_CREDENTIAL_PLACEHOLDER,
+  OUTER_MODEL_TRANSPORT_PROTOCOL_VERSION,
+  decodeProcessorModelTransportUsage,
+  ProcessorModelTransportError,
+} from "./model-transport.js"
+export type {
+  ProcessorHarnessCallRuntime,
+  ProcessorHarnessChangedToolArguments,
+  ProcessorHarnessModelTransportRuntime,
+  ProcessorHarnessNativeToolRequest,
+} from "@outer/processor/harness-runtime"
+export {
+  beginAuthorizedModelTransportTurn,
+  createAuthorizedModelTransportFetch,
+  createAuthorizedModelTransportWebSocket,
+  type AuthorizedModelTransportWebSocket,
+  openAuthorizedModelTransportWebSocket,
+} from "./model-transport-network.js"
+export {
+  continueToolPreflight,
+  createExternalDirectoryPermissionRequest,
+  isWithinRoot,
+  normalizeAbsolutePath,
+  type ResolvedExternalPathTarget,
+  resolveExternalPathTarget,
+  resolveInternalPathDenialMessage,
+  resolveMountedExternalAccess,
+  shouldRewriteResolvedPath,
+  synthesizePreflightFromAccessHints,
+} from "./preflight.js"
+export { modelRequestWithAgedImages } from "./model-request-images.js"
+export { tool } from "./tool.js"
+export type {
+  ProcessorHarnessModelDescriptor,
+  ProcessorHarnessToolDefinition,
+  ProcessorLlmSession,
+  ProcessorLlmSessionInput,
+  ProcessorLlmTurnInput,
+  ProcessorRunResult,
+  ProcessorSettlementOptions,
+  ProcessorStreamEvent,
+  ProcessorThreadPrompt,
+  ProcessorToolAccessHint,
+  ProcessorToolConfiguration,
+  ProcessorToolDefinition,
+  ProcessorToolDescriptor,
+  ProcessorToolEffects,
+  ProcessorToolInputSchema,
+  ProcessorToolInvocationContext,
+  ProcessorToolOutputSchema,
+  ProcessorToolParseFailure,
+  ProcessorToolParseResult,
+  ProcessorToolParseSuccess,
+  ProcessorToolPermissionRequest,
+  ProcessorToolPreflightContext,
+  ProcessorToolPreflightResult,
+  ProcessorTurnStreamState,
+  ProcessorUserMessagePart,
+  ProcessorMessageFile,
+  RuntimeToolBridge,
+  RuntimeToolContext,
+  RuntimeToolIpcFileStoreDependencies,
+} from "./types.js"

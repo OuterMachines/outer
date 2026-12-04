@@ -1,0 +1,889 @@
+{
+  "id": "installed-plugin-is-in-the-next-account-read",
+  "lane": "L2",
+  "budgetMs": 190000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment",
+    "The person has not finished setup and has never opened the Space scenarios, as configure leaves them; the unit finishes setup the way the app's onboarding does and opens the Space until it reads ready before it makes its Task. Finishing setup also starts every other Space work arrived in while setup was pending, and each Space greets on its first start, so the unit answers every greeting with a rule of its own, waits until its Space's conversation has taken its greeting turn and no Task of the person is running, and gives back configure's rules once the plugin is removed",
+    "The openai plugin is not installed in the account Space and no other Task of the person is running when the unit starts, but for a background turn the configure rule answers"
+  ],
+  "artifacts": {
+    "suite": "plugin-install",
+    "shows": "Plugins, install: three times, the person installs the OpenAI plugin in their account, the third time while a Task of theirs is running, which they make once they have finished setup and their Space reads ready; once the plugins catalog lists it installed, the account list read at once lists the providers the plugin brings, and once it is removed, with no Task of the person running, the account list no longer does",
+    "guards": "A fault that reached a person on 2026-10-19: after the Claude plugin was installed, onboarding's accounts step showed no provider, because a read of the loaded plugin set made while a load was in flight returned the set from before the install; and a fault on main since 2026-10-04: a plugin installed in the account while a Task of the person ran stayed out of the loaded plugin set until the Task ended, though the catalog listed it installed"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "pir-download-1",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.downloads",
+        "input": {
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "occurredAt": "2026-10-19T00:00:00.000Z",
+            "pluginIds": ["openai"]
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "pir-installed-1",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "productPlugins.list",
+          "select": "/data/plugins",
+          "filter": {
+            "pointer": "/pluginId",
+            "equals": "openai"
+          }
+        },
+        "pointer": "/0/installed",
+        "expect": {
+          "equals": true
+        },
+        "timeoutMs": 3000
+      },
+      "assert": [
+        {
+          "pointer": "/0/pluginId",
+          "expect": {
+            "equals": "openai"
+          }
+        },
+        {
+          "pointer": "/0/installed",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pir-providers-1",
+      "operation": "api.get",
+      "input": {
+        "path": "/gateway/v1/internal/users/me/auth/providers",
+        "select": "/data/data/providers"
+      },
+      "assert": [
+        {
+          "pointer": "/*/sourcePlugin/id",
+          "expect": {
+            "contains": "openai"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pir-uninstall-1",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.uninstall",
+        "input": {
+          "path": {
+            "pluginId": "openai"
+          },
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "commandId": "pir-uninstall-1",
+            "reason": "isolated scripted model scenario",
+            "occurredAt": "2026-10-19T00:00:00.000Z"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "pir-removed-1",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "users.me.auth.providers.list",
+          "select": "/data/providers",
+          "filter": {
+            "pointer": "/sourcePlugin/id",
+            "equals": "openai"
+          }
+        },
+        "pointer": "",
+        "expect": {
+          "equals": []
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "pir-download-2",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.downloads",
+        "input": {
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "occurredAt": "2026-10-19T00:00:00.000Z",
+            "pluginIds": ["openai"]
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "pir-installed-2",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "productPlugins.list",
+          "select": "/data/plugins",
+          "filter": {
+            "pointer": "/pluginId",
+            "equals": "openai"
+          }
+        },
+        "pointer": "/0/installed",
+        "expect": {
+          "equals": true
+        },
+        "timeoutMs": 3000
+      },
+      "assert": [
+        {
+          "pointer": "/0/pluginId",
+          "expect": {
+            "equals": "openai"
+          }
+        },
+        {
+          "pointer": "/0/installed",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pir-providers-2",
+      "operation": "api.get",
+      "input": {
+        "path": "/gateway/v1/internal/users/me/auth/providers",
+        "select": "/data/data/providers"
+      },
+      "assert": [
+        {
+          "pointer": "/*/sourcePlugin/id",
+          "expect": {
+            "contains": "openai"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pir-uninstall-2",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.uninstall",
+        "input": {
+          "path": {
+            "pluginId": "openai"
+          },
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "commandId": "pir-uninstall-2",
+            "reason": "isolated scripted model scenario",
+            "occurredAt": "2026-10-19T00:00:00.000Z"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "pir-removed-2",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "users.me.auth.providers.list",
+          "select": "/data/providers",
+          "filter": {
+            "pointer": "/sourcePlugin/id",
+            "equals": "openai"
+          }
+        },
+        "pointer": "",
+        "expect": {
+          "equals": []
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "pir-greetings-answered",
+      "operation": "model.rules",
+      "input": {
+        "rules": [
+          {
+            "id": {
+              "$binding": "harness",
+              "pointer": "/compaction/rule"
+            },
+            "match": {
+              "$binding": "harness",
+              "pointer": "/compaction/request"
+            },
+            "actions": [
+              {
+                "say": {
+                  "$binding": "harness",
+                  "pointer": "/compaction/reply"
+                }
+              }
+            ]
+          },
+          {
+            "id": "background-scribe",
+            "match": {
+              "messageIncludes": ["Your trigger \"every-30-minutes\" fired"]
+            },
+            "actions": [
+              {
+                "say": "Nothing new since the last run."
+              }
+            ]
+          },
+          {
+            "id": "background-reminder",
+            "match": {
+              "messageIncludes": ["Your trigger \"every-hour\" fired"]
+            },
+            "actions": [
+              {
+                "say": "Nothing was forgotten."
+              }
+            ]
+          },
+          {
+            "id": "background-raises",
+            "match": {
+              "messageIncludes": ["raised a problem"]
+            },
+            "actions": [
+              {
+                "say": "Noted."
+              }
+            ]
+          },
+          {
+            "id": "pir-greetings",
+            "match": {
+              "messageIncludes": ["space-first-started"]
+            },
+            "actions": [
+              {
+                "say": "Hello."
+              }
+            ]
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/configured",
+          "expect": {
+            "equals": 5
+          }
+        },
+        {
+          "pointer": "/appliesTo",
+          "expect": {
+            "equals": "future_requests"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pir-main",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "gateway.internal.bots.designate",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "main": true,
+            "look": {
+              "agentName": "Scenarios",
+              "avatar": null,
+              "color": null
+            }
+          }
+        },
+        "select": "/data/setupFinished"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pir-setup",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "gateway.internal.userSetup.update",
+        "input": {
+          "body": {
+            "kind": "complete",
+            "flowVersion": 1
+          }
+        },
+        "select": "/data/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "completed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pir-visit",
+      "operation": "socket.open",
+      "input": {
+        "spaceSlug": "scenarios"
+      },
+      "retain": "/connectionId",
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "open"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pir-space-ready",
+      "operation": "wait",
+      "input": {
+        "kind": "socket",
+        "connectionId": {
+          "$binding": "pir-visit"
+        },
+        "type": "space.startup",
+        "match": {
+          "properties": {
+            "state": "ready"
+          }
+        },
+        "timeoutMs": 60000
+      },
+      "assert": [
+        {
+          "pointer": "/frame/event/properties/state",
+          "expect": {
+            "equals": "ready"
+          }
+        },
+        {
+          "pointer": "/frame/event/properties/reason",
+          "expect": {
+            "present": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "pir-greeting",
+      "operation": "wait",
+      "input": {
+        "kind": "socket",
+        "connectionId": {
+          "$binding": "pir-visit"
+        },
+        "type": "task.attempt.phase",
+        "match": {
+          "properties": {
+            "phase": "working"
+          }
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "/frame/event/spaceId",
+          "expect": {
+            "equals": {
+              "$binding": "space"
+            }
+          }
+        },
+        {
+          "pointer": "/frame/event/properties/phase",
+          "expect": {
+            "equals": "working"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pir-greetings-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.list",
+          "input": {
+            "query": {
+              "status": "running"
+            }
+          },
+          "select": "/data/task"
+        },
+        "pointer": "",
+        "expect": {
+          "equals": []
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "pir-visit-closed",
+      "operation": "socket.close",
+      "input": {
+        "connectionId": {
+          "$binding": "pir-visit"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pir-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "pir-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "pir-task",
+                "goal": {
+                  "statement": "Answer when the scripted reply arrives.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pir-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pir-task"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 6000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pir-running",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "pir-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/endedAt",
+          "expect": {
+            "present": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "pir-download-3",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.downloads",
+        "input": {
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "occurredAt": "2026-10-19T00:00:00.000Z",
+            "pluginIds": ["openai"]
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "pir-installed-3",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "productPlugins.list",
+          "select": "/data/plugins",
+          "filter": {
+            "pointer": "/pluginId",
+            "equals": "openai"
+          }
+        },
+        "pointer": "/0/installed",
+        "expect": {
+          "equals": true
+        },
+        "timeoutMs": 3000
+      },
+      "assert": [
+        {
+          "pointer": "/0/pluginId",
+          "expect": {
+            "equals": "openai"
+          }
+        },
+        {
+          "pointer": "/0/installed",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pir-providers-3",
+      "operation": "api.get",
+      "input": {
+        "path": "/gateway/v1/internal/users/me/auth/providers",
+        "select": "/data/data/providers"
+      },
+      "assert": [
+        {
+          "pointer": "/*/sourcePlugin/id",
+          "expect": {
+            "contains": "openai"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pir-still-running",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "pir-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/attemptId",
+          "expect": {
+            "equals": {
+              "$binding": "pir-running",
+              "pointer": "/attempt/attemptId"
+            }
+          }
+        },
+        {
+          "pointer": "/attempt/endedAt",
+          "expect": {
+            "present": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "pir-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pir-request"
+        },
+        "actions": [
+          {
+            "say": "Done."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pir-settled",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "pir-task"
+        },
+        "timeoutMs": 4000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pir-uninstall-3",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.uninstall",
+        "input": {
+          "path": {
+            "pluginId": "openai"
+          },
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "commandId": "pir-uninstall-3",
+            "reason": "isolated scripted model scenario",
+            "occurredAt": "2026-10-19T00:00:00.000Z"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "pir-removed-3",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "users.me.auth.providers.list",
+          "select": "/data/providers",
+          "filter": {
+            "pointer": "/sourcePlugin/id",
+            "equals": "openai"
+          }
+        },
+        "pointer": "",
+        "expect": {
+          "equals": []
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "pir-rules-restored",
+      "operation": "model.rules",
+      "input": {
+        "rules": [
+          {
+            "id": {
+              "$binding": "harness",
+              "pointer": "/compaction/rule"
+            },
+            "match": {
+              "$binding": "harness",
+              "pointer": "/compaction/request"
+            },
+            "actions": [
+              {
+                "say": {
+                  "$binding": "harness",
+                  "pointer": "/compaction/reply"
+                }
+              }
+            ]
+          },
+          {
+            "id": "background-scribe",
+            "match": {
+              "messageIncludes": ["Your trigger \"every-30-minutes\" fired"]
+            },
+            "actions": [
+              {
+                "say": "Nothing new since the last run."
+              }
+            ]
+          },
+          {
+            "id": "background-reminder",
+            "match": {
+              "messageIncludes": ["Your trigger \"every-hour\" fired"]
+            },
+            "actions": [
+              {
+                "say": "Nothing was forgotten."
+              }
+            ]
+          },
+          {
+            "id": "background-raises",
+            "match": {
+              "messageIncludes": ["raised a problem"]
+            },
+            "actions": [
+              {
+                "say": "Noted."
+              }
+            ]
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/configured",
+          "expect": {
+            "equals": 4
+          }
+        },
+        {
+          "pointer": "/appliesTo",
+          "expect": {
+            "equals": "future_requests"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,422 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "jsPlugins": [
+    {
+      "name": "outer",
+      "specifier": "./scripts/oxlint-plugin-outer.mjs"
+    },
+    {
+      "name": "outer-anti-slop",
+      "specifier": "./scripts/oxlint-plugin-outer-anti-slop/index.ts"
+    }
+  ],
+  "options": {
+    "typeAware": true
+  },
+  "categories": {
+    "suspicious": "warn"
+  },
+  "rules": {
+    "typescript/no-base-to-string": "warn",
+    "require-yield": "off",
+    "no-unassigned-vars": "off",
+    "no-unused-expressions": "off",
+    "no-control-regex": "off",
+    "triple-slash-reference": "off",
+    "no-shadow": "off",
+    "unicorn/consistent-function-scoping": "off",
+    "unicorn/no-array-sort": "off",
+    "unicorn/no-array-reverse": "off",
+    "unicorn/prefer-add-event-listener": "off",
+    "unicorn/require-module-specifiers": "off",
+    "unicorn/require-post-message-target-origin": "off",
+    "no-new": "off",
+    "typescript/no-floating-promises": "warn",
+    "typescript/no-misused-spread": "warn",
+    "outer/no-restated-retry-policy": "error",
+    "outer-anti-slop/no-chained-type-assertions": "error",
+    "outer-anti-slop/no-conditional-empty-object-spread": "error",
+    "outer-anti-slop/no-known-value-widening": "error",
+    "outer-anti-slop/no-module-mocking": "error",
+    "outer-anti-slop/no-object-parameters": "error",
+    "outer-anti-slop/no-reflect-apply": "error",
+    "outer-anti-slop/no-reflect-get": "error",
+    "outer-anti-slop/no-runtime-typeof": [
+      "error",
+      {
+        "allowedFunctions": [
+          {
+            "file": "packages/distro/src/runtime/services/permission-authorization.ts",
+            "names": ["canonicalJson"]
+          }
+        ]
+      }
+    ],
+    "outer-anti-slop/no-shape-in-symbol-names": [
+      "error",
+      {
+        "allowedNames": [
+          "routingShape",
+          "routingShapeDigest",
+          "buttonShapes",
+          "hasSecretShapedText",
+          "SECRET_SHAPED_PATTERNS"
+        ]
+      }
+    ],
+    "outer-anti-slop/no-service-constructor-imports": [
+      "error",
+      {
+        "constructors": [
+          {
+            "source": "#outer/execution-host/plugin-provider",
+            "names": ["makePluginPlaceProvider"],
+            "allowedFiles": [
+              "packages/distro/src/execution-host/plugin-registration.ts"
+            ]
+          },
+          {
+            "source": "@outer/plugin-git",
+            "names": ["makeGitFolderProvider"],
+            "allowedFiles": []
+          },
+          {
+            "source": "@outer/plugin-jujutsu",
+            "names": ["makeJujutsuFolderProvider"],
+            "allowedFiles": []
+          }
+        ],
+        "allowedFiles": [
+          "packages/client/src/testing.ts",
+          "packages/distro/src/database/gateway-connectivity-production.ts",
+          "packages/distro/src/ingress/live-plane.ts",
+          "packages/tool-program-runtime/src/code-mode-runtime.ts",
+          "products/mobile/src/features/activity/live.ts"
+        ]
+      }
+    ],
+    "outer-anti-slop/no-unknown-parameters": [
+      "error",
+      {
+        "allowedFiles": ["packages/utils/src/schema-version.ts"]
+      }
+    ],
+    "outer-anti-slop/no-unknown-returns": "error",
+    "outer-anti-slop/no-unknown-type-aliases": "error",
+    "outer-anti-slop/no-unsafe-dictionary-type": "error",
+    "outer-anti-slop/no-widen-then-assert": "error",
+    "outer-anti-slop/require-safety-comment-for-type-assertion": "error"
+  },
+  "overrides": [
+    {
+      "files": [
+        "packages/**/*.ts",
+        "packages/**/*.tsx",
+        "products/**/*.ts",
+        "products/**/*.tsx",
+        "capabilities/**/*.ts",
+        "capabilities/**/*.tsx",
+        "examples/**/*.ts",
+        "examples/**/*.tsx",
+        "integrations/**/*.ts",
+        "integrations/**/*.tsx"
+      ],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["@astryxdesign/*"],
+                "message": "Astryx is imported only inside @outer/ui-react; consume the Outer-owned component API instead (ui-arch.md \u00a75.1)."
+              },
+              {
+                "group": ["@stylexjs/*"],
+                "message": "StyleX is authored only inside @outer/ui-react; feature code consumes its exported semantic variables and recipes (ui-arch.md \u00a75.2)."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": [
+        "packages/distro/src/task/invocation/scheduler-internal/**/*.ts"
+      ],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": [
+                  "../scheduler",
+                  "../scheduler.*",
+                  "../scheduler-programs/*",
+                  "#outer/task/invocation/scheduler",
+                  "#outer/task/invocation/scheduler.*",
+                  "#outer/task/invocation/scheduler-programs/*"
+                ],
+                "message": "scheduler-internal is pure Tier B code and must not import the scheduler core or scheduler programs."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": [
+        "packages/distro/src/task/invocation/scheduler-programs/**/*.ts"
+      ],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": [
+                  "../scheduler",
+                  "../scheduler.*",
+                  "#outer/task/invocation/scheduler",
+                  "#outer/task/invocation/scheduler.*"
+                ],
+                "message": "scheduler programs must receive dependencies explicitly instead of importing scheduler.ts internals."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["packages/ui-react/**/*.ts", "packages/ui-react/**/*.tsx"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": [
+                  "@astryxdesign/build",
+                  "@astryxdesign/build/*",
+                  "@astryxdesign/theme-*"
+                ],
+                "message": "Astryx integrates through the precompiled-CSS path: no @astryxdesign/build and no upstream theme package; @outer/ui-react generates the Outer theme artifacts."
+              },
+              {
+                "group": ["@stylexjs/eslint-plugin"],
+                "message": "@stylexjs/unplugin compilation is the sole StyleX grammar authority; no lint layer restates StyleX compiler semantics."
+              },
+              {
+                "group": [
+                  "tailwindcss",
+                  "tailwindcss/*",
+                  "@tailwindcss/*",
+                  "tailwind-merge"
+                ],
+                "message": "Tailwind stays confined to the legacy product pipelines; @outer/ui-react styling is StyleX plus the precompiled Astryx CSS."
+              },
+              {
+                "group": ["@outer/app", "@outer/app/*"],
+                "message": "@outer/ui-react is presentation-only and never imports legacy product code."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": [
+        "packages/ui-react/src/**/*.ts",
+        "packages/ui-react/src/**/*.tsx"
+      ],
+      "rules": {
+        "outer/no-raw-react-lifecycle-imports": "error"
+      }
+    },
+    {
+      "files": [
+        "packages/ui-react/src/theme-bridge.tsx",
+        "packages/ui-react/src/presentation-preferences.tsx"
+      ],
+      "rules": {
+        "outer/no-raw-react-lifecycle-imports": "off"
+      }
+    },
+    {
+      "files": [
+        "packages/ui-react/src/**/*.test.ts",
+        "packages/ui-react/src/**/*.test.tsx"
+      ],
+      "rules": {
+        "outer/no-raw-react-lifecycle-imports": "off"
+      }
+    },
+    {
+      "files": [
+        "packages/constellation/src/**/*.ts",
+        "packages/constellation/src/**/*.tsx"
+      ],
+      "rules": {
+        "outer/no-raw-react-lifecycle-imports": "error"
+      }
+    },
+    {
+      "files": [
+        "packages/constellation/src/internal/use-projection.ts",
+        "packages/constellation/src/react-dom.ts",
+        "packages/constellation/src/react-native.ts",
+        "packages/constellation/src/hooks/use-modifier-key-state/use-modifier-key-state.ts"
+      ],
+      "rules": {
+        "outer/no-raw-react-lifecycle-imports": "off"
+      }
+    },
+    {
+      "files": [
+        "packages/constellation/src/**/*.test.ts",
+        "packages/constellation/src/**/*.test.tsx"
+      ],
+      "rules": {
+        "outer/no-raw-react-lifecycle-imports": "off"
+      }
+    },
+    {
+      "files": ["packages/client/src/**/*.ts", "packages/client/src/**/*.tsx"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["@astryxdesign/*"],
+                "message": "Astryx is imported only inside @outer/ui-react; consume the Outer-owned component API instead (ui-arch.md \u00a75.1)."
+              },
+              {
+                "group": ["@stylexjs/*"],
+                "message": "StyleX is authored only inside @outer/ui-react; feature code consumes its exported semantic variables and recipes (ui-arch.md \u00a75.2)."
+              },
+              {
+                "group": [
+                  "@tanstack/react-query",
+                  "@tanstack/react-query/*",
+                  "@tanstack/query-core",
+                  "@tanstack/query-core/*",
+                  "zustand",
+                  "zustand/*",
+                  "jotai",
+                  "jotai/*",
+                  "@effect/atom-react",
+                  "@effect/atom-react/*",
+                  "effect/reactivity",
+                  "effect/reactivity/*"
+                ],
+                "message": "Client feature code consumes Constellation definitions and projections; direct state-engine imports are not application authority."
+              },
+              {
+                "group": [
+                  "@outer/constellation/**",
+                  "!@outer/constellation/presentation-cell-driver",
+                  "!@outer/constellation/react-dom",
+                  "!@outer/constellation/react-native",
+                  "!@outer/constellation/opentui",
+                  "!@outer/constellation/testing"
+                ]
+              }
+            ]
+          }
+        ],
+        "outer/no-raw-react-lifecycle-imports": "error",
+        "outer/no-unowned-react-dom-imports": "error"
+      }
+    },
+    {
+      "files": ["packages/client/src/mount.ts"],
+      "rules": {
+        "outer/no-unowned-react-dom-imports": "off"
+      }
+    },
+    {
+      "files": [
+        "packages/client/src/current-location.ts",
+        "packages/client/src/onboarding-continuation.tsx",
+        "packages/client/src/internal/avatar-preview/avatar-preview.ts"
+      ],
+      "rules": {
+        "outer/no-raw-react-lifecycle-imports": "off"
+      }
+    },
+    {
+      "files": ["packages/client/src/onboarding-continuation.tsx"],
+      "rules": {
+        "outer/no-unowned-react-dom-imports": "off"
+      }
+    },
+    {
+      "files": [
+        "packages/client/src/**/*.test.ts",
+        "packages/client/src/**/*.test.tsx"
+      ],
+      "rules": {
+        "outer/no-raw-react-lifecycle-imports": "off",
+        "outer/no-unowned-react-dom-imports": "off"
+      }
+    },
+    {
+      "files": [
+        "packages/distro/src/task/invocation/scheduler-programs/**/*.test.ts",
+        "packages/settlement/**/*.ts"
+      ],
+      "rules": {
+        "no-restricted-imports": "off",
+        "outer/no-restated-retry-policy": "off"
+      }
+    },
+    {
+      "files": ["packages/invocation-runtime/src/host/llm-host.ts"],
+      "rules": {
+        "unicorn/no-thenable": "off"
+      }
+    },
+    {
+      "files": [
+        "packages/effect-drizzle-sqlite/src/effect-sqlite/driver.ts",
+        "packages/effect-drizzle-sqlite/src/sqlite-core/effect/count.ts",
+        "packages/effect-drizzle-sqlite/src/sqlite-core/effect/db.ts",
+        "packages/effect-drizzle-sqlite/src/sqlite-core/effect/delete.ts",
+        "packages/effect-drizzle-sqlite/src/sqlite-core/effect/insert.ts",
+        "packages/effect-drizzle-sqlite/src/sqlite-core/effect/query.ts",
+        "packages/effect-drizzle-sqlite/src/sqlite-core/effect/raw.ts",
+        "packages/effect-drizzle-sqlite/src/sqlite-core/effect/select.ts",
+        "packages/effect-drizzle-sqlite/src/sqlite-core/effect/session.ts",
+        "packages/effect-drizzle-sqlite/src/sqlite-core/effect/update.ts"
+      ],
+      "rules": {
+        "typescript/no-unsafe-declaration-merging": "off",
+        "typescript/no-unsafe-type-assertion": "off",
+        "typescript/no-unnecessary-type-arguments": "off",
+        "typescript/no-unnecessary-type-parameters": "off"
+      }
+    }
+  ],
+  "ignorePatterns": [
+    "**/node_modules",
+    "**/dist",
+    "**/compiled",
+    "**/.build",
+    "**/.astro",
+    "**/.next",
+    "**/*.astro",
+    "**/*.d.ts",
+    "**/*.d.mts",
+    "**/*.d.cts",
+    "**/*.tsbuildinfo",
+    "**/routeTree.gen.ts",
+    "packages/distro/src/gateway/http/openapi.json",
+    "packages/sdk/src/gate/gen",
+    "products/docs/public/openapi.json",
+    ".agent/**",
+    ".agents/**",
+    ".codex/**",
+    "scripts/oxlint-plugin-outer-anti-slop/**"
+  ]
+}

@@ -1,0 +1,724 @@
+{
+  "id": "crashed-workspace-child-is-canceled-when-its-parent-settles",
+  "lane": "L2",
+  "budgetMs": 270000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "programs",
+    "shows": "A restart cuts off a child that runs in its agent parent's folder. The parent is told in words that say the child did not settle, leaves it and settles itself with update_task settle; the child is canceled with it, its crash still on its Attempt, and a turn sent to it afterwards is refused."
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "ws-full-access",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "configure_place_permissions",
+            "placeId": "local-computer-sandboxed",
+            "choice": "full_access",
+            "commandRules": []
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "ws-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "ws-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "ws-task",
+                "goal": {
+                  "statement": "Write a note, then hand part of the work to a child in your folder.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ws-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ws-task"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ws-first",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "ws-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/number",
+          "expect": {
+            "equals": 1
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ws-write-checkout",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ws-request"
+        },
+        "actions": {
+          "$binding": "harness",
+          "pointer": "/outer/checkout/actions"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ws-write-checked-out",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ws-task"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ws-write",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ws-write-checked-out"
+        },
+        "actions": [
+          {
+            "tool": "write",
+            "input": {
+              "path": "folder/from-parent.txt",
+              "content": "parent-edit"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ws-written",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ws-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "Write a note, then hand part of the work to a child in your folder."
+          ],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 15000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ws-folder",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "ws-task"
+              }
+            }
+          },
+          "select": "/data/task/folderBindings/primaryFolderId"
+        },
+        "pointer": "",
+        "expect": {
+          "present": true
+        },
+        "timeoutMs": 10000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ws-create",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ws-written"
+        },
+        "actions": [
+          {
+            "tool": "create_task",
+            "input": {
+              "key": "workspace-child",
+              "nodes": [
+                {
+                  "key": "workspace-child",
+                  "goal": {
+                    "statement": "Work in your parent's folder.",
+                    "details": null
+                  },
+                  "place": "local-computer-sandboxed:parent",
+                  "executor": {
+                    "kind": "program",
+                    "language": "shell",
+                    "source": "printf x >> folder/ws-runs.txt; sleep 12; printf child-done"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ws-created",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ws-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "Write a note, then hand part of the work to a child in your folder."
+          ],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 15000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ws-waits",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "ws-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/dependencies/taskIds",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ws-child-ran",
+      "operation": "wait",
+      "input": {
+        "kind": "effect",
+        "check": {
+          "kind": "file",
+          "taskId": {
+            "$binding": "ws-task"
+          },
+          "path": {
+            "$concat": ["folder", "/", "ws-runs.txt"]
+          },
+          "equals": "x"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "passed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ws-ends-turn",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ws-created"
+        },
+        "actions": [
+          {
+            "say": "Waiting for the child."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ws-turn-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "ws-task"
+        },
+        "attemptId": {
+          "$binding": "ws-first",
+          "pointer": "/attempt/attemptId"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/endedAt",
+          "expect": {
+            "present": true
+          }
+        },
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "present": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "ws-gateway",
+      "operation": "env.status",
+      "input": {},
+      "assert": [
+        {
+          "pointer": "/processes/0/state",
+          "expect": {
+            "equals": "running"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ws-kill",
+      "operation": "process.interrupt",
+      "input": {
+        "processId": {
+          "$binding": "ws-gateway",
+          "pointer": "/processes/0/processId"
+        },
+        "signal": "SIGKILL"
+      },
+      "assert": [
+        {
+          "pointer": "/delivered",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ws-restart",
+      "operation": "env.restart",
+      "input": {
+        "timeoutMs": 60000
+      },
+      "assert": [
+        {
+          "pointer": "/restarted",
+          "expect": {
+            "equals": true
+          }
+        },
+        {
+          "pointer": "/commandReplay",
+          "expect": {
+            "equals": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "ws-told",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ws-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "did not settle: its Attempt crashed. A message to it resumes it."
+          ],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 60000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ws-restores",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ws-told"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "restore",
+              "paths": ["all"],
+              "to": "base"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ws-restored",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ws-task"
+        },
+        "match": {
+          "messageIncludes": ["folder: took back folder/"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ws-asks-to-settle",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ws-restored"
+        },
+        "actions": {
+          "$binding": "harness",
+          "pointer": "/outer/settle/actions"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ws-after-settle",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ws-task"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ws-leaves",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ws-after-settle"
+        },
+        "actions": [
+          {
+            "say": "The child crashed and I am done without it."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ws-parent-settled",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "settled": true,
+        "taskId": {
+          "$binding": "ws-task"
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ws-child-closed",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "ws-waits",
+              "pointer": "/dependencies/taskIds/0"
+            }
+          }
+        },
+        "select": "/data/task"
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "canceled"
+          }
+        },
+        {
+          "pointer": "/settlement/terminalOutcome/summary",
+          "expect": {
+            "contains": "settled while this Task was held by a crash"
+          }
+        },
+        {
+          "pointer": "/attempts",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/attempts/0/condition",
+          "expect": {
+            "equals": "crashed"
+          }
+        },
+        {
+          "pointer": "/attempts/0/place/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ],
+      "retain": "/status"
+    },
+    {
+      "id": "ws-turn-refused",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.turn",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "ws-waits",
+              "pointer": "/dependencies/taskIds/0"
+            }
+          },
+          "body": {
+            "text": "Run again.",
+            "key": "ws-turn-refused"
+          }
+        }
+      },
+      "expectError": "operation_failed",
+      "assert": [
+        {
+          "pointer": "/error/code",
+          "expect": {
+            "equals": "operation_failed"
+          }
+        },
+        {
+          "pointer": "/error/message",
+          "expect": {
+            "contains": "thread_resolved"
+          }
+        }
+      ]
+    }
+  ]
+}

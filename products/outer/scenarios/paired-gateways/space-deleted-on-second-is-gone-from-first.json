@@ -1,0 +1,513 @@
+{
+  "id": "space-deleted-on-second-is-gone-from-first",
+  "lane": "L2",
+  "budgetMs": 180000,
+  "prerequisites": [
+    "The paired configure unit and the prepare-space setup have completed; both Gateways use isolated roots and the same scripted model server"
+  ],
+  "artifacts": {
+    "suite": "paired-gateways",
+    "shows": "A Space second deletes while the two cannot reach each other, holding a Task second holds because second is the Space's manager computer and a message first sent it meanwhile, is gone from first once the link is back: first no longer lists the Space or its Tasks, and the Task answers 404 there, so the message does not stay sending",
+    "guards": "On 2026-11-15 a Space deleted on one computer stayed on its paired computer: the paired computer only folded the deletion's mount removals as an archive, kept the Space's Tasks readable, and a message to one of them read sending for good; before that, on 2026-11-14, a command the other computer could not take waited about 5 hours over 16 tries"
+  },
+  "requires": ["harness", "paired-second-computer"],
+  "setup": "paired-gateways/prepare-space",
+  "steps": [
+    {
+      "id": "sdr-space",
+      "gateway": "second",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.create",
+        "input": {
+          "body": {
+            "slug": "refusal-guard",
+            "displayName": "Refusal guard"
+          }
+        },
+        "select": "/data/space/id"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sdr-first-lists-space",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "spaces.list",
+          "select": "/data/spaces/*/slug"
+        },
+        "pointer": "",
+        "expect": {
+          "contains": "refusal-guard"
+        },
+        "timeoutMs": 30000,
+        "retryStatuses": [400, 404, 409, 503]
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "contains": "refusal-guard"
+          }
+        }
+      ]
+    },
+    {
+      "id": "sdr-space-has-place",
+      "gateway": "second",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "users.me.spaces.executionSettings.get",
+          "input": {
+            "path": {
+              "spaceSlug": "refusal-guard"
+            }
+          },
+          "select": "/data/places",
+          "filter": {
+            "pointer": "/attached",
+            "equals": true
+          }
+        },
+        "pointer": "/0/placeId",
+        "expect": {
+          "present": true
+        },
+        "timeoutMs": 30000,
+        "retryStatuses": [400, 404, 409, 503]
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sdr-thinks-on-second",
+      "gateway": "second",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "refusal-guard"
+          },
+          "body": {
+            "kind": "set_manager_computers",
+            "managerComputers": [
+              {
+                "kind": "computer",
+                "computer": {
+                  "$binding": "paired-second-computer"
+                }
+              }
+            ]
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "sdr-second-is-manager-computer",
+      "gateway": "second",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "users.me.spaces.executionSettings.get",
+          "input": {
+            "path": {
+              "spaceSlug": "refusal-guard"
+            }
+          },
+          "select": "/data/managerComputers/0"
+        },
+        "pointer": "/thinksHere",
+        "expect": {
+          "equals": true
+        },
+        "timeoutMs": 30000,
+        "retryStatuses": [400, 404, 409, 503]
+      },
+      "assert": [
+        {
+          "pointer": "/computer/computerId",
+          "expect": {
+            "equals": {
+              "$binding": "paired-second-computer"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "sdr-task",
+      "gateway": "second",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "sdr-task",
+            "space": {
+              "$binding": "sdr-space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "sdr-task",
+                "goal": {
+                  "statement": "sdr waits in a Space second deletes.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sdr-first-reads-task",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "sdr-task"
+              }
+            }
+          },
+          "select": "/data/task/taskId"
+        },
+        "pointer": "",
+        "expect": {
+          "equals": {
+            "$binding": "sdr-task"
+          }
+        },
+        "timeoutMs": 60000,
+        "retryStatuses": [400, 404, 409, 503]
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": {
+              "$binding": "sdr-task"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "sdr-cut",
+      "operation": "env.link",
+      "input": {
+        "state": "cut"
+      },
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "cut"
+          }
+        }
+      ]
+    },
+    {
+      "id": "sdr-declaration-settles",
+      "gateway": "second",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "spaces.retention.status",
+          "input": {
+            "path": {
+              "spaceSlug": "refusal-guard"
+            }
+          },
+          "select": "/data/declarationHash"
+        },
+        "pointer": "",
+        "expect": {
+          "present": true
+        },
+        "steadyForMs": 1000,
+        "timeoutMs": 30000,
+        "retryStatuses": [409, 503]
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sdr-declaration",
+      "gateway": "second",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "spaces.retention.status",
+        "input": {
+          "path": {
+            "spaceSlug": "refusal-guard"
+          }
+        },
+        "select": "/data/declarationHash"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sdr-preview",
+      "gateway": "second",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "spaces.retention.deletionPreview",
+        "input": {
+          "path": {
+            "spaceSlug": "refusal-guard"
+          },
+          "body": {
+            "expectedDeclarationHash": {
+              "$binding": "sdr-declaration"
+            }
+          }
+        },
+        "select": "/data/previewToken"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sdr-deleted",
+      "gateway": "second",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "spaces.retention.deleteSpace",
+        "input": {
+          "path": {
+            "spaceSlug": "refusal-guard"
+          },
+          "body": {
+            "previewToken": {
+              "$binding": "sdr-preview"
+            },
+            "confirmation": "refusal-guard"
+          }
+        },
+        "select": "/data/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "completed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "sdr-turn",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.turn",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "sdr-task"
+            }
+          },
+          "body": {
+            "text": "sdr message after its Space was deleted.",
+            "key": "sdr-turn"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sdr-sending",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.transcript",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "sdr-task"
+            }
+          }
+        },
+        "select": "/data/items"
+      },
+      "assert": [
+        {
+          "pointer": "/*/delivery/state",
+          "expect": {
+            "contains": "sending"
+          }
+        }
+      ]
+    },
+    {
+      "id": "sdr-restored",
+      "operation": "env.link",
+      "input": {
+        "state": "restored"
+      },
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "restored"
+          }
+        }
+      ]
+    },
+    {
+      "id": "sdr-space-gone-from-first",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "spaces.list",
+          "select": "/data/spaces",
+          "filter": {
+            "pointer": "/slug",
+            "equals": "refusal-guard"
+          }
+        },
+        "pointer": "",
+        "expect": {
+          "equals": []
+        },
+        "timeoutMs": 30000,
+        "retryStatuses": [400, 404, 409, 503]
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "sdr-tasks-gone-from-first",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.listSummaries",
+          "input": {
+            "query": {
+              "spaceSlug": "refusal-guard"
+            }
+          },
+          "select": "/data/task"
+        },
+        "pointer": "",
+        "expect": {
+          "equals": []
+        },
+        "timeoutMs": 30000,
+        "retryStatuses": [409, 503]
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "sdr-task-404-on-first",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "sdr-task"
+            }
+          }
+        },
+        "select": "/data/task/taskId"
+      },
+      "expectError": "operation_failed",
+      "assert": [
+        {
+          "pointer": "/error/message",
+          "expect": {
+            "contains": "HTTP 404"
+          }
+        }
+      ]
+    }
+  ]
+}

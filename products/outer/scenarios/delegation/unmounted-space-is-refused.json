@@ -1,0 +1,304 @@
+{
+  "id": "unmounted-space-is-refused",
+  "lane": "L2",
+  "budgetMs": 60000,
+  "prerequisites": [
+    "The harness's configure unit has run: the Space scenarios, the harness, its provider and local-computer, the sandboxed local place, the model hold"
+  ],
+  "artifacts": {
+    "suite": "delegation",
+    "shows": "A conversation root that has delegated into a Space is refused once that Space is no longer mounted beneath it: the author's mounts are read when the command runs",
+    "step": "execution-core 4A",
+    "staysRefused": true
+  },
+  "requires": ["space", "harness", "ds-pier", "ds-dock", "sm-created"],
+  "steps": [
+    {
+      "id": "um-moved",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "gateway.internal.mounts.set",
+        "input": {
+          "path": {
+            "spaceSlug": "dock"
+          },
+          "body": {
+            "parentSpaceSlug": null
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "um-message",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "turns.submit",
+        "input": {
+          "body": {
+            "idempotencyKey": "um-message",
+            "to": {
+              "kind": "space",
+              "spaceId": {
+                "$binding": "ds-pier"
+              }
+            },
+            "submission": {
+              "kind": "prompt",
+              "parts": [
+                {
+                  "kind": "text",
+                  "text": "Create work in Dock and wait for it."
+                }
+              ]
+            },
+            "requestedAt": "2026-10-12T00:00:00.000Z"
+          }
+        },
+        "select": "/data/outcome"
+      },
+      "retain": "",
+      "assert": [
+        {
+          "pointer": "/kind",
+          "expect": {
+            "equals": "task_steered"
+          }
+        },
+        {
+          "pointer": "/spaceId",
+          "expect": {
+            "equals": {
+              "$binding": "ds-pier"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "um-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "um-message", "pointer": "/rootId" },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "um-attempt",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "um-message",
+          "pointer": "/rootId"
+        }
+      },
+      "retain": "/attempt/attemptId",
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/attemptId",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "um-create",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "um-request"
+        },
+        "actions": [
+          {
+            "tool": "create_task",
+            "input": {
+              "key": "um-create",
+              "space": {
+                "$binding": "ds-dock"
+              },
+              "roots": true,
+              "nodes": [
+                {
+                  "key": "um-never",
+                  "goal": {
+                    "statement": "Never created.",
+                    "details": null
+                  },
+                  "place": "local-computer-sandboxed"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "um-refused",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "um-message", "pointer": "/rootId" },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages",
+          "expect": {
+            "length": 9
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/8/parts/0/text",
+          "expect": {
+            "equals": {
+              "$concat": [
+                "outside_subtree: Space ",
+                {
+                  "$binding": "ds-dock"
+                },
+                " is not this Space or a descendant within the author's visibility."
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "um-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "um-refused"
+        },
+        "actions": [
+          {
+            "say": "Dock is out of reach."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "um-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "um-message",
+          "pointer": "/rootId"
+        },
+        "attemptId": {
+          "$binding": "um-attempt"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/attempt/outcome",
+      "assert": [
+        {
+          "pointer": "/attempt/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "um-quiet",
+      "operation": "model.pending",
+      "input": {
+        "taskId": { "$binding": "um-message", "pointer": "/rootId" },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/count",
+          "expect": {
+            "equals": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "um-dock-restored",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "gateway.internal.mounts.set",
+        "input": {
+          "path": {
+            "spaceSlug": "dock"
+          },
+          "body": {
+            "parentSpaceSlug": "pier"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    }
+  ]
+}

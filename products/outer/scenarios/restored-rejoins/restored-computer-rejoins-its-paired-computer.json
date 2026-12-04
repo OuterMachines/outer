@@ -1,0 +1,132 @@
+{
+  "id": "restored-computer-rejoins-its-paired-computer",
+  "lane": "L2",
+  "budgetMs": 220000,
+  "prerequisites": [
+    "The paired configure unit has completed and the shared Space is prepared on both Gateways",
+    "The environment's Gateways take scheduled backups"
+  ],
+  "artifacts": {
+    "suite": "restored-rejoins",
+    "shows": "The first computer is restored from its backup as a new computer; the second computer, which was paired with the original, takes the restored computer in its place by itself: both hold the pairing under one pair id, and the second no longer lists the original as active"
+  },
+  "requires": [
+    "paired-space-id",
+    "paired-first-computer",
+    "paired-second-computer",
+    "harness"
+  ],
+  "steps": [
+    {
+      "id": "rrj-restore",
+      "operation": "env.restore",
+      "input": {
+        "timeoutMs": 120000
+      },
+      "assert": [
+        {
+          "pointer": "/restored",
+          "expect": {
+            "equals": true
+          }
+        },
+        {
+          "pointer": "/current/computerId",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rrj-second-holds",
+      "operation": "wait",
+      "gateway": "second",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "computers.pair.overview",
+          "select": "/data/computers",
+          "filter": {
+            "pointer": "/computer/identity/computerId",
+            "equals": {
+              "$binding": "rrj-restore",
+              "pointer": "/current/computerId"
+            }
+          }
+        },
+        "pointer": "/0/status",
+        "expect": {
+          "equals": "active"
+        },
+        "timeoutMs": 60000
+      },
+      "retain": "/0/pairId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rrj-first-holds",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "computers.pair.overview",
+          "select": "/data/computers",
+          "filter": {
+            "pointer": "/pairId",
+            "equals": {
+              "$binding": "rrj-second-holds"
+            }
+          }
+        },
+        "pointer": "/0/computer/identity/computerId",
+        "expect": {
+          "equals": {
+            "$binding": "paired-second-computer"
+          }
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/status",
+      "assert": [
+        {
+          "pointer": "/0/status",
+          "expect": {
+            "equals": "active"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rrj-original-not-active",
+      "operation": "api.invoke",
+      "gateway": "second",
+      "input": {
+        "operationId": "computers.pair.overview",
+        "select": "/data/computers",
+        "filter": {
+          "pointer": "/computer/identity/computerId",
+          "equals": {
+            "$binding": "paired-first-computer"
+          }
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/*/status",
+          "expect": {
+            "noneEquals": "active"
+          }
+        }
+      ]
+    }
+  ],
+  "setup": "paired-gateways/prepare-space"
+}

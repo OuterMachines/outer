@@ -1,0 +1,480 @@
+{
+  "id": "restricting-the-space-owner-leaves-the-member-the-folder",
+  "lane": "L2",
+  "budgetMs": 170000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment",
+    "member-reads-the-shared-space has made the second person a member of scenarios",
+    "member-work-waits-for-a-place-that-runs-it has let people in scenarios run work in the owner's sandbox"
+  ],
+  "artifacts": {
+    "suite": "shared-space",
+    "shows": "In the shared Space, the owner attaches a Folder and restricts the Space's owner from it; the owner's next Task is placed in the sandbox without the Folder and ends its turn done, and the member's next Task is placed in the sandbox with it bound and named and ends its turn done",
+    "guards": "A restriction of the space_owner grant class matched every person, so it hid the Folder from every Task in the Space, the member's included, where it should hide it from the Space's owner alone"
+  },
+  "requires": ["space", "harness", "sap-person", "mw-opened"],
+  "steps": [
+    {
+      "id": "ro-ledger",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "spaceFolders.register",
+        "input": {
+          "body": {
+            "spaceId": {
+              "$binding": "space"
+            },
+            "displayName": "ro ledger",
+            "mentionHandle": "ro-ledger",
+            "boundaryRequirement": null,
+            "family": "materializable_file_tree",
+            "kindId": "outer.native.managed-file-tree",
+            "descriptorSchemaVersion": "managed-file-tree-descriptor.v1",
+            "descriptor": {},
+            "credentialBinding": null
+          }
+        },
+        "select": "/data/folderId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ro-ledger-attach",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "spaceFolders.attach",
+        "input": {
+          "body": {
+            "folderId": {
+              "$binding": "ro-ledger"
+            },
+            "spaceId": {
+              "$binding": "space"
+            }
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "ro-restrict",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "spaceFolders.restrict",
+        "input": {
+          "body": {
+            "folderId": {
+              "$binding": "ro-ledger"
+            },
+            "subject": {
+              "kind": "grant_class",
+              "grantClass": "space_owner"
+            }
+          }
+        },
+        "select": "/data"
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "active"
+          }
+        },
+        {
+          "pointer": "/folderId",
+          "expect": {
+            "equals": {
+              "$binding": "ro-ledger"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "ro-owner-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "ro-owner-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "ro-owner-task",
+                "goal": {
+                  "statement": "Answer once, then finish. [ro-owner]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ro-owner-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["[ro-owner]"]
+        },
+        "timeoutMs": 40000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ro-owner-running",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "ro-owner-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/attemptId",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ro-owner-unbound",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "ro-owner-task"
+            }
+          }
+        },
+        "select": "/data/task/folderBindings/bindings/*/folderId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "noneEquals": {
+              "$binding": "ro-ledger"
+            }
+          }
+        },
+        {
+          "pointer": "",
+          "expect": {
+            "minLength": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ro-owner-not-named",
+      "operation": "model.pending",
+      "input": {
+        "match": {
+          "messageIncludes": ["[ro-owner]"],
+          "systemIncludes": "ro-ledger/"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/count",
+          "expect": {
+            "equals": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "ro-owner-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ro-owner-request"
+        },
+        "actions": [
+          {
+            "say": "ro-owner-finished"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ro-owner-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "ro-owner-task"
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ro-member-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "ro-member-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "ro-member-task",
+                "goal": {
+                  "statement": "Answer once, then finish. [ro-member]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ],
+      "person": "second"
+    },
+    {
+      "id": "ro-member-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["[ro-member]"]
+        },
+        "timeoutMs": 40000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ro-member-running",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "ro-member-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/attemptId",
+          "expect": {
+            "present": true
+          }
+        }
+      ],
+      "person": "second"
+    },
+    {
+      "id": "ro-member-bound",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "ro-member-task"
+            }
+          }
+        },
+        "select": "/data/task/folderBindings/bindings/*/folderId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "contains": {
+              "$binding": "ro-ledger"
+            }
+          }
+        }
+      ],
+      "person": "second"
+    },
+    {
+      "id": "ro-member-named",
+      "operation": "model.pending",
+      "input": {
+        "match": {
+          "messageIncludes": ["[ro-member]"],
+          "systemIncludes": "ro-ledger/"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/count",
+          "expect": {
+            "equals": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ro-member-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ro-member-request"
+        },
+        "actions": [
+          {
+            "say": "ro-member-finished"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ro-member-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "ro-member-task"
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ro-quiet",
+      "operation": "model.pending",
+      "input": {
+        "match": {
+          "messageIncludes": ["[ro-"]
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/count",
+          "expect": {
+            "equals": 0
+          }
+        }
+      ]
+    }
+  ]
+}

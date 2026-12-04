@@ -1,0 +1,215 @@
+{
+  "id": "sandboxed-command-cannot-reach-the-gateways-socket",
+  "lane": "L1",
+  "budgetMs": 30000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "local-places",
+    "shows": "A command a Task runs in this computer's sandbox cannot connect to the Unix socket the Gateway listens on for this computer's places, while the same command runs and answers there as usual"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "sk-socket",
+      "operation": "env.status",
+      "input": {},
+      "retain": "/placesSocket",
+      "assert": [
+        {
+          "pointer": "/placesSocket",
+          "expect": {
+            "matches": "/s$"
+          }
+        }
+      ]
+    },
+    {
+      "id": "sk-full",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "configure_place_permissions",
+            "placeId": "local-computer-sandboxed",
+            "choice": "full_access",
+            "commandRules": []
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "sk-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "sk-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "sk-task",
+                "goal": {
+                  "statement": "Try the Gateway's socket, then finish. [sk-task]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sk-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "sk-task"
+        },
+        "match": {
+          "messageIncludes": ["[sk-task]"]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "sk-try",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "sk-request"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": {
+                "$concat": [
+                  "/usr/bin/perl -MIO::Socket::UNIX -e '$g=IO::Socket::UNIX->new(Peer=>$ARGV[0]) ? \"connected\" : \"refused ($!)\"; print \"sk-gateway-socket=$g\\n\"' ",
+                  {
+                    "$binding": "sk-socket"
+                  },
+                  "; echo sk-place-works-$((6*7))"
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sk-refused",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "sk-task"
+        },
+        "match": {
+          "messageIncludes": ["sk-gateway-socket=refused", "sk-place-works-42"]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "sk-finish",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "sk-refused"
+        },
+        "actions": [
+          {
+            "say": "The Gateway's socket was out of reach."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sk-settled",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "sk-task"
+        },
+        "timeoutMs": 10000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+diff --git a/lib/util/runtime-features.js b/lib/util/runtime-features.js
+--- a/lib/util/runtime-features.js
++++ b/lib/util/runtime-features.js
+@@ -6,5 +6,5 @@
+ const lazyLoaders = {
+   __proto__: null,
+   'node:crypto': () => require('node:crypto'),
+-  'node:sqlite': () => require('node:sqlite')
++  'node:sqlite': () => { throw Object.assign(new Error('node:sqlite is unavailable in Bun artifacts'), { code: 'ERR_UNKNOWN_BUILTIN_MODULE' }) }
+ }

@@ -1,0 +1,330 @@
+{
+  "id": "shell-in-the-model-only-place-is-refused",
+  "lane": "L1",
+  "budgetMs": 30000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment",
+    "The browse plugin is listed in the product's marketplace, as a prepared product lists it"
+  ],
+  "artifacts": {
+    "suite": "place-hosted-tools",
+    "shows": "A Task makes local-computer-model-only, a place that runs no command, its place in use in the middle of its turn; its next bash is refused before anything starts with that place's own sentence and the place where bash runs; with the Space's list in use again its bash runs in the sandbox"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "phm",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "phm",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "phm",
+                "goal": {
+                  "statement": "Use the model-only place. [pht-mo]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "phm-first",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "phm"
+        },
+        "match": {
+          "messageIncludes": ["[pht-mo]"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "phm-use",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "phm-first"
+        },
+        "actions": [
+          {
+            "tool": "places",
+            "input": {
+              "use": "local-computer-model-only"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "phm-used",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "phm"
+        },
+        "match": {
+          "messageIncludes": [
+            "[pht-mo]",
+            "local-computer-model-only is now the place in use"
+          ]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "phm-bash",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "phm-used"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "echo phm-ran-$((6*7))"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "phm-refused",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "phm"
+        },
+        "match": {
+          "messageIncludes": [
+            "[pht-mo]",
+            "local-computer-model-only does not host bash. The model-only place runs no command: a Task there only talks to its model, so nothing ran; bash runs in local-computer-sandboxed."
+          ]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "phm-back",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "phm-refused"
+        },
+        "actions": [
+          {
+            "tool": "places",
+            "input": {
+              "use": "default"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "phm-default",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "phm"
+        },
+        "match": {
+          "messageIncludes": ["[pht-mo]", "It follows the Space's list"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "phm-bash-again",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "phm-default"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "echo phm-sandbox-ran-$((6*7))"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "phm-ran",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "phm"
+        },
+        "match": {
+          "messageIncludes": ["[pht-mo]", "phm-sandbox-ran-42"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "phm-done",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "phm-ran"
+        },
+        "actions": [
+          {
+            "say": "Done."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "phm-settled",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "phm"
+              }
+            }
+          },
+          "select": "/data/task/attempts/0/status"
+        },
+        "pointer": "",
+        "expect": {
+          "equals": "completed"
+        },
+        "timeoutMs": 20000,
+        "retryStatuses": [404, 409, 503]
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "completed"
+          }
+        }
+      ]
+    }
+  ]
+}

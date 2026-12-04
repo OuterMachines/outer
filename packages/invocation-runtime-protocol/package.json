@@ -1,0 +1,101 @@
+{
+  "$schema": "https://json.schemastore.org/package.json",
+  "name": "@outer/invocation-runtime-protocol",
+  "version": "0.10.0",
+  "type": "module",
+  "description": "Shared invocation-runtime envelope contracts for host and place communication.",
+  "license": "Apache-2.0",
+  "scripts": {
+    "typecheck": "effect-tsgo tsrs --noEmit",
+    "build": "bun -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && effect-tsgo tsrs --declaration --declarationMap"
+  },
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "development": "./src/index.ts",
+      "default": "./dist/index.js"
+    },
+    "./codec": {
+      "types": "./src/codec.ts",
+      "development": "./src/codec.ts",
+      "default": "./dist/codec.js"
+    },
+    "./transport-policy": {
+      "types": "./src/transport-policy.ts",
+      "development": "./src/transport-policy.ts",
+      "default": "./dist/transport-policy.js"
+    },
+    "./workspace-file": {
+      "types": "./src/workspace-file.ts",
+      "development": "./src/workspace-file.ts",
+      "default": "./dist/workspace-file.js"
+    },
+    "./place": {
+      "types": "./src/place.ts",
+      "development": "./src/place.ts",
+      "default": "./dist/place.js"
+    }
+  },
+  "files": [
+    "LICENSE",
+    "NOTICE",
+    "dist"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "./codec": {
+        "types": "./dist/codec.d.ts",
+        "default": "./dist/codec.js"
+      },
+      "./transport-policy": {
+        "types": "./dist/transport-policy.d.ts",
+        "default": "./dist/transport-policy.js"
+      },
+      "./workspace-file": {
+        "types": "./dist/workspace-file.d.ts",
+        "default": "./dist/workspace-file.js"
+      },
+      "./place": {
+        "types": "./dist/place.d.ts",
+        "default": "./dist/place.js"
+      }
+    },
+    "imports": {
+      "#transport-routes": {
+        "types": "./dist/transport-routes.d.ts",
+        "default": "./dist/transport-routes.js"
+      },
+      "#transport-policy": {
+        "types": "./dist/transport-policy.d.ts",
+        "default": "./dist/transport-policy.js"
+      }
+    }
+  },
+  "dependencies": {
+    "@outer/gate": "workspace:*",
+    "@outer/settlement": "workspace:*",
+    "@outer/utils": "workspace:*",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "typescript": "catalog:"
+  },
+  "imports": {
+    "#transport-routes": {
+      "types": "./src/transport-routes.ts",
+      "development": "./src/transport-routes.ts",
+      "default": "./dist/transport-routes.js"
+    },
+    "#transport-policy": {
+      "types": "./src/transport-policy.ts",
+      "development": "./src/transport-policy.ts",
+      "default": "./dist/transport-policy.js"
+    }
+  }
+}

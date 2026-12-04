@@ -1,0 +1,1 @@
+export const DEFAULT_LOCAL_SERVER_PROFILE_NAME = "Outer"

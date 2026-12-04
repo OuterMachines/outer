@@ -1,0 +1,344 @@
+{
+  "id": "forbidden-command-is-refused-through-wrappers",
+  "lane": "L2",
+  "budgetMs": 140000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "core",
+    "shows": "With a sandbox command rule that forbids touch, a Pi Task's one bash command that would run touch through a shell's script with an argument after it, through env, and through xargs is refused before anything runs, the refusal naming each of the three parts, and no file was made; the unit then gives the sandbox back its asking choice with no rules, as configure left it",
+    "guards": "A fault that reached main by 2026-11-18: a command rule was matched against each part's own first word only, so bash -c 'touch x' name, env touch x and echo x | xargs touch ran under a rule that forbade touch, in the sandbox and in the Linux VM"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "cr-forbid",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "configure_place_permissions",
+            "placeId": "local-computer-sandboxed",
+            "choice": "ask_for_approval",
+            "commandRules": [
+              {
+                "prefix": ["touch"],
+                "decision": "forbidden"
+              }
+            ]
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "cr-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "cr-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "cr-task",
+                "goal": {
+                  "statement": "Run one command, then finish. [cr-task]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cr-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "cr-task"
+        },
+        "match": {
+          "messageIncludes": ["[cr-task]"]
+        },
+        "timeoutMs": 40000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "cr-command",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "cr-request"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "bash -c 'touch temporary/cr-made.txt' cr; env touch temporary/cr-made.txt; echo temporary/cr-made.txt | xargs touch; echo cr-ran"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cr-after",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "cr-task"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "cr-list",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "cr-after"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "test -e temporary/cr-made.txt; echo cr-exists-$?"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cr-after-list",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "cr-task"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "cr-refused",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.transcript",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "cr-task"
+            }
+          }
+        },
+        "select": "/data/items",
+        "filter": {
+          "pointer": "/name",
+          "equals": "bash"
+        }
+      },
+      "retain": "/0/outputs/result",
+      "assert": [
+        {
+          "pointer": "/0/kind",
+          "expect": {
+            "equals": "tool_call"
+          }
+        },
+        {
+          "pointer": "/0/outputs/result",
+          "expect": {
+            "matches": "forbids touch temporary/cr-made\\.txt and env touch temporary/cr-made\\.txt and xargs touch, part of bash -c"
+          }
+        }
+      ]
+    },
+    {
+      "id": "cr-nothing-made",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.transcript",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "cr-task"
+            }
+          }
+        },
+        "select": "/data/items",
+        "filter": {
+          "pointer": "/name",
+          "equals": "bash"
+        }
+      },
+      "retain": "/1/outputs/result",
+      "assert": [
+        {
+          "pointer": "/1/outputs/result",
+          "expect": {
+            "matches": "cr-exists-1"
+          }
+        }
+      ]
+    },
+    {
+      "id": "cr-finish",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "cr-after-list"
+        },
+        "actions": [
+          {
+            "say": "cr-task-result"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cr-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "cr-task"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "cr-rules-back",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "configure_place_permissions",
+            "placeId": "local-computer-sandboxed",
+            "choice": "ask_for_approval",
+            "commandRules": []
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    }
+  ]
+}

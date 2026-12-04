@@ -1,0 +1,238 @@
+{
+  "$schema": "https://json.schemastore.org/package.json",
+  "name": "@outer/authoring",
+  "version": "0.10.0",
+  "type": "module",
+  "description": "Plugin package and service authoring primitives for Outer.",
+  "license": "Apache-2.0",
+  "imports": {
+    "#outer-authoring/types": {
+      "types": "./src/types.ts",
+      "development": "./src/types.ts",
+      "default": "./dist/types.js"
+    },
+    "#outer-authoring/*": {
+      "types": "./src/*.ts",
+      "development": "./src/*.ts",
+      "default": "./dist/*.js"
+    },
+    "#outer-authoring-scripts/*": "./scripts/*.ts"
+  },
+  "scripts": {
+    "typecheck": "effect-tsgo tsrs --noEmit && effect-tsgo tsrs --noEmit -p tsconfig.scripts.json",
+    "build": "bun -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && bun x --bun effect-tsgo tsrs --declaration --declarationMap",
+    "prepare:plugin": "bun --conditions=development ./scripts/prepare-plugin.ts",
+    "refresh:runtime-pack-provision": "bun --conditions=development ./scripts/refresh-runtime-pack-provision.ts",
+    "create:plugin": "bun --conditions=development ./scripts/create-plugin.ts",
+    "try:tool": "bun --conditions=development ./scripts/try-plugin-tool.ts",
+    "create:space": "bun --conditions=development ./scripts/create-space.ts",
+    "verify:runtime-pack-sources": "bun --conditions=development ./scripts/verify-runtime-pack-provision-sources.ts"
+  },
+  "exports": {
+    "./build-cache-pruning": "./scripts/build-cache-pruning.ts",
+    "./development-plugins": "./scripts/development-plugins.ts",
+    "./resolve-development-plugin": "./scripts/resolve-development-plugin.ts",
+    ".": {
+      "types": "./src/index.ts",
+      "development": "./src/index.ts",
+      "default": "./dist/index.js"
+    },
+    "./runtime": {
+      "types": "./src/runtime.ts",
+      "development": "./src/runtime.ts",
+      "default": "./dist/runtime.js"
+    },
+    "./plugin": {
+      "types": "./src/plugin.ts",
+      "development": "./src/plugin.ts",
+      "default": "./dist/plugin.js"
+    },
+    "./plugin-load-policy": {
+      "types": "./src/plugin-load-policy.ts",
+      "development": "./src/plugin-load-policy.ts",
+      "default": "./dist/plugin-load-policy.js"
+    },
+    "./source-plugin": {
+      "types": "./src/source-plugin.ts",
+      "development": "./src/source-plugin.ts",
+      "default": "./dist/source-plugin.js"
+    },
+    "./plugin-runtime": {
+      "types": "./src/plugin-runtime.ts",
+      "development": "./src/plugin-runtime.ts",
+      "default": "./dist/plugin-runtime.js"
+    },
+    "./plugin-runtime-entrypoint-source": {
+      "types": "./src/plugin-runtime-entrypoint-source.ts",
+      "development": "./src/plugin-runtime-entrypoint-source.ts",
+      "default": "./dist/plugin-runtime-entrypoint-source.js"
+    },
+    "./bundler-path-boundary": {
+      "types": "./src/bundler-path-boundary.ts",
+      "development": "./src/bundler-path-boundary.ts",
+      "default": "./dist/bundler-path-boundary.js"
+    },
+    "./declarative-bundle": {
+      "types": "./src/declarative-bundle.ts",
+      "development": "./src/declarative-bundle.ts",
+      "default": "./dist/declarative-bundle.js"
+    },
+    "./declarative-bundle-schema": {
+      "types": "./src/declarative-bundle-schema.ts",
+      "development": "./src/declarative-bundle-schema.ts",
+      "default": "./dist/declarative-bundle-schema.js"
+    },
+    "./presentation-contribution": {
+      "types": "./src/presentation-contribution.ts",
+      "development": "./src/presentation-contribution.ts",
+      "default": "./dist/presentation-contribution.js"
+    },
+    "./presentation-authoring": {
+      "types": "./src/presentation-authoring.ts",
+      "development": "./src/presentation-authoring.ts",
+      "default": "./dist/presentation-authoring.js"
+    },
+    "./runtime-pack-provision-refresh": {
+      "types": "./src/runtime-pack-provision-refresh.ts",
+      "development": "./src/runtime-pack-provision-refresh.ts",
+      "default": "./dist/runtime-pack-provision-refresh.js"
+    },
+    "./react": {
+      "types": "./src/react.tsx",
+      "development": "./src/react.tsx",
+      "default": "./dist/react.js"
+    },
+    "./sidecar-payload": {
+      "types": "./src/sidecar-payload.ts",
+      "development": "./src/sidecar-payload.ts",
+      "default": "./dist/sidecar-payload.js"
+    },
+    "./gateway-api-client": {
+      "types": "./src/gateway-api-client.ts",
+      "development": "./src/gateway-api-client.ts",
+      "default": "./dist/gateway-api-client.js"
+    },
+    "./prepared-output": {
+      "types": "./src/prepared-output.ts",
+      "development": "./src/prepared-output.ts",
+      "default": "./dist/prepared-output.js"
+    },
+    "./plugin-data": {
+      "types": "./src/plugin-data.ts",
+      "development": "./src/plugin-data.ts",
+      "default": "./dist/plugin-data.js"
+    },
+    "./model-catalog": {
+      "types": "./src/model-catalog.ts",
+      "development": "./src/model-catalog.ts",
+      "default": "./dist/model-catalog.js"
+    },
+    "./model-discovery": {
+      "types": "./src/model-discovery.ts",
+      "development": "./src/model-discovery.ts",
+      "default": "./dist/model-discovery.js"
+    },
+    "./prepare-assets": {
+      "types": "./src/prepare-assets.ts",
+      "development": "./src/prepare-assets.ts",
+      "default": "./dist/prepare-assets.js"
+    }
+  },
+  "files": [
+    "LICENSE",
+    "NOTICE",
+    "dist"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "./runtime": {
+        "types": "./dist/runtime.d.ts",
+        "default": "./dist/runtime.js"
+      },
+      "./plugin": {
+        "types": "./dist/plugin.d.ts",
+        "default": "./dist/plugin.js"
+      },
+      "./plugin-load-policy": {
+        "types": "./dist/plugin-load-policy.d.ts",
+        "default": "./dist/plugin-load-policy.js"
+      },
+      "./source-plugin": {
+        "types": "./dist/source-plugin.d.ts",
+        "default": "./dist/source-plugin.js"
+      },
+      "./plugin-runtime": {
+        "types": "./dist/plugin-runtime.d.ts",
+        "default": "./dist/plugin-runtime.js"
+      },
+      "./plugin-runtime-entrypoint-source": {
+        "types": "./dist/plugin-runtime-entrypoint-source.d.ts",
+        "default": "./dist/plugin-runtime-entrypoint-source.js"
+      },
+      "./bundler-path-boundary": {
+        "types": "./dist/bundler-path-boundary.d.ts",
+        "default": "./dist/bundler-path-boundary.js"
+      },
+      "./declarative-bundle": {
+        "types": "./dist/declarative-bundle.d.ts",
+        "default": "./dist/declarative-bundle.js"
+      },
+      "./declarative-bundle-schema": {
+        "types": "./dist/declarative-bundle-schema.d.ts",
+        "default": "./dist/declarative-bundle-schema.js"
+      },
+      "./presentation-contribution": {
+        "types": "./dist/presentation-contribution.d.ts",
+        "default": "./dist/presentation-contribution.js"
+      },
+      "./presentation-authoring": {
+        "types": "./dist/presentation-authoring.d.ts",
+        "default": "./dist/presentation-authoring.js"
+      },
+      "./runtime-pack-provision-refresh": {
+        "types": "./dist/runtime-pack-provision-refresh.d.ts",
+        "default": "./dist/runtime-pack-provision-refresh.js"
+      },
+      "./react": {
+        "types": "./dist/react.d.ts",
+        "default": "./dist/react.js"
+      },
+      "./sidecar-payload": {
+        "types": "./dist/sidecar-payload.d.ts",
+        "default": "./dist/sidecar-payload.js"
+      },
+      "./prepared-output": {
+        "types": "./dist/prepared-output.d.ts",
+        "default": "./dist/prepared-output.js"
+      },
+      "./plugin-data": {
+        "types": "./dist/plugin-data.d.ts",
+        "default": "./dist/plugin-data.js"
+      },
+      "./prepare-assets": {
+        "types": "./dist/prepare-assets.d.ts",
+        "default": "./dist/prepare-assets.js"
+      }
+    }
+  },
+  "dependencies": {
+    "@outer/gate": "workspace:*",
+    "@outer/processor": "workspace:*",
+    "@outer/services": "workspace:*",
+    "@outer/utils": "workspace:*",
+    "@effect/platform-node": "catalog:",
+    "effect": "catalog:",
+    "react": "catalog:"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "@types/react": "catalog:",
+    "typescript": "catalog:",
+    "@outer/process-environment": "workspace:*"
+  }
+}

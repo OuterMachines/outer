@@ -1,0 +1,285 @@
+{
+  "id": "restored-computer-runs-a-task-from-the-other",
+  "lane": "L2",
+  "budgetMs": 620000,
+  "prerequisites": [
+    "restored-computer-rejoins-its-paired-computer has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "restored-rejoins",
+    "shows": "Once the Space's places are on the restored computer, a Task the second computer starts for the restored computer's sandbox reaches the model from the restored computer, runs in its sandbox there and is done, read on the second computer"
+  },
+  "requires": ["paired-space-id", "rrj-restore", "harness"],
+  "steps": [
+    {
+      "id": "rrt-key-again",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.auth.providers.apiKey.set",
+        "input": {
+          "path": {
+            "providerId": "anthropic"
+          },
+          "body": {
+            "apiKey": "sk-ant-scripted-scenarios"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "rrt-space-moved",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "users.me.spaces.executionSettings.get",
+          "input": {
+            "path": {
+              "spaceSlug": "scenarios"
+            }
+          },
+          "select": "/data/places",
+          "filter": {
+            "pointer": "/attached",
+            "equals": true
+          }
+        },
+        "pointer": "/*/computer/computerId",
+        "expect": {
+          "contains": {
+            "$binding": "rrj-restore",
+            "pointer": "/current/computerId"
+          }
+        },
+        "timeoutMs": 420000
+      },
+      "retain": "/0/placeId",
+      "assert": [
+        {
+          "pointer": "/*/computer/computerId",
+          "expect": {
+            "contains": {
+              "$binding": "rrj-restore",
+              "pointer": "/current/computerId"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "rrt-second-sees",
+      "operation": "wait",
+      "gateway": "second",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "users.me.spaces.executionSettings.get",
+          "input": {
+            "path": {
+              "spaceSlug": "scenarios"
+            }
+          },
+          "select": "/data/places",
+          "filter": {
+            "pointer": "/computer/computerId",
+            "equals": {
+              "$binding": "rrj-restore",
+              "pointer": "/current/computerId"
+            }
+          }
+        },
+        "pointer": "/0/placeId",
+        "expect": {
+          "equals": "local-computer-sandboxed"
+        },
+        "timeoutMs": 60000,
+        "retryStatuses": [404, 409, 503]
+      },
+      "retain": "/0/placeId",
+      "assert": [
+        {
+          "pointer": "/0/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rrt-task",
+      "operation": "api.invoke",
+      "gateway": "second",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "rrt-task",
+            "space": {
+              "$binding": "paired-space-id"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "rrt-task",
+                "goal": {
+                  "statement": "A Task the second computer starts on the restored first's sandbox.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": {
+                  "$concat": [
+                    "local-computer-sandboxed@",
+                    {
+                      "$binding": "rrj-restore",
+                      "pointer": "/current/computerId"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rrt-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "rrt-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "A Task the second computer starts on the restored first's sandbox."
+          ],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 60000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "rrt-running",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "rrt-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/computerId",
+          "expect": {
+            "equals": {
+              "$binding": "rrj-restore",
+              "pointer": "/current/computerId"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "rrt-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "rrt-request"
+        },
+        "actions": [
+          {
+            "say": "Ran on the restored computer."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rrt-done",
+      "operation": "wait",
+      "gateway": "second",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "rrt-task"
+        },
+        "timeoutMs": 60000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        },
+        {
+          "pointer": "/attempt/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/computerId",
+          "expect": {
+            "equals": {
+              "$binding": "rrj-restore",
+              "pointer": "/current/computerId"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "setup": "paired-gateways/prepare-space"
+}

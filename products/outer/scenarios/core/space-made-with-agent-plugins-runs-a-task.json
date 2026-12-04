@@ -1,0 +1,415 @@
+{
+  "id": "space-made-with-agent-plugins-runs-a-task",
+  "lane": "L2",
+  "budgetMs": 120000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "core",
+    "step": "execution-core 4A",
+    "shows": "Creating a Space can name the agent plugins it starts with. A create that names a plugin which is not a harness or a model provider is refused and no Space is made. A Space created with Pi and its provider has them enabled from its first commit: once its place is the sandbox alone, a Task that names no harness runs on Pi and ends done",
+    "cannotAssert": "This is the one unit whose Space has a harness before it has a place; its own computer is detached before the plugin that offers it is enabled, so nothing it starts by itself can land there"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "mr-wrong-refused",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.create",
+        "input": {
+          "body": {
+            "slug": "made-wrong",
+            "displayName": "Made wrong",
+            "agentPlugins": ["pi", "git"]
+          }
+        },
+        "select": "/data/space/id"
+      },
+      "assert": [
+        {
+          "pointer": "/error/refusal/status",
+          "expect": {
+            "equals": 400
+          }
+        },
+        {
+          "pointer": "/error/message",
+          "expect": {
+            "contains": "git is not a plugin this product offers"
+          }
+        }
+      ],
+      "expectError": "operation_failed"
+    },
+    {
+      "id": "mr-wrong-absent",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.get",
+        "input": {
+          "path": {
+            "spaceSlug": "made-wrong"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "/error/refusal/status",
+          "expect": {
+            "oneOf": [400, 404]
+          }
+        }
+      ],
+      "expectError": "operation_failed"
+    },
+    {
+      "id": "mr-space",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.create",
+        "input": {
+          "body": {
+            "slug": "made-ready",
+            "displayName": "Made ready",
+            "agentPlugins": ["pi", "anthropic"]
+          }
+        },
+        "select": "/data/space/id"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mr-detach-own-computer",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "made-ready"
+          },
+          "body": {
+            "kind": "detach_place",
+            "placeId": "local-computer"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "mr-local-computer",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.enable",
+        "input": {
+          "path": {
+            "pluginId": "local-computer"
+          },
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "commandId": "mr-local-computer",
+            "reason": "isolated scripted model scenario",
+            "occurredAt": "2026-10-12T00:00:00.000Z",
+            "space": "made-ready"
+          }
+        },
+        "select": "/data/action"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mr-attach-sandbox",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "made-ready"
+          },
+          "body": {
+            "kind": "attach_place",
+            "placeId": "local-computer-sandboxed"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "mr-sandbox-permissions",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "made-ready"
+          },
+          "body": {
+            "kind": "configure_place_permissions",
+            "placeId": "local-computer-sandboxed",
+            "choice": "ask_for_approval",
+            "commandRules": []
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "mr-sandbox-default",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "made-ready"
+          },
+          "body": {
+            "kind": "set_default_place",
+            "placeId": "local-computer-sandboxed"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "mr-attached",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.get",
+        "input": {
+          "path": {
+            "spaceSlug": "made-ready"
+          }
+        },
+        "select": "/data/places"
+      },
+      "retain": "/*/placeId",
+      "assert": [
+        {
+          "pointer": "/*/placeId",
+          "expect": {
+            "equals": [
+              "local-computer-sandboxed",
+              "local-computer-unsafe",
+              "local-computer"
+            ]
+          }
+        },
+        {
+          "pointer": "/*/attached",
+          "expect": {
+            "equals": [true, false, false]
+          }
+        },
+        {
+          "pointer": "/*/isDefault",
+          "expect": {
+            "equals": [true, false, false]
+          }
+        }
+      ]
+    },
+    {
+      "id": "mr-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "mr-task",
+            "space": {
+              "$binding": "mr-space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "mr-task",
+                "goal": {
+                  "statement": "Answer once, then finish. [made-ready]",
+                  "details": null
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mr-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["Answer once, then finish. [made-ready]"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "mr-running",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "mr-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/task/spaceId",
+          "expect": {
+            "equals": {
+              "$binding": "mr-space"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "mr-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "mr-request"
+        },
+        "actions": [
+          {
+            "say": "made-ready-result"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mr-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "mr-task"
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/task/lifecycle",
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mr-on-pi",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "mr-task"
+            }
+          }
+        },
+        "select": "/data/task"
+      },
+      "retain": "/executionSelection/selection/processorId",
+      "assert": [
+        {
+          "pointer": "/executionSelection/selection/processorId",
+          "expect": {
+            "equals": "pi"
+          }
+        },
+        {
+          "pointer": "/attempts/*/place/placeId",
+          "expect": {
+            "everyEquals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    }
+  ]
+}

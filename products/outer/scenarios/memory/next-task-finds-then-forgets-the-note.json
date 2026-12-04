@@ -1,0 +1,380 @@
+{
+  "id": "next-task-finds-then-forgets-the-note",
+  "lane": "L2",
+  "budgetMs": 180000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment",
+    "remembered-note-lands-in-the-notes has remembered journey-note in scenarios"
+  ],
+  "artifacts": {
+    "suite": "memory",
+    "shows": "The next Task's memory search finds the note an earlier Task remembered; it forgets the note and its search no longer finds it, and the Space's notes Folder's head is a version written by it; a later Task's search finds nothing; both Tasks ran in the sandbox and ended done"
+  },
+  "requires": ["space", "harness", "rn-notes"],
+  "steps": [
+    {
+      "id": "fn-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "fn-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "fn-task",
+                "goal": {
+                  "statement": "Forget the preference, then finish. [fn-task]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "fn-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "fn-task"
+        },
+        "match": {
+          "messageIncludes": ["[fn-task]"],
+          "toolName": "codemode"
+        },
+        "timeoutMs": 40000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "fn-running",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "fn-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "fn-forget",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "fn-request"
+        },
+        "actions": [
+          {
+            "tool": "codemode",
+            "input": {
+              "code": "try { const found = JSON.stringify(await tools.mcp__outer__mcp_memory_search_memory({ query: 'green tea' })); console.log(found.includes('journey-fact-green-tea') ? 'fn-before-yes' : 'fn-before-no') } catch (error) { console.log('fn-search-refused ' + String(error && error.message)) } let out = []; try { out.push('fn-forgot ' + JSON.stringify(await tools.mcp__outer__mcp_memory_forget({ id: 'journey-note' }))) } catch (error) { out.push('fn-forget-refused ' + String(error && error.message)) } try { const found = JSON.stringify(await tools.mcp__outer__mcp_memory_search_memory({ query: 'green tea' })); out.push(found.includes('journey-fact-green-tea') ? 'fn-after-yes' : 'fn-after-no') } catch (error) { out.push('fn-search-refused ' + String(error && error.message)) } console.log(out.join(' | '))"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "fn-reported",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "fn-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "[fn-task]",
+            "fn-before-yes",
+            "fn-forgot",
+            "fn-after-no"
+          ]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "fn-finish",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "fn-reported"
+        },
+        "actions": [
+          {
+            "say": "fn-done"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "fn-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "fn-task"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "fn-head",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "spaceFolders.head",
+        "input": {
+          "query": {
+            "folderId": {
+              "$binding": "rn-notes",
+              "pointer": "/0/folderId"
+            }
+          }
+        },
+        "select": "/data"
+      },
+      "assert": [
+        {
+          "pointer": "/producerTaskRef/taskId",
+          "expect": {
+            "equals": {
+              "$binding": "fn-task"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "fn-later",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "fn-later",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "fn-later",
+                "goal": {
+                  "statement": "Search memory once, then finish. [fn-later]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "fn-later-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "fn-later"
+        },
+        "match": {
+          "messageIncludes": ["[fn-later]"],
+          "toolName": "codemode"
+        },
+        "timeoutMs": 40000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ],
+      "retain": "/0/requestId"
+    },
+    {
+      "id": "fn-later-search",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "fn-later-request"
+        },
+        "actions": [
+          {
+            "tool": "codemode",
+            "input": {
+              "code": "try { const found = JSON.stringify(await tools.mcp__outer__mcp_memory_search_memory({ query: 'green tea' })); console.log(found.includes('journey-fact-green-tea') ? 'fn-later-yes' : 'fn-later-no') } catch (error) { console.log('fn-search-refused ' + String(error && error.message)) }"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "fn-later-reported",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "fn-later"
+        },
+        "match": {
+          "messageIncludes": ["[fn-later]", "fn-later-no"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "fn-later-finish",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "fn-later-reported"
+        },
+        "actions": [
+          {
+            "say": "fn-later-done"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "fn-later-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "fn-later"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    }
+  ]
+}

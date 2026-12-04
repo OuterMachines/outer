@@ -1,0 +1,386 @@
+{
+  "id": "shell-runs-only-where-a-place-hosts-it",
+  "lane": "L1",
+  "budgetMs": 30000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment",
+    "The browse plugin is listed in the product's marketplace, as a prepared product lists it"
+  ],
+  "artifacts": {
+    "suite": "place-hosted-tools",
+    "shows": "In a Space whose places are the sandbox and a browser app, Pi's places answer lists Pi's file and shell tools on the sandbox, with what the sandbox cannot do, and says browse-chrome is a browser app that runs only its own tools; bash's place argument names the sandbox as the place it runs in; a bash aimed at browse-chrome is refused before anything starts, naming where bash runs, and a bash with no place runs in the sandbox"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "pht-browse",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.downloads",
+        "input": {
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "occurredAt": "2026-11-25T00:00:00.000Z",
+            "space": "scenarios",
+            "pluginIds": ["browse"]
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "pht-browse-installed",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "productPlugins.list",
+          "select": "/data/plugins",
+          "filter": {
+            "pointer": "/pluginId",
+            "equals": "browse"
+          }
+        },
+        "pointer": "/0/installed",
+        "expect": {
+          "equals": true
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/0/installed",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pht-app-place",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.plugins.settings.update",
+        "input": {
+          "path": {
+            "pluginId": "browse"
+          },
+          "body": {
+            "space": "scenarios",
+            "settings": {
+              "places": ["browse-chrome"]
+            }
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "pht",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "pht",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "pht",
+                "goal": {
+                  "statement": "Look at the places and run a command. [pht-app]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pht-first",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pht"
+        },
+        "match": {
+          "messageIncludes": ["[pht-app]"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/conversation/tools/*/name",
+          "expect": {
+            "contains": "bash"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pht-places",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pht-first"
+        },
+        "actions": [
+          {
+            "tool": "places",
+            "input": {}
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pht-listed",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pht"
+        },
+        "match": {
+          "messageIncludes": [
+            "[pht-app]",
+            "Pi's file and shell tools (4 tools)",
+            "(The sandbox has no screen",
+            "browse-chrome: a browser app, ",
+            ", so it runs only its own tools: Browse"
+          ]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pht-aimed",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pht-listed"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "echo pht-app-ran-$((6*7))",
+              "place": "browse-chrome"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pht-refused",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pht"
+        },
+        "match": {
+          "messageIncludes": [
+            "[pht-app]",
+            "browse-chrome is a browser app, so it runs only its own tools; bash runs in local-computer-sandboxed."
+          ]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pht-here",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pht-refused"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "echo pht-sandbox-ran-$((6*7))"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pht-ran",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pht"
+        },
+        "match": {
+          "messageIncludes": ["[pht-app]", "pht-sandbox-ran-42"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pht-done",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pht-ran"
+        },
+        "actions": [
+          {
+            "say": "Done."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pht-settled",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "pht"
+              }
+            }
+          },
+          "select": "/data/task/attempts/0/status"
+        },
+        "pointer": "",
+        "expect": {
+          "equals": "completed"
+        },
+        "timeoutMs": 20000,
+        "retryStatuses": [404, 409, 503]
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "completed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pht-never-ran",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "pht"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    }
+  ]
+}

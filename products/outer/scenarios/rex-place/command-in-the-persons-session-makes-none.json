@@ -1,0 +1,357 @@
+{
+  "id": "command-in-the-persons-session-makes-none",
+  "lane": "L1",
+  "budgetMs": 30000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment",
+    "The attach-rex setup unit has attached Rex on this computer to the Space and its Rex server runs"
+  ],
+  "artifacts": {
+    "suite": "rex-place",
+    "shows": "A Task lists Rex's sessions with rex ls and rex session ls, then runs a command in a Rex session that is not its own by naming it with -s: the command runs there, and the test's own Rex server holds no session named after the Task, since a command that names a session, or only reads Rex as a whole, makes the Task none. Until 2026-12-01 each of them made one, which stayed empty in the person's Rex"
+  },
+  "requires": ["space", "harness", "rx-attached"],
+  "setup": "rex-place/attach-rex",
+  "steps": [
+    {
+      "id": "rn-allow",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.plugins.settings.update",
+        "input": {
+          "path": {
+            "pluginId": "rex"
+          },
+          "body": {
+            "space": "scenarios",
+            "settings": {
+              "places": ["rex"],
+              "permission": "allow",
+              "readOnly": false
+            }
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "rn-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "rn-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "rn-task",
+                "goal": {
+                  "statement": "Use my Rex session, then finish. [rn]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rn-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "rn-task"
+        },
+        "match": {
+          "messageIncludes": ["[rn]"],
+          "toolName": "codemode"
+        },
+        "timeoutMs": 8000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "rn-title",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "rn-task"
+            }
+          }
+        },
+        "select": "/data/task/title"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rn-short",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "rn-task"
+            }
+          }
+        },
+        "select": "/data/task/shortId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rn-run",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "rn-request"
+        },
+        "actions": [
+          {
+            "tool": "codemode",
+            "input": {
+              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; await call('listed', () => tools.mcp__outer__mcp_rex_rex({ args: [\"ls\", \"--json\"] })); await call('sessions', () => tools.mcp__outer__mcp_rex_rex({ args: [\"session\", \"ls\", \"--json\"] })); await call('made', () => tools.mcp__outer__mcp_rex_rex({ args: [\"new\", \"rn-mine\", \"--json\"] })); await call('ran', () => tools.mcp__outer__mcp_rex_rex({ args: [\"run\", \"-s\", \"rn-mine\", \"--label\", \"Mine\", \"--focus=false\", \"--\", \"sh\", \"-c\", \"echo rn-in-mine; sleep 600\"] })); console.log(out.join('\\n'))"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rn-ran",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "rn-task"
+        },
+        "match": {
+          "messageIncludes": ["ran "]
+        },
+        "timeoutMs": 8000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "rn-runs-in-mine",
+      "operation": "env.rex",
+      "input": {
+        "args": ["block", "call", "-s", "rn-mine", "-b", "Mine", "process"]
+      },
+      "assert": [
+        {
+          "pointer": "/exitCode",
+          "expect": {
+            "equals": 0
+          }
+        },
+        {
+          "pointer": "/json/child/argv0",
+          "expect": {
+            "equals": "sh"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rn-no-session-of-its-own",
+      "operation": "env.rex",
+      "input": {
+        "args": [
+          "session",
+          "inspect",
+          "--json",
+          {
+            "$concat": [
+              "Outer: ",
+              {
+                "$binding": "rn-title"
+              },
+              " (",
+              {
+                "$binding": "rn-short"
+              },
+              ")"
+            ]
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/exitCode",
+          "expect": {
+            "atLeast": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "rn-settle",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "rn-ran"
+        },
+        "actions": {
+          "$binding": "harness",
+          "pointer": "/outer/settle/actions"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rn-after",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "rn-task"
+        },
+        "match": {
+          "messageIncludes": ["[rn]"]
+        },
+        "timeoutMs": 8000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "rn-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "rn-after"
+        },
+        "actions": [
+          {
+            "say": "rn-done"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rn-settled",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "rn-task"
+        },
+        "timeoutMs": 6000
+      },
+      "retain": "/task/outcome",
+      "assert": [
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rn-person-closes",
+      "operation": "env.rex",
+      "input": {
+        "args": ["kill", "rn-mine"]
+      },
+      "assert": [
+        {
+          "pointer": "/exitCode",
+          "expect": {
+            "equals": 0
+          }
+        }
+      ]
+    }
+  ]
+}

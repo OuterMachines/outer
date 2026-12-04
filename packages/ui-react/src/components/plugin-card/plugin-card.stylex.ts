@@ -1,0 +1,71 @@
+import * as stylex from "@stylexjs/stylex"
+import { themeVars as t } from "#theme-vars.stylex"
+
+export const styles = stylex.create({
+  card: {
+    position: "relative",
+    display: "flex",
+    alignItems: "center",
+    gap: 12,
+    height: 58,
+    boxSizing: "border-box",
+    paddingInline: 12,
+    borderRadius: 10,
+    minWidth: 0,
+    backgroundColor: {
+      default: "transparent",
+      ":hover": `color-mix(in srgb, ${t.foregroundBase} 6%, transparent)`,
+    },
+    transitionProperty: "background-color",
+    transitionDuration: "120ms",
+  },
+  copy: {
+    display: "flex",
+    flexDirection: "column",
+    gap: 4,
+    flex: 1,
+    minWidth: 0,
+  },
+  name: {
+    appearance: "none",
+    padding: 0,
+    border: "none",
+    borderRadius: 3,
+    backgroundColor: "transparent",
+    color: t.foregroundBase,
+    fontFamily: t.fontUiFamily,
+    fontSize: 13,
+    lineHeight: "18px",
+    textAlign: "left",
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+    whiteSpace: "nowrap",
+    cursor: "pointer",
+    outline: { default: "none", ":focus-visible": "2px solid" },
+    outlineColor: { default: "transparent", ":focus-visible": t.focusRing },
+    outlineOffset: 2,
+    "::after": {
+      content: '""',
+      position: "absolute",
+      inset: 0,
+      borderRadius: 10,
+    },
+  },
+  action: {
+    position: "relative",
+    zIndex: 1,
+    display: "flex",
+  },
+  withProgress: {
+    flexWrap: "wrap",
+    height: "auto",
+    minHeight: 58,
+    paddingBlock: 8,
+  },
+  progress: {
+    position: "relative",
+    zIndex: 1,
+    order: 1,
+    flexBasis: "100%",
+  },
+})

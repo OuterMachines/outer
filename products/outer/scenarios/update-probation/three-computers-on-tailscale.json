@@ -1,0 +1,590 @@
+{
+  "id": "three-computers-on-tailscale",
+  "lane": "L2",
+  "budgetMs": 200000,
+  "prerequisites": [
+    "The paired configure unit has completed: first and second are paired, started with networkOptions and the scripted tailnet"
+  ],
+  "artifacts": {
+    "suite": "update-probation",
+    "shows": "A third computer joins the person's Outer through second, the Tailscale option is switched on and signed in on all three, each is ready with its https address on the tailnet, and second holds the Network and Tailscale addresses of both first and third"
+  },
+  "steps": [
+    {
+      "id": "upt-third-joins",
+      "operation": "env.pair",
+      "gateway": "second",
+      "input": {
+        "name": "third",
+        "timeoutMs": 60000
+      },
+      "assert": [
+        {
+          "pointer": "/paired",
+          "expect": {
+            "equals": true
+          }
+        },
+        {
+          "pointer": "/gateway",
+          "expect": {
+            "equals": "third"
+          }
+        },
+        {
+          "pointer": "/approver",
+          "expect": {
+            "equals": "second"
+          }
+        }
+      ]
+    },
+    {
+      "id": "upt-first-computer",
+      "operation": "api.get",
+      "input": {
+        "path": "/gateway/v1/computers/pair/info",
+        "select": "/data/data/computer/identity/computerId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "upt-second-computer",
+      "operation": "api.get",
+      "input": {
+        "path": "/gateway/v1/computers/pair/info",
+        "select": "/data/data/computer/identity/computerId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ],
+      "gateway": "second"
+    },
+    {
+      "id": "upt-third-computer",
+      "operation": "api.get",
+      "input": {
+        "path": "/gateway/v1/computers/pair/info",
+        "select": "/data/data/computer/identity/computerId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ],
+      "gateway": "third"
+    },
+    {
+      "id": "upt-first-on",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.networkOptions.change",
+        "input": {
+          "path": {
+            "computerId": {
+              "$binding": "upt-first-computer"
+            },
+            "optionId": "tailscale"
+          },
+          "body": {
+            "on": true
+          }
+        },
+        "select": "/data/options",
+        "filter": {
+          "pointer": "/optionId",
+          "equals": "tailscale"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/0/on",
+          "expect": {
+            "equals": true
+          }
+        }
+      ],
+      "retain": "/0/on"
+    },
+    {
+      "id": "upt-second-on",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.networkOptions.change",
+        "input": {
+          "path": {
+            "computerId": {
+              "$binding": "upt-second-computer"
+            },
+            "optionId": "tailscale"
+          },
+          "body": {
+            "on": true
+          }
+        },
+        "select": "/data/options",
+        "filter": {
+          "pointer": "/optionId",
+          "equals": "tailscale"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/0/on",
+          "expect": {
+            "equals": true
+          }
+        }
+      ],
+      "retain": "/0/on",
+      "gateway": "second"
+    },
+    {
+      "id": "upt-third-on",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.networkOptions.change",
+        "input": {
+          "path": {
+            "computerId": {
+              "$binding": "upt-third-computer"
+            },
+            "optionId": "tailscale"
+          },
+          "body": {
+            "on": true
+          }
+        },
+        "select": "/data/options",
+        "filter": {
+          "pointer": "/optionId",
+          "equals": "tailscale"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/0/on",
+          "expect": {
+            "equals": true
+          }
+        }
+      ],
+      "retain": "/0/on",
+      "gateway": "third"
+    },
+    {
+      "id": "upt-first-waits",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "users.me.networkOptions.get",
+          "input": {
+            "path": {
+              "computerId": {
+                "$binding": "upt-first-computer"
+              }
+            }
+          },
+          "select": "/data/options",
+          "filter": {
+            "pointer": "/optionId",
+            "equals": "tailscale"
+          }
+        },
+        "pointer": "/0/state",
+        "expect": {
+          "equals": "needs_you"
+        },
+        "timeoutMs": 10000
+      },
+      "assert": [
+        {
+          "pointer": "/0/state",
+          "expect": {
+            "equals": "needs_you"
+          }
+        }
+      ],
+      "retain": "/0/state"
+    },
+    {
+      "id": "upt-second-waits",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "users.me.networkOptions.get",
+          "input": {
+            "path": {
+              "computerId": {
+                "$binding": "upt-second-computer"
+              }
+            }
+          },
+          "select": "/data/options",
+          "filter": {
+            "pointer": "/optionId",
+            "equals": "tailscale"
+          }
+        },
+        "pointer": "/0/state",
+        "expect": {
+          "equals": "needs_you"
+        },
+        "timeoutMs": 10000
+      },
+      "assert": [
+        {
+          "pointer": "/0/state",
+          "expect": {
+            "equals": "needs_you"
+          }
+        }
+      ],
+      "retain": "/0/state",
+      "gateway": "second"
+    },
+    {
+      "id": "upt-third-waits",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "users.me.networkOptions.get",
+          "input": {
+            "path": {
+              "computerId": {
+                "$binding": "upt-third-computer"
+              }
+            }
+          },
+          "select": "/data/options",
+          "filter": {
+            "pointer": "/optionId",
+            "equals": "tailscale"
+          }
+        },
+        "pointer": "/0/state",
+        "expect": {
+          "equals": "needs_you"
+        },
+        "timeoutMs": 10000
+      },
+      "assert": [
+        {
+          "pointer": "/0/state",
+          "expect": {
+            "equals": "needs_you"
+          }
+        }
+      ],
+      "retain": "/0/state",
+      "gateway": "third"
+    },
+    {
+      "id": "upt-first-sign-in",
+      "operation": "env.tailnet",
+      "input": {
+        "signIn": true
+      },
+      "assert": [
+        {
+          "pointer": "/device/signedIn",
+          "expect": {
+            "equals": true
+          }
+        }
+      ],
+      "retain": "/device/dnsName"
+    },
+    {
+      "id": "upt-second-sign-in",
+      "operation": "env.tailnet",
+      "input": {
+        "signIn": true
+      },
+      "assert": [
+        {
+          "pointer": "/device/signedIn",
+          "expect": {
+            "equals": true
+          }
+        }
+      ],
+      "retain": "/device/dnsName",
+      "gateway": "second"
+    },
+    {
+      "id": "upt-third-sign-in",
+      "operation": "env.tailnet",
+      "input": {
+        "signIn": true
+      },
+      "assert": [
+        {
+          "pointer": "/device/signedIn",
+          "expect": {
+            "equals": true
+          }
+        }
+      ],
+      "retain": "/device/dnsName",
+      "gateway": "third"
+    },
+    {
+      "id": "upt-first-ready",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "users.me.networkOptions.get",
+          "input": {
+            "path": {
+              "computerId": {
+                "$binding": "upt-first-computer"
+              }
+            }
+          },
+          "select": "/data/options",
+          "filter": {
+            "pointer": "/optionId",
+            "equals": "tailscale"
+          }
+        },
+        "pointer": "/0/state",
+        "expect": {
+          "equals": "ready"
+        },
+        "timeoutMs": 15000
+      },
+      "assert": [
+        {
+          "pointer": "/0/state",
+          "expect": {
+            "equals": "ready"
+          }
+        },
+        {
+          "pointer": "/0/addresses/0/url",
+          "expect": {
+            "equals": {
+              "$concat": [
+                "https://",
+                {
+                  "$binding": "upt-first-sign-in"
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "retain": "/0/state"
+    },
+    {
+      "id": "upt-second-ready",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "users.me.networkOptions.get",
+          "input": {
+            "path": {
+              "computerId": {
+                "$binding": "upt-second-computer"
+              }
+            }
+          },
+          "select": "/data/options",
+          "filter": {
+            "pointer": "/optionId",
+            "equals": "tailscale"
+          }
+        },
+        "pointer": "/0/state",
+        "expect": {
+          "equals": "ready"
+        },
+        "timeoutMs": 15000
+      },
+      "assert": [
+        {
+          "pointer": "/0/state",
+          "expect": {
+            "equals": "ready"
+          }
+        },
+        {
+          "pointer": "/0/addresses/0/url",
+          "expect": {
+            "equals": {
+              "$concat": [
+                "https://",
+                {
+                  "$binding": "upt-second-sign-in"
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "retain": "/0/state",
+      "gateway": "second"
+    },
+    {
+      "id": "upt-third-ready",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "users.me.networkOptions.get",
+          "input": {
+            "path": {
+              "computerId": {
+                "$binding": "upt-third-computer"
+              }
+            }
+          },
+          "select": "/data/options",
+          "filter": {
+            "pointer": "/optionId",
+            "equals": "tailscale"
+          }
+        },
+        "pointer": "/0/state",
+        "expect": {
+          "equals": "ready"
+        },
+        "timeoutMs": 15000
+      },
+      "assert": [
+        {
+          "pointer": "/0/state",
+          "expect": {
+            "equals": "ready"
+          }
+        },
+        {
+          "pointer": "/0/addresses/0/url",
+          "expect": {
+            "equals": {
+              "$concat": [
+                "https://",
+                {
+                  "$binding": "upt-third-sign-in"
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "retain": "/0/state",
+      "gateway": "third"
+    },
+    {
+      "id": "upt-second-holds-first",
+      "operation": "wait",
+      "gateway": "second",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "computers.pair.overview",
+          "select": "/data/computers",
+          "filter": {
+            "pointer": "/computer/identity/computerId",
+            "equals": {
+              "$binding": "upt-first-computer"
+            }
+          }
+        },
+        "pointer": "/0/addresses/payload/addresses/*/url",
+        "expect": {
+          "contains": {
+            "$concat": [
+              "https://",
+              {
+                "$binding": "upt-first-sign-in"
+              }
+            ]
+          }
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "/0/status",
+          "expect": {
+            "equals": "active"
+          }
+        },
+        {
+          "pointer": "/0/addresses/payload/addresses/*/optionId",
+          "expect": {
+            "contains": "network"
+          }
+        }
+      ],
+      "retain": "/0/pairId"
+    },
+    {
+      "id": "upt-second-holds-third",
+      "operation": "wait",
+      "gateway": "second",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "computers.pair.overview",
+          "select": "/data/computers",
+          "filter": {
+            "pointer": "/computer/identity/computerId",
+            "equals": {
+              "$binding": "upt-third-computer"
+            }
+          }
+        },
+        "pointer": "/0/addresses/payload/addresses/*/url",
+        "expect": {
+          "contains": {
+            "$concat": [
+              "https://",
+              {
+                "$binding": "upt-third-sign-in"
+              }
+            ]
+          }
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "/0/status",
+          "expect": {
+            "equals": "active"
+          }
+        },
+        {
+          "pointer": "/0/addresses/payload/addresses/*/optionId",
+          "expect": {
+            "contains": "network"
+          }
+        }
+      ],
+      "retain": "/0/pairId"
+    }
+  ]
+}

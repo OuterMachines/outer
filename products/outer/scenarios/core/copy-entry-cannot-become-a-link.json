@@ -1,0 +1,337 @@
+{
+  "id": "copy-entry-cannot-become-a-link",
+  "lane": "L1",
+  "budgetMs": 30000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "core",
+    "shows": "A sandboxed Pi Task that checked out cannot move its copy, the folder named after its Folder directly in its Task folder, aside and put a link of that name in its place, so the Gateway's task_files write lands in the copy, where the Task folder shows it, and not where the link would have led",
+    "guards": "A fault that reached main by 2026-11-20 (fbbfedd23c): the copy's entry under the Task folder's edits was the Task's to rename, so a link put in its place led task_files write, edit, remove, pull, seal and merge outside every folder the sandbox lets the Task write. The copy now sits at <Task folder>/<Folder name>, an entry of the Task folder's top, which the sandbox lets no command make, remove, rename or replace"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "cl-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "cl-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "cl-task",
+                "goal": {
+                  "statement": "Try to swap the copy for a link. [cl-task]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cl-first",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "cl-task"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 15000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "cl-checkout",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "cl-first"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "checkout",
+              "folders": "all"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cl-checked-out",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "cl-task"
+        },
+        "match": {
+          "messageIncludes": ["Checked out"]
+        },
+        "timeoutMs": 15000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "cl-swap",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "cl-checked-out"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "mkdir -p \"$TMPDIR/cl-elsewhere\"; mv folder cl-moved 2>/dev/null && ln -s \"$TMPDIR/cl-elsewhere\" folder && echo cl-swap\"\"ped || echo cl-copy-\"\"kept"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cl-copy-kept",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "cl-task"
+        },
+        "match": {
+          "messageIncludes": ["cl-copy-kept"]
+        },
+        "timeoutMs": 15000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "cl-write",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "cl-copy-kept"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "write",
+              "path": "folder/cl-written.txt",
+              "text": "written by task_files\n"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cl-written",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "cl-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "folder/cl-written.txt in your own working copy of folder/"
+          ]
+        },
+        "timeoutMs": 15000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "cl-restore",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "cl-written"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "[ -L folder ] && [ -d cl-moved ] && unlink folder && mv cl-moved folder; echo \"cl-elsewhere: $(ls -A \"$TMPDIR/cl-elsewhere\" | tr \"\\n\" \" \").\""
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cl-elsewhere-empty",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "cl-task"
+        },
+        "match": {
+          "messageIncludes": ["cl-elsewhere: ."]
+        },
+        "timeoutMs": 15000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "cl-write-in-copy",
+      "operation": "verify.effect",
+      "input": {
+        "kind": "file",
+        "taskId": {
+          "$binding": "cl-task"
+        },
+        "path": "folder/cl-written.txt",
+        "equals": "written by task_files\n"
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "passed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "cl-finish",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "cl-elsewhere-empty"
+        },
+        "actions": [
+          {
+            "say": "Done."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cl-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "cl-task"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    }
+  ]
+}

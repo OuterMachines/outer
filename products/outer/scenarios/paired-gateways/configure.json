@@ -1,0 +1,52 @@
+{
+  "id": "configure",
+  "lane": "L2",
+  "budgetMs": 60000,
+  "prerequisites": [
+    "The driver has started its isolated first Gateway and scripted model server"
+  ],
+  "artifacts": {
+    "suite": "paired-gateways",
+    "shows": "Two fresh isolated Gateways pair through the public displayed-code ceremony, sharing only the scripted model server."
+  },
+  "requires": ["harness"],
+  "steps": [
+    {
+      "id": "paired-hold",
+      "operation": "model.hold",
+      "input": {
+        "enabled": true
+      },
+      "assert": [
+        {
+          "pointer": "/configured",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "paired-start",
+      "operation": "env.pair",
+      "input": {
+        "name": "second",
+        "timeoutMs": 60000
+      },
+      "assert": [
+        {
+          "pointer": "/paired",
+          "expect": {
+            "equals": true
+          }
+        },
+        {
+          "pointer": "/gateway",
+          "expect": {
+            "equals": "second"
+          }
+        }
+      ]
+    }
+  ]
+}

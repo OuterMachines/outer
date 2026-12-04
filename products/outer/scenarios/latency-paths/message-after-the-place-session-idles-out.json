@@ -1,0 +1,252 @@
+{
+  "id": "message-after-the-place-session-idles-out",
+  "lane": "L2",
+  "budgetMs": 90000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment",
+    "place-session-idles-out has seen the Task's place session closed as idle"
+  ],
+  "artifacts": {
+    "suite": "latency-paths",
+    "shows": "After its place session idled out while its harness session was kept, the quiet Task is sent the person's next message, which is answered with a file write that runs in a place session opened again, then a reply: the request carries the first reply, the Task's second Attempt runs in the sandbox and ends completed",
+    "reports": [
+      {
+        "step": "im-latency",
+        "pointer": "/elapsedMs",
+        "label": "Message to model in ms after the place session idled out"
+      }
+    ],
+    "cannotAssert": "How long the message takes to reach the model; it is reported by im-latency and not asserted"
+  },
+  "requires": ["space", "harness", "ic-task", "io-place-closed"],
+  "steps": [
+    {
+      "id": "im-turn-two",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.turn",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "ic-task"
+            }
+          },
+          "body": {
+            "text": "Now answer idle-close-two by writing one file.",
+            "key": "im-turn-two"
+          }
+        },
+        "correlationId": "im-turn-two"
+      },
+      "retain": "/ok",
+      "assert": [
+        {
+          "pointer": "/ok",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "im-request-two",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ic-task"
+        },
+        "match": {
+          "messageIncludes": ["idle-close-two", "idle-close-reply-one"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "im-second",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "ic-task"
+        }
+      },
+      "retain": "/attempt/attemptId",
+      "assert": [
+        {
+          "pointer": "/attempt/number",
+          "expect": {
+            "equals": 2
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "im-latency",
+      "operation": "env.latency",
+      "input": {
+        "correlationId": "im-turn-two",
+        "requestId": {
+          "$binding": "im-request-two"
+        },
+        "taskId": {
+          "$binding": "ic-task"
+        },
+        "series": "after-place-idle-close"
+      },
+      "retain": "/elapsedMs",
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "observed"
+          }
+        },
+        {
+          "pointer": "/elapsedMs",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "im-command",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "im-request-two"
+        },
+        "actions": {
+          "$binding": "harness",
+          "pointer": "/native/writeA/actions"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "im-request-after-command",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ic-task"
+        },
+        "match": {
+          "messageIncludes": ["idle-close-two"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "im-answer-two",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "im-request-after-command"
+        },
+        "actions": [
+          {
+            "say": "idle-close-reply-two"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "im-second-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "ic-task"
+        },
+        "attemptId": {
+          "$binding": "im-second"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/attempt/outcome",
+      "assert": [
+        {
+          "pointer": "/attempt/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "im-cancel",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.cancel",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "ic-task"
+            }
+          },
+          "body": {
+            "reason": "The unit is over",
+            "key": "im-cancel"
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    }
+  ]
+}

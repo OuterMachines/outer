@@ -1,0 +1,47 @@
+{
+  "id": "place-session-idles-out",
+  "lane": "L2",
+  "budgetMs": 300000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment",
+    "task-goes-quiet-before-its-place-session-idles has run in this environment, so its Task's last place call is at least 60 seconds old when this unit starts and this unit's 295 seconds reach past 315; any units between only shorten the wait, and a line already written before this unit starts is found, since the wait reads from that unit's log cursor"
+  ],
+  "artifacts": {
+    "suite": "latency-paths",
+    "shows": "The quiet Task's place session is closed by the Gateway for being idle, as it closes any place session left five minutes without a call",
+    "reports": [],
+    "cannotAssert": "When within the window the close comes: the Gateway sweeps idle place sessions every 15 seconds, so the line comes 300 to 315 seconds after the Task's last call into its place"
+  },
+  "requires": ["space", "harness", "ic-task", "ic-quiet-mark", "ic-still-open"],
+  "steps": [
+    {
+      "id": "io-place-closed",
+      "operation": "wait",
+      "input": {
+        "kind": "log",
+        "match": {
+          "$concat": [
+            "\"taskId\": \"",
+            {
+              "$binding": "ic-task"
+            },
+            "\",\n  \"placeId\": \"local-computer-sandboxed\",\n  \"why\": \"idle\""
+          ]
+        },
+        "after": {
+          "$binding": "ic-quiet-mark"
+        },
+        "timeoutMs": 295000
+      },
+      "retain": "/cursor",
+      "assert": [
+        {
+          "pointer": "/lines/0",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    }
+  ]
+}

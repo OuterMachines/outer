@@ -1,0 +1,1235 @@
+import type {
+  FleetFactJsonValue,
+  FleetFactRef,
+} from "@outer/gate/contracts/fleet-fact"
+import type { JournalAuthorInput } from "#outer/journal/journal-service"
+import type { OwnerPrincipalRef } from "@outer/gate/contracts/owner-principal"
+import {
+  SpaceFolderMentionHandleSchema,
+  SpaceFolderSchema,
+} from "@outer/gate/contracts/space-folders"
+import type { SqliteGatewayDatabaseService } from "@outer/gate-adapters/sqlite"
+import { and, eq, isNotNull } from "drizzle-orm"
+import { Effect, Schema } from "effect"
+import { sha256Hex } from "#outer/crypto/hash"
+import {
+  outerSpaceFolderHeads,
+  outerSpaceFolders,
+  outerSpaceFolderVersions,
+} from "#outer/database/space-folder-schema"
+import { Journal, type JournalCommitError } from "#outer/journal/journal"
+import { readJournalContent, type JournalContent } from "#outer/journal/content"
+import {
+  journalPersistence,
+  journalRefusal,
+  journalSpaceScope,
+  type JournalEntry,
+  journalReadableRecordSchemaVersions,
+} from "#outer/journal/entry"
+import { defineJournalKind, type JournalKind } from "#outer/journal/registry"
+import {
+  mergeableSettingOutranks,
+  replacesPreviousRevision,
+} from "#outer/journal/mergeable-setting"
+import {
+  interpretSeatedStream,
+  readAuthorEntries,
+  readJournalEntries,
+  readSeatedStream,
+} from "#outer/journal/seated-stream"
+import { canonicalJson } from "@outer/utils/canonical-json"
+import {
+  FolderHeadSeat,
+  type FolderHeadSeatInput,
+} from "#outer/folders/folder-head-seat"
+import type { SeatedObjectAuthorityError } from "#outer/fleet/seated-object-authority"
+import { announceFolderHead } from "#outer/folders/folder-head-changes"
+import { announceTaskVersion } from "#outer/folders/task-version-changes"
+import {
+  FOLDER_ATTACHMENT_SET,
+  FOLDER_SYNCED,
+  FOLDER_SYNCED_VERSION,
+  FOLDER_HANDLE_SET,
+  FOLDER_HANDLE_SET_VERSION,
+  FOLDER_HEAD_ADVANCED,
+  FOLDER_KIND_VERSION,
+  FOLDER_REGISTERED,
+  FOLDER_REVOKED,
+  FOLDER_VERSION_RECORDED,
+  FOLDER_VERSION_RECORDED_VERSION,
+  FolderAttachmentSetSchema,
+  FolderSyncedSchema,
+  FolderHandleSetSchema,
+  FolderHeadAdvancedSchema,
+  FolderRegisteredSchema,
+  FolderRevokedSchema,
+  FolderVersionRecordedSchema,
+  folderEntryVersion,
+  folderSubject,
+  folderHandleSubject,
+  folderLineageSubject,
+  type FolderAttachmentSet,
+  type FolderSynced,
+  type FolderVersionRecord,
+} from "#outer/folders/folder-entry"
+import * as Crypto from "@outer/utils/crypto"
+
+const FolderNamesSchema = Schema.Struct({
+  displayName: SpaceFolderSchema.fields.displayName,
+  mentionHandle: SpaceFolderMentionHandleSchema,
+})
+
+const refuse = (message: string) =>
+  Effect.fail(journalRefusal("domain_refused", message))
+
+const decodeWith =
+  <A, I>(schema: Schema.Codec<A, I>, what: string) =>
+  (value: unknown) =>
+    Schema.decodeUnknownEffect(schema)(value, {
+      onExcessProperty: "error",
+    }).pipe(
+      Effect.mapError((cause) =>
+        journalRefusal(
+          "invalid_entry",
+          `A Folder stream ${what} is not an exact current contract.`,
+          cause,
+        ),
+      ),
+    )
+
+function contentOf(content: JournalContent, entry: JournalEntry) {
+  const digest = entry.content[0]
+  const value = digest === undefined ? undefined : content.get(digest)
+  return value === undefined
+    ? Effect.fail(
+        journalRefusal(
+          "content_missing",
+          `Folder stream entry ${entry.entryId} arrived without the content it carries.`,
+        ),
+      )
+    : Effect.succeed(value)
+}
+
+type VersionRules = {
+  readonly digest: string | null
+  readonly revision: number
+  readonly text: string | null
+} | null
+
+function versionRow(
+  version: FolderVersionRecord,
+  producerRootId: string | null,
+  rules: VersionRules,
+) {
+  return {
+    rulesDigest: rules?.digest ?? null,
+    rulesRevision: rules?.revision ?? null,
+    rulesText: rules?.text ?? null,
+    versionId: version.ref.versionId,
+    folderId: version.ref.folderId,
+    ordinal: version.ref.ordinal,
+    folderGeneration: version.ref.folderGeneration,
+    parentVersionId: version.parentVersionId,
+    kindId: version.ref.kindId,
+    descriptorSchemaVersion: version.ref.descriptorSchemaVersion,
+    providerProtocolVersion: version.ref.providerProtocolVersion,
+    providerArtifactFingerprint: version.ref.providerArtifactFingerprint,
+    providerRefFormatVersion: version.ref.providerRefFormatVersion,
+    providerRefDigest: version.ref.providerRefDigest,
+    providerRefJson: JSON.stringify(version.ref.providerRef),
+    providerAttestationJson: JSON.stringify(version.ref.providerAttestation),
+    producerTaskId: version.producerTaskId,
+    producerRootId,
+    settlementReceiptId: version.settlementReceiptId,
+    restoredFromVersionId: version.restoredFromVersionId,
+    createdAt: version.createdAt,
+  }
+}
+
+export function recordVersion(
+  database: SqliteGatewayDatabaseService,
+  version: FolderVersionRecord,
+  producerRootId: string | null = null,
+  rules: VersionRules = null,
+) {
+  const row = versionRow(version, producerRootId, rules)
+  const insert = database.db.insert(outerSpaceFolderVersions).values(row)
+  return (
+    rules === null
+      ? insert.onConflictDoNothing()
+      : insert.onConflictDoUpdate({
+          target: outerSpaceFolderVersions.versionId,
+          set: {
+            rulesDigest: row.rulesDigest,
+            rulesRevision: row.rulesRevision,
+            rulesText: row.rulesText,
+          },
+        })
+  )
+    .run()
+    .pipe(
+      Effect.asVoid,
+      Effect.mapError(
+        journalPersistence("A Folder version could not be recorded."),
+      ),
+    )
+}
+
+function moveHead(
+  database: SqliteGatewayDatabaseService,
+  version: FolderVersionRecord,
+) {
+  const head = {
+    folderId: version.ref.folderId,
+    versionId: version.ref.versionId,
+    generation: version.ref.folderGeneration,
+    updatedAt: version.createdAt,
+  }
+  return database.db
+    .insert(outerSpaceFolderHeads)
+    .values(head)
+    .onConflictDoUpdate({
+      target: outerSpaceFolderHeads.folderId,
+      set: {
+        versionId: head.versionId,
+        generation: head.generation,
+        updatedAt: head.updatedAt,
+      },
+    })
+    .run()
+    .pipe(
+      Effect.asVoid,
+      Effect.mapError(journalPersistence("A Folder head could not be moved.")),
+    )
+}
+
+function readVersionRules(
+  database: SqliteGatewayDatabaseService,
+  versionId: string,
+) {
+  return database.db
+    .select({
+      digest: outerSpaceFolderVersions.rulesDigest,
+      revision: outerSpaceFolderVersions.rulesRevision,
+      text: outerSpaceFolderVersions.rulesText,
+    })
+    .from(outerSpaceFolderVersions)
+    .where(eq(outerSpaceFolderVersions.versionId, versionId))
+    .get()
+    .pipe(
+      Effect.map((row) => ({
+        digest: row?.digest ?? null,
+        revision: row?.revision ?? 0,
+        text: row?.text ?? null,
+      })),
+      Effect.mapError(
+        journalPersistence("A Folder version's rules are unreadable."),
+      ),
+    )
+}
+
+function readRulesText(
+  database: SqliteGatewayDatabaseService,
+  folderId: string,
+  digest: string,
+) {
+  return database.db
+    .select({ text: outerSpaceFolderVersions.rulesText })
+    .from(outerSpaceFolderVersions)
+    .where(
+      and(
+        eq(outerSpaceFolderVersions.folderId, folderId),
+        eq(outerSpaceFolderVersions.rulesDigest, digest),
+        isNotNull(outerSpaceFolderVersions.rulesText),
+      ),
+    )
+    .get()
+    .pipe(
+      Effect.map((row) => row?.text ?? null),
+      Effect.mapError(
+        journalPersistence("A Folder version's rules text is unreadable."),
+      ),
+    )
+}
+
+function readHead(database: SqliteGatewayDatabaseService, folderId: string) {
+  return database.db
+    .select({ versionId: outerSpaceFolderHeads.versionId })
+    .from(outerSpaceFolderHeads)
+    .where(eq(outerSpaceFolderHeads.folderId, folderId))
+    .get()
+    .pipe(
+      Effect.map((row) => row?.versionId ?? null),
+      Effect.mapError(journalPersistence("A Folder head is unreadable.")),
+    )
+}
+
+const handleSetVersions = journalReadableRecordSchemaVersions(
+  FOLDER_HANDLE_SET,
+  FOLDER_HANDLE_SET_VERSION,
+)
+
+const keptHandle = (input: {
+  readonly database: SqliteGatewayDatabaseService
+  readonly scope: JournalEntry["scope"]
+  readonly folderId: string
+}) =>
+  Effect.gen(function* () {
+    const entries = yield* readAuthorEntries({
+      database: input.database,
+      scope: input.scope,
+      group: "folder",
+      recordSchemaVersions: handleSetVersions,
+      subject: folderHandleSubject(input.folderId),
+    })
+    let kept: {
+      readonly entry: JournalEntry
+      readonly revision: number
+    } | null = null
+    for (const entry of entries) {
+      if (entry.kind !== FOLDER_HANDLE_SET || entry.seat !== null) continue
+      const value = yield* decodeWith(
+        FolderHandleSetSchema,
+        "handle",
+      )(entry.value)
+      if (
+        kept === null ||
+        mergeableSettingOutranks(
+          { revision: value.revision, entryId: entry.entryId },
+          { revision: kept.revision, entryId: kept.entry.entryId },
+        )
+      )
+        kept = { entry, revision: value.revision }
+    }
+    return kept
+  })
+
+const applyKeptHandle = (input: {
+  readonly database: SqliteGatewayDatabaseService
+  readonly scope: JournalEntry["scope"]
+  readonly folderId: string
+}) =>
+  Effect.gen(function* () {
+    const kept = yield* keptHandle(input)
+    if (kept === null) return
+    const content = yield* readJournalContent({
+      database: input.database,
+      digests: kept.entry.content,
+    })
+    const names = yield* decodeWith(
+      Schema.Union([SpaceFolderMentionHandleSchema, FolderNamesSchema]),
+      "mention handle",
+    )(yield* contentOf(content, kept.entry))
+    yield* input.database.db
+      .update(outerSpaceFolders)
+      .set(
+        Schema.is(SpaceFolderMentionHandleSchema)(names)
+          ? { mentionHandle: names }
+          : names,
+      )
+      .where(eq(outerSpaceFolders.folderId, input.folderId))
+      .run()
+      .pipe(
+        Effect.mapError(
+          journalPersistence("A Folder mention handle could not be folded."),
+        ),
+      )
+  })
+
+const applyEntry = (input: {
+  readonly entry: JournalEntry
+  readonly content: JournalContent
+  readonly database: SqliteGatewayDatabaseService
+  readonly head: string | null
+}) =>
+  Effect.gen(function* () {
+    const { entry, content, database } = input
+    if (entry.scope.kind !== "space")
+      return yield* refuse("A Folder stream belongs to one Space.")
+    const folderId = entry.subject
+    if (entry.kind === FOLDER_REGISTERED) {
+      const value = yield* decodeWith(
+        FolderRegisteredSchema,
+        "registration",
+      )(entry.value)
+      const names = yield* decodeWith(
+        FolderNamesSchema,
+        "name",
+      )(yield* contentOf(content, entry))
+      const row = {
+        folderId,
+        spaceId: entry.scope.space.spaceId,
+        family: value.family,
+        kindId: value.kindId,
+        mentionHandle: names.mentionHandle,
+        displayName: names.displayName,
+        descriptorJson: JSON.stringify(value.descriptor),
+        descriptorSchemaVersion: value.descriptorSchemaVersion,
+        providerProtocolVersion: value.providerProtocolVersion,
+        providerArtifactFingerprint: value.providerArtifactFingerprint,
+        providerRefFormatVersion: value.providerRefFormatVersion,
+        writerPolicy: value.writerPolicy,
+        boundaryRequirementJson:
+          value.boundaryRequirement === null
+            ? null
+            : JSON.stringify(value.boundaryRequirement),
+        status: "active" as const,
+        generation: value.generation,
+        registeredByJson: JSON.stringify(value.registeredBy),
+        registrationReceiptId: value.registrationReceiptId,
+        registeredAt: value.registeredAt,
+        revocationReceiptId: null,
+        revokedAt: null,
+        role: value.role,
+      }
+      yield* database.db
+        .insert(outerSpaceFolders)
+        .values(row)
+        .onConflictDoUpdate({
+          target: outerSpaceFolders.folderId,
+          set: row,
+        })
+        .run()
+        .pipe(
+          Effect.mapError(
+            journalPersistence("A Folder registration could not be folded."),
+          ),
+        )
+      yield* applyKeptHandle({ database, scope: entry.scope, folderId })
+      if (value.baseline === null) return null
+      if (
+        value.baseline.ref.folderId !== folderId ||
+        value.baseline.parentVersionId !== null
+      )
+        return yield* refuse(
+          "A Folder's baseline version belongs to it and has no parent.",
+        )
+      yield* recordVersion(database, value.baseline, null, {
+        digest: null,
+        revision: 0,
+        text: null,
+      })
+      yield* moveHead(database, value.baseline)
+      return value.baseline.ref.versionId
+    }
+    if (entry.kind === FOLDER_HEAD_ADVANCED) {
+      const value = yield* decodeWith(
+        FolderHeadAdvancedSchema,
+        "head advance",
+      )(entry.value)
+      if (value.expectedVersionId !== input.head)
+        return yield* refuse(
+          `The head advance expected version ${value.expectedVersionId}, but the Folder head is ${input.head ?? "absent"}; a moved base integrates instead of overwriting.`,
+        )
+      const parent = yield* readVersionRules(database, value.expectedVersionId)
+      const text =
+        value.rules === null
+          ? null
+          : entry.content.length === 1
+            ? yield* decodeWith(
+                Schema.String,
+                "rules text",
+              )(yield* contentOf(content, entry))
+            : (value.rulesText ??
+              (value.rules === parent.digest
+                ? parent.text
+                : yield* readRulesText(database, folderId, value.rules)))
+      if (value.rules !== null && text === null)
+        return yield* refuse(
+          `The head advance names rules ${value.rules} whose text neither it nor this Folder's history carries.`,
+        )
+      yield* recordVersion(database, value.version, null, {
+        digest: value.rules,
+        revision:
+          value.rules === parent.digest ? parent.revision : parent.revision + 1,
+        text,
+      })
+      yield* moveHead(database, value.version)
+      return value.version.ref.versionId
+    }
+    if (entry.kind === FOLDER_REVOKED) {
+      const value = yield* decodeWith(
+        FolderRevokedSchema,
+        "revocation",
+      )(entry.value)
+      yield* database.db
+        .update(outerSpaceFolders)
+        .set({
+          status: "revoked",
+          generation: value.generation,
+          revocationReceiptId: value.revocationReceiptId,
+          revokedAt: value.revokedAt,
+        })
+        .where(eq(outerSpaceFolders.folderId, folderId))
+        .run()
+        .pipe(
+          Effect.mapError(
+            journalPersistence("A Folder revocation could not be folded."),
+          ),
+        )
+      return input.head
+    }
+    if (entry.kind === FOLDER_ATTACHMENT_SET) {
+      yield* decodeWith(FolderAttachmentSetSchema, "attachment")(entry.value)
+      return input.head
+    }
+    return yield* refuse("A Folder stream carries only Folder kinds.")
+  })
+
+const streamContent = (input: {
+  readonly database: SqliteGatewayDatabaseService
+  readonly stream: ReadonlyArray<JournalEntry>
+}) =>
+  readJournalContent({
+    database: input.database,
+    digests: input.stream.flatMap((entry) =>
+      entry.group === "folder" ? entry.content : [],
+    ),
+  })
+
+export const foldFolderStream = (input: {
+  readonly stream: ReadonlyArray<JournalEntry>
+  readonly database: SqliteGatewayDatabaseService
+}) =>
+  Effect.gen(function* () {
+    const stream = input.stream.filter((entry) => entry.group === "folder")
+    const first = stream[0]
+    if (first === undefined) return yield* Effect.void
+    if (first.kind !== FOLDER_REGISTERED)
+      return yield* refuse("A Folder stream begins with its registration.")
+    const content = yield* streamContent({
+      database: input.database,
+      stream,
+    })
+    const before = yield* readHead(input.database, first.subject)
+    let head: string | null = null
+    for (const entry of stream)
+      head = yield* applyEntry({
+        entry,
+        content,
+        database: input.database,
+        head,
+      })
+    const last = stream.at(-1) ?? first
+    if (head !== null && head !== before && first.scope.kind === "space")
+      yield* announceFolderHead(input.database, {
+        folderId: first.subject,
+        spaceId: first.scope.space.spaceId,
+        versionId: head,
+        parentVersionId: before,
+        admittedByComputerId: last.admittedBy.computer.computerId,
+      })
+    return yield* Effect.void
+  })
+
+const extendFolderStream = (input: {
+  readonly entry: JournalEntry
+  readonly database: SqliteGatewayDatabaseService
+}) =>
+  Effect.gen(function* () {
+    const content = yield* streamContent({
+      database: input.database,
+      stream: [input.entry],
+    })
+    const before =
+      input.entry.kind === FOLDER_REGISTERED
+        ? null
+        : yield* readHead(input.database, input.entry.subject)
+    const head = yield* applyEntry({
+      entry: input.entry,
+      content,
+      database: input.database,
+      head: before,
+    })
+    const toldAtOnce =
+      input.entry.kind === FOLDER_REGISTERED
+        ? (yield* decodeWith(
+            FolderRegisteredSchema,
+            "registration",
+          )(input.entry.value)).role === "owner_folder"
+        : input.entry.kind === FOLDER_HEAD_ADVANCED
+    if (
+      toldAtOnce &&
+      head !== null &&
+      head !== before &&
+      input.entry.scope.kind === "space"
+    )
+      yield* announceFolderHead(input.database, {
+        folderId: input.entry.subject,
+        spaceId: input.entry.scope.space.spaceId,
+        versionId: head,
+        parentVersionId: before,
+        admittedByComputerId: input.entry.admittedBy.computer.computerId,
+      })
+  })
+
+const folderKind = {
+  version: FOLDER_KIND_VERSION,
+  group: "folder",
+  scope: "space",
+  streams: ["folder"],
+  disclosure: "private",
+  fold: foldFolderStream,
+  extend: extendFolderStream,
+  resetFold: () => Effect.void,
+} as const
+
+function oneContent(entry: JournalEntry) {
+  return entry.content.length === 1 && entry.changes.length === 0
+}
+
+export const folderRegisteredKind = defineJournalKind({
+  ...folderKind,
+  kind: FOLDER_REGISTERED,
+  consumer:
+    "The Folder row (its kind, Space, role such as the Space folder, and baseline version) on every computer entitled to its Space, so a Task on any of them finds and copies the folder, and the person who asks when and by whom a Folder was registered.",
+  continuity: {
+    reader: "space-computers",
+    why: "Every computer holding the Space finds the Folder and copies it for its Tasks while the computer that registered it is asleep.",
+  },
+  schema: FolderRegisteredSchema,
+  validate: ({ entry, value }) =>
+    entry.seat?.position === 1 &&
+    oneContent(entry) &&
+    (value.baseline === null ||
+      (value.baseline.ref.folderId === entry.subject &&
+        value.baseline.parentVersionId === null))
+      ? Effect.void
+      : refuse(
+          "A Folder registers at the first position of its stream with its names as its one content object and a parentless baseline of its own.",
+        ),
+  summary: ({ value }) => `Registered a ${value.kindId} Folder.`,
+})
+
+export const folderHeadAdvancedKind = defineJournalKind({
+  ...folderKind,
+  kind: FOLDER_HEAD_ADVANCED,
+  consumer:
+    "Which version of the Folder is current on every entitled computer: the base a Task copies, the expected head a merge compares against, the content a computer fetches, the Space rules file that version carries (a Space folder's rules revision, which Tasks pin and enforcement reads), and the person who asks which settlement or rules change moved the folder and when.",
+  continuity: {
+    reader: "seat-successor",
+    why: "The computer that takes the Folder's seat next merges the next change onto this version, and every computer holding the Space copies it and reads its rules from it while the one that moved the head is asleep.",
+  },
+  schema: FolderHeadAdvancedSchema,
+  validate: ({ entry, value }) =>
+    (entry.content.length === 0 ||
+      (entry.content.length === 1 &&
+        value.rules !== null &&
+        value.rulesText === undefined)) &&
+    entry.changes.length === 0 &&
+    value.version.ref.folderId === entry.subject &&
+    value.version.parentVersionId === value.expectedVersionId
+      ? Effect.void
+      : refuse(
+          "A head advance names one version of its own Folder whose parent is the head it expected.",
+        ),
+  summary: ({ value }) =>
+    `Moved the Folder head to version ${value.version.ref.versionId} from settlement ${value.settlement.operationId}.`,
+})
+
+export const folderRevokedKind = defineJournalKind({
+  ...folderKind,
+  kind: FOLDER_REVOKED,
+  consumer:
+    "Every entitled computer refusing new bindings, copies and merges of a revoked Folder, and the person who asks who revoked it and why.",
+  continuity: {
+    reader: "space-computers",
+    why: "Every computer holding the Space refuses new bindings, copies and merges of the revoked Folder while the computer that revoked it is asleep.",
+  },
+  schema: FolderRevokedSchema,
+  validate: ({ entry }) =>
+    oneContent(entry)
+      ? Effect.void
+      : refuse("A revocation carries its reason as its one content object."),
+  summary: () => "Revoked the Folder.",
+})
+
+export const folderAttachmentSetKind = defineJournalKind({
+  ...folderKind,
+  kind: FOLDER_ATTACHMENT_SET,
+  consumer:
+    "Which Spaces the Folder is attached to and by whom: the binding that gives every Task in an attaching Space its own copy under that person's access, the landing that rechecks the attachment before a change reaches the Folder's history, and the owner or member who asks where it is attached.",
+  continuity: {
+    reader: "space-computers",
+    why: "Every computer holding the Space gives the Tasks of each attaching Space their own copy of the Folder and rechecks the attachment before a change lands, while the computer that attached it is asleep.",
+  },
+  schema: FolderAttachmentSetSchema,
+  validate: ({ entry }) =>
+    entry.content.length === 0 &&
+    entry.changes.length === 0 &&
+    (entry.seat?.position ?? 0) > 1
+      ? Effect.void
+      : refuse(
+          "An attachment follows the Folder's registration on its stream and carries no content.",
+        ),
+  summary: ({ value }) =>
+    value.attachedBy === null
+      ? `Detached the Folder from Space ${value.spaceId}.`
+      : `Attached the Folder to Space ${value.spaceId}.`,
+})
+
+type FolderSharingState = {
+  readonly attachments: ReadonlyMap<
+    string,
+    {
+      readonly entryId: string
+      readonly attachedBy: FolderAttachmentSet["attachedBy"]
+    }
+  >
+}
+
+const attachmentVersions = journalReadableRecordSchemaVersions(
+  FOLDER_ATTACHMENT_SET,
+  FOLDER_KIND_VERSION,
+)
+
+export function foldersAttachedTo(input: {
+  readonly database: SqliteGatewayDatabaseService
+  readonly ownerSpaceId: string
+  readonly spaceId: string
+}) {
+  return readJournalEntries({
+    database: input.database,
+    scope: journalSpaceScope(input.ownerSpaceId),
+    groups: ["folder"],
+    recordSchemaVersions: attachmentVersions,
+  }).pipe(
+    Effect.flatMap((entries) =>
+      Effect.forEach(entries, (entry) =>
+        decodeWith(
+          FolderAttachmentSetSchema,
+          "attachment",
+        )(entry.value).pipe(
+          Effect.map((attachment) => ({
+            folderId: entry.subject,
+            spaceId: attachment.spaceId,
+          })),
+        ),
+      ),
+    ),
+    Effect.map(
+      (attachments) =>
+        new Set(
+          attachments
+            .filter((attachment) => attachment.spaceId === input.spaceId)
+            .map((attachment) => attachment.folderId),
+        ),
+    ),
+  )
+}
+
+export function readFolderSharing(input: {
+  readonly database: SqliteGatewayDatabaseService
+  readonly spaceId: string
+  readonly folderId: string
+}) {
+  return Effect.gen(function* () {
+    const stream = yield* readSeatedStream({
+      database: input.database,
+      scope: journalSpaceScope(input.spaceId),
+      groups: ["folder"],
+      subject: input.folderId,
+      readable: () => true,
+    })
+    const attachments = new Map<
+      string,
+      {
+        readonly entryId: string
+        readonly attachedBy: FolderAttachmentSet["attachedBy"]
+      }
+    >()
+    for (const entry of interpretSeatedStream(stream).chain) {
+      if (entry.kind === FOLDER_ATTACHMENT_SET) {
+        const value = yield* decodeWith(
+          FolderAttachmentSetSchema,
+          "attachment",
+        )(entry.value)
+        attachments.set(value.spaceId, {
+          entryId: entry.entryId,
+          attachedBy: value.attachedBy,
+        })
+      }
+    }
+    return { attachments } satisfies FolderSharingState
+  })
+}
+
+const folderHandleSetKind = defineJournalKind({
+  kind: FOLDER_HANDLE_SET,
+  version: FOLDER_HANDLE_SET_VERSION,
+  group: "folder",
+  scope: "space",
+  disclosure: "private",
+  consumer:
+    "The mention handle people and processors use to name the Folder on every entitled computer (any computer holding the Folder's Space may rename it, and the fold keeps the highest revision per Folder; when renames or registrations on two computers leave two active Folders in one Space with the same handle, mention lookup and binding refuse that handle as ambiguous until one is renamed), the rename command's expected-handle check, and the person who asks when and by whom it was renamed.",
+  continuity: {
+    reader: "space-computers",
+    why: "Every computer holding the Space resolves mentions of the Folder by its newest handle, and checks the next rename against it, while the computer that renamed it is asleep.",
+  },
+  schema: FolderHandleSetSchema,
+  subject: (value) => Effect.succeed(folderHandleSubject(value.folderId)),
+  validate: ({ entry }) => {
+    const change = entry.changes[0]
+    return entry.content.length === 1 &&
+      entry.changes.length === 1 &&
+      change !== undefined &&
+      change.ref === "handle" &&
+      change.from !== null &&
+      entry.causes.some((cause) => cause.factId === change.from) &&
+      change.to === entry.content[0]
+      ? Effect.void
+      : refuse(
+          "A rename carries the new handle as its one content object and names the handle entry it replaces.",
+        )
+  },
+  summary: () => "Renamed the Folder.",
+  fold: ({ entry, value, causes, database }) =>
+    Effect.gen(function* () {
+      const replaced = causes.find(
+        (cause) => cause.entryId === entry.changes[0]?.from,
+      )
+      const replacedRevision =
+        replaced === undefined ||
+        replaced.group !== "folder" ||
+        canonicalJson(replaced.scope) !== canonicalJson(entry.scope)
+          ? null
+          : replaced.kind === FOLDER_REGISTERED &&
+              replaced.seat !== null &&
+              replaced.subject === value.folderId
+            ? 1
+            : replaced.kind === FOLDER_HANDLE_SET &&
+                replaced.subject === entry.subject
+              ? (yield* decodeWith(
+                  FolderHandleSetSchema,
+                  "handle",
+                )(replaced.value)).revision
+              : null
+      if (!replacesPreviousRevision(replacedRevision, value.revision))
+        return yield* refuse(
+          "A rename replaces the Folder's handle entry one revision lower, for the same Folder and Space.",
+        )
+      yield* applyKeptHandle({
+        database,
+        scope: entry.scope,
+        folderId: value.folderId,
+      })
+      return yield* Effect.void
+    }),
+  resetFold: () => Effect.void,
+})
+
+const folderVersionRecordedKind = defineJournalKind({
+  kind: FOLDER_VERSION_RECORDED,
+  version: FOLDER_VERSION_RECORDED_VERSION,
+  group: "folder",
+  scope: "space",
+  disclosure: "private",
+  consumer:
+    "The version rows of a root Task's own lineage of a Folder on every computer entitled to the Folder's Space: the Task result a Space folder merge integrates, the version a stopped landing keeps (which a person can open or restore from any computer), the content a computer fetches for it, and the person who asks which Task produced a version.",
+  continuity: {
+    reader: "space-computers",
+    why: "Every computer holding the Space can merge, open or restore the version a root Task produced while the computer that produced it is asleep.",
+  },
+  schema: FolderVersionRecordedSchema,
+  subject: (value) =>
+    Effect.succeed(
+      folderLineageSubject(value.rootId, value.version.ref.folderId),
+    ),
+  validate: ({ entry, value }) =>
+    entry.content.length === 0 &&
+    entry.changes.length === 0 &&
+    folderLineageSubject(value.rootId, value.version.ref.folderId) ===
+      entry.subject &&
+    value.version.parentVersionId !== null &&
+    entry.causes.length > 0
+      ? Effect.void
+      : refuse(
+          "A recorded root Task-lineage version belongs to its Folder, has a parent, and cites the entry that recorded that parent.",
+        ),
+  summary: ({ value }) =>
+    `Recorded version ${value.version.ref.versionId} in a root Task's lineage.`,
+  fold: ({ entry, value, database }) =>
+    recordVersion(database, value.version, value.rootId).pipe(
+      Effect.andThen(
+        value.version.producerTaskId === null
+          ? Effect.void
+          : announceTaskVersion(database, {
+              taskId: value.version.producerTaskId,
+              folderId: value.version.ref.folderId,
+              versionId: value.version.ref.versionId,
+              createdAt: value.version.createdAt,
+              admittedByComputerId: entry.admittedBy.computer.computerId,
+            }),
+      ),
+    ),
+  resetFold: () => Effect.void,
+})
+
+export function readFolderEntries(input: {
+  readonly database: SqliteGatewayDatabaseService
+  readonly spaceId: string
+  readonly folderId?: string
+}) {
+  return readJournalEntries({
+    database: input.database,
+    scope: journalSpaceScope(input.spaceId),
+    groups: ["folder"],
+    ...(input.folderId === undefined ? {} : { subject: input.folderId }),
+  })
+}
+
+export function folderHeadSettledBy(input: {
+  readonly database: SqliteGatewayDatabaseService
+  readonly spaceId: string
+  readonly folderId: string
+  readonly operationId: string
+}) {
+  return readFolderEntries(input).pipe(
+    Effect.flatMap((entries) =>
+      Effect.gen(function* () {
+        for (const entry of entries.toReversed()) {
+          if (entry.kind !== FOLDER_HEAD_ADVANCED) continue
+          const advance = yield* decodeWith(
+            FolderHeadAdvancedSchema,
+            "head advance",
+          )(entry.value)
+          if (advance.settlement.operationId === input.operationId)
+            return advance.version.ref.versionId
+        }
+        return null
+      }),
+    ),
+  )
+}
+
+function folderVersionEntry(input: {
+  readonly database: SqliteGatewayDatabaseService
+  readonly spaceId: string
+  readonly folderId: string
+  readonly versionId: string
+}) {
+  return readFolderEntries({
+    database: input.database,
+    spaceId: input.spaceId,
+  }).pipe(
+    Effect.map(
+      (entries) =>
+        entries.find((entry) => {
+          const version = folderEntryVersion(entry)
+          return (
+            version?.ref.folderId === input.folderId &&
+            version.ref.versionId === input.versionId
+          )
+        }) ?? null,
+    ),
+  )
+}
+
+export function recordTaskLineageVersion<E, R>(input: {
+  readonly database: SqliteGatewayDatabaseService
+  readonly owner: OwnerPrincipalRef
+  readonly spaceId: string
+  readonly author: JournalAuthorInput
+  readonly rootId: string
+  readonly version: FolderVersionRecord
+  readonly idempotencyKey: string
+  readonly precondition: Effect.Effect<void, E, R>
+}) {
+  return Effect.gen(function* () {
+    const journal = yield* Journal
+    return yield* journal.commit({
+      owner: input.owner,
+      spaceId: input.spaceId,
+      kind: folderVersionRecordedKind.kind,
+      subject: folderLineageSubject(input.rootId, input.version.ref.folderId),
+      idempotencyKey: input.idempotencyKey,
+      input: {
+        folderId: input.version.ref.folderId,
+        versionId: input.version.ref.versionId,
+      },
+      author: input.author,
+      decide: Effect.gen(function* () {
+        yield* input.precondition
+        const parent =
+          input.version.parentVersionId === null
+            ? null
+            : yield* folderVersionEntry({
+                database: input.database,
+                spaceId: input.spaceId,
+                folderId: input.version.ref.folderId,
+                versionId: input.version.parentVersionId,
+              })
+        if (parent === null)
+          return yield* refuse(
+            `The parent of version ${input.version.ref.versionId} was never recorded on this computer.`,
+          )
+        return [
+          {
+            kind: folderVersionRecordedKind,
+            value: yield* folderVersionRecordedKind.encode({
+              version: input.version,
+              rootId: input.rootId,
+            }),
+            changes: [],
+            causes: [{ factId: parent.entryId, payloadDigest: parent.entryId }],
+            content: [],
+          },
+        ]
+      }),
+    })
+  })
+}
+
+const folderSyncedKind = defineJournalKind({
+  kind: FOLDER_SYNCED,
+  version: FOLDER_SYNCED_VERSION,
+  group: "folder",
+  scope: "space",
+  disclosure: "private",
+  consumer:
+    "Which version the owner's folder on the computer that holds it is at: the base that the next merge written into the folder and the next capture of the owner's own edits compare against, so that edits the owner made meanwhile are kept or reported as a conflict and never overwritten, and the person who asks whether a merged change has reached their folder, or why it has not.",
+  continuity: {
+    reader: "space-computers",
+    why: "Every computer holding the Space shows whether a merged change has reached the owner's folder, or why it has not, while the computer that holds the folder is asleep.",
+  },
+  schema: FolderSyncedSchema,
+  subject: (value) => Effect.succeed(folderSubject(value.folderId)),
+  validate: ({ entry, value }) =>
+    entry.content.length === 0 &&
+    entry.changes.length === 0 &&
+    (value.outcome === "conflict" || value.paths.length === 0)
+      ? Effect.void
+      : refuse(
+          "A folder sync names one version of its Folder, and only a conflict names paths.",
+        ),
+  summary: ({ value }) =>
+    value.outcome === "imported"
+      ? `Recorded the owner's folder as version ${value.versionId}.`
+      : value.outcome === "published"
+        ? `Merged version ${value.versionId} into the owner's folder.`
+        : `Version ${value.versionId} conflicts with edits in the owner's folder; the folder was left as it is.`,
+  fold: () => Effect.void,
+  resetFold: () => Effect.void,
+})
+
+export function readFolderSyncs(input: {
+  readonly database: SqliteGatewayDatabaseService
+  readonly spaceId: string
+  readonly folderId: string
+}) {
+  return readJournalEntries({
+    database: input.database,
+    scope: journalSpaceScope(input.spaceId),
+    groups: ["folder"],
+    subject: folderSubject(input.folderId),
+  }).pipe(
+    Effect.flatMap((entries) =>
+      Effect.forEach(
+        entries.filter((entry) => entry.kind === FOLDER_SYNCED),
+        (entry) => decodeWith(FolderSyncedSchema, "folder sync")(entry.value),
+      ),
+    ),
+  )
+}
+
+export function recordFolderSync(input: {
+  readonly owner: OwnerPrincipalRef
+  readonly spaceId: string
+  readonly author: JournalAuthorInput
+  readonly sync: FolderSynced
+}) {
+  return Effect.gen(function* () {
+    const journal = yield* Journal
+    return yield* journal.commit({
+      owner: input.owner,
+      spaceId: input.spaceId,
+      kind: folderSyncedKind.kind,
+      subject: folderSubject(input.sync.folderId),
+      idempotencyKey: `folder:${yield* sha256Hex([canonicalJson(input.sync)])}`,
+      input: input.sync,
+      author: input.author,
+      decide: Effect.gen(function* () {
+        return [
+          {
+            kind: folderSyncedKind,
+            value: yield* folderSyncedKind.encode(input.sync),
+            changes: [],
+            causes: [],
+            content: [],
+          },
+        ]
+      }),
+    })
+  })
+}
+
+export const folderKinds: ReadonlyArray<JournalKind> = [
+  folderRegisteredKind,
+  folderHeadAdvancedKind,
+  folderRevokedKind,
+  folderHandleSetKind,
+  folderVersionRecordedKind,
+  folderAttachmentSetKind,
+  folderSyncedKind,
+]
+
+export function folderStreamAuthor(
+  actor: OwnerPrincipalRef,
+): JournalAuthorInput {
+  return { kind: "runtime", for: actor }
+}
+
+export function commitFolderStream<E, R>(input: {
+  readonly seat: FolderHeadSeatInput
+  readonly register?: boolean
+  readonly kind: JournalKind
+  readonly author: JournalAuthorInput
+  readonly idempotencyKey: string
+  readonly input: FleetFactJsonValue
+  readonly decide: Effect.Effect<
+    {
+      readonly value: FleetFactJsonValue
+      readonly content?: FleetFactJsonValue
+      readonly causes?: ReadonlyArray<FleetFactRef>
+    },
+    E,
+    R
+  >
+}) {
+  return Effect.gen(function* () {
+    const journal = yield* Journal
+    const seats = yield* FolderHeadSeat
+    return yield* journal.commit<
+      E | JournalCommitError | SeatedObjectAuthorityError,
+      R | Crypto.Crypto
+    >({
+      owner: input.seat.ownerPrincipal,
+      stream: {
+        family: "folder",
+        objectId: input.seat.folderId,
+        spaceId: input.seat.spaceId,
+      },
+      kind: input.kind.kind,
+      subject: input.seat.folderId,
+      idempotencyKey: input.idempotencyKey,
+      input: input.input,
+      author: input.author,
+      prepare: (input.register ? seats.ensure : seats.take)(input.seat).pipe(
+        Effect.asVoid,
+      ),
+      decide: Effect.gen(function* () {
+        const decided = yield* input.decide
+        return [
+          {
+            kind: input.kind,
+            value: decided.value,
+            changes: [],
+            causes: decided.causes ?? [],
+            content:
+              decided.content === undefined
+                ? []
+                : [yield* journal.content(decided.content)],
+          },
+        ]
+      }),
+    })
+  })
+}
+
+function folderHandleHead(input: {
+  readonly database: SqliteGatewayDatabaseService
+  readonly spaceId: string
+  readonly folderId: string
+}) {
+  return Effect.gen(function* () {
+    const scope = journalSpaceScope(input.spaceId)
+    const kept = yield* keptHandle({ ...input, scope })
+    if (kept !== null) return kept
+    const registration = (yield* readFolderEntries(input)).find(
+      (entry) => entry.kind === FOLDER_REGISTERED && entry.seat !== null,
+    )
+    if (registration === undefined)
+      return yield* refuse(
+        `Folder ${input.folderId} has no registration in Space ${input.spaceId} on this computer.`,
+      )
+    return { entry: registration, revision: 1 }
+  })
+}
+
+export function readFolderSource(input: {
+  readonly database: SqliteGatewayDatabaseService
+  readonly spaceId: string
+  readonly folderId: string
+}) {
+  return Effect.gen(function* () {
+    const registration = (yield* readFolderEntries(input)).find(
+      (entry) => entry.kind === FOLDER_REGISTERED && entry.seat !== null,
+    )
+    if (registration === undefined)
+      return yield* refuse(`Folder ${input.folderId} has no registration.`)
+    return (yield* decodeWith(
+      FolderRegisteredSchema,
+      "registration",
+    )(registration.value)).source
+  })
+}
+
+export function setFolderHandle<E, R>(input: {
+  readonly database: SqliteGatewayDatabaseService
+  readonly owner: OwnerPrincipalRef
+  readonly spaceId: string
+  readonly folderId: string
+  readonly author: JournalAuthorInput
+  readonly handle: string
+  readonly displayName?: string
+  readonly idempotencyKey: string
+  readonly precondition: Effect.Effect<void, E, R>
+}) {
+  return Effect.gen(function* () {
+    const journal = yield* Journal
+    return yield* journal.commit({
+      owner: input.owner,
+      spaceId: input.spaceId,
+      kind: folderHandleSetKind.kind,
+      subject: folderHandleSubject(input.folderId),
+      idempotencyKey: input.idempotencyKey,
+      input: {
+        folderId: input.folderId,
+        handle: input.handle,
+        ...(input.displayName === undefined
+          ? {}
+          : { displayName: input.displayName }),
+      },
+      author: input.author,
+      decide: Effect.gen(function* () {
+        yield* input.precondition
+        const head = yield* folderHandleHead({
+          database: input.database,
+          spaceId: input.spaceId,
+          folderId: input.folderId,
+        })
+        const handle = yield* journal.content(
+          input.displayName === undefined
+            ? input.handle
+            : { mentionHandle: input.handle, displayName: input.displayName },
+        )
+        return [
+          {
+            kind: folderHandleSetKind,
+            value: yield* folderHandleSetKind.encode({
+              folderId: input.folderId,
+              revision: head.revision + 1,
+            }),
+            changes: [
+              { ref: "handle", from: head.entry.entryId, to: handle.digest },
+            ],
+            causes: [
+              { factId: head.entry.entryId, payloadDigest: head.entry.entryId },
+            ],
+            content: [handle],
+          },
+        ]
+      }),
+    })
+  })
+}

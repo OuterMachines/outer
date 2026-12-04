@@ -1,0 +1,128 @@
+{
+  "id": "latency-report-tells-scheduled-runs-and-idle-closes-apart",
+  "lane": "L1",
+  "budgetMs": 30000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment",
+    "message-while-scheduled-runs-start has run, so a schedule started three Tasks' Attempts and a message started one while they began, and one more with its session kept and nothing starting",
+    "message-after-the-place-session-idles-out has run, so a message started an Attempt over five minutes after its Task's previous one ended"
+  ],
+  "artifacts": {
+    "suite": "latency-paths",
+    "shows": "The person asks the Gateway how long the Attempts this computer ran on their model connection took to reach the model over the last day. The answer, timings and counts only, puts the scheduled Tasks' runs apart from the messages, the message sent with its session kept apart from the one sent after its place session idled out, the messages sent as scheduled runs started apart from the quiet ones, an Attempt whose harness session was kept and whose place session was open apart from one whose place session had to open, counts the Gateway's starts from the store's start history, and leaves nothing out",
+    "reports": [
+      {
+        "step": "lr-report",
+        "pointer": "/groups",
+        "label": "Attempt start to first model call by path, from the Gateway's own store"
+      }
+    ],
+    "cannotAssert": "The numbers themselves; they are reported, not asserted"
+  },
+  "requires": ["space", "harness", "sb-closed", "im-cancel"],
+  "steps": [
+    {
+      "id": "lr-report",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.latency.get",
+        "input": {
+          "query": {
+            "days": "1"
+          }
+        },
+        "select": "/data"
+      },
+      "retain": "/groups",
+      "assert": [
+        {
+          "pointer": "/schemaVersion",
+          "expect": {
+            "equals": "latency-report.v1"
+          }
+        },
+        {
+          "pointer": "/groups/*/startedBy",
+          "expect": {
+            "contains": "schedule"
+          }
+        },
+        {
+          "pointer": "/groups/*/startedBy",
+          "expect": {
+            "contains": "message"
+          }
+        },
+        {
+          "pointer": "/groups/*/path",
+          "expect": {
+            "contains": "later_session_kept"
+          }
+        },
+        {
+          "pointer": "/groups/*/path",
+          "expect": {
+            "contains": "later_place_session_closed"
+          }
+        },
+        {
+          "pointer": "/groups/*/during",
+          "expect": {
+            "contains": "scheduled_starts"
+          }
+        },
+        {
+          "pointer": "/groups/*/during",
+          "expect": {
+            "contains": "quiet"
+          }
+        },
+        {
+          "pointer": "/starts",
+          "expect": {
+            "atLeast": 1
+          }
+        },
+        {
+          "pointer": "/groups/*/harnessSession",
+          "expect": {
+            "contains": "kept"
+          }
+        },
+        {
+          "pointer": "/groups/*/placeSessionOpened",
+          "expect": {
+            "contains": true
+          }
+        },
+        {
+          "pointer": "/groups/*/placeSessionOpened",
+          "expect": {
+            "contains": false
+          }
+        },
+        {
+          "pointer": "/leftOut/previousAttemptUnended",
+          "expect": {
+            "equals": 0
+          }
+        },
+        {
+          "pointer": "/leftOut/modelCallBeforeStart",
+          "expect": {
+            "equals": 0
+          }
+        },
+        {
+          "pointer": "/groups/*/harness",
+          "expect": {
+            "everyEquals": {
+              "$binding": "harness",
+              "pointer": "/selection/processorId"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

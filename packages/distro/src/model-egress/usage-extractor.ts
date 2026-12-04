@@ -1,0 +1,403 @@
+import type {
+  ModelEgressRoutePolicy,
+  ModelEgressUsageObservation,
+} from "@outer/services/model"
+import { Option, Predicate, Schema } from "effect"
+const MAX_MODEL_ID_LENGTH = 256
+const STREAMED = { stream: true }
+const isTokenCount = Schema.is(
+  Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+)
+const USAGE_FIELDS = [
+  "inputTokens",
+  "uncachedInputTokens",
+  "outputTokens",
+  "reasoningTokens",
+  "cacheReadTokens",
+  "cacheWriteTokens",
+  "totalTokens",
+] as const
+type UsageField = (typeof USAGE_FIELDS)[number]
+const noUsage = () =>
+  ({
+    inputTokens: 0,
+    uncachedInputTokens: 0,
+    outputTokens: 0,
+    reasoningTokens: 0,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+    totalTokens: 0,
+  }) satisfies Record<UsageField, number>
+type UsageCounts = ReturnType<typeof noUsage>
+type UsageEventObserver = {
+  readonly eventTypes: ReadonlyArray<string>
+  readonly event: (event: Schema.Json) => void
+}
+export type UsageState = UsageCounts & {
+  readonly extractor: ModelEgressRoutePolicy["usageExtractor"]
+  readonly decoder: TextDecoder
+  readonly observeEvent: ((event: Schema.Json) => void) | undefined
+  readonly mayMatter: ((candidate: string) => boolean) | undefined
+  framing: "json" | "sse" | "json_lines" | "binary"
+  finishedResponses: UsageCounts
+  observed: boolean
+  model: string | undefined
+  terminalResponseObserved: boolean
+  failedResponseObserved: boolean
+  pending: Array<string>
+  binaryBuffer: Uint8Array
+  skippedBytes: number
+}
+const LITERAL_JSON_TEXT = /^[^"\\/\u0000-\u001f]+$/u
+
+function eventWords(
+  extractor: Exclude<ModelEgressRoutePolicy["usageExtractor"], "none">,
+  observer: UsageEventObserver | undefined,
+) {
+  return [
+    ...extractor.fields.flatMap((field) =>
+      field.paths.map((path) => path.at(-1)),
+    ),
+    ...(extractor.model?.paths ?? []).map((path) => path.at(-1)),
+    ...(extractor.terminal?.values ?? []),
+    ...(extractor.terminal?.failed ?? []).map((entry) =>
+      typeof entry === "string" ? entry : entry.present.at(-1),
+    ),
+    ...(observer?.eventTypes ?? []),
+  ]
+}
+
+function usageCandidateFilter(
+  extractor: ModelEgressRoutePolicy["usageExtractor"],
+  observer: UsageEventObserver | undefined,
+) {
+  if (extractor === "none") return undefined
+  const endingsByFirst = new Map<string, Array<string>>()
+  for (const word of new Set(eventWords(extractor, observer))) {
+    if (word === undefined || !LITERAL_JSON_TEXT.test(word)) return undefined
+    const first = word.charAt(0)
+    endingsByFirst.set(first, [
+      ...(endingsByFirst.get(first) ?? []),
+      `${word}"`,
+    ])
+  }
+  return (candidate: string) => {
+    if (candidate.includes("\\u")) return true
+    for (
+      let quote = candidate.indexOf('"');
+      quote !== -1;
+      quote = candidate.indexOf('"', quote + 1)
+    ) {
+      const endings = endingsByFirst.get(candidate.charAt(quote + 1))
+      if (endings?.some((ending) => candidate.startsWith(ending, quote + 1)))
+        return true
+    }
+    return false
+  }
+}
+
+export function usageState(
+  extractor: ModelEgressRoutePolicy["usageExtractor"],
+  observer?: UsageEventObserver,
+): UsageState {
+  return {
+    extractor,
+    decoder: new TextDecoder(),
+    observeEvent: observer?.event,
+    mayMatter: usageCandidateFilter(extractor, observer),
+    framing: extractor === "none" ? "json" : extractor.framing,
+    ...noUsage(),
+    finishedResponses: noUsage(),
+    observed: false,
+    model: undefined,
+    terminalResponseObserved: false,
+    failedResponseObserved: false,
+    pending: [],
+    binaryBuffer: new Uint8Array(0),
+    skippedBytes: 0,
+  }
+}
+
+function updateUsageMaximum(
+  state: UsageState,
+  key: UsageField,
+  value: Schema.Json | undefined,
+) {
+  if (
+    !Predicate.isNumber(value) ||
+    !isTokenCount(value) ||
+    !Number.isSafeInteger(value)
+  )
+    return
+  state[key] = Math.max(state[key], value)
+  state.observed = true
+}
+
+function isJsonArray(
+  value: Schema.JsonArray | Schema.JsonObject,
+): value is Schema.JsonArray {
+  return Array.isArray(value)
+}
+
+function usagePath(
+  value: Schema.Json | undefined,
+  path: ReadonlyArray<string>,
+): Schema.Json | undefined {
+  let current = value
+  for (const key of path) {
+    if (
+      typeof current !== "object" ||
+      current === null ||
+      isJsonArray(current) ||
+      !Object.hasOwn(current, key)
+    )
+      return undefined
+    current = current[key]
+  }
+  return current
+}
+
+function observeUsageObject(state: UsageState, value: Schema.Json) {
+  const declaration = state.extractor
+  if (declaration === "none") return false
+  const terminal = declaration.terminal
+  let responseEnded = false
+  if (terminal !== undefined) {
+    const marker = usagePath(value, terminal.path)
+    const ended = typeof marker === "string" && terminal.values.includes(marker)
+    const failed =
+      terminal.failed?.some((entry) =>
+        typeof entry === "string"
+          ? ended && entry === marker
+          : (usagePath(value, entry.present) ?? null) !== null,
+      ) === true
+    responseEnded = ended || failed
+    if (responseEnded) state.terminalResponseObserved = true
+    if (failed) state.failedResponseObserved = true
+  }
+  for (const field of declaration.fields) {
+    for (const path of field.paths)
+      updateUsageMaximum(state, field.field, usagePath(value, path))
+  }
+  for (const path of declaration.model?.paths ?? []) {
+    const served = usagePath(value, path)
+    if (
+      state.model === undefined &&
+      typeof served === "string" &&
+      served.trim() !== "" &&
+      served.length <= MAX_MODEL_ID_LENGTH
+    )
+      state.model = served.trim()
+  }
+  return responseEnded
+}
+
+const parseUsageJson = Option.liftThrowable(
+  (text: string): Schema.Json => JSON.parse(text),
+)
+
+function parseUsageCandidate(state: UsageState, candidate: string) {
+  if (state.mayMatter !== undefined && !state.mayMatter(candidate)) return false
+  const decoded = parseUsageJson(candidate.trim())
+  if (Option.isNone(decoded)) return false
+  state.observeEvent?.(decoded.value)
+  return observeUsageObject(state, decoded.value)
+}
+
+export function observeUsageMessage(state: UsageState, bytes: Uint8Array) {
+  if (state.extractor === "none" || state.framing === "binary") {
+    observeUsageBytes(state, bytes)
+    return
+  }
+  if (!parseUsageCandidate(state, new TextDecoder().decode(bytes))) return
+  for (const field of USAGE_FIELDS) {
+    state.finishedResponses[field] += state[field]
+    state[field] = 0
+  }
+}
+
+export function observeUsageBytes(state: UsageState, bytes: Uint8Array) {
+  if (state.extractor === "none") return
+  if (state.framing === "binary") {
+    observeBinaryUsage(state, bytes)
+    return
+  }
+  const text = state.decoder.decode(bytes, STREAMED)
+  if (state.framing === "json") {
+    state.pending.push(text)
+    return
+  }
+  const lines = text.split("\n")
+  const unfinished = lines.pop() ?? ""
+  for (let index = 0; index < lines.length; index += 1) {
+    const piece = lines[index] ?? ""
+    const line =
+      index === 0 && state.pending.length > 0
+        ? state.pending.join("") + piece
+        : piece
+    if (state.framing === "sse") {
+      if (line.startsWith("data:")) parseUsageCandidate(state, line.slice(5))
+    } else parseUsageCandidate(state, line)
+  }
+  if (lines.length > 0) state.pending = []
+  state.pending.push(unfinished)
+}
+
+export function usageObservation(
+  state: UsageState,
+  observedAt: string,
+): ModelEgressUsageObservation | undefined {
+  const rest = [...state.pending, state.decoder.decode()].join("")
+  state.pending = []
+  parseUsageCandidate(
+    state,
+    rest.startsWith("data:") ? rest.slice("data:".length) : rest,
+  )
+  if (!state.observed) return undefined
+  const total = (field: UsageField) =>
+    state[field] + state.finishedResponses[field]
+  const cacheBesideInput =
+    state.extractor !== "none" &&
+    state.extractor.fields.some(
+      (field) => field.field === "uncachedInputTokens",
+    )
+  const inputTokens = cacheBesideInput
+    ? Math.max(
+        total("inputTokens"),
+        total("uncachedInputTokens") +
+          total("cacheReadTokens") +
+          total("cacheWriteTokens"),
+      )
+    : total("inputTokens")
+  return {
+    extractor: state.extractor,
+    extractorVersion:
+      state.extractor === "none" ? "none" : state.extractor.version,
+    inputTokens,
+    outputTokens: total("outputTokens"),
+    reasoningTokens: total("reasoningTokens"),
+    cacheReadTokens: total("cacheReadTokens"),
+    cacheWriteTokens: total("cacheWriteTokens"),
+    totalTokens: Math.max(
+      total("totalTokens"),
+      inputTokens + total("outputTokens"),
+    ),
+    ...(state.model === undefined ? {} : { model: state.model }),
+    observedAt,
+  }
+}
+
+function protobufVarint(bytes: Uint8Array, offset: number) {
+  let value = 0
+  let multiplier = 1
+  for (
+    let index = offset;
+    index < Math.min(bytes.length, offset + 10);
+    index += 1
+  ) {
+    const byte = bytes[index]!
+    value += (byte & 127) * multiplier
+    if (!Number.isSafeInteger(value)) return undefined
+    if ((byte & 128) === 0) return { value, end: index + 1 }
+    multiplier *= 128
+  }
+  return undefined
+}
+
+function protobufValue(
+  bytes: Uint8Array,
+  path: ReadonlyArray<string>,
+): number | undefined {
+  const field = Number(path[0])
+  let offset = 0
+  while (offset < bytes.length) {
+    const key = protobufVarint(bytes, offset)
+    if (key === undefined) return undefined
+    offset = key.end
+    const tag = Math.floor(key.value / 8)
+    const kind = key.value % 8
+    if (kind === 0) {
+      const value = protobufVarint(bytes, offset)
+      if (value === undefined) return undefined
+      if (tag === field && path.length === 1) return value.value
+      offset = value.end
+    } else if (kind === 2) {
+      const size = protobufVarint(bytes, offset)
+      if (size === undefined || size.value > bytes.length - size.end)
+        return undefined
+      if (tag === field && path.length > 1)
+        return protobufValue(
+          bytes.subarray(size.end, size.end + size.value),
+          path.slice(1),
+        )
+      offset = size.end + size.value
+    } else if (kind === 1) offset += 8
+    else if (kind === 5) offset += 4
+    else return undefined
+  }
+  return undefined
+}
+
+function observeBinaryUsage(state: UsageState, input: Uint8Array) {
+  const declaration = state.extractor
+  if (declaration === "none" || declaration.binary === undefined) return
+  const framing = declaration.binary
+  let offset = 0
+  while (offset < input.length) {
+    if (state.skippedBytes > 0) {
+      const skip = Math.min(state.skippedBytes, input.length - offset)
+      offset += skip
+      state.skippedBytes -= skip
+      continue
+    }
+    const current = state.binaryBuffer
+    const headerComplete = current.length >= framing.headerBytes
+    const frameSize = headerComplete
+      ? new DataView(
+          current.buffer,
+          current.byteOffset,
+          current.byteLength,
+        ).getUint32(framing.lengthOffset)
+      : 0
+    const desired = headerComplete
+      ? framing.headerBytes + frameSize
+      : framing.headerBytes
+    const take = Math.min(desired - current.length, input.length - offset)
+    const buffered = new Uint8Array(current.length + take)
+    buffered.set(current)
+    buffered.set(input.subarray(offset, offset + take), current.length)
+    state.binaryBuffer = buffered
+    offset += take
+    if (!headerComplete) {
+      if (buffered.length < framing.headerBytes) return
+      const length = new DataView(buffered.buffer).getUint32(
+        framing.lengthOffset,
+      )
+      const flags =
+        framing.flagsOffset === undefined ? 0 : buffered[framing.flagsOffset]
+      if (
+        flags === undefined ||
+        !(
+          framing.acceptedFlags.includes(flags) ||
+          framing.endFlags?.includes(flags) === true
+        )
+      ) {
+        state.skippedBytes = length
+        state.binaryBuffer = new Uint8Array(0)
+      }
+      if (length !== 0) continue
+    }
+    const length = new DataView(buffered.buffer).getUint32(framing.lengthOffset)
+    if (buffered.length < framing.headerBytes + length) return
+    const message = buffered.subarray(framing.headerBytes)
+    const flags =
+      framing.flagsOffset === undefined ? 0 : buffered[framing.flagsOffset]
+    if (flags !== undefined && framing.endFlags?.includes(flags) === true)
+      parseUsageCandidate(state, new TextDecoder().decode(message))
+    else
+      for (const field of declaration.fields)
+        for (const path of field.paths)
+          updateUsageMaximum(state, field.field, protobufValue(message, path))
+    state.binaryBuffer = new Uint8Array(0)
+  }
+}

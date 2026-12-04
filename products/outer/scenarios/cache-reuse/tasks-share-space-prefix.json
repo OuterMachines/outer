@@ -1,0 +1,530 @@
+{
+  "id": "tasks-share-space-prefix",
+  "lane": "L2",
+  "budgetMs": 80000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "cache-reuse",
+    "shows": "Two independent Tasks in the same Space, each done when its turn ends, offer byte-identical tools and system, despite distinct goals and native conversations. The second request records the shared prefix and the first message difference. Cursor compares its visible MCP tools only; its hidden provider system is explicitly outside this assertion.",
+    "cannotAssert": "Cursor builds its provider system prompt behind its backend, so this unit can assert only identical MCP declarations there. Pi, Claude, Codex, and OpenCode expose the system bytes as well. No wire establishes a real provider's tokenization or cache policy."
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "cache-enabled-tasks-share-space-prefix",
+      "operation": "model.cache",
+      "input": {
+        "enabled": true,
+        "scope": "same-space",
+        "match": {
+          "messageIncludes": ["cache-reuse-space: "],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/enabled",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "space-one-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "space-one-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "space-one-task",
+                "goal": {
+                  "statement": "cache-reuse-space: Answer the one independent Task, then finish.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "space-one-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "space-one-task" },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "space-one-running",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "space-one-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/endedAt",
+          "expect": {
+            "present": false
+          }
+        },
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "present": false
+          }
+        },
+        {
+          "pointer": "/attempt/number",
+          "expect": {
+            "equals": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "space-one-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "space-one-request"
+        },
+        "actions": [
+          {
+            "say": "space-one-task-result"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "space-one-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "space-one-task"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        },
+        {
+          "pointer": "/attempt/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        },
+        {
+          "pointer": "/attempt/attemptId",
+          "expect": {
+            "equals": {
+              "$binding": "space-one-running",
+              "pointer": "/attempt/attemptId"
+            }
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "space-one-public",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "space-one-task"
+            }
+          }
+        },
+        "select": "/data/task"
+      },
+      "retain": "/status",
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "done"
+          }
+        },
+        { "pointer": "/settlement", "expect": { "equals": null } },
+        {
+          "pointer": "/attempts",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "space-cache-one",
+      "operation": "model.requests",
+      "input": {
+        "match": {
+          "messageIncludes": ["cache-reuse-space: "],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/requests",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/requests/0/cache/status",
+          "expect": {
+            "equals": "cold"
+          }
+        },
+        {
+          "pointer": "/requests/0/cache/sections/tools/bytes",
+          "expect": {
+            "atLeast": 1
+          }
+        }
+      ],
+      "retain": "/requests/0"
+    },
+    {
+      "id": "space-two-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "space-two-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "space-two-task",
+                "goal": {
+                  "statement": "cache-reuse-space: Answer the two independent Task, then finish.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "space-two-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "space-two-task" },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "space-two-running",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "space-two-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/endedAt",
+          "expect": {
+            "present": false
+          }
+        },
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "present": false
+          }
+        },
+        {
+          "pointer": "/attempt/number",
+          "expect": {
+            "equals": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "space-two-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "space-two-request"
+        },
+        "actions": [
+          {
+            "say": "space-two-task-result"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "space-two-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "space-two-task"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        },
+        {
+          "pointer": "/attempt/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        },
+        {
+          "pointer": "/attempt/attemptId",
+          "expect": {
+            "equals": {
+              "$binding": "space-two-running",
+              "pointer": "/attempt/attemptId"
+            }
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "space-two-public",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "space-two-task"
+            }
+          }
+        },
+        "select": "/data/task"
+      },
+      "retain": "/status",
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "done"
+          }
+        },
+        { "pointer": "/settlement", "expect": { "equals": null } },
+        {
+          "pointer": "/attempts",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "space-cache-two",
+      "operation": "model.requests",
+      "input": {
+        "match": {
+          "messageIncludes": ["cache-reuse-space: "],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/requests",
+          "expect": {
+            "length": 2
+          }
+        },
+        {
+          "pointer": "/requests/1/cache/previousRequestId",
+          "expect": {
+            "equals": {
+              "$binding": "space-one-request"
+            }
+          }
+        },
+        {
+          "pointer": "/requests/1/cache",
+          "expect": {
+            "cacheReuse": {
+              "previous": "tools-system",
+              "minTokens": 1,
+              "system": "when-visible"
+            }
+          }
+        },
+        {
+          "pointer": "/requests/1/cache/sections/tools/bytes",
+          "expect": {
+            "equals": {
+              "$binding": "space-cache-one",
+              "pointer": "/cache/sections/tools/bytes"
+            }
+          }
+        },
+        {
+          "pointer": "/requests/1/cache/sections/system/bytes",
+          "expect": {
+            "equals": {
+              "$binding": "space-cache-one",
+              "pointer": "/cache/sections/system/bytes"
+            }
+          }
+        },
+        {
+          "pointer": "/requests/1/cache/firstDifference/section",
+          "expect": {
+            "equals": "messages"
+          }
+        }
+      ],
+      "retain": "/requests/1"
+    },
+    {
+      "id": "cache-disabled-tasks-share-space-prefix",
+      "operation": "model.cache",
+      "input": {
+        "enabled": false
+      },
+      "assert": [
+        {
+          "pointer": "/enabled",
+          "expect": {
+            "equals": false
+          }
+        }
+      ]
+    }
+  ]
+}

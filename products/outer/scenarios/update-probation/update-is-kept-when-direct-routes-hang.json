@@ -1,0 +1,282 @@
+{
+  "id": "update-is-kept-when-direct-routes-hang",
+  "lane": "L2",
+  "budgetMs": 240000,
+  "prerequisites": [
+    "three-computers-on-tailscale has completed: first, second and third are paired with the Network and Tailscale options on, and second holds the Tailscale addresses of first and third"
+  ],
+  "artifacts": {
+    "suite": "update-probation",
+    "shows": "A hosted computer's update on probation: with both encrypted Network addresses of each of its two paired computers accepting connections and never answering, second, started on update probation, asks to keep its update; the tailnet carried a health check for it that was answered 200, so it reached a paired computer through its Tailscale route; kept, it is the same computer, off probation, and lists both paired computers as active. Until 2026-11-14 one 10-second limit covered the whole walk over a paired computer's routes, the two hanging routes took turns using it up, and probation ran out with the update never kept, so the previous Gateway was put back"
+  },
+  "setup": "update-probation/three-computers-on-tailscale",
+  "requires": ["upt-second-holds-first", "upt-second-holds-third"],
+  "steps": [
+    {
+      "id": "upk-second-computer",
+      "operation": "api.get",
+      "input": {
+        "path": "/gateway/v1/computers/pair/info",
+        "select": "/data/data/computer/identity/computerId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ],
+      "gateway": "second"
+    },
+    {
+      "id": "upk-first-hangs",
+      "operation": "env.link",
+      "input": {
+        "state": "hung",
+        "option": "network",
+        "encrypted": true
+      },
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "hung"
+          }
+        },
+        {
+          "pointer": "/relays",
+          "expect": {
+            "length": 2
+          }
+        },
+        {
+          "pointer": "/relays/*/state",
+          "expect": {
+            "everyEquals": "hung"
+          }
+        }
+      ],
+      "retain": "/state",
+      "gateway": "first"
+    },
+    {
+      "id": "upk-third-hangs",
+      "operation": "env.link",
+      "input": {
+        "state": "hung",
+        "option": "network",
+        "encrypted": true
+      },
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "hung"
+          }
+        },
+        {
+          "pointer": "/relays",
+          "expect": {
+            "length": 2
+          }
+        },
+        {
+          "pointer": "/relays/*/state",
+          "expect": {
+            "everyEquals": "hung"
+          }
+        }
+      ],
+      "retain": "/state",
+      "gateway": "third"
+    },
+    {
+      "id": "upk-on-probation",
+      "operation": "env.restart",
+      "gateway": "second",
+      "input": {
+        "update": "probation",
+        "timeoutMs": 60000
+      },
+      "assert": [
+        {
+          "pointer": "/restarted",
+          "expect": {
+            "equals": true
+          }
+        }
+      ],
+      "retain": "/restarted"
+    },
+    {
+      "id": "upk-asks-to-keep",
+      "operation": "wait",
+      "gateway": "second",
+      "input": {
+        "kind": "update",
+        "timeoutMs": 90000
+      },
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "probation"
+          }
+        },
+        {
+          "pointer": "/keepRequested",
+          "expect": {
+            "equals": true
+          }
+        }
+      ],
+      "retain": "/keepRequested"
+    },
+    {
+      "id": "upk-through-tailscale",
+      "operation": "env.tailnet",
+      "gateway": "second",
+      "input": {},
+      "assert": [
+        {
+          "pointer": "/forwarded/*/path",
+          "expect": {
+            "contains": "/gateway/health"
+          }
+        },
+        {
+          "pointer": "/forwarded/*/status",
+          "expect": {
+            "contains": 200
+          }
+        }
+      ],
+      "retain": "/device/dnsName"
+    },
+    {
+      "id": "upk-kept",
+      "operation": "env.restart",
+      "gateway": "second",
+      "input": {
+        "update": "kept",
+        "timeoutMs": 60000
+      },
+      "assert": [
+        {
+          "pointer": "/restarted",
+          "expect": {
+            "equals": true
+          }
+        }
+      ],
+      "retain": "/restarted"
+    },
+    {
+      "id": "upk-off-probation",
+      "operation": "env.status",
+      "gateway": "second",
+      "input": {},
+      "assert": [
+        {
+          "pointer": "/update",
+          "expect": {
+            "equals": null
+          }
+        },
+        {
+          "pointer": "/stopped",
+          "expect": {
+            "equals": false
+          }
+        }
+      ],
+      "retain": "/stopped"
+    },
+    {
+      "id": "upk-same-computer",
+      "operation": "wait",
+      "gateway": "second",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "computers.pair.overview",
+          "select": "/data"
+        },
+        "pointer": "/computer/identity/computerId",
+        "expect": {
+          "equals": {
+            "$binding": "upk-second-computer"
+          }
+        },
+        "timeoutMs": 20000,
+        "retryStatuses": [503]
+      },
+      "assert": [
+        {
+          "pointer": "/computers",
+          "expect": {
+            "length": 2
+          }
+        },
+        {
+          "pointer": "/computers/*/status",
+          "expect": {
+            "everyEquals": "active"
+          }
+        }
+      ],
+      "retain": "/computer/identity/computerId"
+    },
+    {
+      "id": "upk-first-restored",
+      "operation": "env.link",
+      "input": {
+        "state": "restored",
+        "option": "network",
+        "encrypted": true
+      },
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "restored"
+          }
+        },
+        {
+          "pointer": "/relays/*/state",
+          "expect": {
+            "everyEquals": "restored"
+          }
+        }
+      ],
+      "retain": "/state",
+      "gateway": "first"
+    },
+    {
+      "id": "upk-third-restored",
+      "operation": "env.link",
+      "input": {
+        "state": "restored",
+        "option": "network",
+        "encrypted": true
+      },
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "restored"
+          }
+        },
+        {
+          "pointer": "/relays/*/state",
+          "expect": {
+            "everyEquals": "restored"
+          }
+        }
+      ],
+      "retain": "/state",
+      "gateway": "third"
+    }
+  ]
+}

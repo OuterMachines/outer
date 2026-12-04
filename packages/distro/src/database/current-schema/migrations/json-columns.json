@@ -1,0 +1,3503 @@
+{
+  "messages": {
+    "column:outer_tasks.definition_json request": {
+      "$ref": "#/components/schemas/contract:column:outer_tasks.definition_json"
+    },
+    "column:outer_tasks.settlement_json request": {
+      "$ref": "#/components/schemas/contract:column:outer_tasks.settlement_json"
+    },
+    "column:outer_tasks.revision_json request": {
+      "$ref": "#/components/schemas/contract:column:outer_tasks.revision_json"
+    },
+    "column:outer_tasks.depends_on_json request": {
+      "$ref": "#/components/schemas/contract:column:outer_tasks.depends_on_json"
+    },
+    "column:outer_tasks.initiating_refs_json request": {
+      "$ref": "#/components/schemas/contract:column:outer_tasks.initiating_refs_json"
+    },
+    "column:outer_tasks.fork_turns_json request": {
+      "$ref": "#/components/schemas/contract:column:outer_tasks.fork_turns_json"
+    },
+    "column:outer_tasks.resources_json request": {
+      "$ref": "#/components/schemas/contract:column:outer_tasks.resources_json"
+    },
+    "column:outer_tasks.folder_bindings_json request": {
+      "$ref": "#/components/schemas/contract:column:outer_tasks.folder_bindings_json"
+    },
+    "column:outer_tasks.read_restriction_json request": {
+      "$ref": "#/components/schemas/contract:column:outer_tasks.read_restriction_json"
+    }
+  },
+  "definitions": {
+    "contract:column:outer_tasks.definition_json": {
+      "type": "object",
+      "properties": {
+        "executionSelection": {
+          "type": "object",
+          "properties": {
+            "schemaVersion": {
+              "type": "string",
+              "enum": [
+                "execution-selection.v1"
+              ]
+            },
+            "rootRevision": {
+              "type": "string"
+            },
+            "source": {
+              "type": "string",
+              "enum": [
+                "prompt_structured",
+                "prompt_text_directive",
+                "default",
+                "task_graph",
+                "utility_policy",
+                "default_fallback"
+              ]
+            },
+            "selection": {
+              "type": "object",
+              "properties": {
+                "processorId": {
+                  "type": "string"
+                },
+                "modelRouteRef": {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "model_route"
+                      ]
+                    },
+                    "accessProviderId": {
+                      "type": "string"
+                    },
+                    "routeId": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "accessProviderId",
+                    "routeId"
+                  ],
+                  "additionalProperties": true
+                },
+                "reasoning": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "omit"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "kind"
+                      ],
+                      "additionalProperties": true
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "set"
+                          ]
+                        },
+                        "value": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "value"
+                      ],
+                      "additionalProperties": true
+                    }
+                  ]
+                },
+                "speed": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "standard"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "kind"
+                      ],
+                      "additionalProperties": true
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "service_tier"
+                          ]
+                        },
+                        "serviceTierId": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "serviceTierId"
+                      ],
+                      "additionalProperties": true
+                    }
+                  ]
+                },
+                "agentId": {
+                  "type": "string",
+                  "description": "The person's agent this execution runs as: its harness signs in with that agent's accounts. Without one, the harness uses the account chosen for it, or the newest signed-in one."
+                }
+              },
+              "required": [
+                "processorId",
+                "modelRouteRef",
+                "reasoning",
+                "speed"
+              ],
+              "additionalProperties": true
+            },
+            "fallback": {
+              "$ref": "#/components/schemas/ExecutionSelectionFallback"
+            }
+          },
+          "required": [
+            "schemaVersion",
+            "rootRevision",
+            "source"
+          ],
+          "additionalProperties": true
+        },
+        "statusLine": {
+          "type": "string"
+        },
+        "origin": {
+          "$ref": "#/components/schemas/TaskOrigin"
+        },
+        "tools": {
+          "$ref": "#/components/schemas/TaskTools"
+        },
+        "declaration": {
+          "$ref": "#/components/schemas/TaskDeclaration"
+        },
+        "executor": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "agent"
+                  ]
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "additionalProperties": true
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "program"
+                  ]
+                },
+                "language": {
+                  "type": "string",
+                  "enum": [
+                    "shell",
+                    "code_mode"
+                  ]
+                },
+                "source": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "saved": {
+                  "$ref": "#/components/schemas/SavedProgramName"
+                },
+                "plugin": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "language",
+                "source"
+              ],
+              "additionalProperties": true
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "person"
+                  ]
+                },
+                "person": {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "context_identity"
+                      ]
+                    },
+                    "contextIdentityId": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "contextIdentityId"
+                  ],
+                  "additionalProperties": true
+                }
+              },
+              "required": [
+                "kind",
+                "person"
+              ],
+              "additionalProperties": true
+            }
+          ]
+        },
+        "startFolderId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "cwd": {
+          "$ref": "#/components/schemas/TaskCwdEncoded"
+        },
+        "outwardEffects": {
+          "$ref": "#/components/schemas/TaskEffects"
+        },
+        "reach": {
+          "$ref": "#/components/schemas/TaskReach"
+        },
+        "instructions": {
+          "$ref": "#/components/schemas/TaskInstructions"
+        },
+        "budgets": {
+          "$ref": "#/components/schemas/TaskBudgets"
+        },
+        "wake": {
+          "$ref": "#/components/schemas/TaskWake"
+        },
+        "rules": {
+          "$ref": "#/components/schemas/TaskRulesPin"
+        },
+        "returnTo": {
+          "type": "object",
+          "properties": {
+            "taskId": {
+              "type": "string"
+            },
+            "rootRef": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "task"
+                  ]
+                },
+                "taskId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "taskId"
+              ],
+              "additionalProperties": true
+            },
+            "route": {
+              "$ref": "#/components/schemas/TaskReturnRoute"
+            }
+          },
+          "required": [
+            "taskId",
+            "rootRef"
+          ],
+          "additionalProperties": true
+        },
+        "external": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "request"
+              ]
+            },
+            "requestId": {
+              "type": "string"
+            },
+            "askingTaskId": {
+              "type": "string"
+            },
+            "askingAttemptId": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "author": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "context_identity"
+                  ]
+                },
+                "contextIdentityId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "contextIdentityId"
+              ],
+              "additionalProperties": true
+            },
+            "bodyRef": {
+              "type": "string"
+            },
+            "expiresAt": {
+              "type": "string"
+            },
+            "appliedByDomain": {
+              "type": "boolean"
+            },
+            "reviewer": {
+              "type": "object",
+              "properties": {
+                "pluginId": {
+                  "type": "string"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "answers": {
+                  "type": "object",
+                  "properties": {
+                    "risk": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "enum": [
+                          "low",
+                          "medium",
+                          "high",
+                          "critical"
+                        ]
+                      }
+                    },
+                    "clarity": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "enum": [
+                          "unknown",
+                          "low",
+                          "medium",
+                          "high"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "risk",
+                    "clarity"
+                  ],
+                  "additionalProperties": true
+                },
+                "person": {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "context_identity"
+                      ]
+                    },
+                    "contextIdentityId": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "contextIdentityId"
+                  ],
+                  "additionalProperties": true
+                }
+              },
+              "required": [
+                "pluginId",
+                "id",
+                "answers",
+                "person"
+              ],
+              "additionalProperties": true
+            }
+          },
+          "required": [
+            "kind",
+            "requestId",
+            "askingTaskId",
+            "askingAttemptId",
+            "author",
+            "bodyRef",
+            "expiresAt",
+            "appliedByDomain"
+          ],
+          "additionalProperties": true
+        },
+        "triggers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "key": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9._-]*$",
+                "maxLength": 128,
+                "description": "The trigger's name on its Task: lowercase letters, digits, dots, dashes and underscores."
+              },
+              "source": {
+                "$ref": "#/components/schemas/TaskTriggerSource"
+              },
+              "instructions": {
+                "type": "string"
+              },
+              "expiresAt": {
+                "type": "string",
+                "description": "When the trigger stops listening, as a canonical UTC time. Required on each trigger of a Task that is not standing, other than a schedule: the wait then wakes its Task once at the earliest expiry, as expired. On a standing Task it removes the trigger when it passes."
+              },
+              "status": {
+                "$ref": "#/components/schemas/TaskTriggerStatus"
+              },
+              "label": {
+                "type": "string"
+              },
+              "webhookStatus": {
+                "type": "object",
+                "properties": {
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "pending",
+                      "available",
+                      "ready",
+                      "failed",
+                      "disabled"
+                    ]
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "lastReceivedAt": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "status"
+                ],
+                "additionalProperties": true
+              },
+              "receiverReachable": {
+                "type": "boolean",
+                "description": "For a webhook trigger: whether the computer that receives its events was heard over the pairing link within the last 90 seconds, read when the Task is read. When it is false, nothing receives the events."
+              },
+              "nextAt": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "key",
+              "source",
+              "label"
+            ],
+            "additionalProperties": true
+          },
+          "minItems": 1
+        },
+        "consequenceClass": {
+          "type": "string",
+          "enum": [
+            "conversational",
+            "read_only",
+            "reversible",
+            "consequential",
+            "irreversible",
+            "undeclared"
+          ]
+        },
+        "admissionDisposition": {
+          "type": "object",
+          "properties": {
+            "schemaVersion": {
+              "type": "string",
+              "enum": [
+                "task-admission-disposition.v1"
+              ]
+            },
+            "dispositionRef": {
+              "type": "string"
+            },
+            "issuer": {
+              "type": "string",
+              "enum": [
+                "task_effect_admission"
+              ]
+            },
+            "operation": {
+              "type": "string",
+              "enum": [
+                "subtree_delegation"
+              ]
+            },
+            "consequenceClass": {
+              "type": "string",
+              "enum": [
+                "conversational",
+                "read_only",
+                "reversible",
+                "consequential",
+                "irreversible",
+                "undeclared"
+              ]
+            },
+            "ingressId": {
+              "type": "string"
+            },
+            "commandFingerprint": {
+              "type": "string"
+            },
+            "sourceScopeFingerprint": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "schemaVersion",
+            "dispositionRef",
+            "issuer",
+            "operation",
+            "consequenceClass",
+            "ingressId",
+            "commandFingerprint",
+            "sourceScopeFingerprint"
+          ],
+          "additionalProperties": true
+        },
+        "lineage": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/TaskLineageRef"
+          }
+        },
+        "landing": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/TaskLandingNote"
+          }
+        },
+        "authority": {
+          "$ref": "#/components/schemas/TaskAuthorityState"
+        },
+        "place": {
+          "type": "object",
+          "properties": {
+            "list": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "placeId": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$"
+                  },
+                  "host": {
+                    "type": "object",
+                    "properties": {
+                      "computerId": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "computerId"
+                    ],
+                    "additionalProperties": true
+                  }
+                },
+                "required": [
+                  "placeId"
+                ],
+                "additionalProperties": true
+              },
+              "minItems": 1
+            },
+            "with": {
+              "type": "string"
+            },
+            "readOnly": {
+              "type": "boolean",
+              "enum": [
+                true
+              ],
+              "description": "The Task runs with the instance's own permissions made read-only: nothing it runs writes any file but its own scratch."
+            },
+            "withoutWorkspace": {
+              "type": "boolean",
+              "enum": [
+                true
+              ]
+            },
+            "parentWorkspace": {
+              "type": "string"
+            },
+            "pinnedAt": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": true
+        },
+        "metadata": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "executionSelection",
+        "origin",
+        "authority"
+      ],
+      "additionalProperties": true
+    },
+    "contract:column:outer_tasks.settlement_json": {
+      "anyOf": [
+        {
+          "$ref": "#/components/schemas/TaskSettlement"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "contract:column:outer_tasks.revision_json": {
+      "type": "object",
+      "properties": {
+        "attemptId": {
+          "type": "string"
+        },
+        "goalRef": {
+          "$ref": "#/components/schemas/TaskGoalRef"
+        },
+        "outputId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "settlement": {
+          "$ref": "#/components/schemas/TaskSettlement"
+        }
+      },
+      "required": [
+        "attemptId",
+        "goalRef",
+        "outputId",
+        "settlement"
+      ],
+      "additionalProperties": true
+    },
+    "contract:column:outer_tasks.depends_on_json": {
+      "type": "array",
+      "items": {
+        "$ref": "#/components/schemas/TaskDependency"
+      }
+    },
+    "contract:column:outer_tasks.initiating_refs_json": {
+      "type": "array",
+      "items": {
+        "$ref": "#/components/schemas/TaskEvidenceRef"
+      }
+    },
+    "contract:column:outer_tasks.fork_turns_json": {
+      "$ref": "#/components/schemas/TaskForkedTurns"
+    },
+    "contract:column:outer_tasks.resources_json": {
+      "$ref": "#/components/schemas/TaskResourceState"
+    },
+    "contract:column:outer_tasks.folder_bindings_json": {
+      "$ref": "#/components/schemas/TaskFolderBindingSet"
+    },
+    "contract:column:outer_tasks.read_restriction_json": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "ExecutionSelectionFallback": {
+      "type": "object",
+      "properties": {
+        "spaceDefault": {
+          "type": "object",
+          "properties": {
+            "processorId": {
+              "type": "string"
+            },
+            "modelRouteRef": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "model_route"
+                  ]
+                },
+                "accessProviderId": {
+                  "type": "string"
+                },
+                "routeId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "accessProviderId",
+                "routeId"
+              ],
+              "additionalProperties": true
+            },
+            "reasoning": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "omit"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "kind"
+                  ],
+                  "additionalProperties": true
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "set"
+                      ]
+                    },
+                    "value": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "value"
+                  ],
+                  "additionalProperties": true
+                }
+              ]
+            },
+            "speed": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "standard"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "kind"
+                  ],
+                  "additionalProperties": true
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "service_tier"
+                      ]
+                    },
+                    "serviceTierId": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "serviceTierId"
+                  ],
+                  "additionalProperties": true
+                }
+              ]
+            },
+            "agentId": {
+              "type": "string",
+              "description": "The person's agent this execution runs as: its harness signs in with that agent's accounts. Without one, the harness uses the account chosen for it, or the newest signed-in one."
+            }
+          },
+          "required": [
+            "processorId",
+            "modelRouteRef",
+            "reasoning",
+            "speed"
+          ],
+          "additionalProperties": true
+        },
+        "reason": {
+          "type": "string",
+          "enum": [
+            "not_connected",
+            "discovery_unavailable"
+          ]
+        },
+        "route": {
+          "type": "object",
+          "properties": {
+            "routeId": {
+              "type": "string"
+            },
+            "providerId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "routeId",
+            "providerId"
+          ],
+          "additionalProperties": true
+        }
+      },
+      "required": [
+        "spaceDefault",
+        "reason"
+      ],
+      "additionalProperties": true,
+      "description": "The Space default this Task could not run on, and why: the account its model is reached through refused to list its models (not_connected), or its models could not be read (discovery_unavailable). The route names the failed route and the provider of the account it uses when one route of the harness failed; it is absent when every route of the harness failed."
+    },
+    "TaskOrigin": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "user",
+            "trigger",
+            "system",
+            "channel",
+            "external"
+          ]
+        },
+        "personId": {
+          "type": "string"
+        },
+        "spaceId": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        },
+        "occurredAt": {
+          "type": "string"
+        },
+        "metadata": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "kind",
+        "occurredAt"
+      ],
+      "additionalProperties": true
+    },
+    "TaskTools": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "SpaceDeclarationKeyEncoded": {
+      "type": "string"
+    },
+    "DeclarationCatches": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "problem"
+        ]
+      },
+      "minItems": 1,
+      "maxItems": 1,
+      "description": "The raised kinds this root catches: problems no Task above the raiser handled reach it before a person. Approvals and questions are never caught this way."
+    },
+    "TaskDeclaration": {
+      "type": "object",
+      "properties": {
+        "plugin": {
+          "type": "string"
+        },
+        "key": {
+          "$ref": "#/components/schemas/SpaceDeclarationKeyEncoded"
+        },
+        "member": {
+          "type": "string"
+        },
+        "digest": {
+          "type": "string"
+        },
+        "withoutGoal": {
+          "type": "boolean",
+          "enum": [
+            true
+          ]
+        },
+        "warm": {
+          "type": "string",
+          "enum": [
+            "always"
+          ]
+        },
+        "default": {
+          "type": "boolean",
+          "enum": [
+            true
+          ]
+        },
+        "catches": {
+          "$ref": "#/components/schemas/DeclarationCatches"
+        },
+        "place": {
+          "type": "object",
+          "properties": {
+            "placeId": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$"
+            },
+            "computer": {
+              "type": "string"
+            },
+            "fallbacks": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "placeId": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$"
+                  },
+                  "computer": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "placeId"
+                ],
+                "additionalProperties": true
+              },
+              "minItems": 1,
+              "description": "The places after the first, in the order they were listed: when the ones before cannot run an Attempt, the next one takes it."
+            }
+          },
+          "required": [
+            "placeId"
+          ],
+          "additionalProperties": true
+        }
+      },
+      "required": [
+        "key",
+        "digest"
+      ],
+      "additionalProperties": true,
+      "description": "The declaration a Space-authored root Task was created from: its plugin and key, the member whose private root it is, the declaration's digest, whether it has no goal, whether it is always warm, whether it claims the Space's default root, what raised kinds it catches, and the place it names. Only the Space's converge sets it."
+    },
+    "SavedProgramName": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$",
+      "description": "A saved workflow program's name: the file .outer/workflows/<name>.js in the Space folder, or in a plugin's Folder."
+    },
+    "TaskCwdEncoded": {
+      "type": "string"
+    },
+    "TaskEffectTarget": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      },
+      "description": "The arguments an outward tool call must carry, by name. For send_message and react they are the fields of the destination: kind, and taskId for a conversation or channel and thread for an outside channel, such as {\"taskId\": \"$root\"}. A value starting with $delivery. names a field of the delivery that started the Task, such as $delivery.thread, $root names the Task's own root Task, such as its own conversation, and $conversation names the Space's conversation for the person the Task runs as."
+    },
+    "TaskEffect": {
+      "type": "object",
+      "properties": {
+        "tool": {
+          "type": "string"
+        },
+        "target": {
+          "$ref": "#/components/schemas/TaskEffectTarget"
+        }
+      },
+      "required": [
+        "tool"
+      ],
+      "additionalProperties": true,
+      "description": "One outward effect a Task may take: a tool by name, and optionally the target its calls must carry."
+    },
+    "TaskEffects": {
+      "type": "array",
+      "items": {
+        "$ref": "#/components/schemas/TaskEffect"
+      }
+    },
+    "TaskReach": {
+      "type": "string",
+      "enum": [
+        "internal"
+      ],
+      "description": "internal: the Task reaches outside Outer only through its outward effects. It gets Outer's own tools, tools marked internal and the outward tools it names, and none of its harness's built-in tools unless it names them; it keeps its harness's Code Mode tool, never Outer's program run or read. Its outward effects then narrow only itself, not the Tasks it creates. Omitted, the Task gets its harness's built-in tools and today's tool filter."
+    },
+    "TaskInstructions": {
+      "type": "string",
+      "pattern": "\\S",
+      "description": "The role and the job beyond the goal, such as \"You are a security reviewer; look for…\". Given as harness instructions after the shared Space instructions, separately from the Task's goal and conversation messages. A change refreshes the Task's session. They grant nothing, and a child does not inherit them."
+    },
+    "TaskBudgets": {
+      "type": "object",
+      "properties": {
+        "tokens": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "turns": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "time": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "additionalProperties": true,
+      "description": "Optional Task limits. Children inherit their creator's remaining limits and can narrow them. Unset limits are uncapped except for the person's configured daily budgets."
+    },
+    "TaskWake": {
+      "type": "string",
+      "enum": [
+        "each",
+        "all"
+      ],
+      "description": "How the Task wakes on the Tasks it waits on: \"each\" for a new Attempt as each one settles, or \"all\" (the default) once all have settled or one has failed."
+    },
+    "TaskRulesPin": {
+      "type": "object",
+      "properties": {
+        "versionId": {
+          "type": "string"
+        },
+        "mainVersionId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "versionId",
+        "mainVersionId"
+      ],
+      "additionalProperties": true
+    },
+    "TaskSpaceReaders": {
+      "type": "object",
+      "properties": {
+        "spaceId": {
+          "type": "string"
+        },
+        "readers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "spaceId",
+        "readers"
+      ],
+      "additionalProperties": true
+    },
+    "TaskReturnRoute": {
+      "type": "object",
+      "properties": {
+        "owner": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "context_identity"
+                  ]
+                },
+                "contextIdentityId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "contextIdentityId"
+              ],
+              "additionalProperties": true
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "collective"
+                  ]
+                },
+                "collectiveContextId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "collectiveContextId"
+              ],
+              "additionalProperties": true
+            }
+          ]
+        },
+        "computer": {
+          "type": "object",
+          "properties": {
+            "computerId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "computerId"
+          ],
+          "additionalProperties": true
+        },
+        "spaceId": {
+          "type": "string"
+        },
+        "audience": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/TaskSpaceReaders"
+          },
+          "minItems": 1
+        }
+      },
+      "required": [
+        "owner",
+        "computer",
+        "spaceId",
+        "audience"
+      ],
+      "additionalProperties": true
+    },
+    "TaskWatchedStates": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "done",
+          "stopped",
+          "settled",
+          "canceled"
+        ]
+      },
+      "minItems": 1
+    },
+    "TaskMcpEventSubscription": {
+      "type": "object",
+      "properties": {
+        "server": {
+          "type": "string"
+        },
+        "event": {
+          "type": "string"
+        },
+        "arguments": {
+          "type": "object",
+          "description": "The subscription's arguments, valid against the event's inputSchema."
+        },
+        "from": {
+          "type": "string",
+          "description": "The server's cursor the subscription started from, recorded by Outer at its first poll or stream; never set by hand."
+        }
+      },
+      "required": [
+        "server",
+        "event",
+        "arguments"
+      ],
+      "additionalProperties": true,
+      "description": "An MCP event subscription for outer/mcp.event: an event a remote MCP server of the Space offers by poll or push, with its arguments."
+    },
+    "TaskTriggerSource": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "schedule"
+              ]
+            },
+            "schedule": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "once"
+                      ]
+                    },
+                    "at": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "at"
+                  ],
+                  "additionalProperties": true
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "interval"
+                      ]
+                    },
+                    "anchorAt": {
+                      "type": "string"
+                    },
+                    "everyMs": {
+                      "type": "integer",
+                      "minimum": 1000,
+                      "maximum": 31622400000
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "anchorAt",
+                    "everyMs"
+                  ],
+                  "additionalProperties": true
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "cron"
+                      ]
+                    },
+                    "expression": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "expression"
+                  ],
+                  "additionalProperties": true
+                }
+              ]
+            },
+            "timezone": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          "required": [
+            "kind",
+            "schedule",
+            "timezone"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "task_settled"
+              ]
+            },
+            "taskId": {
+              "type": "string"
+            },
+            "on": {
+              "$ref": "#/components/schemas/TaskWatchedStates"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": true,
+          "description": "A Task reaching one of the states in on: the named Task, or any of your Tasks in this Task's Space when taskId is omitted. on defaults to [\"settled\", \"canceled\"]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "folder_changed"
+              ]
+            },
+            "folderId": {
+              "type": "string"
+            },
+            "pathPrefix": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "folderId"
+          ],
+          "additionalProperties": true,
+          "description": "Each head advance of a Folder this Task may read, optionally only when a changed path starts with pathPrefix."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "source"
+              ]
+            },
+            "bundle": {
+              "type": "string"
+            },
+            "event": {
+              "type": "string"
+            },
+            "webhook": {
+              "type": "object",
+              "properties": {
+                "computer": {
+                  "type": "string"
+                },
+                "route": {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "public",
+                        "tailnet",
+                        "local_network"
+                      ]
+                    },
+                    "url": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "url"
+                  ],
+                  "additionalProperties": true
+                },
+                "enabled": {
+                  "type": "boolean"
+                },
+                "authentication": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "bearer"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "kind"
+                      ],
+                      "additionalProperties": true
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "hmac_sha256"
+                          ]
+                        },
+                        "header": {
+                          "type": "string",
+                          "pattern": "^[a-z0-9][a-z0-9-]{0,127}$"
+                        },
+                        "prefix": {
+                          "type": "string",
+                          "maxLength": 64,
+                          "pattern": "^[\\x20-\\x7e]*$"
+                        },
+                        "encoding": {
+                          "type": "string",
+                          "enum": [
+                            "hex",
+                            "base64"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "header",
+                        "prefix",
+                        "encoding"
+                      ],
+                      "additionalProperties": true
+                    }
+                  ]
+                },
+                "eventId": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "header"
+                          ]
+                        },
+                        "name": {
+                          "type": "string",
+                          "pattern": "^[a-z0-9][a-z0-9-]{0,127}$"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "name"
+                      ],
+                      "additionalProperties": true
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "body"
+                          ]
+                        },
+                        "path": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "path"
+                      ],
+                      "additionalProperties": true
+                    }
+                  ],
+                  "description": "A stable sender delivery ID for deduplication. When configured it is required on every event; when omitted each request is a new event."
+                },
+                "subject": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "header"
+                          ]
+                        },
+                        "name": {
+                          "type": "string",
+                          "pattern": "^[a-z0-9][a-z0-9-]{0,127}$"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "name"
+                      ],
+                      "additionalProperties": true
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "body"
+                          ]
+                        },
+                        "path": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "path"
+                      ],
+                      "additionalProperties": true
+                    }
+                  ]
+                },
+                "headers": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9-]{0,127}$"
+                  },
+                  "maxItems": 32
+                }
+              },
+              "required": [
+                "computer",
+                "route",
+                "authentication"
+              ],
+              "additionalProperties": true
+            },
+            "mcp": {
+              "$ref": "#/components/schemas/TaskMcpEventSubscription"
+            },
+            "prefilter": {
+              "type": "object",
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "minItems": 1
+                  }
+                ]
+              }
+            }
+          },
+          "required": [
+            "kind",
+            "bundle",
+            "event"
+          ],
+          "additionalProperties": true,
+          "description": "A source event: a plugin, app or webhook event. prefilter keeps only events whose payload path equals the value, or one of the values. Each event starts one run; the Task's program decides whether a sender's next message goes to a run it started."
+        }
+      ]
+    },
+    "TaskTriggerStatus": {
+      "type": "object",
+      "properties": {
+        "state": {
+          "type": "string",
+          "enum": [
+            "gap",
+            "stopped",
+            "backing_off",
+            "needs_sign_in"
+          ]
+        },
+        "message": {
+          "type": "string"
+        },
+        "at": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "state",
+        "message",
+        "at"
+      ],
+      "additionalProperties": true,
+      "description": "A problem with the trigger's subscription, as the computer holding its Task last saw it: gap when its server skipped events, stopped when the server refused it for good, backing_off while the server limits its rate, needs_sign_in when its account must sign in again."
+    },
+    "TaskAddressRef": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "task"
+              ]
+            },
+            "taskId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "taskId"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "task_turn"
+              ]
+            },
+            "taskId": {
+              "type": "string"
+            },
+            "turnId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "taskId",
+            "turnId"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "task_output"
+              ]
+            },
+            "taskId": {
+              "type": "string"
+            },
+            "outputId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "taskId",
+            "outputId"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "attempt"
+              ]
+            },
+            "taskId": {
+              "type": "string"
+            },
+            "attemptId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "taskId",
+            "attemptId"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "evidence"
+              ]
+            },
+            "taskId": {
+              "type": "string"
+            },
+            "evidenceId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "taskId",
+            "evidenceId"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "artifact"
+              ]
+            },
+            "taskId": {
+              "type": "string"
+            },
+            "contentAddress": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "taskId",
+            "contentAddress"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "receipt"
+              ]
+            },
+            "taskId": {
+              "type": "string"
+            },
+            "receiptId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "taskId",
+            "receiptId"
+          ],
+          "additionalProperties": true
+        }
+      ]
+    },
+    "TaskEvidenceRef": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "fact",
+            "artifact",
+            "receipt",
+            "diagnostic",
+            "projection"
+          ]
+        },
+        "taskId": {
+          "type": "string"
+        },
+        "evidenceId": {
+          "type": "string"
+        },
+        "contentAddress": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "taskId",
+        "evidenceId"
+      ],
+      "additionalProperties": true
+    },
+    "TaskLineageRef": {
+      "type": "object",
+      "properties": {
+        "relation": {
+          "type": "string",
+          "enum": [
+            "parent",
+            "child",
+            "continuation",
+            "branch",
+            "external_reference",
+            "started_from"
+          ]
+        },
+        "rootRef": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "task"
+              ]
+            },
+            "taskId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "taskId"
+          ],
+          "additionalProperties": true
+        },
+        "taskRef": {
+          "$ref": "#/components/schemas/TaskAddressRef"
+        },
+        "evidenceRefs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/TaskEvidenceRef"
+          }
+        },
+        "createdAt": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "relation",
+        "rootRef",
+        "taskRef",
+        "evidenceRefs",
+        "createdAt"
+      ],
+      "additionalProperties": true
+    },
+    "TaskLandingNote": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "kept_unmerged"
+              ]
+            },
+            "folderId": {
+              "type": "string"
+            },
+            "versionId": {
+              "type": "string"
+            },
+            "recordedAt": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "folderId",
+            "versionId",
+            "recordedAt"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "restricted_edit_discarded"
+              ]
+            },
+            "folderId": {
+              "type": "string"
+            },
+            "recordedAt": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "folderId",
+            "recordedAt"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "account_edit_not_asked"
+              ]
+            },
+            "path": {
+              "type": "string"
+            },
+            "reason": {
+              "type": "string"
+            },
+            "stray": {
+              "type": "boolean"
+            },
+            "restTaken": {
+              "type": "boolean"
+            },
+            "recordedAt": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "path",
+            "reason",
+            "recordedAt"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "merge_waiting"
+              ]
+            },
+            "reason": {
+              "type": "string"
+            },
+            "inHead": {
+              "type": "boolean",
+              "enum": [
+                true
+              ]
+            },
+            "recordedAt": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "reason",
+            "recordedAt"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "merge_clashed"
+              ]
+            },
+            "paths": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "minItems": 1
+            },
+            "recordedAt": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "paths",
+            "recordedAt"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "merge_set_aside"
+              ]
+            },
+            "folderId": {
+              "type": "string"
+            },
+            "versionId": {
+              "type": "string"
+            },
+            "computer": {
+              "type": "string"
+            },
+            "paths": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "recordedAt": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "folderId",
+            "versionId",
+            "computer",
+            "paths",
+            "recordedAt"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "landed_on"
+              ]
+            },
+            "folderId": {
+              "type": "string"
+            },
+            "versionId": {
+              "type": "string"
+            },
+            "line": {
+              "type": "string"
+            },
+            "recordedAt": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "folderId",
+            "versionId",
+            "line",
+            "recordedAt"
+          ],
+          "additionalProperties": true
+        }
+      ]
+    },
+    "TaskAuthorityState": {
+      "type": "object",
+      "properties": {
+        "grants": {
+          "type": "array",
+          "items": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "grantId": {
+                    "type": "string"
+                  },
+                  "scope": {
+                    "type": "string"
+                  },
+                  "sourceGrantRef": {
+                    "type": "string"
+                  },
+                  "issuedAt": {
+                    "type": "string"
+                  },
+                  "expiresAt": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "evidenceRef": {
+                    "$ref": "#/components/schemas/TaskEvidenceRef"
+                  },
+                  "principal": {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "attempt_as_context"
+                        ]
+                      },
+                      "context": {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "context_identity"
+                            ]
+                          },
+                          "contextIdentityId": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "contextIdentityId"
+                        ],
+                        "additionalProperties": true
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "context"
+                    ],
+                    "additionalProperties": true
+                  },
+                  "consequenceClass": {
+                    "type": "string",
+                    "enum": [
+                      "read",
+                      "mutate",
+                      "message_human",
+                      "move_money",
+                      "external_commitment"
+                    ]
+                  }
+                },
+                "required": [
+                  "grantId",
+                  "scope",
+                  "issuedAt",
+                  "principal",
+                  "consequenceClass"
+                ],
+                "additionalProperties": true
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "grantId": {
+                    "type": "string"
+                  },
+                  "scope": {
+                    "type": "string"
+                  },
+                  "sourceGrantRef": {
+                    "type": "string"
+                  },
+                  "issuedAt": {
+                    "type": "string"
+                  },
+                  "expiresAt": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "evidenceRef": {
+                    "$ref": "#/components/schemas/TaskEvidenceRef"
+                  },
+                  "principal": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "context_identity"
+                            ]
+                          },
+                          "contextIdentityId": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "contextIdentityId"
+                        ],
+                        "additionalProperties": true
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "group"
+                            ]
+                          },
+                          "collectiveContextId": {
+                            "type": "string"
+                          },
+                          "groupId": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "collectiveContextId",
+                          "groupId"
+                        ],
+                        "additionalProperties": true
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "authority_role"
+                            ]
+                          },
+                          "ownerPrincipal": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "enum": [
+                                      "context_identity"
+                                    ]
+                                  },
+                                  "contextIdentityId": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "contextIdentityId"
+                                ],
+                                "additionalProperties": true
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "enum": [
+                                      "collective"
+                                    ]
+                                  },
+                                  "collectiveContextId": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "collectiveContextId"
+                                ],
+                                "additionalProperties": true
+                              }
+                            ]
+                          },
+                          "roleId": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "ownerPrincipal",
+                          "roleId"
+                        ],
+                        "additionalProperties": true
+                      }
+                    ]
+                  },
+                  "consequenceClass": {
+                    "type": "string",
+                    "enum": [
+                      "read",
+                      "mutate",
+                      "message_human",
+                      "move_money",
+                      "external_commitment"
+                    ]
+                  }
+                },
+                "required": [
+                  "grantId",
+                  "scope",
+                  "issuedAt",
+                  "principal"
+                ],
+                "additionalProperties": true
+              }
+            ]
+          }
+        },
+        "blockedReasons": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "grants",
+        "blockedReasons"
+      ],
+      "additionalProperties": true
+    },
+    "SettlementDiagnostic": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "summary"
+      ],
+      "additionalProperties": true
+    },
+    "TaskSettlement": {
+      "type": "object",
+      "properties": {
+        "lifecycle": {
+          "type": "string",
+          "enum": [
+            "running",
+            "waiting",
+            "blocked",
+            "terminal"
+          ]
+        },
+        "kind": {
+          "not": {}
+        },
+        "summary": {
+          "not": {}
+        },
+        "retryable": {
+          "not": {}
+        },
+        "disposition": {
+          "not": {}
+        },
+        "failureClass": {
+          "type": "string",
+          "enum": [
+            "authority_denied",
+            "budget_exhausted",
+            "provider_transient",
+            "provider_permanent",
+            "infrastructure_failure",
+            "gate_failed",
+            "start_failed",
+            "unsafe"
+          ]
+        },
+        "executorClass": {
+          "type": "string",
+          "enum": [
+            "witnessed",
+            "boundary_verified",
+            "unconfined"
+          ]
+        },
+        "terminalOutcome": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "succeeded",
+                    "failed",
+                    "canceled"
+                  ]
+                },
+                "summary": {
+                  "type": "string"
+                },
+                "refusalCode": {
+                  "type": "string"
+                },
+                "recordedAt": {
+                  "type": "string"
+                },
+                "evidenceRefs": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/TaskEvidenceRef"
+                  }
+                }
+              },
+              "required": [
+                "kind",
+                "summary",
+                "recordedAt",
+                "evidenceRefs"
+              ],
+              "additionalProperties": true
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "continuation": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "await_event"
+                  ]
+                },
+                "correlationRef": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string"
+                },
+                "requestedAt": {
+                  "type": "string"
+                },
+                "evidenceRefs": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/TaskEvidenceRef"
+                  }
+                }
+              },
+              "required": [
+                "kind",
+                "correlationRef",
+                "reason",
+                "requestedAt",
+                "evidenceRefs"
+              ],
+              "additionalProperties": true
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "resourceUsage": {
+          "type": "object",
+          "properties": {
+            "measurements": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "resource": {
+                    "type": "string"
+                  },
+                  "unit": {
+                    "type": "string"
+                  },
+                  "consumed": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "evidenceRefs": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/TaskEvidenceRef"
+                    }
+                  }
+                },
+                "required": [
+                  "resource",
+                  "unit",
+                  "consumed",
+                  "evidenceRefs"
+                ],
+                "additionalProperties": true
+              }
+            },
+            "debitRefs": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "evidenceRefs": {
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/TaskEvidenceRef"
+              }
+            }
+          },
+          "required": [
+            "measurements",
+            "debitRefs",
+            "evidenceRefs"
+          ],
+          "additionalProperties": true
+        },
+        "evidenceRefs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/TaskEvidenceRef"
+          }
+        },
+        "diagnostics": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/SettlementDiagnostic"
+          }
+        },
+        "sequence": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "recordedAt": {
+          "type": "string"
+        },
+        "landing": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/TaskLandingNote"
+          }
+        },
+        "externalResult": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "request"
+              ]
+            },
+            "outcome": {
+              "type": "string",
+              "enum": [
+                "answered",
+                "skipped",
+                "expired",
+                "no_longer_needed"
+              ]
+            },
+            "bodyRef": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "applied": {
+              "type": "object",
+              "properties": {
+                "refusal": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "base_changed",
+                            "not_authorized",
+                            "failed"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": true
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "refusal"
+              ],
+              "additionalProperties": true
+            },
+            "answeredBy": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "reviewer"
+                      ]
+                    },
+                    "taskId": {
+                      "type": "string"
+                    },
+                    "attemptId": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "taskId",
+                    "attemptId"
+                  ],
+                  "additionalProperties": true
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "person"
+                      ]
+                    },
+                    "taskId": {
+                      "type": "string"
+                    },
+                    "settlementRef": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "taskId",
+                    "settlementRef"
+                  ],
+                  "additionalProperties": true
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "task"
+                      ]
+                    },
+                    "taskId": {
+                      "type": "string"
+                    },
+                    "attemptId": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "taskId",
+                    "attemptId"
+                  ],
+                  "additionalProperties": true
+                }
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "outcome",
+            "bodyRef"
+          ],
+          "additionalProperties": true
+        },
+        "entryRef": {
+          "type": "string"
+        },
+        "canceledBy": {
+          "type": "object",
+          "properties": {
+            "commandKey": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "commandKey"
+          ],
+          "additionalProperties": true
+        }
+      },
+      "required": [
+        "lifecycle",
+        "terminalOutcome",
+        "continuation",
+        "resourceUsage",
+        "evidenceRefs",
+        "sequence",
+        "recordedAt"
+      ],
+      "additionalProperties": true
+    },
+    "TaskGoalRef": {
+      "type": "object",
+      "properties": {
+        "rootId": {
+          "type": "string"
+        },
+        "taskId": {
+          "type": "string"
+        },
+        "revisionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "rootId",
+        "taskId",
+        "revisionId"
+      ],
+      "additionalProperties": true
+    },
+    "TaskDependency": {
+      "type": "object",
+      "properties": {
+        "taskId": {
+          "type": "string"
+        },
+        "deadline": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "taskId"
+      ],
+      "additionalProperties": true
+    },
+    "TaskForkTurns": {
+      "anyOf": [
+        {
+          "type": "string",
+          "enum": [
+            "all"
+          ]
+        },
+        {
+          "type": "integer",
+          "maximum": 9007199254740991,
+          "exclusiveMinimum": 0
+        }
+      ],
+      "description": "The creator's conversation turns copied into the new Task's prompt: \"all\", or the last N turns. Omitted, none are copied."
+    },
+    "TaskForkedTurns": {
+      "type": "object",
+      "properties": {
+        "fromTaskId": {
+          "type": "string"
+        },
+        "turns": {
+          "$ref": "#/components/schemas/TaskForkTurns"
+        },
+        "copied": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "speaker": {
+                "type": "string",
+                "enum": [
+                  "person",
+                  "task"
+                ]
+              },
+              "text": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "speaker",
+              "text"
+            ],
+            "additionalProperties": true
+          }
+        }
+      },
+      "required": [
+        "fromTaskId",
+        "turns",
+        "copied"
+      ],
+      "additionalProperties": true,
+      "description": "The creating Task's conversation turns copied into this Task's prompt when it was created."
+    },
+    "TaskResourceState": {
+      "type": "object",
+      "properties": {
+        "budgets": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "meter": {
+                "type": "string"
+              },
+              "limit": {
+                "type": "number"
+              },
+              "used": {
+                "type": "number"
+              },
+              "evidenceRef": {
+                "$ref": "#/components/schemas/TaskEvidenceRef"
+              }
+            },
+            "required": [
+              "meter",
+              "limit",
+              "used"
+            ],
+            "additionalProperties": true
+          }
+        },
+        "locks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "lockId": {
+                "type": "string"
+              },
+              "resource": {
+                "type": "string"
+              },
+              "acquiredAt": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "lockId",
+              "resource",
+              "acquiredAt"
+            ],
+            "additionalProperties": true
+          }
+        }
+      },
+      "required": [
+        "budgets",
+        "locks"
+      ],
+      "additionalProperties": true
+    },
+    "SpaceRef": {
+      "type": "object",
+      "properties": {
+        "spaceId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "spaceId"
+      ],
+      "additionalProperties": true
+    },
+    "TaskFolderBindingInitiator": {
+      "type": "string",
+      "enum": [
+        "user",
+        "worker"
+      ]
+    },
+    "TaskFolderBindingPhase": {
+      "type": "string",
+      "enum": [
+        "admission",
+        "append"
+      ]
+    },
+    "WorkspaceFolderAccess": {
+      "type": "string",
+      "enum": [
+        "read_only",
+        "read_write"
+      ]
+    },
+    "FolderDescriptorSchemaVersionEncoded": {
+      "type": "string"
+    },
+    "FolderProviderProtocolVersionEncoded": {
+      "type": "string"
+    },
+    "FolderProviderArtifactFingerprintEncoded": {
+      "type": "string"
+    },
+    "GatewayJsonValue": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "string",
+          "enum": [
+            "NaN",
+            "Infinity",
+            "-Infinity"
+          ]
+        },
+        {
+          "type": "string"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/GatewayJsonValue"
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/components/schemas/GatewayJsonValue"
+          }
+        }
+      ]
+    },
+    "FolderProviderAttestation": {
+      "type": "object",
+      "properties": {
+        "complete": {
+          "type": "boolean"
+        },
+        "conflictFree": {
+          "type": "boolean"
+        },
+        "writableContentAccountedFor": {
+          "type": "boolean"
+        },
+        "providerRefFormatVersion": {
+          "type": "string"
+        },
+        "digest": {
+          "type": "string"
+        },
+        "details": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/components/schemas/GatewayJsonValue"
+          }
+        }
+      },
+      "required": [
+        "complete",
+        "conflictFree",
+        "writableContentAccountedFor",
+        "providerRefFormatVersion",
+        "digest",
+        "details"
+      ],
+      "additionalProperties": true
+    },
+    "FolderKindIdEncoded": {
+      "type": "string"
+    },
+    "SpaceFolderVersionRef": {
+      "type": "object",
+      "properties": {
+        "folderId": {
+          "type": "string"
+        },
+        "versionId": {
+          "type": "string"
+        },
+        "ordinal": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "folderGeneration": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "descriptorSchemaVersion": {
+          "$ref": "#/components/schemas/FolderDescriptorSchemaVersionEncoded"
+        },
+        "providerProtocolVersion": {
+          "$ref": "#/components/schemas/FolderProviderProtocolVersionEncoded"
+        },
+        "providerArtifactFingerprint": {
+          "$ref": "#/components/schemas/FolderProviderArtifactFingerprintEncoded"
+        },
+        "providerRefFormatVersion": {
+          "type": "string"
+        },
+        "providerRefDigest": {
+          "type": "string"
+        },
+        "providerAttestation": {
+          "$ref": "#/components/schemas/FolderProviderAttestation"
+        },
+        "kindId": {
+          "$ref": "#/components/schemas/FolderKindIdEncoded"
+        },
+        "providerRef": {
+          "$ref": "#/components/schemas/GatewayJsonValue"
+        }
+      },
+      "required": [
+        "folderId",
+        "versionId",
+        "ordinal",
+        "folderGeneration",
+        "descriptorSchemaVersion",
+        "providerProtocolVersion",
+        "providerArtifactFingerprint",
+        "providerRefFormatVersion",
+        "providerRefDigest",
+        "providerAttestation",
+        "kindId",
+        "providerRef"
+      ],
+      "additionalProperties": true
+    },
+    "TaskFolderName": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[a-z0-9][a-z0-9_-]*$",
+      "description": "The name of a Folder's folder in the Task folder: the Folder's mention handle in the Task's Space, kept unique within the Task."
+    },
+    "TaskFolderBinding": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "type": "string",
+          "enum": [
+            "task-folder-binding.v3"
+          ]
+        },
+        "bindingId": {
+          "type": "string"
+        },
+        "taskRef": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "task"
+              ]
+            },
+            "taskId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "taskId"
+          ],
+          "additionalProperties": true
+        },
+        "folderId": {
+          "type": "string"
+        },
+        "registration": {
+          "type": "object",
+          "properties": {
+            "schemaVersion": {
+              "type": "string",
+              "enum": [
+                "space-registration.v1"
+              ]
+            },
+            "registrationId": {
+              "type": "string"
+            },
+            "destination": {
+              "$ref": "#/components/schemas/SpaceRef"
+            },
+            "custody": {
+              "$ref": "#/components/schemas/SpaceRef"
+            },
+            "revision": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "visibility": {
+              "type": "string",
+              "enum": [
+                "private",
+                "task",
+                "space",
+                "shared",
+                "administrator"
+              ]
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "active",
+                "revoked"
+              ]
+            },
+            "createdAt": {
+              "type": "string"
+            },
+            "updatedAt": {
+              "type": "string"
+            },
+            "revokedAt": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "source": {
+              "type": "object",
+              "properties": {
+                "family": {
+                  "type": "string",
+                  "enum": [
+                    "folder"
+                  ]
+                },
+                "folderFamily": {
+                  "type": "string",
+                  "enum": [
+                    "materializable_file_tree"
+                  ]
+                },
+                "mentionHandle": {
+                  "type": "string"
+                },
+                "sourceSpaceId": {
+                  "type": "string"
+                },
+                "folderId": {
+                  "type": "string"
+                },
+                "folderGeneration": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "kindId": {
+                  "type": "string"
+                },
+                "descriptorSchemaVersion": {
+                  "type": "string"
+                },
+                "descriptorFingerprint": {
+                  "type": "string"
+                },
+                "folderVersionId": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "custodyId": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "providerId": {
+                  "type": "string"
+                },
+                "providerProtocolVersion": {
+                  "type": "string"
+                },
+                "providerArtifactFingerprint": {
+                  "type": "string"
+                },
+                "providerRefFormatVersion": {
+                  "type": "string"
+                },
+                "providerRefDigest": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "providerAttestationDigest": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "versionPolicy": {
+                  "type": "string",
+                  "enum": [
+                    "exact_version",
+                    "head_at_registration"
+                  ]
+                },
+                "grantReceiptId": {
+                  "type": "string"
+                },
+                "approvalReceiptId": {
+                  "type": "string"
+                },
+                "expiresAt": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "revocationReceiptId": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "fingerprint": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "family",
+                "folderFamily",
+                "mentionHandle",
+                "sourceSpaceId",
+                "folderId",
+                "folderGeneration",
+                "kindId",
+                "descriptorSchemaVersion",
+                "descriptorFingerprint",
+                "folderVersionId",
+                "custodyId",
+                "providerId",
+                "providerProtocolVersion",
+                "providerArtifactFingerprint",
+                "providerRefFormatVersion",
+                "providerRefDigest",
+                "providerAttestationDigest",
+                "versionPolicy",
+                "grantReceiptId",
+                "approvalReceiptId",
+                "expiresAt",
+                "revocationReceiptId",
+                "fingerprint"
+              ],
+              "additionalProperties": true
+            }
+          },
+          "required": [
+            "schemaVersion",
+            "registrationId",
+            "destination",
+            "custody",
+            "revision",
+            "visibility",
+            "status",
+            "createdAt",
+            "updatedAt",
+            "revokedAt",
+            "source"
+          ],
+          "additionalProperties": true
+        },
+        "rootScopeRevisionId": {
+          "type": "string"
+        },
+        "initiator": {
+          "$ref": "#/components/schemas/TaskFolderBindingInitiator"
+        },
+        "phase": {
+          "$ref": "#/components/schemas/TaskFolderBindingPhase"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "active",
+            "released",
+            "revoked",
+            "refused"
+          ]
+        },
+        "grantReceiptId": {
+          "type": "string"
+        },
+        "createdAt": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "workspace"
+          ]
+        },
+        "access": {
+          "$ref": "#/components/schemas/WorkspaceFolderAccess"
+        },
+        "baseVersionRef": {
+          "$ref": "#/components/schemas/SpaceFolderVersionRef"
+        },
+        "folderName": {
+          "$ref": "#/components/schemas/TaskFolderName"
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "bindingId",
+        "taskRef",
+        "folderId",
+        "registration",
+        "rootScopeRevisionId",
+        "initiator",
+        "phase",
+        "status",
+        "grantReceiptId",
+        "createdAt",
+        "kind",
+        "access",
+        "baseVersionRef",
+        "folderName"
+      ],
+      "additionalProperties": true
+    },
+    "TaskFolderBindingSet": {
+      "type": "object",
+      "properties": {
+        "revision": {
+          "type": "integer",
+          "maximum": 9007199254740991,
+          "exclusiveMinimum": 0
+        },
+        "bindings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/TaskFolderBinding"
+          },
+          "maxItems": 256
+        },
+        "primaryFolderId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "revision",
+        "bindings",
+        "primaryFolderId"
+      ],
+      "additionalProperties": true
+    }
+  }
+}

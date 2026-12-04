@@ -1,0 +1,78 @@
+import * as stylex from "@stylexjs/stylex"
+import { themeVars as t } from "#theme-vars.stylex"
+
+export const styles = stylex.create({
+  scroll: { overflowX: "auto", scrollbarWidth: "thin", minWidth: 0 },
+  table: {
+    width: "100%",
+    minWidth: 960,
+    borderCollapse: "collapse",
+    tableLayout: "fixed",
+    color: t.foregroundMuted,
+    fontFamily: t.fontUiFamily,
+    fontSize: 12,
+    lineHeight: "16px",
+  },
+  header: {
+    height: 28,
+    color: t.foregroundSubtle,
+    borderBottom: "0.5px solid",
+    borderBottomColor: t.borderStrong,
+  },
+  heading: {
+    paddingInline: 6,
+    fontWeight: t.fontUiRegularWeight,
+    textAlign: "start",
+  },
+  titleColumn: { width: 248, paddingLeft: 8 },
+  contextColumn: { width: 96 },
+  statusColumn: { width: 112 },
+  numberColumn: {
+    width: 64,
+    textAlign: "right",
+    fontVariantNumeric: "tabular-nums",
+  },
+  tokensColumn: {
+    width: 80,
+    textAlign: "right",
+    fontVariantNumeric: "tabular-nums",
+  },
+  actionsColumn: { width: 58 },
+  row: {
+    height: 32,
+    borderBottom: "0.5px solid",
+    borderBottomColor: t.borderBase,
+    backgroundColor: {
+      default: "transparent",
+      ":hover": t.borderBase,
+      ":focus-within": t.borderBase,
+    },
+  },
+  cell: {
+    paddingInline: 6,
+    whiteSpace: "nowrap",
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+  },
+  title: {
+    display: "flex",
+    alignItems: "center",
+    gap: 8,
+    minWidth: 0,
+    width: "100%",
+    minHeight: 30,
+    appearance: "none",
+    border: 0,
+    backgroundColor: "transparent",
+    color: "inherit",
+    fontFamily: t.fontUiFamily,
+    fontSize: 12,
+    lineHeight: "16px",
+    padding: 0,
+    cursor: "pointer",
+    textAlign: "start",
+    borderRadius: 6,
+    outline: { default: "none", ":focus-visible": "2px solid" },
+    outlineColor: { default: "transparent", ":focus-visible": t.focusRing },
+  },
+})

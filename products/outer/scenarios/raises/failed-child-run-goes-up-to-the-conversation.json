@@ -1,0 +1,635 @@
+{
+  "id": "failed-child-run-goes-up-to-the-conversation",
+  "lane": "L2",
+  "budgetMs": 180000,
+  "prerequisites": [
+    "raises-conversation has run: scenarios is Main with its conversation root, and the sandbox has full access"
+  ],
+  "artifacts": {
+    "suite": "raises",
+    "shows": "A recurring child of the conversation whose run fails is raised to the conversation once; a second failure in a row only counts; the conversation ending its turn passes it to the Space's watchdog, which hears it with its count, and the watchdog ending its turn passes it to the person through their conversation, which is woken with it again while no card is made, and closes it with raise handled"
+  },
+  "requires": ["space", "harness", "rcv-message"],
+  "steps": [
+    {
+      "id": "fc-one",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "fc-one",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "fc-one",
+                "goal": {
+                  "statement": "Raise check helper one settles when told.",
+                  "details": null
+                },
+                "place": "local-computer-sandboxed",
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "fc-one-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["Raise check helper one settles when told."]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "fc-two",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "fc-two",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "fc-two",
+                "goal": {
+                  "statement": "Raise check helper two settles when told.",
+                  "details": null
+                },
+                "place": "local-computer-sandboxed",
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "fc-two-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["Raise check helper two settles when told."]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "fc-child",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "fc-child",
+            "space": {
+              "$binding": "space"
+            },
+            "parent": {
+              "$binding": "rcv-message"
+            },
+            "trees": [
+              {
+                "key": "fc-child",
+                "title": "Raise check child",
+                "goal": {
+                  "statement": "Raise check child fails each time a helper settles.",
+                  "details": null
+                },
+                "place": "local-computer-sandboxed",
+                "standing": true,
+                "executor": {
+                  "kind": "program",
+                  "language": "code_mode",
+                  "source": "throw new Error(\"raise check failed on purpose\")"
+                },
+                "triggers": [
+                  {
+                    "key": "one",
+                    "source": {
+                      "kind": "task_settled",
+                      "taskId": {
+                        "$binding": "fc-one"
+                      }
+                    }
+                  },
+                  {
+                    "key": "two",
+                    "source": {
+                      "kind": "task_settled",
+                      "taskId": {
+                        "$binding": "fc-two"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "fc-one-asks-to-settle",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "fc-one-request"
+        },
+        "actions": {
+          "$binding": "harness",
+          "pointer": "/outer/settle/actions"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "fc-one-after-settle",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "fc-one"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "fc-one-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "fc-one-after-settle"
+        },
+        "actions": [
+          {
+            "say": "Done."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "fc-one-settled",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "fc-one"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "fc-raised",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "rcv-message"
+        },
+        "match": {
+          "messageIncludes": ["\"Raise check child\" raised a problem"]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "fc-two-asks-to-settle",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "fc-two-request"
+        },
+        "actions": {
+          "$binding": "harness",
+          "pointer": "/outer/settle/actions"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "fc-two-after-settle",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "fc-two"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "fc-two-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "fc-two-after-settle"
+        },
+        "actions": [
+          {
+            "say": "Done."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "fc-two-settled",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "fc-two"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "fc-two-runs",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "fc-child"
+              }
+            }
+          },
+          "select": "/data/task/attempts"
+        },
+        "pointer": "/1/settlement/terminalOutcome/kind",
+        "expect": {
+          "equals": "failed"
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/*/attemptId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 2
+          }
+        }
+      ]
+    },
+    {
+      "id": "fc-told-once",
+      "operation": "model.pending",
+      "input": {
+        "taskId": {
+          "$binding": "rcv-message"
+        },
+        "match": {
+          "messageIncludes": ["\"Raise check child\" raised a problem"]
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/count",
+          "expect": {
+            "equals": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "fc-front-silent",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "fc-raised"
+        },
+        "actions": [
+          {
+            "say": "I leave this one."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "fc-watchdog",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": [
+            "\"Raise check child\" raised a problem (2 times while open)"
+          ]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "fc-watchdog-silent",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "fc-watchdog"
+        },
+        "actions": [
+          {
+            "say": "Not mine to fix."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "fc-reaches-conversation",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "rcv-message"
+        },
+        "match": {
+          "messageIncludes": [
+            "\"Raise check child\" raised a problem (2 times while open) that nothing in the Space handled, and it reached your person through you"
+          ]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "fc-no-card",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.authorizations",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "rcv-message"
+            }
+          }
+        },
+        "select": "/data/items",
+        "filter": {
+          "pointer": "/kind",
+          "equals": "pending_question"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "fc-conversation-handles",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "fc-reaches-conversation"
+        },
+        "actions": [
+          {
+            "tool": "raise",
+            "input": {
+              "handled": true,
+              "note": "Told the person the check child keeps failing."
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "fc-handled-recorded",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "rcv-message"
+        },
+        "match": {
+          "messageIncludes": [
+            "Recorded that you handled it: nobody further is told."
+          ]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "fc-conversation-done",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "fc-handled-recorded"
+        },
+        "actions": [
+          {
+            "say": "Noted."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    }
+  ]
+}

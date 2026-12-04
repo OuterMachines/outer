@@ -1,0 +1,84 @@
+{
+  "name": "@outer/api-client",
+  "version": "0.10.0",
+  "type": "module",
+  "description": "Public Outer operation client over canonical Gate HTTP contracts.",
+  "license": "Apache-2.0",
+  "imports": {
+    "#api-client/*": {
+      "types": "./src/*.ts",
+      "development": "./src/*.ts",
+      "default": "./dist/*.js"
+    },
+    "#api-inventory": {
+      "types": "./src/inventory.generated.json",
+      "development": "./src/inventory.generated.json",
+      "default": "./dist/inventory.generated.json"
+    }
+  },
+  "exports": {
+    ".": {
+      "types": "./src/client.ts",
+      "development": "./src/client.ts",
+      "default": "./dist/client.js"
+    },
+    "./cli": {
+      "types": "./src/cli.ts",
+      "development": "./src/cli.ts",
+      "default": "./dist/cli.js"
+    },
+    "./package.json": "./package.json",
+    "./inspector": {
+      "types": "./src/inspector/cli.ts",
+      "development": "./src/inspector/cli.ts",
+      "default": "./dist/inspector/cli.js"
+    },
+    "./inspector/capture": {
+      "types": "./src/inspector/capture.ts",
+      "development": "./src/inspector/capture.ts",
+      "default": "./dist/inspector/capture.js"
+    },
+    "./inspector/transport": {
+      "types": "./src/inspector/transport.ts",
+      "development": "./src/inspector/transport.ts",
+      "default": "./dist/inspector/transport.js"
+    },
+    "./contracts": {
+      "types": "./src/contracts.ts",
+      "development": "./src/contracts.ts",
+      "default": "./dist/contracts.js"
+    },
+    "./profiles": {
+      "types": "./src/profiles.ts",
+      "development": "./src/profiles.ts",
+      "default": "./dist/profiles.js"
+    },
+    "./selection": {
+      "types": "./src/selection.ts",
+      "development": "./src/selection.ts",
+      "default": "./dist/selection.js"
+    },
+    "./configuration": {
+      "types": "./src/configuration.ts",
+      "development": "./src/configuration.ts",
+      "default": "./dist/configuration.js"
+    }
+  },
+  "scripts": {
+    "generate": "bun --conditions=development scripts/generate.ts",
+    "build": "bun run check:generated && effect-tsgo tsrs -p tsconfig.build.json --declaration",
+    "typecheck": "effect-tsgo tsrs --noEmit",
+    "check:generated": "bun --conditions=development scripts/generate.ts --check"
+  },
+  "dependencies": {
+    "@outer/gate": "workspace:*",
+    "@effect/platform-bun": "catalog:",
+    "effect": "catalog:",
+    "@outer/utils": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/bun": "catalog:",
+    "@types/node": "catalog:",
+    "@effect/tsgo": "catalog:"
+  }
+}

@@ -1,0 +1,769 @@
+{
+  "id": "compacts-and-keeps-the-session",
+  "lane": "L2",
+  "budgetMs": 290000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment, with its standing rule that answers a summary request",
+    "No other unit of this environment has brought about a compaction: the summary request is counted once"
+  ],
+  "artifacts": {
+    "suite": "context-too-long",
+    "shows": "A standing Task answers a first turn at length. On its second turn the model answers the request with its provider's own refusal that the context is too long. The harness compacts: the model is asked for a summary once, a standing rule answers it, and the turn is asked again in a request that carries the summary and the turn's text. That request is answered and the Attempt succeeds, the Task's history holds the compacted conversation head, and the Task's worker is the same process before the refusal, while the turn is asked again and on a third turn: the session is kept through the compaction.",
+    "cannotAssert": "That the harness dropped the earlier messages from its own memory: only its requests to the model are visible from outside. Whether the harness compacted by itself or Outer's worker told it to and reopened it: both end in the same requests"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "tl-outer-api",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.enable",
+        "input": {
+          "path": {
+            "pluginId": "outer-api"
+          },
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "commandId": "tl-outer-api",
+            "reason": "the product enables outer-api by default",
+            "occurredAt": "2026-10-13T00:00:00.000Z",
+            "space": "scenarios"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "tl-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "tl-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "tl-task",
+                "goal": {
+                  "statement": "Answer too-long-one briefly and wait for the next turn.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed",
+                "standing": true
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "tl-request-one",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["too-long-one"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 45000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "tl-first",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "tl-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/number",
+          "expect": {
+            "equals": 1
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/endedAt",
+          "expect": {
+            "present": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "tl-worker-one",
+      "operation": "process.list",
+      "input": {
+        "taskId": {
+          "$binding": "tl-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/processes",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "tl-answer-one",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "tl-request-one",
+          "pointer": "/0/requestId"
+        },
+        "actions": [
+          {
+            "say": {
+              "$concat": [
+                {
+                  "$binding": "harness",
+                  "pointer": "/compaction/filler"
+                },
+                {
+                  "$binding": "harness",
+                  "pointer": "/compaction/filler"
+                },
+                {
+                  "$binding": "harness",
+                  "pointer": "/compaction/filler"
+                },
+                {
+                  "$binding": "harness",
+                  "pointer": "/compaction/filler"
+                },
+                {
+                  "$binding": "harness",
+                  "pointer": "/compaction/filler"
+                },
+                {
+                  "$binding": "harness",
+                  "pointer": "/compaction/filler"
+                },
+                {
+                  "$binding": "harness",
+                  "pointer": "/compaction/filler"
+                },
+                {
+                  "$binding": "harness",
+                  "pointer": "/compaction/filler"
+                },
+                {
+                  "$binding": "harness",
+                  "pointer": "/compaction/filler"
+                },
+                {
+                  "$binding": "harness",
+                  "pointer": "/compaction/filler"
+                },
+                {
+                  "$binding": "harness",
+                  "pointer": "/compaction/filler"
+                },
+                {
+                  "$binding": "harness",
+                  "pointer": "/compaction/filler"
+                },
+                {
+                  "$binding": "harness",
+                  "pointer": "/compaction/filler"
+                },
+                {
+                  "$binding": "harness",
+                  "pointer": "/compaction/filler"
+                },
+                {
+                  "$binding": "harness",
+                  "pointer": "/compaction/filler"
+                },
+                {
+                  "$binding": "harness",
+                  "pointer": "/compaction/filler"
+                },
+                "too-long-reply-one"
+              ]
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "tl-first-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "tl-task"
+        },
+        "attemptId": {
+          "$binding": "tl-first",
+          "pointer": "/attempt/attemptId"
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        },
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "present": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "tl-turn-two",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.turn",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "tl-task"
+            }
+          },
+          "body": {
+            "text": "Now answer too-long-two.",
+            "key": "tl-turn-two"
+          }
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/ok",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "tl-request-two",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["too-long-two"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 45000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "tl-second",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "tl-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/number",
+          "expect": {
+            "equals": 2
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/endedAt",
+          "expect": {
+            "present": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "tl-none-before",
+      "operation": "model.requests",
+      "input": {
+        "match": {
+          "$binding": "harness",
+          "pointer": "/compaction/request"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/count",
+          "expect": {
+            "equals": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "tl-refused",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "tl-request-two",
+          "pointer": "/0/requestId"
+        },
+        "actions": [
+          {
+            "contextTooLong": true
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "tl-request-again",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": [
+            "too-long-two",
+            {
+              "$binding": "harness",
+              "pointer": "/compaction/summary"
+            }
+          ],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 45000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "tl-summary-asked",
+      "operation": "model.requests",
+      "input": {
+        "match": {
+          "$binding": "harness",
+          "pointer": "/compaction/request"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/count",
+          "expect": {
+            "equals": 1
+          }
+        },
+        {
+          "pointer": "/requests/0/state",
+          "expect": {
+            "equals": "answered"
+          }
+        },
+        {
+          "pointer": "/requests/0/matchedRuleId",
+          "expect": {
+            "equals": {
+              "$binding": "harness",
+              "pointer": "/compaction/rule"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "tl-worker-during",
+      "operation": "process.list",
+      "input": {
+        "taskId": {
+          "$binding": "tl-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/processes",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/processes/0/processId",
+          "expect": {
+            "equals": {
+              "$binding": "tl-worker-one",
+              "pointer": "/processes/0/processId"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "tl-answer-two",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "tl-request-again",
+          "pointer": "/0/requestId"
+        },
+        "actions": [
+          {
+            "say": "too-long-reply-two"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "tl-second-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "tl-task"
+        },
+        "attemptId": {
+          "$binding": "tl-second",
+          "pointer": "/attempt/attemptId"
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        },
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "present": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "tl-recorded",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "tl-task"
+        },
+        "view": "history",
+        "limit": 100
+      },
+      "assert": [
+        {
+          "pointer": "/items/*/kind",
+          "expect": {
+            "contains": "conversation.harness-head"
+          }
+        }
+      ]
+    },
+    {
+      "id": "tl-turn-three",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.turn",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "tl-task"
+            }
+          },
+          "body": {
+            "text": "Now answer too-long-three.",
+            "key": "tl-turn-three"
+          }
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/ok",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "tl-request-three",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["too-long-three"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 45000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "tl-third",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "tl-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/number",
+          "expect": {
+            "equals": 3
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/endedAt",
+          "expect": {
+            "present": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "tl-worker-three",
+      "operation": "process.list",
+      "input": {
+        "taskId": {
+          "$binding": "tl-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/processes",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/processes/0/processId",
+          "expect": {
+            "equals": {
+              "$binding": "tl-worker-one",
+              "pointer": "/processes/0/processId"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "tl-answer-three",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "tl-request-three",
+          "pointer": "/0/requestId"
+        },
+        "actions": [
+          {
+            "say": "too-long-reply-three"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "tl-third-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "tl-task"
+        },
+        "attemptId": {
+          "$binding": "tl-third",
+          "pointer": "/attempt/attemptId"
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        },
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "present": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "tl-attempts",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "tl-task"
+            }
+          }
+        },
+        "select": "/data/task/attempts"
+      },
+      "assert": [
+        {
+          "pointer": "/*/status",
+          "expect": {
+            "equals": ["completed", "completed", "completed"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "tl-cancel",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.cancel",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "tl-task"
+            }
+          },
+          "body": {
+            "reason": "The unit is over",
+            "key": "tl-cancel"
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "tl-released",
+      "operation": "wait",
+      "input": {
+        "kind": "process",
+        "taskId": { "$binding": "tl-task" },
+        "present": false,
+        "timeoutMs": 20000
+      },
+      "assert": [{ "pointer": "/processes", "expect": { "length": 0 } }]
+    }
+  ]
+}

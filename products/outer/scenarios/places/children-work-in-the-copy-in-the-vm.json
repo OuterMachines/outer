@@ -1,0 +1,619 @@
+{
+  "id": "children-work-in-the-copy-in-the-vm",
+  "lane": "L2",
+  "budgetMs": 300000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment",
+    "The places setup unit has attached the Apple Linux VM beside the sandbox, which stays the default, and the VM's setup is ready"
+  ],
+  "artifacts": {
+    "suite": "places",
+    "shows": "A Pi Task whose place is the Apple Linux VM makes children in its working copy there, apple-virtualization-linux:parent: an agent child runs in the VM in the Task's folder there, writes a note that the Task's own bash then reads, and a shell program child, a command child, runs its command in the VM in the Task's folder there and wakes the Task with exit 0"
+  },
+  "requires": ["space", "harness", "pv-warm-result"],
+  "setup": "places/attach-the-linux-vm",
+  "steps": [
+    {
+      "id": "vc-full-access",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "configure_place_permissions",
+            "placeId": "apple-virtualization-linux",
+            "choice": "full_access",
+            "commandRules": []
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "vc-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "vc-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "vc-task",
+                "goal": {
+                  "statement": "Run a command beside your work in the VM. [vc]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "apple-virtualization-linux"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "vc-first",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["[vc]"]
+        },
+        "timeoutMs": 60000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "vc-touch",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "vc-first"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "echo vc-parent-$(uname -s)-$(pwd)"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "vc-touched",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["vc-parent-Linux-/"]
+        },
+        "timeoutMs": 25000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "vc-agent-child",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "vc-touched"
+        },
+        "actions": [
+          {
+            "tool": "create_task",
+            "input": {
+              "key": "vc-helper",
+              "nodes": [
+                {
+                  "key": "vc-helper",
+                  "goal": {
+                    "statement": "Write a note in your creator's copy in the VM. [vch]",
+                    "details": null
+                  },
+                  "place": "apple-virtualization-linux:parent",
+                  "executionSelection": {
+                    "$binding": "harness",
+                    "pointer": "/selection"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "vc-helper-made",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["Created 1 Task: vc-helper"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "vc-helper",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "vc-task"
+        }
+      },
+      "retain": "/dependencies/taskIds",
+      "assert": [
+        {
+          "pointer": "/dependencies/taskIds",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "vc-waits-for-helper",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "vc-helper-made"
+        },
+        "actions": [
+          {
+            "say": "The helper writes its note."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "vc-helper-first",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["[vch]"]
+        },
+        "timeoutMs": 40000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "vc-helper-writes",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "vc-helper-first"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "echo vc-helper-wrote > vc-helper-note.txt && echo vc-helper-in-$(uname -s)-$(pwd)"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "vc-helper-wrote",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["vc-helper-in-Linux-/"]
+        },
+        "timeoutMs": 25000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "vc-helper-done",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "vc-helper-wrote"
+        },
+        "actions": [
+          {
+            "say": "I wrote the VM note."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "vc-woken-by-helper",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["I wrote the VM note."]
+        },
+        "timeoutMs": 25000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "vc-reads-note",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "vc-woken-by-helper"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "cat vc-helper-note.txt; echo vc-read-done-$(uname -s)"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "vc-note-read",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["vc-helper-wrote\nvc-read-done-Linux"]
+        },
+        "timeoutMs": 25000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "vc-command-child",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "vc-note-read"
+        },
+        "actions": [
+          {
+            "tool": "create_task",
+            "input": {
+              "key": "vc-command",
+              "nodes": [
+                {
+                  "key": "vc-command",
+                  "goal": {
+                    "statement": "Run the command in your creator's copy in the VM.",
+                    "details": null
+                  },
+                  "place": "apple-virtualization-linux:parent",
+                  "executor": {
+                    "kind": "program",
+                    "language": "shell",
+                    "source": "echo vc-ran-$(uname -s)-$(pwd); sleep 1; echo vc-ended"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "vc-made",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["Created 1 Task: vc-command"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "vc-child",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "vc-task"
+        }
+      },
+      "retain": "/dependencies/taskIds",
+      "assert": [
+        {
+          "pointer": "/dependencies/taskIds",
+          "expect": {
+            "length": 2
+          }
+        },
+        {
+          "pointer": "/dependencies/taskIds/0",
+          "expect": {
+            "equals": {
+              "$binding": "vc-helper",
+              "pointer": "/0"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "vc-waits",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "vc-made"
+        },
+        "actions": [
+          {
+            "say": "The command runs beside my work."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "vc-woken",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["vc-ended", "exit 0 after"]
+        },
+        "timeoutMs": 25000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "vc-child-result",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "vc-child",
+              "pointer": "/1"
+            }
+          }
+        },
+        "select": "/data/task/settlement/terminalOutcome"
+      },
+      "assert": [
+        {
+          "pointer": "/kind",
+          "expect": {
+            "equals": "succeeded"
+          }
+        },
+        {
+          "pointer": "/summary",
+          "expect": {
+            "matches": "^exit 0 after [^\\n]*\\nvc-ran-Linux-/[^\\n]*\\nvc-ended\\nFull output: /"
+          }
+        }
+      ]
+    },
+    {
+      "id": "vc-child-attempt",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "vc-child",
+          "pointer": "/1"
+        }
+      },
+      "retain": "/attempt/placeId",
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "apple-virtualization-linux"
+          }
+        }
+      ]
+    },
+    {
+      "id": "vc-finish",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "vc-woken"
+        },
+        "actions": [
+          {
+            "say": "vc-done"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "vc-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "vc-task"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/task/lifecycle",
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,592 @@
+{
+  "id": "result-in-flight-when-stopped-{trial}",
+  "lane": "L2",
+  "budgetMs": 200000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "steering",
+    "shows": "A child's result handed to its running parent while the parent's model request is held is not lost and not said twice when the parent is stopped before that request is answered: nothing asks the model while the parent is stopped, and the person's turn that resumes the parent starts one model request that carries the result once",
+    "step": "execution-core 4A",
+    "cannotAssert": "Which Attempt records the result: a harness that took it into its own thread before the stop keeps it on the stopped Attempt, and one that had not leaves it to the Attempt the person's turn starts"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "rs{trial}-parent",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "rs{trial}-parent",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "rs{trial}-parent",
+                "goal": {
+                  "statement": "Delegate one piece of work to a child Task, then report its result. [rs{trial}]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rs{trial}-first",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": [
+            "Delegate one piece of work to a child Task, then report its result. [rs{trial}]"
+          ],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "rs{trial}-running",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "rs{trial}-parent"
+        }
+      },
+      "retain": "/attempt/attemptId",
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/number",
+          "expect": {
+            "equals": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "rs{trial}-create-child",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "rs{trial}-first"
+        },
+        "actions": {
+          "$binding": "harness",
+          "pointer": "/outer/createTask/actions"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rs{trial}-parent-held",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": [
+            "Delegate one piece of work to a child Task, then report its result. [rs{trial}]"
+          ],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "rs{trial}-child-held",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": [
+            {
+              "$binding": "harness",
+              "pointer": "/outer/createTask/goal"
+            }
+          ],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "rs{trial}-child-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "rs{trial}-child-held"
+        },
+        "actions": [
+          {
+            "say": "child-result-rs{trial}"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rs{trial}-recorded",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "rs{trial}-parent"
+              }
+            }
+          },
+          "select": "/data/task/content/turns"
+        },
+        "pointer": "/1",
+        "expect": {
+          "present": true
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 2
+          }
+        }
+      ]
+    },
+    {
+      "id": "rs{trial}-pause",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["never-present-rs{trial}"]
+        },
+        "timeoutMs": 1000
+      },
+      "expectError": "deadline_exceeded",
+      "assert": [
+        {
+          "pointer": "/error/code",
+          "expect": {
+            "equals": "deadline_exceeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rs{trial}-stop",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.stop",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "rs{trial}-parent"
+            }
+          },
+          "body": {
+            "reason": "Scenario stop",
+            "key": "rs{trial}-stop"
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rs{trial}-stopped",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "rs{trial}-parent"
+        },
+        "attemptId": {
+          "$binding": "rs{trial}-running"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/outcome",
+          "expect": {
+            "equals": "stopped"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rs{trial}-late-reply",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "rs{trial}-parent-held"
+        },
+        "actions": [
+          {
+            "say": "This reply arrived after the stop."
+          }
+        ]
+      },
+      "acceptError": "operation_failed",
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "oneOf": [true, null]
+          }
+        },
+        {
+          "pointer": "/error/code",
+          "expect": {
+            "oneOf": [null, "operation_failed"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "rs{trial}-stopped-a-while",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["never-present-rs{trial}-stopped"]
+        },
+        "timeoutMs": 2000
+      },
+      "expectError": "deadline_exceeded",
+      "assert": [
+        {
+          "pointer": "/error/code",
+          "expect": {
+            "equals": "deadline_exceeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rs{trial}-no-attempt-while-stopped",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "rs{trial}-parent"
+            }
+          }
+        },
+        "select": "/data/task"
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "stopped"
+          }
+        },
+        {
+          "pointer": "/attempts",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "rs{trial}-nothing-while-stopped",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": [
+            "Delegate one piece of work to a child Task, then report its result. [rs{trial}]"
+          ],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 1500
+      },
+      "expectError": "deadline_exceeded",
+      "assert": [
+        {
+          "pointer": "/error/code",
+          "expect": {
+            "equals": "deadline_exceeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rs{trial}-after-stop",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "turns.submit",
+        "input": {
+          "body": {
+            "idempotencyKey": "rs{trial}-after-stop",
+            "to": {
+              "kind": "task",
+              "taskId": {
+                "$binding": "rs{trial}-parent"
+              }
+            },
+            "submission": {
+              "kind": "prompt",
+              "parts": [
+                {
+                  "kind": "text",
+                  "text": "after-stop-message-rs{trial}"
+                }
+              ]
+            },
+            "requestedAt": "2026-10-13T00:00:00.000Z"
+          }
+        },
+        "select": "/data/outcome"
+      },
+      "assert": [
+        {
+          "pointer": "/kind",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rs{trial}-resumed",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["after-stop-message-rs{trial}"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "rs{trial}-carried-once",
+      "operation": "model.requests",
+      "input": {
+        "match": {
+          "messageIncludes": ["after-stop-message-rs{trial}"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "occurrencesOf": [
+          "after-stop-message-rs{trial}",
+          "child-result-rs{trial}"
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/count",
+          "expect": {
+            "equals": 1
+          }
+        },
+        {
+          "pointer": "/requests/0/occurrences/0/count",
+          "expect": {
+            "equals": 1
+          }
+        },
+        {
+          "pointer": "/requests/0/occurrences/1/count",
+          "expect": {
+            "equals": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "rs{trial}-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "rs{trial}-resumed"
+        },
+        "actions": [
+          {
+            "say": "All answered."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rs{trial}-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "rs{trial}-parent"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rs{trial}-no-second-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["after-stop-message-rs{trial}"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 3000
+      },
+      "expectError": "deadline_exceeded",
+      "assert": [
+        {
+          "pointer": "/error/code",
+          "expect": {
+            "equals": "deadline_exceeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rs{trial}-asked-once",
+      "operation": "model.requests",
+      "input": {
+        "match": {
+          "messageIncludes": ["after-stop-message-rs{trial}"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/count",
+          "expect": {
+            "equals": 1
+          }
+        }
+      ]
+    }
+  ]
+}

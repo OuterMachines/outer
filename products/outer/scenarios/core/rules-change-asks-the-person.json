@@ -1,0 +1,470 @@
+{
+  "id": "rules-change-asks-the-person",
+  "lane": "L2",
+  "budgetMs": 110000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "core",
+    "shows": "A Task that edits its Space's instructions finishes waiting on the Space owner: the pending approval on the Task offers Allow rules change and Deny, the change is not applied until the person allows it, and once allowed the change is applied and the Task is woken and ends done, and the Space's instructions hold the change",
+    "finding": "A rules change was asked with no answer choices, so no Allow or Deny card reached the person and the Task stayed waiting until the ask expired"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "ra-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "ra-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "ra-task",
+                "goal": {
+                  "statement": "Add one line to the Space's instructions. [rules-ask]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ra-request-one",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": [
+            "Add one line to the Space's instructions. [rules-ask]"
+          ],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ra-write-checkout",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "ra-request-one" },
+        "actions": {
+          "$binding": "harness",
+          "pointer": "/outer/checkout/actions"
+        }
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "ra-write-checked-out",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": [
+            "Add one line to the Space's instructions. [rules-ask]"
+          ],
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "ra-write",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "ra-write-checked-out" },
+        "actions": [
+          {
+            "tool": "write",
+            "input": {
+              "path": "folder/.outer/instructions.md",
+              "content": "Keep every answer to one short sentence. [rules-ask]\n"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ra-request-two",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": [
+            "Add one line to the Space's instructions. [rules-ask]"
+          ],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ra-done",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ra-request-two"
+        },
+        "actions": [
+          {
+            "say": "Prepared the change."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ra-waiting",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "ra-task"
+              }
+            }
+          },
+          "select": "/data/task"
+        },
+        "pointer": "/status",
+        "expect": {
+          "equals": "waiting"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/status",
+      "assert": [
+        {
+          "pointer": "/settlement",
+          "expect": {
+            "equals": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "ra-asked",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.authorizations",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "ra-task"
+              }
+            }
+          },
+          "select": "/data"
+        },
+        "pointer": "/pendingCount",
+        "expect": {
+          "equals": 1
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/items/0/requestId",
+      "assert": [
+        {
+          "pointer": "/items/0/kind",
+          "expect": {
+            "equals": "pending_approval"
+          }
+        },
+        {
+          "pointer": "/items/0/ask",
+          "expect": {
+            "equals": "Allow the proposed rules change in Space \"scenarios\"?"
+          }
+        },
+        {
+          "pointer": "/items/0/resolutions",
+          "expect": {
+            "length": 2
+          }
+        },
+        {
+          "pointer": "/items/0/resolutions/0/label",
+          "expect": {
+            "equals": "Allow rules change"
+          }
+        },
+        {
+          "pointer": "/items/0/resolutions/0/action",
+          "expect": {
+            "equals": "approve"
+          }
+        },
+        {
+          "pointer": "/items/0/resolutions/1/label",
+          "expect": {
+            "equals": "Deny"
+          }
+        },
+        {
+          "pointer": "/items/0/resolutions/1/action",
+          "expect": {
+            "equals": "reject"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ra-not-applied",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "spaces.instructions.get",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          }
+        },
+        "select": "/data"
+      },
+      "assert": [
+        {
+          "pointer": "/instructions",
+          "expect": {
+            "equals": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "ra-allow",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "internal.spaceThread.answerAsk",
+        "input": {
+          "body": {
+            "scope": {
+              "kind": "root",
+              "rootRef": {
+                "kind": "task",
+                "taskId": {
+                  "$binding": "ra-task"
+                }
+              }
+            },
+            "interactionRequestId": {
+              "$binding": "ra-asked"
+            },
+            "response": {
+              "optionId": "approve"
+            }
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ra-request-three",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": [
+            "Add one line to the Space's instructions. [rules-ask]"
+          ],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ra-finish",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ra-request-three"
+        },
+        "actions": [
+          {
+            "say": "The change is in."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ra-settled",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "ra-task"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": { "equals": "done" }
+        }
+      ]
+    },
+    {
+      "id": "ra-applied",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "spaces.instructions.get",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          }
+        },
+        "select": "/data"
+      },
+      "assert": [
+        {
+          "pointer": "/instructions",
+          "expect": {
+            "contains": "Keep every answer to one short sentence. [rules-ask]"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ra-cleared",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.authorizations",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "ra-task"
+            }
+          }
+        },
+        "select": "/data"
+      },
+      "assert": [
+        {
+          "pointer": "/pendingCount",
+          "expect": {
+            "equals": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "ra-restored",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "spaces.instructions.update",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "instructions": null
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    }
+  ]
+}

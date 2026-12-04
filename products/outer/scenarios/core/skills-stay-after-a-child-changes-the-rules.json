@@ -1,0 +1,752 @@
+{
+  "id": "skills-stay-after-a-child-changes-the-rules",
+  "lane": "L2",
+  "budgetMs": 180000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "core",
+    "shows": "A standing Task has a child change the Space's rules; the person allows the change on its card, and the child settles. The child's settling wakes the Task with no person's request behind it: its request holds the skills it had, its message tells it the new rule, and nothing tells it that it lost a skill",
+    "finding": "2026-11-24: a Conversation woken by a child that had changed the rules was given one of its five skills, since an Attempt planned in the background read the Space's plugins without the plugin catalog and kept the short list"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "sk-outer-api",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.enable",
+        "input": {
+          "path": {
+            "pluginId": "outer-api"
+          },
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "commandId": "sk-outer-api",
+            "reason": "the Space's Tasks are given its skill",
+            "occurredAt": "2026-11-25T00:00:00.000Z",
+            "space": "scenarios"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "sk-outer-docs",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.enable",
+        "input": {
+          "path": {
+            "pluginId": "outer-docs"
+          },
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "commandId": "sk-outer-docs",
+            "reason": "the Space's Tasks are given its skill",
+            "occurredAt": "2026-11-25T00:00:00.000Z",
+            "space": "scenarios"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "sk-parent",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "sk-parent",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "sk-parent",
+                "goal": {
+                  "statement": "Have a child change the rules. [skills-stay]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed",
+                "standing": true
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sk-first",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "sk-parent"
+        },
+        "match": {
+          "messageIncludes": ["[skills-stay]"],
+          "systemIncludes": "- outer-docs:",
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "sk-creates",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "sk-first"
+        },
+        "actions": {
+          "$binding": "harness",
+          "pointer": "/outer/createTask/actions"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sk-created",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "sk-parent"
+        },
+        "match": {
+          "messageIncludes": ["[skills-stay]"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "sk-waits",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "sk-created"
+        },
+        "actions": [
+          {
+            "say": "The child is changing the rules."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sk-child-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": [
+            {
+              "$binding": "harness",
+              "pointer": "/outer/createTask/goal"
+            }
+          ],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "sk-writes",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "sk-child-request",
+          "pointer": "/0/requestId"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "write",
+              "path": "folder/.outer/rules/skills-stay.md",
+              "text": "Answer plainly. [skills-stay-rule]"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sk-written",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "sk-child-request",
+          "pointer": "/0/taskId"
+        },
+        "match": {
+          "messageIncludes": [
+            {
+              "$binding": "harness",
+              "pointer": "/outer/createTask/goal"
+            }
+          ],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "sk-merges",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "sk-written"
+        },
+        "actions": {
+          "$binding": "harness",
+          "pointer": "/outer/merge/actions"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sk-merged",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "sk-child-request",
+          "pointer": "/0/taskId"
+        },
+        "match": {
+          "messageIncludes": [
+            {
+              "$binding": "harness",
+              "pointer": "/outer/createTask/goal"
+            }
+          ],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "sk-child-turn-ends",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "sk-merged"
+        },
+        "actions": [
+          {
+            "say": "The rule is written."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sk-asked",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.authorizations",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "sk-child-request",
+                "pointer": "/0/taskId"
+              }
+            }
+          },
+          "select": "/data"
+        },
+        "pointer": "/pendingCount",
+        "expect": {
+          "equals": 1
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/items/0/requestId",
+      "assert": [
+        {
+          "pointer": "/items/0/kind",
+          "expect": {
+            "equals": "pending_approval"
+          }
+        }
+      ]
+    },
+    {
+      "id": "sk-card",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "sk-parent"
+        },
+        "match": {
+          "messageIncludes": ["[skills-stay]", "asks the person:"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "sk-card-shown",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "sk-card"
+        },
+        "actions": [
+          {
+            "tool": "send_message",
+            "input": {
+              "text": "A Task below asks to change this Space's rules.",
+              "question": {
+                "passOn": {
+                  "$binding": "sk-asked"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sk-card-shown-result",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "sk-parent"
+        },
+        "match": {
+          "messageIncludes": ["showed the person what was asked"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "sk-card-seen",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "sk-card-shown-result"
+        },
+        "actions": [
+          {
+            "say": "The card is in front of the person."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sk-allow",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "internal.spaceThread.answerAsk",
+        "input": {
+          "body": {
+            "scope": {
+              "kind": "root",
+              "rootRef": {
+                "kind": "task",
+                "taskId": {
+                  "$binding": "sk-parent"
+                }
+              }
+            },
+            "interactionRequestId": {
+              "$binding": "sk-asked"
+            },
+            "response": {
+              "optionId": "approve"
+            }
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sk-woken",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "sk-child-request",
+          "pointer": "/0/taskId"
+        },
+        "match": {
+          "messageIncludes": [
+            {
+              "$binding": "harness",
+              "pointer": "/outer/createTask/goal"
+            }
+          ],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "sk-settles",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "sk-woken"
+        },
+        "actions": {
+          "$binding": "harness",
+          "pointer": "/outer/settle/actions"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sk-settling",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "sk-child-request",
+          "pointer": "/0/taskId"
+        },
+        "match": {
+          "messageIncludes": [
+            {
+              "$binding": "harness",
+              "pointer": "/outer/createTask/goal"
+            }
+          ],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "sk-child-done",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "sk-settling"
+        },
+        "actions": [
+          {
+            "say": "The rule is in."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sk-told",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "sk-parent"
+        },
+        "match": {
+          "messageIncludes": ["[skills-stay]", "[skills-stay-rule]"],
+          "systemIncludes": "- outer-docs:",
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 45000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "sk-no-skill-went",
+      "operation": "model.requests",
+      "input": {
+        "match": {
+          "messageIncludes": ["[skills-stay]", "Skills you can no longer use"]
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/count",
+          "expect": {
+            "equals": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "sk-done",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "sk-told"
+        },
+        "actions": [
+          {
+            "say": "The rule is in force."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sk-cancel",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.cancel",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "sk-parent"
+            }
+          },
+          "body": {
+            "reason": "The unit is over",
+            "key": "sk-cancel"
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    }
+  ]
+}

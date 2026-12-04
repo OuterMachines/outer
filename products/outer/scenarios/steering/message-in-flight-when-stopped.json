@@ -1,0 +1,505 @@
+{
+  "id": "message-in-flight-when-stopped-{trial}",
+  "lane": "L2",
+  "budgetMs": 90000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "steering",
+    "shows": "A person's stop wins over a message still in flight to the stopped Attempt, and nothing runs while the Task is stopped: after a pause it reads stopped with its one Attempt, and no request of its own waits at the model. The message is not lost and not said twice: the next message the person sends starts one Attempt whose one model request carries the earlier message once and the new one once, whether the harness kept the earlier message in its own thread or Outer carried it",
+    "step": "execution-core 4A",
+    "cannotAssert": "The order of the earlier message against the later one: a harness that kept the earlier message in its own thread holds it as a part of its own, and a read sees one string at a time. Claude takes a message at once, so on Claude none is in flight when the Task is stopped and the unit is not run there"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "ms{trial}-root",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "ms{trial}-root",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "ms{trial}-root",
+                "goal": {
+                  "statement": "Answer each message briefly. [ms{trial}-stop]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ms{trial}-first",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["Answer each message briefly. [ms{trial}-stop]"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ms{trial}-running",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "ms{trial}-root"
+        }
+      },
+      "retain": "/attempt/attemptId",
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/number",
+          "expect": {
+            "equals": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ms{trial}-in-flight-1",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "turns.submit",
+        "input": {
+          "body": {
+            "idempotencyKey": "ms{trial}-in-flight-1",
+            "to": {
+              "kind": "task",
+              "taskId": {
+                "$binding": "ms{trial}-root"
+              }
+            },
+            "submission": {
+              "kind": "prompt",
+              "parts": [
+                {
+                  "kind": "text",
+                  "text": "in-flight-message-1-ms{trial}"
+                }
+              ]
+            },
+            "requestedAt": "2026-10-13T00:00:00.000Z"
+          }
+        },
+        "select": "/data/outcome"
+      },
+      "assert": [
+        {
+          "pointer": "/kind",
+          "expect": {
+            "equals": "task_steered"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ms{trial}-pause",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["never-present-ms{trial}"]
+        },
+        "timeoutMs": 300
+      },
+      "expectError": "deadline_exceeded",
+      "assert": [
+        {
+          "pointer": "/error/code",
+          "expect": {
+            "equals": "deadline_exceeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ms{trial}-stop",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.stop",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "ms{trial}-root"
+            }
+          },
+          "body": {
+            "reason": "Scenario stop",
+            "key": "ms{trial}-stop"
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ms{trial}-stopped",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "ms{trial}-root"
+        },
+        "attemptId": {
+          "$binding": "ms{trial}-running"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/outcome",
+          "expect": {
+            "equals": "stopped"
+          }
+        },
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "present": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "ms{trial}-late-reply",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ms{trial}-first"
+        },
+        "actions": [
+          {
+            "say": "This reply arrived after the stop."
+          }
+        ]
+      },
+      "acceptError": "operation_failed",
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "oneOf": [true, null]
+          }
+        },
+        {
+          "pointer": "/error/code",
+          "expect": {
+            "oneOf": [null, "operation_failed"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "ms{trial}-stopped-a-while",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["never-present-ms{trial}-stopped"]
+        },
+        "timeoutMs": 2000
+      },
+      "assert": [
+        {
+          "pointer": "/error/code",
+          "expect": {
+            "equals": "deadline_exceeded"
+          }
+        }
+      ],
+      "expectError": "deadline_exceeded"
+    },
+    {
+      "id": "ms{trial}-no-attempt-while-stopped",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "ms{trial}-root"
+            }
+          }
+        },
+        "select": "/data/task"
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "stopped"
+          }
+        },
+        {
+          "pointer": "/attempts",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ms{trial}-nothing-runs-while-stopped",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["Answer each message briefly. [ms{trial}-stop]"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 1500
+      },
+      "expectError": "deadline_exceeded",
+      "assert": [
+        {
+          "pointer": "/error/code",
+          "expect": {
+            "equals": "deadline_exceeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ms{trial}-after-stop",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "turns.submit",
+        "input": {
+          "body": {
+            "idempotencyKey": "ms{trial}-after-stop",
+            "to": {
+              "kind": "task",
+              "taskId": {
+                "$binding": "ms{trial}-root"
+              }
+            },
+            "submission": {
+              "kind": "prompt",
+              "parts": [
+                {
+                  "kind": "text",
+                  "text": "after-stop-message-ms{trial}"
+                }
+              ]
+            },
+            "requestedAt": "2026-10-13T00:00:00.000Z"
+          }
+        },
+        "select": "/data/outcome"
+      },
+      "assert": [
+        {
+          "pointer": "/kind",
+          "expect": {
+            "equals": "task_steered"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ms{trial}-resumed",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["after-stop-message-ms{trial}"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ms{trial}-carried-once",
+      "operation": "model.requests",
+      "input": {
+        "match": {
+          "messageIncludes": ["after-stop-message-ms{trial}"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "occurrencesOf": [
+          "after-stop-message-ms{trial}",
+          "in-flight-message-1-ms{trial}"
+        ]
+      },
+      "retain": "/count",
+      "assert": [
+        {
+          "pointer": "/count",
+          "expect": {
+            "equals": 1
+          }
+        },
+        {
+          "pointer": "/requests/0/occurrences/0/count",
+          "expect": {
+            "equals": 1
+          }
+        },
+        {
+          "pointer": "/requests/0/occurrences/1/count",
+          "expect": {
+            "equals": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ms{trial}-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ms{trial}-resumed"
+        },
+        "actions": [
+          {
+            "say": "All answered."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ms{trial}-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "ms{trial}-root"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/task/lifecycle",
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ms{trial}-no-second-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["after-stop-message-ms{trial}"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 3000
+      },
+      "expectError": "deadline_exceeded",
+      "assert": [
+        {
+          "pointer": "/error/code",
+          "expect": {
+            "equals": "deadline_exceeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ms{trial}-asked-once",
+      "operation": "model.requests",
+      "input": {
+        "match": {
+          "messageIncludes": ["after-stop-message-ms{trial}"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        }
+      },
+      "retain": "/count",
+      "assert": [
+        {
+          "pointer": "/count",
+          "expect": {
+            "equals": 1
+          }
+        }
+      ]
+    }
+  ]
+}

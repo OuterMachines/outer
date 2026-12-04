@@ -1,0 +1,196 @@
+{
+  "id": "follow-up-next-attempt",
+  "lane": "L2",
+  "budgetMs": 80000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "core",
+    "shows": "A followUp turn sent while the Task runs is recorded at once, does not steer it and does not let it settle: the running Attempt ends, and a second Attempt starts and reaches the model with the follow-up's text and whose answer leaves the Task done"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "follow-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "follow-task",
+            "space": { "$binding": "space" },
+            "roots": true,
+            "trees": [
+              {
+                "key": "follow-task",
+                "goal": {
+                  "statement": "Answer when the scripted reply arrives.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [{ "pointer": "", "expect": { "present": true } }]
+    },
+    {
+      "id": "follow-request-one",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "follow-task" },
+        "match": { "$binding": "harness", "pointer": "/turn" },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "follow-running",
+      "operation": "inspect",
+      "input": { "taskId": { "$binding": "follow-task" } },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": { "equals": "local-computer-sandboxed" }
+        },
+        { "pointer": "/attempt/endedAt", "expect": { "present": false } },
+        { "pointer": "/task/outcome", "expect": { "present": false } },
+        { "pointer": "/attempt/number", "expect": { "equals": 1 } }
+      ]
+    },
+    {
+      "id": "follow-turn",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.turn",
+        "input": {
+          "path": { "taskId": { "$binding": "follow-task" } },
+          "body": {
+            "text": "Read this after the current try ends.",
+            "key": "follow-turn",
+            "whenBusy": "followUp"
+          }
+        }
+      },
+      "retain": "/ok",
+      "assert": [{ "pointer": "/ok", "expect": { "equals": true } }]
+    },
+    {
+      "id": "follow-recorded",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": { "path": { "taskId": { "$binding": "follow-task" } } },
+        "select": "/data/task"
+      },
+      "retain": "/status",
+      "assert": [
+        { "pointer": "/attempts", "expect": { "length": 1 } },
+        { "pointer": "/content/turns", "expect": { "length": 2 } }
+      ]
+    },
+    {
+      "id": "follow-answer-one",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "follow-request-one" },
+        "actions": [{ "say": "First try done." }]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "follow-ended-one",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": { "$binding": "follow-task" },
+        "attemptId": {
+          "$binding": "follow-running",
+          "pointer": "/attempt/attemptId"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        { "pointer": "/attempt/outcome", "expect": { "equals": "succeeded" } },
+        { "pointer": "/task/outcome", "expect": { "present": false } }
+      ]
+    },
+    {
+      "id": "follow-request-two",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "follow-task" },
+        "match": { "$binding": "harness", "pointer": "/turn" },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "capture": [
+        {
+          "as": "follow-text-heard",
+          "pointer": "/0/conversation/messages/*/parts/*/text",
+          "pattern": "Read this after the current try ends\\."
+        }
+      ],
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "follow-second",
+      "operation": "inspect",
+      "input": { "taskId": { "$binding": "follow-task" } },
+      "assert": [
+        { "pointer": "/attempt/number", "expect": { "equals": 2 } },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": { "equals": "local-computer-sandboxed" }
+        },
+        { "pointer": "/task/outcome", "expect": { "present": false } }
+      ]
+    },
+    {
+      "id": "follow-answer-two",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "follow-request-two" },
+        "actions": [{ "say": "Read the follow-up." }]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "follow-settled",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": { "$binding": "follow-task" },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        { "pointer": "/task/lifecycle", "expect": { "equals": "done" } }
+      ]
+    },
+    {
+      "id": "follow-public",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": { "path": { "taskId": { "$binding": "follow-task" } } },
+        "select": "/data/task"
+      },
+      "retain": "/status",
+      "assert": [
+        { "pointer": "/status", "expect": { "equals": "done" } },
+        { "pointer": "/attempts", "expect": { "length": 2 } },
+        { "pointer": "/content/turns", "expect": { "length": 2 } }
+      ]
+    }
+  ]
+}

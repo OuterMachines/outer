@@ -1,0 +1,407 @@
+{
+  "id": "parent-copy-child-names-its-computer",
+  "lane": "L2",
+  "budgetMs": 180000,
+  "prerequisites": [
+    "The paired configure unit has completed; both Gateways use isolated roots and the same scripted model server",
+    "The paired setup unit has made the shared Space with each computer's own sandbox attached and Pi chosen"
+  ],
+  "artifacts": {
+    "suite": "places-paired",
+    "shows": "A Pi Task on first working in first's sandbox names second's sandbox for a child in its working copy, local-computer-sandboxed@<second's computer>:parent: nothing is created and its create_task answer names first's sandbox as its working copy on this computer; the same child named local-computer-sandboxed:parent is created, runs its command in that copy and wakes the Task with exit 0"
+  },
+  "requires": [
+    "paired-space-id",
+    "paired-first-computer",
+    "paired-second-computer",
+    "harness"
+  ],
+  "setup": "paired-gateways/prepare-space",
+  "steps": [
+    {
+      "id": "pn-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "pn-task",
+            "space": {
+              "$binding": "paired-space-id"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "pn-task",
+                "goal": {
+                  "statement": "Hand a command to a child in your working copy. [pn]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": {
+                  "$concat": [
+                    "local-computer-sandboxed@",
+                    {
+                      "$binding": "paired-first-computer"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pn-first",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pn-task"
+        },
+        "match": {
+          "messageIncludes": ["[pn]"]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pn-touch",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pn-first"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "echo pn-parent-ran"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pn-touched",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pn-task"
+        },
+        "match": {
+          "messageIncludes": ["pn-parent-ran"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pn-names-second",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pn-touched"
+        },
+        "actions": [
+          {
+            "tool": "create_task",
+            "input": {
+              "key": "pn-elsewhere",
+              "nodes": [
+                {
+                  "key": "pn-elsewhere",
+                  "goal": {
+                    "statement": "Work in your creator's copy on the other computer.",
+                    "details": null
+                  },
+                  "place": {
+                    "$concat": [
+                      "local-computer-sandboxed@",
+                      {
+                        "$binding": "paired-second-computer"
+                      },
+                      ":parent"
+                    ]
+                  },
+                  "executionSelection": {
+                    "$binding": "harness",
+                    "pointer": "/selection"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pn-refused",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pn-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "Task pn-elsewhere names local-computer-sandboxed@",
+            "but your working copy is in local-computer-sandboxed@",
+            " on this computer, so nothing was created: give it place"
+          ]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pn-nothing-made",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "pn-task"
+        }
+      },
+      "retain": "/dependencies/taskIds",
+      "assert": [
+        {
+          "pointer": "/dependencies/taskIds",
+          "expect": {
+            "length": 0
+          }
+        },
+        {
+          "pointer": "/attempt/computerId",
+          "expect": {
+            "equals": {
+              "$binding": "paired-first-computer"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "pn-names-own",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pn-refused"
+        },
+        "actions": [
+          {
+            "tool": "create_task",
+            "input": {
+              "key": "pn-here",
+              "nodes": [
+                {
+                  "key": "pn-here",
+                  "goal": {
+                    "statement": "Run a command in your creator's copy.",
+                    "details": null
+                  },
+                  "place": "local-computer-sandboxed:parent",
+                  "executor": {
+                    "kind": "program",
+                    "language": "shell",
+                    "source": "echo pn-ran-here"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pn-made",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pn-task"
+        },
+        "match": {
+          "messageIncludes": ["Created 1 Task: pn-here"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pn-waits",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pn-made"
+        },
+        "actions": [
+          {
+            "say": "The command runs in my working copy."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pn-woken",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pn-task"
+        },
+        "match": {
+          "messageIncludes": ["pn-ran-here", "exit 0"]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pn-child-here",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "pn-task"
+        }
+      },
+      "retain": "/dependencies/taskIds",
+      "assert": [
+        {
+          "pointer": "/dependencies/taskIds",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pn-finish",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pn-woken"
+        },
+        "actions": [
+          {
+            "say": "pn-done"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pn-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "pn-task"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/task/lifecycle",
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    }
+  ]
+}

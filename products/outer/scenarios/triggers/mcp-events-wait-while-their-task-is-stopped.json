@@ -1,0 +1,401 @@
+{
+  "id": "mcp-events-wait-while-their-task-is-stopped",
+  "lane": "L2",
+  "budgetMs": 170000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment, which serves the stand-in site events.test"
+  ],
+  "artifacts": {
+    "suite": "mcp-events",
+    "shows": "While a listener is stopped its subscription asks the server for nothing, so events that happen then are not lost: the message that resumes it is followed by one run for each of them"
+  },
+  "requires": ["space", "harness", "sp-poll", "sr-poll-answer"],
+  "steps": [
+    {
+      "id": "ss-emit-held",
+      "operation": "env.mcp-events",
+      "input": {
+        "hostname": "events.test",
+        "emit": {
+          "name": "note.flagged",
+          "channel": "sq",
+          "eventId": "sq-4",
+          "data": {
+            "text": "flagged before the stop"
+          }
+        }
+      },
+      "retain": "/seq",
+      "assert": [
+        {
+          "pointer": "/seq",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ss-run-held",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["[sp-poll]", "\"eventId\":\"sq-4\""]
+        },
+        "timeoutMs": 25000,
+        "taskId": {
+          "$binding": "sp-poll"
+        }
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ss-stop",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.stop",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "sp-poll"
+            }
+          },
+          "body": {
+            "reason": "Hold the flagged notes.",
+            "key": "ss-stop"
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ss-stopped",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "sp-poll"
+              }
+            }
+          },
+          "select": "/data/task"
+        },
+        "pointer": "/status",
+        "expect": {
+          "equals": "stopped"
+        },
+        "timeoutMs": 15000
+      },
+      "retain": "/status",
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "stopped"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ss-emit-5",
+      "operation": "env.mcp-events",
+      "input": {
+        "hostname": "events.test",
+        "emit": {
+          "name": "note.flagged",
+          "channel": "sq",
+          "eventId": "sq-5",
+          "data": {
+            "text": "flagged while stopped"
+          }
+        }
+      },
+      "retain": "/seq",
+      "assert": [
+        {
+          "pointer": "/seq",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ss-emit-6",
+      "operation": "env.mcp-events",
+      "input": {
+        "hostname": "events.test",
+        "emit": {
+          "name": "note.flagged",
+          "channel": "sq",
+          "eventId": "sq-6",
+          "data": {
+            "text": "flagged while stopped too"
+          }
+        }
+      },
+      "retain": "/seq",
+      "assert": [
+        {
+          "pointer": "/seq",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ss-nothing-while-stopped",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["\"eventId\":\"sq-5\""]
+        },
+        "timeoutMs": 12000,
+        "taskId": {
+          "$binding": "sp-poll"
+        }
+      },
+      "expectError": "deadline_exceeded",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ss-resume",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.turn",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "sp-poll"
+            }
+          },
+          "body": {
+            "text": "Carry on with the flagged notes.",
+            "key": "ss-resume"
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ss-resumed",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["Carry on with the flagged notes."]
+        },
+        "timeoutMs": 20000,
+        "taskId": {
+          "$binding": "sp-poll"
+        }
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ss-resumed-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ss-resumed"
+        },
+        "actions": [
+          {
+            "say": "Carrying on."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ss-run-5",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["[sp-poll]", "\"eventId\":\"sq-5\""]
+        },
+        "timeoutMs": 30000,
+        "taskId": {
+          "$binding": "sp-poll"
+        }
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ss-answer-5",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ss-run-5"
+        },
+        "actions": [
+          {
+            "say": "Handled sq-5."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ss-run-6",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["[sp-poll]", "\"eventId\":\"sq-6\""]
+        },
+        "timeoutMs": 30000,
+        "taskId": {
+          "$binding": "sp-poll"
+        }
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ss-answer-6",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ss-run-6"
+        },
+        "actions": [
+          {
+            "say": "Handled sq-6."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ss-no-repeat",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["Your trigger \"sp-poll\" fired"]
+        },
+        "timeoutMs": 8000,
+        "taskId": {
+          "$binding": "sp-poll"
+        }
+      },
+      "expectError": "deadline_exceeded",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ss-runs",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "sp-poll"
+            }
+          }
+        },
+        "select": "/data/task"
+      },
+      "retain": "/status",
+      "assert": [
+        {
+          "pointer": "/attempts",
+          "expect": {
+            "length": 7
+          }
+        }
+      ]
+    }
+  ]
+}

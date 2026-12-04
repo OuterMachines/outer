@@ -1,0 +1,650 @@
+{
+  "id": "stop-ends-live-codemode-call",
+  "lane": "L2",
+  "budgetMs": 120000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "programs",
+    "shows": "A Pi session's first turn makes a codemode call whose script runs a short command, so the Task's place session has started what it keeps for its commands. Its second turn makes a codemode call whose script starts a command that sleeps far longer than the unit runs. Between the turns the Task's own process list holds its worker, and every process under it is the warm worker and what keeps it, such as the sandbox's own processes on Linux; every process the Gateway runs between the turns is noted too, the place session's command host among them. The call is live: the Task asks the model nothing further, the Task's process is the same worker, and a process under the Gateway is alive that was not there between the turns. The Task is then stopped. The Attempt ends stopped, no model request follows, within a bounded wait no process under the Gateway is left beyond those between the turns, the worker's processes all remain, and the Task stays open.",
+    "cannotAssert": "That the file the script writes exists: verify.effect refuses a file in an agent Task's folder, which is a link to its Folder. The command runs in the Task's place, whose processes are not the worker's: on this computer's sandbox the worker thinks on the manager computer and the command runs under the place's exec server, so the live call is shown by a process under the Gateway that was not there between the turns. The process list carries no command line, so that the process is the script's sleep is not asserted, and the command's own processes are gone by that same comparison, not by name. That comparison takes in the Gateway's own work too, such as removing a Space folder's versions no Task holds once folder work goes quiet, which may start around the Stop and runs to its end; so the command's processes being gone is waited for with a deadline, not read once, and a command that outlived the Stop would still fail it"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "cm-full-access",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "configure_place_permissions",
+            "placeId": "local-computer-sandboxed",
+            "choice": "full_access",
+            "commandRules": []
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "cm-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "cm-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "cm-task",
+                "goal": {
+                  "statement": "Answer each turn briefly and wait for the next one.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed",
+                "standing": true
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cm-request-one",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "cm-task"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "cm-first",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "cm-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/number",
+          "expect": {
+            "equals": 1
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "cm-folder",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "cm-task"
+              }
+            }
+          },
+          "select": "/data/task/folderBindings/primaryFolderId"
+        },
+        "pointer": "",
+        "expect": {
+          "present": true
+        },
+        "timeoutMs": 10000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cm-answer-one",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "cm-request-one"
+        },
+        "actions": [
+          {
+            "tool": "codemode",
+            "input": {
+              "code": "const command = 'true';\nif (typeof run === 'function') { await run(command) } else { await tools.bash({ command }) }\nconsole.log('ready')"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cm-request-ready",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "cm-task"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "cm-answer-ready",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "cm-request-ready"
+        },
+        "actions": [
+          {
+            "say": "Ready."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cm-first-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "cm-task"
+        },
+        "attemptId": {
+          "$binding": "cm-first",
+          "pointer": "/attempt/attemptId"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "cm-idle-process",
+      "operation": "wait",
+      "input": {
+        "kind": "process",
+        "taskId": {
+          "$binding": "cm-task"
+        },
+        "present": true,
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/processes",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "cm-idle",
+      "operation": "process.list",
+      "input": {
+        "descendantsOf": {
+          "$binding": "cm-idle-process",
+          "pointer": "/processes/0/pid"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/processes",
+          "expect": {
+            "minLength": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "cm-gateway",
+      "operation": "process.list",
+      "input": {},
+      "assert": [
+        {
+          "pointer": "/processes/0/role",
+          "expect": {
+            "equals": "gateway"
+          }
+        }
+      ]
+    },
+    {
+      "id": "cm-idle-everywhere",
+      "operation": "process.list",
+      "input": {
+        "descendantsOf": {
+          "$binding": "cm-gateway",
+          "pointer": "/processes/0/pid"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/processes",
+          "expect": {
+            "minLength": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "cm-turn",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.turn",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "cm-task"
+            }
+          },
+          "body": {
+            "text": "Run the long script now.",
+            "key": "cm-turn"
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cm-request-two",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "cm-task"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "cm-second",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "cm-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/number",
+          "expect": {
+            "equals": 2
+          }
+        },
+        {
+          "pointer": "/attempt/endedAt",
+          "expect": {
+            "present": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "cm-call",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "cm-request-two"
+        },
+        "actions": [
+          {
+            "tool": "codemode",
+            "input": {
+              "code": "const command = 'printf live > cm-live.txt; sleep 600';\nif (typeof run === 'function') { await run(command) } else { await tools.bash({ command }) }\nconsole.log('the call returned')"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cm-call-is-live",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "cm-task"
+        },
+        "timeoutMs": 5000,
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        }
+      },
+      "expectError": "deadline_exceeded",
+      "assert": [
+        {
+          "pointer": "/error/code",
+          "expect": {
+            "equals": "deadline_exceeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "cm-processes-live",
+      "operation": "process.list",
+      "input": {
+        "taskId": {
+          "$binding": "cm-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/processes",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/processes/0/role",
+          "expect": {
+            "equals": "gateway_descendant"
+          }
+        },
+        {
+          "pointer": "/processes/0/state",
+          "expect": {
+            "equals": "observed_live"
+          }
+        },
+        {
+          "pointer": "/processes/0/pid",
+          "expect": {
+            "equals": {
+              "$binding": "cm-idle-process",
+              "pointer": "/processes/0/pid"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "cm-command-live",
+      "operation": "process.list",
+      "input": {
+        "descendantsOf": {
+          "$binding": "cm-gateway",
+          "pointer": "/processes/0/pid"
+        },
+        "except": {
+          "$binding": "cm-idle-everywhere",
+          "pointer": "/processes/*/pid"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/processes",
+          "expect": {
+            "minLength": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "cm-stop",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.stop",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "cm-task"
+            }
+          },
+          "body": {
+            "reason": "Stop while the codemode call is live",
+            "key": "cm-stop"
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cm-stopped",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "cm-task"
+        },
+        "attemptId": {
+          "$binding": "cm-second",
+          "pointer": "/attempt/attemptId"
+        },
+        "timeoutMs": 10000
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/outcome",
+          "expect": {
+            "equals": "stopped"
+          }
+        }
+      ]
+    },
+    {
+      "id": "cm-nothing-follows",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "cm-task"
+        },
+        "timeoutMs": 3000,
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        }
+      },
+      "expectError": "deadline_exceeded",
+      "assert": [
+        {
+          "pointer": "/error/code",
+          "expect": {
+            "equals": "deadline_exceeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "cm-command-gone",
+      "operation": "wait",
+      "input": {
+        "kind": "process",
+        "descendantsOf": {
+          "$binding": "cm-gateway",
+          "pointer": "/processes/0/pid"
+        },
+        "except": {
+          "$binding": "cm-idle-everywhere",
+          "pointer": "/processes/*/pid"
+        },
+        "present": false,
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "/processes",
+          "expect": {
+            "length": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "cm-worker-kept",
+      "operation": "process.list",
+      "input": {
+        "descendantsOf": {
+          "$binding": "cm-idle-process",
+          "pointer": "/processes/0/pid"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/processes/*/pid",
+          "expect": {
+            "equals": {
+              "$binding": "cm-idle",
+              "pointer": "/processes/*/pid"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "cm-still-open",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "cm-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "present": false
+          }
+        },
+        {
+          "pointer": "/attempt/number",
+          "expect": {
+            "equals": 2
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,306 @@
+{
+  "id": "folder-prewarm-follows-its-setting",
+  "lane": "L1",
+  "budgetMs": 30000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "shows": "A Folder the person registers and attaches to the Space by hand is prewarmed into the Space's VMs and the Space's own folder is not, as the Space's Folders list reads; the person switches the Folder off and the Space's own folder on with configure_folder_prewarm, the list follows, and setting both back to null returns each to where it started"
+  },
+  "requires": ["space"],
+  "steps": [
+    {
+      "id": "rp-folder",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "spaceFolders.lookupMentions",
+        "input": {
+          "query": {
+            "handle": "folder",
+            "spaceId": {
+              "$binding": "space"
+            }
+          }
+        },
+        "select": "/data/matches/0/folderId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rp-shelf",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "spaceFolders.register",
+        "input": {
+          "body": {
+            "spaceId": {
+              "$binding": "space"
+            },
+            "displayName": "rp shelf",
+            "mentionHandle": "rp-shelf",
+            "boundaryRequirement": null,
+            "family": "materializable_file_tree",
+            "kindId": "outer.native.managed-file-tree",
+            "descriptorSchemaVersion": "managed-file-tree-descriptor.v1",
+            "descriptor": {},
+            "credentialBinding": null
+          }
+        },
+        "select": "/data/folderId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rp-attach",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "spaceFolders.attach",
+        "input": {
+          "body": {
+            "folderId": {
+              "$binding": "rp-shelf"
+            },
+            "spaceId": {
+              "$binding": "space"
+            }
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "rp-starts",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "spaceFolders.list",
+        "input": {
+          "query": {
+            "spaceId": {
+              "$binding": "space"
+            }
+          }
+        },
+        "select": "/data/prewarmed"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "contains": {
+              "$binding": "rp-shelf"
+            }
+          }
+        },
+        {
+          "pointer": "",
+          "expect": {
+            "noneEquals": {
+              "$binding": "rp-folder"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "rp-shelf-off",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "configure_folder_prewarm",
+            "folderId": {
+              "$binding": "rp-shelf"
+            },
+            "prewarm": false
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "rp-folder-on",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "configure_folder_prewarm",
+            "folderId": {
+              "$binding": "rp-folder"
+            },
+            "prewarm": true
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "rp-switched",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "spaceFolders.list",
+        "input": {
+          "query": {
+            "spaceId": {
+              "$binding": "space"
+            }
+          }
+        },
+        "select": "/data/prewarmed"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "noneEquals": {
+              "$binding": "rp-shelf"
+            }
+          }
+        },
+        {
+          "pointer": "",
+          "expect": {
+            "contains": {
+              "$binding": "rp-folder"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "rp-shelf-back",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "configure_folder_prewarm",
+            "folderId": {
+              "$binding": "rp-shelf"
+            },
+            "prewarm": null
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "rp-folder-back",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "configure_folder_prewarm",
+            "folderId": {
+              "$binding": "rp-folder"
+            },
+            "prewarm": null
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "rp-back",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "spaceFolders.list",
+        "input": {
+          "query": {
+            "spaceId": {
+              "$binding": "space"
+            }
+          }
+        },
+        "select": "/data/prewarmed"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "contains": {
+              "$binding": "rp-shelf"
+            }
+          }
+        },
+        {
+          "pointer": "",
+          "expect": {
+            "noneEquals": {
+              "$binding": "rp-folder"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

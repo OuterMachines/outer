@@ -1,0 +1,9 @@
+{$OUTER_GATEWAY_DNS_NAME:localhost} {
+  tls internal
+  encode zstd gzip
+  reverse_proxy unix//run/outer-front/gateway.sock {
+    header_up Outer-Front-Token {$OUTER_GATEWAY_FRONT_TOKEN}
+    header_up Outer-Front-Caller {remote_host}
+    header_up Outer-Front-Scheme https
+  }
+}

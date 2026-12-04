@@ -1,0 +1,547 @@
+{
+  "id": "prewarmed-folder-is-in-the-spare-before-a-task",
+  "lane": "L2",
+  "budgetMs": 480000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment",
+    "The places setup unit has attached the Apple Linux VM beside the sandbox, which stays the default, and the VM's setup is ready"
+  ],
+  "artifacts": {
+    "suite": "places",
+    "shows": "With prewarm switched on for the Space's own folder, which holds a file a sandbox Task merged into it, the Space's spare Linux VM is given that folder ahead of any Task: after a Task in the VM checks out there, the Gateway logs vm_spare_prewarm_sent with contents sent into the spare and no vm_spare_prewarm_left_out; switching prewarm back to its default ends where it started"
+  },
+  "requires": ["space", "harness", "pv-warm-result"],
+  "setup": "places/attach-the-linux-vm",
+  "steps": [
+    {
+      "id": "pw-folder",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "spaceFolders.lookupMentions",
+        "input": {
+          "query": {
+            "handle": "folder",
+            "spaceId": {
+              "$binding": "space"
+            }
+          }
+        },
+        "select": "/data/matches/0/folderId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pw-cursor",
+      "operation": "env.logs",
+      "input": {
+        "match": "vm_spare_prewarm"
+      },
+      "retain": "/cursor",
+      "assert": [
+        {
+          "pointer": "/cursor",
+          "expect": {
+            "atLeast": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "pw-write-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "pw-write-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "pw-write-task",
+                "goal": {
+                  "statement": "Write the prewarm file into the Space's folder. [pw-write]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pw-w1",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pw-write-task"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pw-w-checkout",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pw-w1"
+        },
+        "actions": {
+          "$binding": "harness",
+          "pointer": "/outer/checkout/actions"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pw-w2",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pw-write-task"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pw-w-write",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pw-w2"
+        },
+        "actions": [
+          {
+            "tool": "write",
+            "input": {
+              "path": "folder/prewarm-guard.txt",
+              "content": "outer-prewarm-guard\n"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pw-w3",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pw-write-task"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pw-w-merge",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pw-w3"
+        },
+        "actions": {
+          "$binding": "harness",
+          "pointer": "/outer/merge/actions"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pw-w4",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pw-write-task"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pw-w-done",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pw-w4"
+        },
+        "actions": [
+          {
+            "say": "Written and merged."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pw-write-settled",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "pw-write-task"
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/task/lifecycle",
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pw-on",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "configure_folder_prewarm",
+            "folderId": {
+              "$binding": "pw-folder"
+            },
+            "prewarm": true
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "pw-vm-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "pw-vm-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "pw-vm-task",
+                "goal": {
+                  "statement": "Answer briefly. [pw-vm]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "apple-virtualization-linux"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pw-vm-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["[pw-vm]"],
+          "toolName": "mcp__outer__create_task"
+        },
+        "timeoutMs": 60000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pw-vm-checkout",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pw-vm-request"
+        },
+        "actions": {
+          "$binding": "harness",
+          "pointer": "/outer/checkout/actions"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pw-vm-checked-out",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["[pw-vm]"],
+          "toolName": "mcp__outer__create_task"
+        },
+        "timeoutMs": 60000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pw-vm-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pw-vm-checked-out"
+        },
+        "actions": [
+          {
+            "say": "Done."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pw-vm-settled",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "pw-vm-task"
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/task/lifecycle",
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pw-given",
+      "operation": "wait",
+      "input": {
+        "kind": "log",
+        "match": "vm_spare_prewarm_sent",
+        "after": {
+          "$binding": "pw-cursor"
+        },
+        "timeoutMs": 180000
+      },
+      "assert": [
+        {
+          "pointer": "/lines/0",
+          "expect": {
+            "matches": "\"sent\": [1-9]"
+          }
+        },
+        {
+          "pointer": "/lines/0",
+          "expect": {
+            "matches": "\"contents\": [1-9]"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pw-nothing-left-out",
+      "operation": "env.logs",
+      "input": {
+        "match": "vm_spare_prewarm_left_out",
+        "cursor": {
+          "$binding": "pw-cursor"
+        }
+      },
+      "retain": "/lines",
+      "assert": [
+        {
+          "pointer": "/lines",
+          "expect": {
+            "length": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "pw-default",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "configure_folder_prewarm",
+            "folderId": {
+              "$binding": "pw-folder"
+            },
+            "prewarm": null
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    }
+  ]
+}

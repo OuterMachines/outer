@@ -1,0 +1,31 @@
+{
+  "name": "@outer/vm-network",
+  "version": "0.10.0",
+  "private": true,
+  "type": "module",
+  "description": "Outer's network for its VMs: a user-mode network on the host that opens each guest connection through the egress broker.",
+  "imports": {
+    "#vm-network/*": "./src/*.ts"
+  },
+  "exports": {
+    "./program": {
+      "types": "./src/program.ts",
+      "development": "./src/program.ts",
+      "default": "./src/program.ts"
+    }
+  },
+  "scripts": {
+    "build:native": "bun --conditions=development scripts/build-native.ts",
+    "typecheck": "effect-tsgo tsrs --noEmit"
+  },
+  "dependencies": {
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@effect/tsgo": "catalog:",
+    "@outer/process-environment": "workspace:*",
+    "@outer/utils": "workspace:*",
+    "@types/bun": "catalog:",
+    "@types/node": "catalog:"
+  }
+}

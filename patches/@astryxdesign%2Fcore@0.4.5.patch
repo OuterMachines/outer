@@ -1,0 +1,67 @@
+diff --git a/dist/Selector/Selector.d.ts b/dist/Selector/Selector.d.ts
+index 803ce4a6e9a51ed1f2e8fbd37353d79ff716f6ce..596eebfcc6c81f33189ca15a3c686f58510d211e 100644
+--- a/dist/Selector/Selector.d.ts
++++ b/dist/Selector/Selector.d.ts
+@@ -93,6 +93,7 @@ interface SelectorPropsBase<T extends SelectorOptionType = SelectorOptionType> e
+      * @default false
+      */
+     isLoading?: boolean;
++    loadingIndicator?: ReactNode;
+     /**
+      * Placeholder text when no value is selected.
+      * @default 'Select...'
+@@ -145,6 +146,7 @@ interface SelectorPropsBase<T extends SelectorOptionType = SelectorOptionType> e
+      * Only called for selectable options (not dividers/sections).
+      */
+     renderOption?: (option: SelectorOptionData) => ReactNode;
++    renderValue?: (option: SelectorOptionData) => ReactNode;
+     /**
+      * Which edge of the option row carries the selected mark. `start` reserves a
+      * mark column ahead of every label so they stay aligned, the way a native
+diff --git a/dist/Selector/Selector.js b/dist/Selector/Selector.js
+index 7d74c6562d77d0fe97b5f05a32eb391478fead6e..d4d806ca099120dad773f28be53796ffcf248a3f 100644
+--- a/dist/Selector/Selector.js
++++ b/dist/Selector/Selector.js
+@@ -273,6 +273,7 @@ export function Selector(props) {
+     onChange,
+     changeAction,
+     isLoading = false,
++    loadingIndicator,
+     placeholder: placeholderFromProps,
+     size: sizeProp,
+     variant = 'input',
+@@ -282,6 +283,7 @@ export function Selector(props) {
+     startIcon,
+     htmlName,
+     renderOption,
++    renderValue,
+     indicatorPosition = 'end',
+     hasSearch = false,
+     searchPlaceholder: searchPlaceholderFromProps,
+@@ -828,7 +830,7 @@ export function Selector(props) {
+           ...{
+             className: "x1iyjqo2 xeuugli xb3r6kr xlyipyv xuxw1ft x1yc453h"
+           },
+-          children: selectedItem?.label ?? placeholder
++          children: selectedItem && renderValue ? renderValue(selectedItem) : selectedItem?.label ?? placeholder
+         })
+       }), htmlName != null && /*#__PURE__*/_jsx("input", {
+         type: "hidden",
+@@ -838,7 +840,7 @@ export function Selector(props) {
+         // mirror that for the hidden carrier.
+         ,
+         disabled: isDisabled
+-      }), isBusy && /*#__PURE__*/_jsx(Spinner, {
++      }), isBusy && loadingIndicator == null && /*#__PURE__*/_jsx(Spinner, {
+         size: "sm"
+       }), hasClear && value != null && !isDisabled && /*#__PURE__*/_jsx(InputClearButton, {
+         label: t('@astryx.selector.clearLabel', {
+@@ -864,7 +866,7 @@ export function Selector(props) {
+         size: "sm",
+         color: STATUS_ICON_COLOR_MAP[status.type],
+         xstyle: styles.triggerIcon
+-      }) : /*#__PURE__*/_jsx(Icon, {
++      }) : isBusy && loadingIndicator != null ? loadingIndicator : /*#__PURE__*/_jsx(Icon, {
+         icon: "chevronDown",
+         size: "sm",
+         color: "secondary"

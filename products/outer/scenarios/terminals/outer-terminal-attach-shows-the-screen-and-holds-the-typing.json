@@ -1,0 +1,984 @@
+{
+  "id": "outer-terminal-attach-shows-the-screen-and-holds-the-typing",
+  "lane": "L2",
+  "budgetMs": 90000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "terminals",
+    "shows": "outer terminal attach, run by the person in their own terminal, draws the terminal's current screen at once and only watches: the agent keeps typing and the terminal keeps its size, and a person who only watched leaves no note; the person's first keystroke is delivered and takes the keyboard, the terminal takes their size, an agent's typing is then refused with the person is typing in this terminal, and a line the person types runs unjudged, even one a command rule asks about; a key from a second attach while the first types is not sent and says --takeover claims the keyboard, which a --takeover attach then does; after they detach with Ctrl-] the agent is told when they attached, typed and detached"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "ga-rule",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "configure_place_permissions",
+            "placeId": "local-computer-sandboxed",
+            "choice": "ask_for_approval",
+            "commandRules": [
+              {
+                "prefix": ["touch"],
+                "decision": "ask"
+              }
+            ]
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "ga-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "ga-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "ga-task",
+                "goal": {
+                  "statement": "Work in a terminal the person attaches to. [ga]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "places": {
+                  "list": [
+                    {
+                      "placeId": "local-computer-sandboxed"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ga-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ga-task"
+        },
+        "match": {
+          "messageIncludes": ["[ga]"],
+          "toolName": "codemode"
+        },
+        "timeoutMs": 8000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ga-open",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ga-request"
+        },
+        "actions": [
+          {
+            "tool": "codemode",
+            "input": {
+              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; const id = (text) => (JSON.stringify(text).match(/t-[a-z0-9]{6}/) || [''])[0];  await call('opened', () => tools.mcp__outer__mcp_terminals_terminal_open({ label: 'ga-attach', folder: 'temporary', command: 'echo ga-$((6*7))' })); store('ga', id(out[0])); console.log(out.join(' | '))"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ga-opened",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ga-task"
+        },
+        "match": {
+          "messageIncludes": ["opened {", "ga-42"]
+        },
+        "timeoutMs": 8000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ga-watch",
+      "operation": "env.outer",
+      "input": {
+        "args": ["terminal", "attach", "ga-attach", "--space", "scenarios"],
+        "session": "start",
+        "pty": {
+          "cols": 100,
+          "rows": 30
+        },
+        "waitFor": {
+          "text": "ga-42",
+          "timeoutMs": 10000
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/screen",
+          "expect": {
+            "contains": "ga-42"
+          }
+        },
+        {
+          "pointer": "/exited",
+          "expect": {
+            "equals": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "ga-agent-types",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ga-opened"
+        },
+        "actions": [
+          {
+            "tool": "codemode",
+            "input": {
+              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; await call('agent', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('ga'), text: 'echo ga-agent-$((2*4)) $(stty size)', keys: ['Enter'] })); console.log(out.join(' | '))"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ga-typed-while-watched",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ga-task"
+        },
+        "match": {
+          "messageIncludes": ["agent {", "ga-agent-8 32 120"]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ga-watcher-sees",
+      "operation": "env.outer",
+      "input": {
+        "session": {
+          "$binding": "ga-watch",
+          "pointer": "/sessionId"
+        },
+        "waitFor": {
+          "text": "ga-agent-8 32 120",
+          "timeoutMs": 8000
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/screen",
+          "expect": {
+            "contains": "ga-agent-8 32 120"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ga-watch-detach",
+      "operation": "env.outer",
+      "input": {
+        "session": {
+          "$binding": "ga-watch",
+          "pointer": "/sessionId"
+        },
+        "keys": ["C-]"],
+        "waitFor": {
+          "text": "ga-watch-not-shown-after-detach",
+          "timeoutMs": 8000
+        }
+      },
+      "expectError": "operation_failed",
+      "assert": [
+        {
+          "pointer": "/error/message",
+          "expect": {
+            "contains": "exited with 0 before it showed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ga-watch-end",
+      "operation": "env.outer",
+      "input": {
+        "session": {
+          "$binding": "ga-watch",
+          "pointer": "/sessionId"
+        },
+        "end": true
+      },
+      "assert": [
+        {
+          "pointer": "/exited",
+          "expect": {
+            "equals": true
+          }
+        },
+        {
+          "pointer": "/exitCode",
+          "expect": {
+            "equals": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "ga-read-watched",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ga-typed-while-watched"
+        },
+        "actions": [
+          {
+            "tool": "codemode",
+            "input": {
+              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; await call('readw', () => tools.mcp__outer__mcp_terminals_terminal_read({ terminal: load('ga') })); console.log(out.join(' | '))"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ga-read-after-watch",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ga-task"
+        },
+        "match": {
+          "messageIncludes": ["readw {", "ga-agent-8 32 120"]
+        },
+        "timeoutMs": 8000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ga-no-watch-note",
+      "operation": "model.pending",
+      "input": {
+        "taskId": {
+          "$binding": "ga-task"
+        },
+        "match": {
+          "messageIncludes": ["readw {", "The person attached to"]
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/count",
+          "expect": {
+            "equals": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "ga-attach",
+      "operation": "env.outer",
+      "input": {
+        "args": ["terminal", "attach", "ga-attach", "--space", "scenarios"],
+        "session": "start",
+        "pty": {
+          "cols": 100,
+          "rows": 30
+        },
+        "waitFor": {
+          "text": "ga-agent-8",
+          "timeoutMs": 10000
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/exited",
+          "expect": {
+            "equals": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "ga-person-types",
+      "operation": "env.outer",
+      "input": {
+        "session": {
+          "$binding": "ga-attach",
+          "pointer": "/sessionId"
+        },
+        "type": "touch ga-person && echo ga-person-$((5*5)) $(stty size)\r",
+        "waitFor": {
+          "text": "ga-person-25 30 100",
+          "timeoutMs": 8000
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/screen",
+          "expect": {
+            "contains": "ga-person-25 30 100"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ga-unjudged",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.authorizations",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "ga-task"
+            }
+          }
+        },
+        "select": "/data"
+      },
+      "assert": [
+        {
+          "pointer": "/pendingCount",
+          "expect": {
+            "equals": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "ga-person-ran",
+      "operation": "verify.effect",
+      "input": {
+        "kind": "file",
+        "taskId": {
+          "$binding": "ga-task"
+        },
+        "path": "temporary/ga-person",
+        "exists": true
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "passed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ga-agent-refused",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ga-read-after-watch"
+        },
+        "actions": [
+          {
+            "tool": "codemode",
+            "input": {
+              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; await call('agent', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('ga'), text: 'echo ga-refused', keys: ['Enter'] })); console.log(out.join(' | '))"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ga-refused",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ga-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "agent {",
+            "The person is typing in this terminal"
+          ]
+        },
+        "timeoutMs": 8000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ga-second",
+      "operation": "env.outer",
+      "input": {
+        "args": ["terminal", "attach", "ga-attach", "--space", "scenarios"],
+        "session": "start",
+        "pty": {
+          "cols": 80,
+          "rows": 24
+        },
+        "waitFor": {
+          "text": "ga-person-25",
+          "timeoutMs": 10000
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/exited",
+          "expect": {
+            "equals": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "ga-second-types",
+      "operation": "env.outer",
+      "input": {
+        "session": {
+          "$binding": "ga-second",
+          "pointer": "/sessionId"
+        },
+        "type": "echo ga-second\r",
+        "waitFor": {
+          "text": "--takeover claims the keyboard",
+          "timeoutMs": 8000
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/screen",
+          "expect": {
+            "contains": "is typing in it"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ga-second-detach",
+      "operation": "env.outer",
+      "input": {
+        "session": {
+          "$binding": "ga-second",
+          "pointer": "/sessionId"
+        },
+        "keys": ["C-]"],
+        "waitFor": {
+          "text": "ga-second-not-shown-after-detach",
+          "timeoutMs": 8000
+        }
+      },
+      "expectError": "operation_failed",
+      "assert": [
+        {
+          "pointer": "/error/message",
+          "expect": {
+            "contains": "exited with 0 before it showed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ga-second-end",
+      "operation": "env.outer",
+      "input": {
+        "session": {
+          "$binding": "ga-second",
+          "pointer": "/sessionId"
+        },
+        "end": true
+      },
+      "assert": [
+        {
+          "pointer": "/exited",
+          "expect": {
+            "equals": true
+          }
+        },
+        {
+          "pointer": "/exitCode",
+          "expect": {
+            "equals": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "ga-take",
+      "operation": "env.outer",
+      "input": {
+        "args": [
+          "terminal",
+          "attach",
+          "ga-attach",
+          "--takeover",
+          "--space",
+          "scenarios"
+        ],
+        "session": "start",
+        "pty": {
+          "cols": 90,
+          "rows": 28
+        },
+        "waitFor": {
+          "text": "ga-person-25",
+          "timeoutMs": 10000
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/exited",
+          "expect": {
+            "equals": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "ga-take-types",
+      "operation": "env.outer",
+      "input": {
+        "session": {
+          "$binding": "ga-take",
+          "pointer": "/sessionId"
+        },
+        "type": "echo ga-took-$((3*3)) $(stty size)\r",
+        "waitFor": {
+          "text": "ga-took-9 28 90",
+          "timeoutMs": 8000
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/screen",
+          "expect": {
+            "contains": "ga-took-9 28 90"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ga-taken-from",
+      "operation": "env.outer",
+      "input": {
+        "session": {
+          "$binding": "ga-attach",
+          "pointer": "/sessionId"
+        },
+        "waitFor": {
+          "text": "Another attach took the keyboard",
+          "timeoutMs": 8000
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/screen",
+          "expect": {
+            "contains": "ga-took-9"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ga-take-detach",
+      "operation": "env.outer",
+      "input": {
+        "session": {
+          "$binding": "ga-take",
+          "pointer": "/sessionId"
+        },
+        "keys": ["C-]"],
+        "waitFor": {
+          "text": "ga-take-not-shown-after-detach",
+          "timeoutMs": 8000
+        }
+      },
+      "expectError": "operation_failed",
+      "assert": [
+        {
+          "pointer": "/error/message",
+          "expect": {
+            "contains": "exited with 0 before it showed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ga-take-end",
+      "operation": "env.outer",
+      "input": {
+        "session": {
+          "$binding": "ga-take",
+          "pointer": "/sessionId"
+        },
+        "end": true
+      },
+      "assert": [
+        {
+          "pointer": "/exited",
+          "expect": {
+            "equals": true
+          }
+        },
+        {
+          "pointer": "/exitCode",
+          "expect": {
+            "equals": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "ga-detach",
+      "operation": "env.outer",
+      "input": {
+        "session": {
+          "$binding": "ga-attach",
+          "pointer": "/sessionId"
+        },
+        "keys": ["C-]"],
+        "waitFor": {
+          "text": "ga-attach-not-shown-after-detach",
+          "timeoutMs": 8000
+        }
+      },
+      "expectError": "operation_failed",
+      "assert": [
+        {
+          "pointer": "/error/message",
+          "expect": {
+            "contains": "exited with 0 before it showed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ga-detached",
+      "operation": "env.outer",
+      "input": {
+        "session": {
+          "$binding": "ga-attach",
+          "pointer": "/sessionId"
+        },
+        "end": true
+      },
+      "assert": [
+        {
+          "pointer": "/exited",
+          "expect": {
+            "equals": true
+          }
+        },
+        {
+          "pointer": "/exitCode",
+          "expect": {
+            "equals": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "ga-read",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ga-refused"
+        },
+        "actions": [
+          {
+            "tool": "codemode",
+            "input": {
+              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; await call('read', () => tools.mcp__outer__mcp_terminals_terminal_read({ terminal: load('ga') })); console.log(out.join(' | '))"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ga-told",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ga-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "read {",
+            "The person attached to",
+            "typed in it from",
+            "and detached at",
+            "ga-person-25 30 100",
+            "ga-took-9 28 90"
+          ]
+        },
+        "timeoutMs": 8000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ga-second-not-sent",
+      "operation": "model.pending",
+      "input": {
+        "taskId": {
+          "$binding": "ga-task"
+        },
+        "match": {
+          "messageIncludes": ["read {", "ga-second"]
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/count",
+          "expect": {
+            "equals": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "ga-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ga-told"
+        },
+        "actions": [
+          {
+            "say": "ga-done"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ga-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "ga-task"
+        },
+        "timeoutMs": 6000
+      },
+      "retain": "/task/lifecycle",
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ga-cancel",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.cancel",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "ga-task"
+            }
+          },
+          "body": {
+            "reason": "The person is done with it",
+            "key": "ga-cancel"
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ga-canceled",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "ga-task"
+        },
+        "settled": true,
+        "timeoutMs": 10000
+      },
+      "retain": "/task/outcome",
+      "assert": [
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ga-no-rule",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "configure_place_permissions",
+            "placeId": "local-computer-sandboxed",
+            "choice": "ask_for_approval",
+            "commandRules": []
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    }
+  ]
+}

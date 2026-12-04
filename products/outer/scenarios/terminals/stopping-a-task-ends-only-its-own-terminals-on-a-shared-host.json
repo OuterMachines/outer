@@ -1,0 +1,577 @@
+{
+  "id": "stopping-a-task-ends-only-its-own-terminals-on-a-shared-host",
+  "lane": "L2",
+  "budgetMs": 150000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "terminals",
+    "shows": "Two Tasks keep terminals on the Local Computer, which one terminals host there holds for the Space: Task A's terminal sits idle at its prompt and Task B's runs sleep. The person's Stop on Task A ends Task A's terminal, so outer terminal ls no longer lists it, while Task B's terminal on the same host keeps running sleep"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "sxa-attach",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "attach_place",
+            "placeId": "local-computer"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "sxa-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "sxa-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "sxa-task",
+                "goal": {
+                  "statement": "Keep a terminal on the computer. [sxa]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "places": {
+                  "list": [
+                    {
+                      "placeId": "local-computer-sandboxed"
+                    },
+                    {
+                      "placeId": "local-computer"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sxa-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "sxa-task"
+        },
+        "match": {
+          "messageIncludes": ["[sxa]"],
+          "toolName": "codemode"
+        },
+        "timeoutMs": 8000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "sxa-open",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "sxa-request"
+        },
+        "actions": [
+          {
+            "tool": "codemode",
+            "input": {
+              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; await call('opened', () => tools.mcp__outer__mcp_terminals_terminal_open({ place: 'local-computer', label: 'sxa-idle' })); console.log(out.join(' | '))"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sxa-opened",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "sxa-task"
+        },
+        "match": {
+          "messageIncludes": ["opened {", "(sxa-idle) in "]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "sxa-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "sxa-opened"
+        },
+        "actions": [
+          {
+            "say": "sxa-kept"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sxa-turn-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "sxa-task"
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/task/lifecycle",
+      "assert": [
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "present": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "sxb-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "sxb-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "sxb-task",
+                "goal": {
+                  "statement": "Keep a terminal on the computer. [sxb]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "places": {
+                  "list": [
+                    {
+                      "placeId": "local-computer-sandboxed"
+                    },
+                    {
+                      "placeId": "local-computer"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sxb-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "sxb-task"
+        },
+        "match": {
+          "messageIncludes": ["[sxb]"],
+          "toolName": "codemode"
+        },
+        "timeoutMs": 8000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "sxb-open",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "sxb-request"
+        },
+        "actions": [
+          {
+            "tool": "codemode",
+            "input": {
+              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; await call('opened', () => tools.mcp__outer__mcp_terminals_terminal_open({ place: 'local-computer', label: 'sxb-busy', command: 'sleep 900' })); console.log(out.join(' | '))"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sxb-opened",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "sxb-task"
+        },
+        "match": {
+          "messageIncludes": ["opened {", "(sxb-busy) in "]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "sxb-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "sxb-opened"
+        },
+        "actions": [
+          {
+            "say": "sxb-kept"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sxb-turn-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "sxb-task"
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/task/lifecycle",
+      "assert": [
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "present": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "sxa-both",
+      "operation": "env.outer",
+      "input": {
+        "args": ["terminal", "ls", "--space", "scenarios"],
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/exitCode",
+          "expect": {
+            "equals": 0
+          }
+        },
+        {
+          "pointer": "/stdout",
+          "expect": {
+            "contains": "(sxa-idle) in "
+          }
+        },
+        {
+          "pointer": "/stdout",
+          "expect": {
+            "contains": "(sxb-busy) in "
+          }
+        },
+        {
+          "pointer": "/stdout",
+          "expect": {
+            "contains": ": running sleep"
+          }
+        }
+      ]
+    },
+    {
+      "id": "sxa-stop",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.stop",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "sxa-task"
+            }
+          },
+          "body": {
+            "reason": "The person stops it",
+            "key": "sxa-stop"
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sxa-reached",
+      "operation": "wait",
+      "input": {
+        "kind": "log",
+        "match": "A stop of a Task's run reached the place servers that hold things for it.",
+        "timeoutMs": 15000
+      },
+      "assert": [
+        {
+          "pointer": "/lines/0",
+          "expect": {
+            "contains": "A stop of a Task's run reached"
+          }
+        }
+      ]
+    },
+    {
+      "id": "sxa-after",
+      "operation": "env.outer",
+      "input": {
+        "args": ["terminal", "ls", "--space", "scenarios"],
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/exitCode",
+          "expect": {
+            "equals": 0
+          }
+        },
+        {
+          "pointer": "/stdout",
+          "expect": {
+            "matches": "^(?![\\s\\S]*sxa-idle)[\\s\\S]*$"
+          }
+        },
+        {
+          "pointer": "/stdout",
+          "expect": {
+            "contains": "(sxb-busy) in "
+          }
+        },
+        {
+          "pointer": "/stdout",
+          "expect": {
+            "contains": ": running sleep"
+          }
+        }
+      ]
+    },
+    {
+      "id": "sxa-cancel",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.cancel",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "sxa-task"
+            }
+          },
+          "body": {
+            "reason": "The person is done with it",
+            "key": "sxa-cancel"
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sxb-cancel",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.cancel",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "sxb-task"
+            }
+          },
+          "body": {
+            "reason": "The person is done with it",
+            "key": "sxb-cancel"
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sxa-gone",
+      "operation": "env.outer",
+      "input": {
+        "args": ["terminal", "ls", "--space", "scenarios"],
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/exitCode",
+          "expect": {
+            "equals": 0
+          }
+        },
+        {
+          "pointer": "/stdout",
+          "expect": {
+            "matches": "^(?![\\s\\S]*sxb-busy)[\\s\\S]*$"
+          }
+        }
+      ]
+    },
+    {
+      "id": "sxa-detach",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "detach_place",
+            "placeId": "local-computer"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,36 @@
+export {
+  FactContractError,
+  FactStorageClassStampSchema,
+  FVE_FACT_FAMILY_REGISTRY_VERSION,
+  RegisteredFactFamilyRegistrySchema,
+  RegisteredFactFamilySchema,
+  RegisteredFactKindSchema,
+  type FactStorageClassStamp,
+  type RegisteredFactFamily,
+  type RegisteredFactFamilyRegistry,
+  type RegisteredFactKind,
+} from "#fleet/fact-contract/schemas"
+export {
+  REGISTERED_FACT_FAMILIES,
+  decodeRegisteredFactFamilyRegistry,
+  registeredFactFamily,
+  requireFactStorageClass,
+} from "#fleet/fact-contract/registry"
+export {
+  AuthorStreamHeadSchema,
+  DecisionRevisionSchema,
+  decodeEnrolledConsequentialSinkRoster,
+  decodeSeatDecisionBinding,
+  ENROLLED_CONSEQUENTIAL_SINKS,
+  EnrolledConsequentialSinkRosterSchema,
+  EnrolledConsequentialSinkSchema,
+  FencingContractError,
+  RecoveryGenerationSchema,
+  SEAT_DECISION_BINDING_SCHEMA_VERSION as FVE_SEAT_DECISION_BINDING_SCHEMA_VERSION,
+  SeatDecisionBindingSchema,
+  SeatEpochSchema,
+  type AuthorStreamHead,
+  type EnrolledConsequentialSink,
+  type EnrolledConsequentialSinkRoster,
+  type SeatDecisionBinding,
+} from "@outer/fencing/contracts"

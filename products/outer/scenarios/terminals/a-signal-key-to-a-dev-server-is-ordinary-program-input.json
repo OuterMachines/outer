@@ -1,0 +1,428 @@
+{
+  "id": "a-signal-key-to-a-dev-server-is-ordinary-program-input",
+  "lane": "L2",
+  "budgetMs": 70000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "terminals",
+    "shows": "A program started with a script, like a dev server, reads no command lines: text and C-c sent to it are reviewed as ordinary program input, its card offering Approve for this Task, and C-c stops it"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "b7c-choice",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "configure_place_permissions",
+            "placeId": "local-computer-sandboxed",
+            "choice": "ask_for_approval",
+            "commandRules": []
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "b7c-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "b7c-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "b7c-task",
+                "goal": {
+                  "statement": "Run a dev server and stop it. [b7c]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "places": {
+                  "list": [
+                    {
+                      "placeId": "local-computer-sandboxed"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "b7c-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "b7c-task"
+        },
+        "match": {
+          "messageIncludes": ["[b7c]"],
+          "toolName": "codemode"
+        },
+        "timeoutMs": 8000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "b7c-start",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "b7c-request"
+        },
+        "actions": [
+          {
+            "tool": "codemode",
+            "input": {
+              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; const id = (text) => (JSON.stringify(text).match(/t-[a-z0-9]{6}/) || [''])[0];  await call('opened', () => tools.mcp__outer__mcp_terminals_terminal_open({ label: 'srv' })); store('srv', id(out[0])); await call('serve', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('srv'), text: \"printf 'import sys, time\\\\nprint(\\\"b7c-serving\\\", flush=True)\\\\nfor line in sys.stdin: print(\\\"b7c-got-\\\" + line.strip(), flush=True)\\\\n' > temporary/b7c.py; python3 temporary/b7c.py\", keys: ['Enter'] })); await call('ready', () => tools.mcp__outer__mcp_terminals_terminal_wait({ terminal: load('srv'), for: 'text', text: 'b7c-serving', seconds: 20 })); await call('typed', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('srv'), text: \"hello\", keys: ['Enter'] })); console.log(out.join(' | '))"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "b7c-text-card",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.authorizations",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "b7c-task"
+              }
+            }
+          },
+          "select": "/data"
+        },
+        "pointer": "/pendingCount",
+        "expect": {
+          "equals": 1
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/items/0",
+      "assert": [
+        {
+          "pointer": "/items/0/ask",
+          "expect": {
+            "contains": "Type \"hello\" Enter into "
+          }
+        }
+      ]
+    },
+    {
+      "id": "b7c-text-options",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.authorizations",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "b7c-task"
+            }
+          }
+        },
+        "select": "/data"
+      },
+      "assert": [
+        {
+          "pointer": "/items/0/resolutions",
+          "expect": {
+            "length": 3
+          }
+        },
+        {
+          "pointer": "/items/0/ask",
+          "expect": {
+            "matches": "^(?![\\s\\S]*Full review)[\\s\\S]*$"
+          }
+        }
+      ]
+    },
+    {
+      "id": "b7c-text-approve",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "internal.spaceThread.answerAsk",
+        "input": {
+          "body": {
+            "scope": {
+              "kind": "root",
+              "rootRef": {
+                "kind": "task",
+                "taskId": {
+                  "$binding": "b7c-task"
+                }
+              }
+            },
+            "interactionRequestId": {
+              "$binding": "b7c-text-card",
+              "pointer": "/requestId"
+            },
+            "response": {
+              "optionId": "approve"
+            }
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "b7c-texted",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "b7c-task"
+        },
+        "match": {
+          "messageIncludes": ["typed {", "b7c-got-hello"]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "b7c-stop",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "b7c-texted"
+        },
+        "actions": [
+          {
+            "tool": "codemode",
+            "input": {
+              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; await call('stopped', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('srv'), keys: ['C-c'] })); console.log(out.join(' | '))"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "b7c-stop-card",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.authorizations",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "b7c-task"
+              }
+            }
+          },
+          "select": "/data"
+        },
+        "pointer": "/pendingCount",
+        "expect": {
+          "equals": 1
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/items/0",
+      "assert": [
+        {
+          "pointer": "/items/0/ask",
+          "expect": {
+            "contains": "Type C-c into "
+          }
+        }
+      ]
+    },
+    {
+      "id": "b7c-stop-options",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.authorizations",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "b7c-task"
+            }
+          }
+        },
+        "select": "/data"
+      },
+      "assert": [
+        {
+          "pointer": "/items/0/resolutions",
+          "expect": {
+            "length": 3
+          }
+        },
+        {
+          "pointer": "/items/0/resolutions/1/id",
+          "expect": {
+            "equals": "approve_task"
+          }
+        }
+      ]
+    },
+    {
+      "id": "b7c-stop-approve",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "internal.spaceThread.answerAsk",
+        "input": {
+          "body": {
+            "scope": {
+              "kind": "root",
+              "rootRef": {
+                "kind": "task",
+                "taskId": {
+                  "$binding": "b7c-task"
+                }
+              }
+            },
+            "interactionRequestId": {
+              "$binding": "b7c-stop-card",
+              "pointer": "/requestId"
+            },
+            "response": {
+              "optionId": "approve"
+            }
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "b7c-stopped",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "b7c-task"
+        },
+        "match": {
+          "messageIncludes": ["stopped {", "at its prompt"]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "b7c-cancel",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.cancel",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "b7c-task"
+            }
+          },
+          "body": {
+            "reason": "The person is done with it",
+            "key": "b7c-cancel"
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    }
+  ]
+}

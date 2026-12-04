@@ -1,0 +1,192 @@
+{
+  "id": "vm-pack-download-survives-a-cut-template",
+  "lane": "L2",
+  "budgetMs": 300000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment",
+    "The environment reads its plugins from a feed that holds the Apple Linux VM pack and cuts the connection to the pack's archive once, partway through, then refuses it twice before serving the rest from where it stopped"
+  ],
+  "artifacts": {
+    "suite": "vm-pack-download",
+    "shows": "The person installs the Apple Linux VM plugin and attaches the Linux VM; the download of its pack is cut partway through, the Linux VM's status then says in plain words where the connection dropped and that Outer keeps trying, and the place becomes ready without Retry being pressed"
+  },
+  "requires": ["space"],
+  "steps": [
+    {
+      "id": "vd-install",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.install",
+        "input": {
+          "path": {
+            "pluginId": "place-apple-virtualization"
+          },
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "commandId": "vd-install",
+            "reason": "VM pack download journey",
+            "occurredAt": "2026-11-18T00:00:00.000Z"
+          }
+        },
+        "timeoutMs": 30000,
+        "select": "/data/action"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "install"
+          }
+        }
+      ]
+    },
+    {
+      "id": "vd-enable",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.enable",
+        "input": {
+          "path": {
+            "pluginId": "place-apple-virtualization"
+          },
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "commandId": "vd-enable",
+            "reason": "VM pack download journey",
+            "occurredAt": "2026-11-18T00:00:00.000Z",
+            "space": "scenarios"
+          }
+        },
+        "timeoutMs": 30000,
+        "select": "/data/action"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "enable"
+          }
+        }
+      ]
+    },
+    {
+      "id": "vd-offered",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "users.me.spaces.executionSettings.get",
+          "input": {
+            "path": {
+              "spaceSlug": "scenarios"
+            }
+          },
+          "select": "/data/places/*/placeId"
+        },
+        "pointer": "",
+        "expect": {
+          "contains": "apple-virtualization-linux"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "contains": "apple-virtualization-linux"
+          }
+        }
+      ]
+    },
+    {
+      "id": "vd-attach",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "attach_place",
+            "placeId": "apple-virtualization-linux"
+          }
+        },
+        "timeoutMs": 20000,
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "vd-dropped",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "users.me.spaces.executionSettings.get",
+          "input": {
+            "path": {
+              "spaceSlug": "scenarios"
+            }
+          },
+          "select": "/data/places/*/provisioning/message"
+        },
+        "pointer": "",
+        "expect": {
+          "contains": "%{dropped}"
+        },
+        "timeoutMs": 90000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "contains": "%{dropped}"
+          }
+        }
+      ]
+    },
+    {
+      "id": "vd-ready",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "users.me.spaces.executionSettings.get",
+          "input": {
+            "path": {
+              "spaceSlug": "scenarios"
+            }
+          },
+          "select": "/data/places/*/provisioning/state"
+        },
+        "pointer": "",
+        "expect": {
+          "contains": "ready"
+        },
+        "timeoutMs": 110000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "contains": "ready"
+          }
+        },
+        {
+          "pointer": "",
+          "expect": {
+            "noneEquals": "failed"
+          }
+        }
+      ]
+    }
+  ]
+}

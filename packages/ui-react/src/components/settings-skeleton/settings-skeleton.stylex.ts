@@ -1,0 +1,56 @@
+import * as stylex from "@stylexjs/stylex"
+import { themeVars as t } from "#theme-vars.stylex"
+
+export const styles = stylex.create({
+  skeleton: {
+    display: "flex",
+    flexDirection: "column",
+    gap: 14,
+    width: "100%",
+  },
+  block: {
+    backgroundColor: `color-mix(in srgb, ${t.foregroundBase} 8%, transparent)`,
+  },
+  bar: (width: string, height: number) => ({
+    width,
+    height,
+    borderRadius: height / 2,
+  }),
+  groupLabel: { width: 72, height: 8, borderRadius: 4 },
+  copy: {
+    display: "flex",
+    flexDirection: "column",
+    justifyContent: "center",
+    gap: 7,
+    flex: 1,
+    minWidth: 0,
+  },
+  stacked: {
+    display: "flex",
+    flexDirection: "column",
+    gap: 10,
+    boxSizing: "border-box",
+    paddingInline: 14,
+    paddingBlock: 14,
+    borderBottomWidth: 1,
+    borderBottomStyle: "solid",
+    borderBottomColor: { default: t.borderBase, ":last-child": "transparent" },
+  },
+  field: { width: "100%", height: 36, borderRadius: 8 },
+  switch: { width: 30, height: 18, borderRadius: 9 },
+  select: { width: "clamp(180px, 38vw, 248px)", height: 28, borderRadius: 6 },
+  button: { width: 112, height: 30, borderRadius: 6 },
+  value: { width: 64, height: 10, borderRadius: 5 },
+  shortcut: { width: 96, height: 24, borderRadius: 6 },
+  swatches: { display: "flex", alignItems: "center", gap: 6 },
+  swatch: { width: 18, height: 18, borderRadius: 9 },
+  share: { display: "flex", alignItems: "center", gap: 12 },
+  shareTrack: { width: 72, height: 4, borderRadius: 2 },
+  shareFigure: { width: 36, height: 10, borderRadius: 5 },
+  mark: { width: 28, height: 28, borderRadius: 7 },
+  legend: { width: 10, height: 10, borderRadius: 3 },
+  monogram: { width: 30, height: 30, borderRadius: "50%" },
+  search: { width: "100%", height: 40, borderRadius: 8 },
+  control: { display: "inline-flex", alignItems: "center", flexShrink: 0 },
+  statSkeleton: { gap: 6, paddingBlock: 2 },
+})

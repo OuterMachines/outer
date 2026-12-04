@@ -1,0 +1,311 @@
+{
+  "id": "priced-turn",
+  "lane": "L2",
+  "budgetMs": 40000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment",
+    "The default plugin model-prices is prepared, so its list prices are the only prices in the ledger",
+    "No daily spending limit is set in this environment's settings.json when the unit runs"
+  ],
+  "artifacts": {
+    "suite": "pricing",
+    "shows": "One turn whose reply states usage in all four token classes is priced by the model the reply names, at the default table's list price for the provider behind the key, and all of it is API cost. With no limit set, the daily dollar meter reads uncapped, with no default notice, and the day's use holds at least this turn's cost"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "priced-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "priced-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "priced-task",
+                "goal": {
+                  "statement": "Answer once, then finish.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "priced-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "priced-task" },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "priced-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "priced-request"
+        },
+        "actions": [
+          {
+            "usage": {
+              "input": 1000,
+              "output": 100,
+              "cacheRead": 40000,
+              "cacheWrite": 7000
+            }
+          },
+          {
+            "say": "priced-turn-result"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "priced-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "priced-task"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "priced-cost",
+      "operation": "api.get",
+      "input": {
+        "path": {
+          "$concat": [
+            "/gateway/v1/internal/users/me/usage?taskId=",
+            {
+              "$binding": "priced-task",
+              "encode": "uri"
+            }
+          ]
+        },
+        "select": "/data/data"
+      },
+      "retain": "/cost/usdMicros",
+      "assert": [
+        {
+          "pointer": "/totals/reusedTokens",
+          "expect": {
+            "equals": 40000
+          }
+        },
+        {
+          "pointer": "/totals/cacheWriteTokens",
+          "expect": {
+            "equals": 7000
+          }
+        },
+        {
+          "pointer": "/cost/unpricedDebits",
+          "expect": {
+            "length": 0
+          }
+        },
+        {
+          "pointer": "/cost/pricedDebits/*/usdMicros",
+          "expect": {
+            "contains": {
+              "$binding": "harness",
+              "pointer": "/pricing/usdMicros"
+            }
+          }
+        },
+        {
+          "pointer": "/cost/pricedDebits/*/routeModelId",
+          "expect": {
+            "contains": {
+              "$binding": "harness",
+              "pointer": "/pricing/routeModelId"
+            }
+          }
+        },
+        {
+          "pointer": "/cost/pricedDebits/*/billing",
+          "expect": {
+            "contains": "metered"
+          }
+        },
+        {
+          "pointer": "/cost/rateIds",
+          "expect": {
+            "contains": {
+              "$binding": "harness",
+              "pointer": "/pricing/inputRateId"
+            }
+          }
+        },
+        {
+          "pointer": "/cost/rateIds",
+          "expect": {
+            "contains": {
+              "$binding": "harness",
+              "pointer": "/pricing/outputRateId"
+            }
+          }
+        },
+        {
+          "pointer": "/cost/rateIds",
+          "expect": {
+            "contains": {
+              "$binding": "harness",
+              "pointer": "/pricing/cacheReadRateId"
+            }
+          }
+        },
+        {
+          "pointer": "/cost/rateIds",
+          "expect": {
+            "contains": {
+              "$binding": "harness",
+              "pointer": "/pricing/cacheWriteRateId"
+            }
+          }
+        },
+        {
+          "pointer": "/cost/subscriptionUsdMicros",
+          "expect": {
+            "equals": 0
+          }
+        },
+        {
+          "pointer": "/cost/apiUsdMicros",
+          "expect": {
+            "present": true
+          }
+        },
+        {
+          "pointer": "/attribution/debits/0/taskId",
+          "expect": {
+            "equals": {
+              "$binding": "priced-task"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "priced-api-cost-is-the-total",
+      "operation": "api.get",
+      "input": {
+        "path": {
+          "$concat": [
+            "/gateway/v1/internal/users/me/usage?taskId=",
+            {
+              "$binding": "priced-task",
+              "encode": "uri"
+            }
+          ]
+        },
+        "select": "/data/data"
+      },
+      "retain": "/cost/apiUsdMicros",
+      "assert": [
+        {
+          "pointer": "/cost/apiUsdMicros",
+          "expect": {
+            "equals": {
+              "$binding": "priced-cost"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "priced-budget-uncapped",
+      "operation": "api.get",
+      "input": {
+        "path": "/gateway/v1/internal/users/me/budget-policy",
+        "select": "/data/data"
+      },
+      "assert": [
+        {
+          "pointer": "/meters/0/meter",
+          "expect": {
+            "equals": "billing.usd_micros"
+          }
+        },
+        {
+          "pointer": "/meters/0/policy/state",
+          "expect": {
+            "equals": "uncapped"
+          }
+        },
+        {
+          "pointer": "/meters/0/defaultThreshold",
+          "expect": {
+            "present": false
+          }
+        },
+        {
+          "pointer": "/meters/0/usageToday",
+          "expect": {
+            "atLeast": 14250
+          }
+        }
+      ]
+    }
+  ]
+}

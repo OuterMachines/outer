@@ -1,0 +1,423 @@
+{
+  "id": "result-lands-as-turn-ends-280-{trial}",
+  "lane": "L2",
+  "budgetMs": 120000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "steering",
+    "shows": "A child's result handed in as its parent's turn ends (its reply ordered 280 ms ahead of the parent's) does not drop the parent's request in flight: the parent's reply is accepted, the result reaches the parent's model in exactly one request, the third and last, and the parent then ends its turn done with no further request",
+    "step": "execution-core 4A"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "rl280t{trial}-parent",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "rl280t{trial}-parent",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "rl280t{trial}-parent",
+                "goal": {
+                  "statement": "Delegate one piece of work to a child Task, then report its result. [rl280t{trial}]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rl280t{trial}-first",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": [
+            "Delegate one piece of work to a child Task, then report its result. [rl280t{trial}]"
+          ],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "rl280t{trial}-running",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "rl280t{trial}-parent"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/endedAt",
+          "expect": {
+            "present": false
+          }
+        },
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "present": false
+          }
+        },
+        {
+          "pointer": "/attempt/number",
+          "expect": {
+            "equals": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "rl280t{trial}-create-child",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "rl280t{trial}-first"
+        },
+        "actions": {
+          "$binding": "harness",
+          "pointer": "/outer/createTask/actions"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rl280t{trial}-parent-held",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": [
+            "Delegate one piece of work to a child Task, then report its result. [rl280t{trial}]"
+          ],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "rl280t{trial}-deps",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "rl280t{trial}-parent"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/dependencies/taskIds",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "rl280t{trial}-child-held",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": [
+            {
+              "$binding": "harness",
+              "pointer": "/outer/createTask/goal"
+            }
+          ],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "rl280t{trial}-child-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "rl280t{trial}-child-held"
+        },
+        "actions": [
+          {
+            "say": "child-result-rl280t{trial}"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rl280t{trial}-pause",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["never-present-rl280t{trial}"]
+        },
+        "timeoutMs": 280
+      },
+      "expectError": "deadline_exceeded",
+      "assert": [
+        {
+          "pointer": "/error/code",
+          "expect": {
+            "equals": "deadline_exceeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rl280t{trial}-parent-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "rl280t{trial}-parent-held"
+        },
+        "actions": [
+          {
+            "say": "Waiting for the child."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rl280t{trial}-wake",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": [
+            "Delegate one piece of work to a child Task, then report its result. [rl280t{trial}]"
+          ],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "rl280t{trial}-carried-once",
+      "operation": "model.requests",
+      "input": {
+        "match": {
+          "messageIncludes": [
+            "Delegate one piece of work to a child Task, then report its result. [rl280t{trial}]"
+          ],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "occurrencesOf": ["child-result-rl280t{trial}"]
+      },
+      "retain": "/count",
+      "assert": [
+        {
+          "pointer": "/count",
+          "expect": {
+            "equals": 3
+          }
+        },
+        {
+          "pointer": "/requests/*/occurrences/0/count",
+          "expect": {
+            "equals": [0, 0, 1]
+          }
+        }
+      ]
+    },
+    {
+      "id": "rl280t{trial}-closing",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "rl280t{trial}-wake"
+        },
+        "actions": [
+          {
+            "say": "The child produced its result."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rl280t{trial}-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "rl280t{trial}-parent"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/task/lifecycle",
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rl280t{trial}-no-second-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": [
+            "Delegate one piece of work to a child Task, then report its result. [rl280t{trial}]"
+          ],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 3000
+      },
+      "expectError": "deadline_exceeded",
+      "assert": [
+        {
+          "pointer": "/error/code",
+          "expect": {
+            "equals": "deadline_exceeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rl280t{trial}-asked-three-times",
+      "operation": "model.requests",
+      "input": {
+        "match": {
+          "messageIncludes": [
+            "Delegate one piece of work to a child Task, then report its result. [rl280t{trial}]"
+          ],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "occurrencesOf": ["child-result-rl280t{trial}"]
+      },
+      "retain": "/count",
+      "assert": [
+        {
+          "pointer": "/count",
+          "expect": {
+            "equals": 3
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,96 @@
+{
+  "id": "joined-place-is-never-the-spaces-default",
+  "lane": "L1",
+  "budgetMs": 30000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment",
+    "The join-a-runner setup unit has joined the runner ci-1 to the Space as the place widgets run 4242"
+  ],
+  "artifacts": {
+    "suite": "joined-places",
+    "shows": "The Space's owner cannot make a joined machine the Space's default place or attach it to the Space: both are refused with a sentence saying a Task runs there only when it names it, and the Space's default stays the sandbox"
+  },
+  "requires": ["space", "js-place"],
+  "setup": "joined-places/join-a-runner",
+  "steps": [
+    {
+      "id": "jd-default",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "set_default_place",
+            "placeId": {
+              "$binding": "js-place"
+            }
+          }
+        }
+      },
+      "expectError": "operation_failed",
+      "assert": [
+        {
+          "pointer": "/error/message",
+          "expect": {
+            "contains": "joined Outer with a token, so a Task runs there only when it names it"
+          }
+        }
+      ]
+    },
+    {
+      "id": "jd-attach",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "attach_place",
+            "placeId": {
+              "$binding": "js-place"
+            }
+          }
+        }
+      },
+      "expectError": "operation_failed",
+      "assert": [
+        {
+          "pointer": "/error/message",
+          "expect": {
+            "contains": "joined Outer with a token, so a Task runs there only when it names it"
+          }
+        }
+      ]
+    },
+    {
+      "id": "jd-settings",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.get",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          }
+        },
+        "select": "/data/places",
+        "filter": {
+          "pointer": "/isDefault",
+          "equals": true
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/0/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    }
+  ]
+}

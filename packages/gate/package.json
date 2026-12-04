@@ -1,0 +1,2155 @@
+{
+  "$schema": "https://json.schemastore.org/package.json",
+  "name": "@outer/gate",
+  "version": "0.10.0",
+  "type": "module",
+  "description": "Effect-first gateway distribution composition primitives for Outer.",
+  "license": "Apache-2.0",
+  "scripts": {
+    "typecheck": "effect-tsgo tsrs --noEmit",
+    "build": "bun -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && effect-tsgo tsrs --declaration",
+    "generate:gateway-api-operations": "bun --conditions=development ./scripts/generate-gateway-api-operation-inventory.ts",
+    "check:gateway-api": "bun --conditions=development ./scripts/check-gateway-api.ts"
+  },
+  "exports": {
+    "./contracts/app-management": {
+      "types": "./src/contracts/app-management.ts",
+      "development": "./src/contracts/app-management.ts",
+      "default": "./dist/contracts/app-management.js"
+    },
+    "./contracts/folder-instructions": {
+      "types": "./src/contracts/folder-instructions.ts",
+      "development": "./src/contracts/folder-instructions.ts",
+      "default": "./dist/contracts/folder-instructions.js"
+    },
+    "./contracts/task-inspection": {
+      "types": "./src/contracts/task-inspection.ts",
+      "development": "./src/contracts/task-inspection.ts",
+      "default": "./dist/contracts/task-inspection.js"
+    },
+    "./contracts/private-network": {
+      "types": "./src/contracts/private-network.ts",
+      "development": "./src/contracts/private-network.ts",
+      "default": "./dist/contracts/private-network.js"
+    },
+    "./contracts/plugin-images": {
+      "types": "./src/contracts/plugin-images.ts",
+      "development": "./src/contracts/plugin-images.ts",
+      "default": "./dist/contracts/plugin-images.js"
+    },
+    "./contracts/managed-policy": {
+      "types": "./src/contracts/managed-policy.ts",
+      "development": "./src/contracts/managed-policy.ts",
+      "default": "./dist/contracts/managed-policy.js"
+    },
+    "./managed-policy-file": {
+      "types": "./src/managed-policy-file.ts",
+      "development": "./src/managed-policy-file.ts",
+      "default": "./dist/managed-policy-file.js"
+    },
+    "./managed-policy-templates": {
+      "types": "./src/managed-policy-templates.ts",
+      "development": "./src/managed-policy-templates.ts",
+      "default": "./dist/managed-policy-templates.js"
+    },
+    ".": {
+      "types": "./src/index.ts",
+      "development": "./src/index.ts",
+      "default": "./dist/index.js"
+    },
+    "./bun": {
+      "types": "./src/bun.ts",
+      "development": "./src/bun.ts",
+      "default": "./dist/bun.js"
+    },
+    "./host": {
+      "types": "./src/host.ts",
+      "development": "./src/host.ts",
+      "default": "./dist/host.js"
+    },
+    "./client-identity-host": {
+      "types": "./src/client-identity-host.ts",
+      "development": "./src/client-identity-host.ts",
+      "default": "./dist/client-identity-host.js"
+    },
+    "./gateway-registry-crypto": {
+      "types": "./src/gateway-registry-crypto.ts",
+      "development": "./src/gateway-registry-crypto.ts",
+      "default": "./dist/gateway-registry-crypto.js"
+    },
+    "./http": {
+      "types": "./src/http.ts",
+      "development": "./src/http.ts",
+      "default": "./dist/http.js"
+    },
+    "./contracts/fleet-space-credential-custody": {
+      "types": "./src/contracts/fleet-space-credential-custody.ts",
+      "development": "./src/contracts/fleet-space-credential-custody.ts",
+      "default": "./dist/contracts/fleet-space-credential-custody.js"
+    },
+    "./contracts": {
+      "types": "./src/contracts/index.ts",
+      "development": "./src/contracts/index.ts",
+      "default": "./dist/contracts/index.js"
+    },
+    "./contracts/journal": {
+      "types": "./src/contracts/journal.ts",
+      "development": "./src/contracts/journal.ts",
+      "default": "./dist/contracts/journal.js"
+    },
+    "./contracts/ignore-scope": {
+      "types": "./src/contracts/ignore-scope.ts",
+      "development": "./src/contracts/ignore-scope.ts",
+      "default": "./dist/contracts/ignore-scope.js"
+    },
+    "./contracts/task-branch": {
+      "types": "./src/contracts/task-branch.ts",
+      "development": "./src/contracts/task-branch.ts",
+      "default": "./dist/contracts/task-branch.js"
+    },
+    "./contracts/folder-upload": {
+      "types": "./src/contracts/folder-upload.ts",
+      "development": "./src/contracts/folder-upload.ts",
+      "default": "./dist/contracts/folder-upload.js"
+    },
+    "./contracts/call-media": {
+      "types": "./src/contracts/call-media.ts",
+      "development": "./src/contracts/call-media.ts",
+      "default": "./dist/contracts/call-media.js"
+    },
+    "./contracts/space-refs": {
+      "types": "./src/contracts/space-refs.ts",
+      "development": "./src/contracts/space-refs.ts",
+      "default": "./dist/contracts/space-refs.js"
+    },
+    "./contracts/space-thread": {
+      "types": "./src/contracts/space-thread.ts",
+      "development": "./src/contracts/space-thread.ts",
+      "default": "./dist/contracts/space-thread.js"
+    },
+    "./contracts/space": {
+      "types": "./src/contracts/space.ts",
+      "development": "./src/contracts/space.ts",
+      "default": "./dist/contracts/space.js"
+    },
+    "./contracts/emission": {
+      "types": "./src/contracts/emission.ts",
+      "development": "./src/contracts/emission.ts",
+      "default": "./dist/contracts/emission.js"
+    },
+    "./contracts/worker-instruction": {
+      "types": "./src/contracts/worker-instruction.ts",
+      "development": "./src/contracts/worker-instruction.ts",
+      "default": "./dist/contracts/worker-instruction.js"
+    },
+    "./contracts/instruction-artifacts": {
+      "types": "./src/contracts/instruction-artifacts.ts",
+      "development": "./src/contracts/instruction-artifacts.ts",
+      "default": "./dist/contracts/instruction-artifacts.js"
+    },
+    "./contracts/folder-space": {
+      "types": "./src/contracts/folder-space.ts",
+      "development": "./src/contracts/folder-space.ts",
+      "default": "./dist/contracts/folder-space.js"
+    },
+    "./contracts/task-graph": {
+      "types": "./src/contracts/task-graph.ts",
+      "development": "./src/contracts/task-graph.ts",
+      "default": "./dist/contracts/task-graph.js"
+    },
+    "./contracts/invocation-continuity": {
+      "types": "./src/contracts/invocation-continuity.ts",
+      "development": "./src/contracts/invocation-continuity.ts",
+      "default": "./dist/contracts/invocation-continuity.js"
+    },
+    "./contracts/task-tools": {
+      "types": "./src/contracts/task-tools.ts",
+      "development": "./src/contracts/task-tools.ts",
+      "default": "./dist/contracts/task-tools.js"
+    },
+    "./contracts/space-subtree-command": {
+      "types": "./src/contracts/space-subtree-command.ts",
+      "development": "./src/contracts/space-subtree-command.ts",
+      "default": "./dist/contracts/space-subtree-command.js"
+    },
+    "./contracts/terminal-companion-release": {
+      "types": "./src/contracts/terminal-companion-release.ts",
+      "development": "./src/contracts/terminal-companion-release.ts",
+      "default": "./dist/contracts/terminal-companion-release.js"
+    },
+    "./contracts/desktop-startup-progress": {
+      "types": "./src/contracts/desktop-startup-progress.ts",
+      "development": "./src/contracts/desktop-startup-progress.ts",
+      "default": "./dist/contracts/desktop-startup-progress.js"
+    },
+    "./contracts/gateway-host-target": {
+      "types": "./src/contracts/gateway-host-target.ts",
+      "development": "./src/contracts/gateway-host-target.ts",
+      "default": "./dist/contracts/gateway-host-target.js"
+    },
+    "./contracts/apps": {
+      "types": "./src/contracts/apps.ts",
+      "development": "./src/contracts/apps.ts",
+      "default": "./dist/contracts/apps.js"
+    },
+    "./contracts/app-socket-rpc": {
+      "types": "./src/contracts/app-socket-rpc.ts",
+      "development": "./src/contracts/app-socket-rpc.ts",
+      "default": "./dist/contracts/app-socket-rpc.js"
+    },
+    "./contracts/plugin-runtime-services": {
+      "types": "./src/contracts/plugin-runtime-services.ts",
+      "development": "./src/contracts/plugin-runtime-services.ts",
+      "default": "./dist/contracts/plugin-runtime-services.js"
+    },
+    "./contracts/plugin-api-version": {
+      "types": "./src/contracts/plugin-api-version.ts",
+      "development": "./src/contracts/plugin-api-version.ts",
+      "default": "./dist/contracts/plugin-api-version.js"
+    },
+    "./contracts/plugin-presentation": {
+      "types": "./src/contracts/plugin-presentation.ts",
+      "development": "./src/contracts/plugin-presentation.ts",
+      "default": "./dist/contracts/plugin-presentation.js"
+    },
+    "./contracts/presentation-action": {
+      "types": "./src/contracts/presentation-action.ts",
+      "development": "./src/contracts/presentation-action.ts",
+      "default": "./dist/contracts/presentation-action.js"
+    },
+    "./contracts/folder-kind-provider": {
+      "types": "./src/contracts/folder-kind-provider.ts",
+      "development": "./src/contracts/folder-kind-provider.ts",
+      "default": "./dist/contracts/folder-kind-provider.js"
+    },
+    "./contracts/catalog-provider": {
+      "types": "./src/contracts/catalog-provider.ts",
+      "development": "./src/contracts/catalog-provider.ts",
+      "default": "./dist/contracts/catalog-provider.js"
+    },
+    "./contracts/addresses": {
+      "types": "./src/contracts/addresses.ts",
+      "development": "./src/contracts/addresses.ts",
+      "default": "./dist/contracts/addresses.js"
+    },
+    "./contracts/address-refs": {
+      "types": "./src/contracts/address-refs.ts",
+      "development": "./src/contracts/address-refs.ts",
+      "default": "./dist/contracts/address-refs.js"
+    },
+    "./contracts/api-permission": {
+      "types": "./src/contracts/api-permission.ts",
+      "development": "./src/contracts/api-permission.ts",
+      "default": "./dist/contracts/api-permission.js"
+    },
+    "./contracts/admit-submission": {
+      "types": "./src/contracts/admit-submission.ts",
+      "development": "./src/contracts/admit-submission.ts",
+      "default": "./dist/contracts/admit-submission.js"
+    },
+    "./contracts/correlation": {
+      "types": "./src/contracts/correlation.ts",
+      "development": "./src/contracts/correlation.ts",
+      "default": "./dist/contracts/correlation.js"
+    },
+    "./contracts/channel-routing": {
+      "types": "./src/contracts/channel-routing.ts",
+      "development": "./src/contracts/channel-routing.ts",
+      "default": "./dist/contracts/channel-routing.js"
+    },
+    "./contracts/channel-delivery-route": {
+      "types": "./src/contracts/channel-delivery-route.ts",
+      "development": "./src/contracts/channel-delivery-route.ts",
+      "default": "./dist/contracts/channel-delivery-route.js"
+    },
+    "./contracts/client-identity": {
+      "types": "./src/contracts/client-identity.ts",
+      "development": "./src/contracts/client-identity.ts",
+      "default": "./dist/contracts/client-identity.js"
+    },
+    "./contracts/common": {
+      "types": "./src/contracts/common.ts",
+      "development": "./src/contracts/common.ts",
+      "default": "./dist/contracts/common.js"
+    },
+    "./contracts/composer": {
+      "types": "./src/contracts/composer.ts",
+      "development": "./src/contracts/composer.ts",
+      "default": "./dist/contracts/composer.js"
+    },
+    "./contracts/collective-context": {
+      "types": "./src/contracts/collective-context.ts",
+      "development": "./src/contracts/collective-context.ts",
+      "default": "./dist/contracts/collective-context.js"
+    },
+    "./contracts/collective-activity": {
+      "types": "./src/contracts/collective-activity.ts",
+      "development": "./src/contracts/collective-activity.ts",
+      "default": "./dist/contracts/collective-activity.js"
+    },
+    "./contracts/context-identity": {
+      "types": "./src/contracts/context-identity.ts",
+      "development": "./src/contracts/context-identity.ts",
+      "default": "./dist/contracts/context-identity.js"
+    },
+    "./contracts/context-members": {
+      "types": "./src/contracts/context-members.ts",
+      "development": "./src/contracts/context-members.ts",
+      "default": "./dist/contracts/context-members.js"
+    },
+    "./contracts/fleet-entry-policy": {
+      "types": "./src/contracts/fleet-entry-policy.ts",
+      "development": "./src/contracts/fleet-entry-policy.ts",
+      "default": "./dist/contracts/fleet-entry-policy.js"
+    },
+    "./contracts/fleet-authority": {
+      "types": "./src/contracts/fleet-authority.ts",
+      "development": "./src/contracts/fleet-authority.ts",
+      "default": "./dist/contracts/fleet-authority.js"
+    },
+    "./contracts/fleet-fact": {
+      "types": "./src/contracts/fleet-fact.ts",
+      "development": "./src/contracts/fleet-fact.ts",
+      "default": "./dist/contracts/fleet-fact.js"
+    },
+    "./contracts/fleet-roster": {
+      "types": "./src/contracts/fleet-roster.ts",
+      "development": "./src/contracts/fleet-roster.ts",
+      "default": "./dist/contracts/fleet-roster.js"
+    },
+    "./contracts/fleet-seat": {
+      "types": "./src/contracts/fleet-seat.ts",
+      "development": "./src/contracts/fleet-seat.ts",
+      "default": "./dist/contracts/fleet-seat.js"
+    },
+    "./contracts/fleet-pairing": {
+      "types": "./src/contracts/fleet-pairing.ts",
+      "development": "./src/contracts/fleet-pairing.ts",
+      "default": "./dist/contracts/fleet-pairing.js"
+    },
+    "./contracts/plugin-folders": {
+      "types": "./src/contracts/plugin-folders.ts",
+      "development": "./src/contracts/plugin-folders.ts",
+      "default": "./dist/contracts/plugin-folders.js"
+    },
+    "./contracts/plugin-space-usage": {
+      "types": "./src/contracts/plugin-space-usage.ts",
+      "development": "./src/contracts/plugin-space-usage.ts",
+      "default": "./dist/contracts/plugin-space-usage.js"
+    },
+    "./contracts/product-plugin-lifecycle": {
+      "types": "./src/contracts/product-plugin-lifecycle.ts",
+      "development": "./src/contracts/product-plugin-lifecycle.ts",
+      "default": "./dist/contracts/product-plugin-lifecycle.js"
+    },
+    "./contracts/unified-product-contract-set": {
+      "types": "./src/contracts/unified-product-contract-set.ts",
+      "development": "./src/contracts/unified-product-contract-set.ts",
+      "default": "./dist/contracts/unified-product-contract-set.js"
+    },
+    "./contracts/evidence": {
+      "types": "./src/contracts/evidence.ts",
+      "development": "./src/contracts/evidence.ts",
+      "default": "./dist/contracts/evidence.js"
+    },
+    "./contracts/execution-credentials": {
+      "types": "./src/contracts/execution-credentials.ts",
+      "development": "./src/contracts/execution-credentials.ts",
+      "default": "./dist/contracts/execution-credentials.js"
+    },
+    "./contracts/execution-egress": {
+      "types": "./src/contracts/execution-egress.ts",
+      "development": "./src/contracts/execution-egress.ts",
+      "default": "./dist/contracts/execution-egress.js"
+    },
+    "./contracts/vm-setup": {
+      "types": "./src/contracts/vm-setup.ts",
+      "development": "./src/contracts/vm-setup.ts",
+      "default": "./dist/contracts/vm-setup.js"
+    },
+    "./contracts/computer-setup": {
+      "types": "./src/contracts/computer-setup.ts",
+      "development": "./src/contracts/computer-setup.ts",
+      "default": "./dist/contracts/computer-setup.js"
+    },
+    "./contracts/computer-addresses": {
+      "types": "./src/contracts/computer-addresses.ts",
+      "development": "./src/contracts/computer-addresses.ts",
+      "default": "./dist/contracts/computer-addresses.js"
+    },
+    "./contracts/network-option": {
+      "types": "./src/contracts/network-option.ts",
+      "development": "./src/contracts/network-option.ts",
+      "default": "./dist/contracts/network-option.js"
+    },
+    "./contracts/place": {
+      "types": "./src/contracts/place.ts",
+      "development": "./src/contracts/place.ts",
+      "default": "./dist/contracts/place.js"
+    },
+    "./contracts/space-places": {
+      "types": "./src/contracts/space-places.ts",
+      "development": "./src/contracts/space-places.ts",
+      "default": "./dist/contracts/space-places.js"
+    },
+    "./contracts/place-call": {
+      "types": "./src/contracts/place-call.ts",
+      "development": "./src/contracts/place-call.ts",
+      "default": "./dist/contracts/place-call.js"
+    },
+    "./contracts/place-server": {
+      "types": "./src/contracts/place-server.ts",
+      "development": "./src/contracts/place-server.ts",
+      "default": "./dist/contracts/place-server.js"
+    },
+    "./contracts/folder-commits": {
+      "types": "./src/contracts/folder-commits.ts",
+      "development": "./src/contracts/folder-commits.ts",
+      "default": "./dist/contracts/folder-commits.js"
+    },
+    "./contracts/place-peer": {
+      "types": "./src/contracts/place-peer.ts",
+      "development": "./src/contracts/place-peer.ts",
+      "default": "./dist/contracts/place-peer.js"
+    },
+    "./contracts/harness-session-peer": {
+      "types": "./src/contracts/harness-session-peer.ts",
+      "development": "./src/contracts/harness-session-peer.ts",
+      "default": "./dist/contracts/harness-session-peer.js"
+    },
+    "./contracts/manager-computers": {
+      "types": "./src/contracts/manager-computers.ts",
+      "development": "./src/contracts/manager-computers.ts",
+      "default": "./dist/contracts/manager-computers.js"
+    },
+    "./contracts/channel-receiver": {
+      "types": "./src/contracts/channel-receiver.ts",
+      "development": "./src/contracts/channel-receiver.ts",
+      "default": "./dist/contracts/channel-receiver.js"
+    },
+    "./contracts/execution-host": {
+      "types": "./src/contracts/execution-host.ts",
+      "development": "./src/contracts/execution-host.ts",
+      "default": "./dist/contracts/execution-host.js"
+    },
+    "./contracts/event-bus": {
+      "types": "./src/contracts/event-bus.ts",
+      "development": "./src/contracts/event-bus.ts",
+      "default": "./dist/contracts/event-bus.js"
+    },
+    "./contracts/effective-external-context": {
+      "types": "./src/contracts/effective-external-context.ts",
+      "development": "./src/contracts/effective-external-context.ts",
+      "default": "./dist/contracts/effective-external-context.js"
+    },
+    "./contracts/gateway-identity-registry": {
+      "types": "./src/contracts/gateway-identity-registry.ts",
+      "development": "./src/contracts/gateway-identity-registry.ts",
+      "default": "./dist/contracts/gateway-identity-registry.js"
+    },
+    "./contracts/gateway-connectivity": {
+      "types": "./src/contracts/gateway-connectivity.ts",
+      "development": "./src/contracts/gateway-connectivity.ts",
+      "default": "./dist/contracts/gateway-connectivity.js"
+    },
+    "./contracts/gateway-connectivity-handshake": {
+      "types": "./src/contracts/gateway-connectivity-handshake.ts",
+      "development": "./src/contracts/gateway-connectivity-handshake.ts",
+      "default": "./dist/contracts/gateway-connectivity-handshake.js"
+    },
+    "./contracts/grant-principal": {
+      "types": "./src/contracts/grant-principal.ts",
+      "development": "./src/contracts/grant-principal.ts",
+      "default": "./dist/contracts/grant-principal.js"
+    },
+    "./contracts/effort": {
+      "types": "./src/contracts/effort.ts",
+      "development": "./src/contracts/effort.ts",
+      "default": "./dist/contracts/effort.js"
+    },
+    "./contracts/invocation": {
+      "types": "./src/contracts/invocation.ts",
+      "development": "./src/contracts/invocation.ts",
+      "default": "./dist/contracts/invocation.js"
+    },
+    "./contracts/invocation-address": {
+      "types": "./src/contracts/invocation-address.ts",
+      "development": "./src/contracts/invocation-address.ts",
+      "default": "./dist/contracts/invocation-address.js"
+    },
+    "./contracts/invocation-resource-grant": {
+      "types": "./src/contracts/invocation-resource-grant.ts",
+      "development": "./src/contracts/invocation-resource-grant.ts",
+      "default": "./dist/contracts/invocation-resource-grant.js"
+    },
+    "./contracts/ingress-arrival": {
+      "types": "./src/contracts/ingress-arrival.ts",
+      "development": "./src/contracts/ingress-arrival.ts",
+      "default": "./dist/contracts/ingress-arrival.js"
+    },
+    "./contracts/ingress-refusal": {
+      "types": "./src/contracts/ingress-refusal.ts",
+      "development": "./src/contracts/ingress-refusal.ts",
+      "default": "./dist/contracts/ingress-refusal.js"
+    },
+    "./contracts/turn-intake": {
+      "types": "./src/contracts/turn-intake.ts",
+      "development": "./src/contracts/turn-intake.ts",
+      "default": "./dist/contracts/turn-intake.js"
+    },
+    "./contracts/intent-routing": {
+      "types": "./src/contracts/intent-routing.ts",
+      "development": "./src/contracts/intent-routing.ts",
+      "default": "./dist/contracts/intent-routing.js"
+    },
+    "./contracts/model": {
+      "types": "./src/contracts/model.ts",
+      "development": "./src/contracts/model.ts",
+      "default": "./dist/contracts/model.js"
+    },
+    "./contracts/computer-identity": {
+      "types": "./src/contracts/computer-identity.ts",
+      "development": "./src/contracts/computer-identity.ts",
+      "default": "./dist/contracts/computer-identity.js"
+    },
+    "./contracts/runtime-pack-supply-target": {
+      "types": "./src/contracts/runtime-pack-supply-target.ts",
+      "development": "./src/contracts/runtime-pack-supply-target.ts",
+      "default": "./dist/contracts/runtime-pack-supply-target.js"
+    },
+    "./contracts/execution-surface-workload": {
+      "types": "./src/contracts/execution-surface-workload.ts",
+      "development": "./src/contracts/execution-surface-workload.ts",
+      "default": "./dist/contracts/execution-surface-workload.js"
+    },
+    "./contracts/execution-surface-runtime-pack": {
+      "types": "./src/contracts/execution-surface-runtime-pack.ts",
+      "development": "./src/contracts/execution-surface-runtime-pack.ts",
+      "default": "./dist/contracts/execution-surface-runtime-pack.js"
+    },
+    "./contracts/runtime-packs": {
+      "types": "./src/contracts/runtime-packs.ts",
+      "development": "./src/contracts/runtime-packs.ts",
+      "default": "./dist/contracts/runtime-packs.js"
+    },
+    "./contracts/computer-pairing": {
+      "types": "./src/contracts/computer-pairing.ts",
+      "development": "./src/contracts/computer-pairing.ts",
+      "default": "./dist/contracts/computer-pairing.js"
+    },
+    "./contracts/computer-lead": {
+      "types": "./src/contracts/computer-lead.ts",
+      "development": "./src/contracts/computer-lead.ts",
+      "default": "./dist/contracts/computer-lead.js"
+    },
+    "./contracts/account-invite": {
+      "types": "./src/contracts/account-invite.ts",
+      "development": "./src/contracts/account-invite.ts",
+      "default": "./dist/contracts/account-invite.js"
+    },
+    "./contracts/device-pairing": {
+      "types": "./src/contracts/device-pairing.ts",
+      "development": "./src/contracts/device-pairing.ts",
+      "default": "./dist/contracts/device-pairing.js"
+    },
+    "./contracts/joined-place": {
+      "types": "./src/contracts/joined-place.ts",
+      "development": "./src/contracts/joined-place.ts",
+      "default": "./dist/contracts/joined-place.js"
+    },
+    "./contracts/person-addressed-interaction": {
+      "types": "./src/contracts/person-addressed-interaction.ts",
+      "development": "./src/contracts/person-addressed-interaction.ts",
+      "default": "./dist/contracts/person-addressed-interaction.js"
+    },
+    "./contracts/owner-principal": {
+      "types": "./src/contracts/owner-principal.ts",
+      "development": "./src/contracts/owner-principal.ts",
+      "default": "./dist/contracts/owner-principal.js"
+    },
+    "./contracts/retention": {
+      "types": "./src/contracts/retention.ts",
+      "development": "./src/contracts/retention.ts",
+      "default": "./dist/contracts/retention.js"
+    },
+    "./contracts/routing": {
+      "types": "./src/contracts/routing.ts",
+      "development": "./src/contracts/routing.ts",
+      "default": "./dist/contracts/routing.js"
+    },
+    "./contracts/share-disclosure": {
+      "types": "./src/contracts/share-disclosure.ts",
+      "development": "./src/contracts/share-disclosure.ts",
+      "default": "./dist/contracts/share-disclosure.js"
+    },
+    "./contracts/share-disclosure-projection": {
+      "types": "./src/contracts/share-disclosure-projection.ts",
+      "development": "./src/contracts/share-disclosure-projection.ts",
+      "default": "./dist/contracts/share-disclosure-projection.js"
+    },
+    "./contracts/target-share": {
+      "types": "./src/contracts/target-share.ts",
+      "development": "./src/contracts/target-share.ts",
+      "default": "./dist/contracts/target-share.js"
+    },
+    "./contracts/schema-version": {
+      "types": "./src/contracts/schema-version.ts",
+      "development": "./src/contracts/schema-version.ts",
+      "default": "./dist/contracts/schema-version.js"
+    },
+    "./contracts/thread-trace": {
+      "types": "./src/contracts/thread-trace.ts",
+      "development": "./src/contracts/thread-trace.ts",
+      "default": "./dist/contracts/thread-trace.js"
+    },
+    "./contracts/space-environment": {
+      "types": "./src/contracts/space-environment.ts",
+      "development": "./src/contracts/space-environment.ts",
+      "default": "./dist/contracts/space-environment.js"
+    },
+    "./contracts/space-last-message": {
+      "types": "./src/contracts/space-last-message.ts",
+      "development": "./src/contracts/space-last-message.ts",
+      "default": "./dist/contracts/space-last-message.js"
+    },
+    "./contracts/space-health": {
+      "types": "./src/contracts/space-health.ts",
+      "development": "./src/contracts/space-health.ts",
+      "default": "./dist/contracts/space-health.js"
+    },
+    "./contracts/spaces": {
+      "types": "./src/contracts/spaces.ts",
+      "development": "./src/contracts/spaces.ts",
+      "default": "./dist/contracts/spaces.js"
+    },
+    "./contracts/space-folders": {
+      "types": "./src/contracts/space-folders.ts",
+      "development": "./src/contracts/space-folders.ts",
+      "default": "./dist/contracts/space-folders.js"
+    },
+    "./contracts/prepared-skill": {
+      "types": "./src/contracts/prepared-skill.ts",
+      "development": "./src/contracts/prepared-skill.ts",
+      "default": "./dist/contracts/prepared-skill.js"
+    },
+    "./contracts/task-tree": {
+      "types": "./src/contracts/task-tree.ts",
+      "development": "./src/contracts/task-tree.ts",
+      "default": "./dist/contracts/task-tree.js"
+    },
+    "./contracts/task-context": {
+      "types": "./src/contracts/task-context.ts",
+      "development": "./src/contracts/task-context.ts",
+      "default": "./dist/contracts/task-context.js"
+    },
+    "./contracts/task-transcript": {
+      "types": "./src/contracts/task-transcript.ts",
+      "development": "./src/contracts/task-transcript.ts",
+      "default": "./dist/contracts/task-transcript.js"
+    },
+    "./contracts/task-tenancy-owner": {
+      "types": "./src/contracts/task-tenancy-owner.ts",
+      "development": "./src/contracts/task-tenancy-owner.ts",
+      "default": "./dist/contracts/task-tenancy-owner.js"
+    },
+    "./contracts/task-contract-set": {
+      "types": "./src/contracts/task-contract-set.ts",
+      "development": "./src/contracts/task-contract-set.ts",
+      "default": "./dist/contracts/task-contract-set.js"
+    },
+    "./contracts/task": {
+      "types": "./src/contracts/task.ts",
+      "development": "./src/contracts/task.ts",
+      "default": "./dist/contracts/task.js"
+    },
+    "./contracts/task-external": {
+      "types": "./src/contracts/task-external.ts",
+      "development": "./src/contracts/task-external.ts",
+      "default": "./dist/contracts/task-external.js"
+    },
+    "./contracts/raise": {
+      "types": "./src/contracts/raise.ts",
+      "development": "./src/contracts/raise.ts",
+      "default": "./dist/contracts/raise.js"
+    },
+    "./contracts/task-trigger": {
+      "types": "./src/contracts/task-trigger.ts",
+      "development": "./src/contracts/task-trigger.ts",
+      "default": "./dist/contracts/task-trigger.js"
+    },
+    "./contracts/workspace": {
+      "types": "./src/contracts/workspace.ts",
+      "development": "./src/contracts/workspace.ts",
+      "default": "./dist/contracts/workspace.js"
+    },
+    "./contracts/transcripts-runs": {
+      "types": "./src/contracts/transcripts-runs.ts",
+      "development": "./src/contracts/transcripts-runs.ts",
+      "default": "./dist/contracts/transcripts-runs.js"
+    },
+    "./contracts/runtime-event-payloads": {
+      "types": "./src/contracts/runtime-event-payloads.ts",
+      "development": "./src/contracts/runtime-event-payloads.ts",
+      "default": "./dist/contracts/runtime-event-payloads.js"
+    },
+    "./contracts/journal-command": {
+      "types": "./src/contracts/journal-command.ts",
+      "development": "./src/contracts/journal-command.ts",
+      "default": "./dist/contracts/journal-command.js"
+    },
+    "./contracts/journal-command-kinds": {
+      "types": "./src/contracts/journal-command-kinds.ts",
+      "development": "./src/contracts/journal-command-kinds.ts",
+      "default": "./dist/contracts/journal-command-kinds.js"
+    },
+    "./contracts/peer-wire": {
+      "types": "./src/contracts/peer-wire.ts",
+      "development": "./src/contracts/peer-wire.ts",
+      "default": "./dist/contracts/peer-wire.js"
+    },
+    "./contracts/runtime-rpc": {
+      "types": "./src/contracts/runtime-rpc.ts",
+      "development": "./src/contracts/runtime-rpc.ts",
+      "default": "./dist/contracts/runtime-rpc.js"
+    },
+    "./contracts/space-view": {
+      "types": "./src/contracts/space-view.ts",
+      "development": "./src/contracts/space-view.ts",
+      "default": "./dist/contracts/space-view.js"
+    },
+    "./contracts/users-auth": {
+      "types": "./src/contracts/users-auth.ts",
+      "development": "./src/contracts/users-auth.ts",
+      "default": "./dist/contracts/users-auth.js"
+    },
+    "./contracts/web-gateway-physical-session": {
+      "types": "./src/contracts/web-gateway-physical-session.ts",
+      "development": "./src/contracts/web-gateway-physical-session.ts",
+      "default": "./dist/contracts/web-gateway-physical-session.js"
+    },
+    "./database": {
+      "types": "./src/database.ts",
+      "development": "./src/database.ts",
+      "default": "./dist/database.js"
+    },
+    "./substrate": {
+      "types": "./src/substrate/index.ts",
+      "development": "./src/substrate/index.ts",
+      "default": "./dist/substrate/index.js"
+    },
+    "./runtime": {
+      "types": "./src/runtime.ts",
+      "development": "./src/runtime.ts",
+      "default": "./dist/runtime.js"
+    },
+    "./contracts/execution-selection": {
+      "types": "./src/contracts/execution-selection.ts",
+      "development": "./src/contracts/execution-selection.ts",
+      "default": "./dist/contracts/execution-selection.js"
+    },
+    "./contracts/collective-authority": {
+      "types": "./src/contracts/collective-authority.ts",
+      "development": "./src/contracts/collective-authority.ts",
+      "default": "./dist/contracts/collective-authority.js"
+    },
+    "./contracts/fleet-replication-law": {
+      "types": "./src/contracts/fleet-replication-law.ts",
+      "development": "./src/contracts/fleet-replication-law.ts",
+      "default": "./dist/contracts/fleet-replication-law.js"
+    },
+    "./contracts/workspace-witness-content": {
+      "types": "./src/contracts/workspace-witness-content.ts",
+      "development": "./src/contracts/workspace-witness-content.ts",
+      "default": "./dist/contracts/workspace-witness-content.js"
+    },
+    "./contracts/fleet-content-stream": {
+      "types": "./src/contracts/fleet-content-stream.ts",
+      "development": "./src/contracts/fleet-content-stream.ts",
+      "default": "./dist/contracts/fleet-content-stream.js"
+    },
+    "./contracts/fleet-fact-sync": {
+      "types": "./src/contracts/fleet-fact-sync.ts",
+      "development": "./src/contracts/fleet-fact-sync.ts",
+      "default": "./dist/contracts/fleet-fact-sync.js"
+    },
+    "./contracts/fleet-computer-author-law-binding": {
+      "types": "./src/contracts/fleet-computer-author-law-binding.ts",
+      "development": "./src/contracts/fleet-computer-author-law-binding.ts",
+      "default": "./dist/contracts/fleet-computer-author-law-binding.js"
+    },
+    "./contracts/fleet-replica-bootstrap": {
+      "types": "./src/contracts/fleet-replica-bootstrap.ts",
+      "development": "./src/contracts/fleet-replica-bootstrap.ts",
+      "default": "./dist/contracts/fleet-replica-bootstrap.js"
+    },
+    "./contracts/fleet-owner-public-authority": {
+      "types": "./src/contracts/fleet-owner-public-authority.ts",
+      "development": "./src/contracts/fleet-owner-public-authority.ts",
+      "default": "./dist/contracts/fleet-owner-public-authority.js"
+    },
+    "./contracts/evidence-object": {
+      "types": "./src/contracts/evidence-object.ts",
+      "development": "./src/contracts/evidence-object.ts",
+      "default": "./dist/contracts/evidence-object.js"
+    },
+    "./contracts/fleet-session-exchange": {
+      "types": "./src/contracts/fleet-session-exchange.ts",
+      "development": "./src/contracts/fleet-session-exchange.ts",
+      "default": "./dist/contracts/fleet-session-exchange.js"
+    },
+    "./contracts/root-goal": {
+      "types": "./src/contracts/root-goal.ts",
+      "development": "./src/contracts/root-goal.ts",
+      "default": "./dist/contracts/root-goal.js"
+    },
+    "./contracts/task-authority": {
+      "types": "./src/contracts/task-authority.ts",
+      "development": "./src/contracts/task-authority.ts",
+      "default": "./dist/contracts/task-authority.js"
+    },
+    "./contracts/task-responsibility-graph": {
+      "types": "./src/contracts/task-responsibility-graph.ts",
+      "development": "./src/contracts/task-responsibility-graph.ts",
+      "default": "./dist/contracts/task-responsibility-graph.js"
+    },
+    "./contracts/task-refs": {
+      "types": "./src/contracts/task-refs.ts",
+      "development": "./src/contracts/task-refs.ts",
+      "default": "./dist/contracts/task-refs.js"
+    },
+    "./contracts/record-refs": {
+      "types": "./src/contracts/record-refs.ts",
+      "development": "./src/contracts/record-refs.ts",
+      "default": "./dist/contracts/record-refs.js"
+    },
+    "./contracts/task-authorizations": {
+      "types": "./src/contracts/task-authorizations.ts",
+      "development": "./src/contracts/task-authorizations.ts",
+      "default": "./dist/contracts/task-authorizations.js"
+    },
+    "./contracts/task-commands": {
+      "types": "./src/contracts/task-commands.ts",
+      "development": "./src/contracts/task-commands.ts",
+      "default": "./dist/contracts/task-commands.js"
+    },
+    "./contracts/folder-credential-binding": {
+      "types": "./src/contracts/folder-credential-binding.ts",
+      "development": "./src/contracts/folder-credential-binding.ts",
+      "default": "./dist/contracts/folder-credential-binding.js"
+    },
+    "./contracts/callable-admission": {
+      "types": "./src/contracts/callable-admission.ts",
+      "development": "./src/contracts/callable-admission.ts",
+      "default": "./dist/contracts/callable-admission.js"
+    },
+    "./contracts/task-graph-primitives": {
+      "types": "./src/contracts/task-graph-primitives.ts",
+      "development": "./src/contracts/task-graph-primitives.ts",
+      "default": "./dist/contracts/task-graph-primitives.js"
+    },
+    "./contracts/substrate-snapshot-attestation": {
+      "types": "./src/contracts/substrate-snapshot-attestation.ts",
+      "development": "./src/contracts/substrate-snapshot-attestation.ts",
+      "default": "./dist/contracts/substrate-snapshot-attestation.js"
+    },
+    "./contracts/execution-purpose": {
+      "types": "./src/contracts/execution-purpose.ts",
+      "development": "./src/contracts/execution-purpose.ts",
+      "default": "./dist/contracts/execution-purpose.js"
+    },
+    "./contracts/fleet-frontier-content": {
+      "types": "./src/contracts/fleet-frontier-content.ts",
+      "development": "./src/contracts/fleet-frontier-content.ts",
+      "default": "./dist/contracts/fleet-frontier-content.js"
+    },
+    "./contracts/place-requirements": {
+      "types": "./src/contracts/place-requirements.ts",
+      "development": "./src/contracts/place-requirements.ts",
+      "default": "./dist/contracts/place-requirements.js"
+    },
+    "./contracts/fleet-space-credential": {
+      "types": "./src/contracts/fleet-space-credential.ts",
+      "development": "./src/contracts/fleet-space-credential.ts",
+      "default": "./dist/contracts/fleet-space-credential.js"
+    },
+    "./contracts/fleet-app-route": {
+      "types": "./src/contracts/fleet-app-route.ts",
+      "development": "./src/contracts/fleet-app-route.ts",
+      "default": "./dist/contracts/fleet-app-route.js"
+    },
+    "./contracts/task-interruptions": {
+      "types": "./src/contracts/task-interruptions.ts",
+      "development": "./src/contracts/task-interruptions.ts",
+      "default": "./dist/contracts/task-interruptions.js"
+    },
+    "./contracts/gateway-api-disposition": {
+      "types": "./src/contracts/gateway-api-disposition.ts",
+      "development": "./src/contracts/gateway-api-disposition.ts",
+      "default": "./dist/contracts/gateway-api-disposition.js"
+    },
+    "./contracts/gateway-api-operation-schemas": {
+      "types": "./src/contracts/gateway-api-operation-schemas.ts",
+      "development": "./src/contracts/gateway-api-operation-schemas.ts",
+      "default": "./dist/contracts/gateway-api-operation-schemas.js"
+    },
+    "./contracts/gateway-api-operations": {
+      "types": "./src/contracts/gateway-api-operations.ts",
+      "development": "./src/contracts/gateway-api-operations.ts",
+      "default": "./dist/contracts/gateway-api-operations.js"
+    },
+    "./contracts/contract-rule": {
+      "types": "./src/contracts/contract-rule.ts",
+      "development": "./src/contracts/contract-rule.ts",
+      "default": "./dist/contracts/contract-rule.js"
+    },
+    "./contracts/contract-rules": {
+      "types": "./src/contracts/contract-rules.ts",
+      "development": "./src/contracts/contract-rules.ts",
+      "default": "./dist/contracts/contract-rules.js"
+    },
+    "./contracts/contract-revision": {
+      "types": "./src/contracts/contract-revision.ts",
+      "development": "./src/contracts/contract-revision.ts",
+      "default": "./dist/contracts/contract-revision.js"
+    },
+    "./contracts/contract-revisions": {
+      "types": "./src/contracts/contract-revisions.ts",
+      "development": "./src/contracts/contract-revisions.ts",
+      "default": "./dist/contracts/contract-revisions.js"
+    },
+    "./contracts/gateway-error": {
+      "types": "./src/contracts/gateway-error.ts",
+      "development": "./src/contracts/gateway-error.ts",
+      "default": "./dist/contracts/gateway-error.js"
+    },
+    "./contracts/contract-translation": {
+      "types": "./src/contracts/contract-translation.ts",
+      "development": "./src/contracts/contract-translation.ts",
+      "default": "./dist/contracts/contract-translation.js"
+    },
+    "./contracts/gateway-api-component-schemas": {
+      "types": "./src/contracts/gateway-api-component-schemas.ts",
+      "development": "./src/contracts/gateway-api-component-schemas.ts",
+      "default": "./dist/contracts/gateway-api-component-schemas.js"
+    },
+    "./contracts/runtime": {
+      "types": "./src/contracts/runtime.ts",
+      "development": "./src/contracts/runtime.ts",
+      "default": "./dist/contracts/runtime.js"
+    },
+    "./contracts/dictation-transcription": {
+      "types": "./src/contracts/dictation-transcription.ts",
+      "development": "./src/contracts/dictation-transcription.ts",
+      "default": "./dist/contracts/dictation-transcription.js"
+    },
+    "./contracts/images": {
+      "types": "./src/contracts/images.ts",
+      "development": "./src/contracts/images.ts",
+      "default": "./dist/contracts/images.js"
+    },
+    "./contracts/gateway-api-operation-inventory": {
+      "types": "./src/contracts/gateway-api-operation-inventory.ts",
+      "development": "./src/contracts/gateway-api-operation-inventory.ts",
+      "default": "./dist/contracts/gateway-api-operation-inventory.js"
+    },
+    "./contracts/gateway-api-operation-inventory-render": {
+      "types": "./src/contracts/gateway-api-operation-inventory-render.ts",
+      "development": "./src/contracts/gateway-api-operation-inventory-render.ts",
+      "default": "./dist/contracts/gateway-api-operation-inventory-render.js"
+    },
+    "./contracts/gateway-non-api-routes": {
+      "types": "./src/contracts/gateway-non-api-routes.ts",
+      "development": "./src/contracts/gateway-non-api-routes.ts",
+      "default": "./dist/contracts/gateway-non-api-routes.js"
+    },
+    "./contracts/gateway-api-tasks-schemas": {
+      "types": "./src/contracts/gateway-api-tasks-schemas.ts",
+      "development": "./src/contracts/gateway-api-tasks-schemas.ts",
+      "default": "./dist/contracts/gateway-api-tasks-schemas.js"
+    },
+    "./contracts/gateway-api-apps-schemas": {
+      "types": "./src/contracts/gateway-api-apps-schemas.ts",
+      "development": "./src/contracts/gateway-api-apps-schemas.ts",
+      "default": "./dist/contracts/gateway-api-apps-schemas.js"
+    },
+    "./contracts/gateway-api-workspace-schemas": {
+      "types": "./src/contracts/gateway-api-workspace-schemas.ts",
+      "development": "./src/contracts/gateway-api-workspace-schemas.ts",
+      "default": "./dist/contracts/gateway-api-workspace-schemas.js"
+    },
+    "./contracts/gateway-api-peer-schemas": {
+      "types": "./src/contracts/gateway-api-peer-schemas.ts",
+      "development": "./src/contracts/gateway-api-peer-schemas.ts",
+      "default": "./dist/contracts/gateway-api-peer-schemas.js"
+    },
+    "./contracts/gateway-api-shell-schemas": {
+      "types": "./src/contracts/gateway-api-shell-schemas.ts",
+      "development": "./src/contracts/gateway-api-shell-schemas.ts",
+      "default": "./dist/contracts/gateway-api-shell-schemas.js"
+    },
+    "./contracts/mcp": {
+      "types": "./src/contracts/mcp.ts",
+      "development": "./src/contracts/mcp.ts",
+      "default": "./dist/contracts/mcp.js"
+    },
+    "./contracts/app-place": {
+      "types": "./src/contracts/app-place.ts",
+      "development": "./src/contracts/app-place.ts",
+      "default": "./dist/contracts/app-place.js"
+    },
+    "./contracts/user-budget": {
+      "types": "./src/contracts/user-budget.ts",
+      "development": "./src/contracts/user-budget.ts",
+      "default": "./dist/contracts/user-budget.js"
+    },
+    "./contracts/fleet-provisioning": {
+      "types": "./src/contracts/fleet-provisioning.ts",
+      "development": "./src/contracts/fleet-provisioning.ts",
+      "default": "./dist/contracts/fleet-provisioning.js"
+    },
+    "./contracts/collective-space-commands": {
+      "types": "./src/contracts/collective-space-commands.ts",
+      "development": "./src/contracts/collective-space-commands.ts",
+      "default": "./dist/contracts/collective-space-commands.js"
+    },
+    "./contracts/space-rules": {
+      "types": "./src/contracts/space-rules.ts",
+      "development": "./src/contracts/space-rules.ts",
+      "default": "./dist/contracts/space-rules.js"
+    },
+    "./contracts/space-place-permission": {
+      "types": "./src/contracts/space-place-permission.ts",
+      "development": "./src/contracts/space-place-permission.ts",
+      "default": "./dist/contracts/space-place-permission.js"
+    },
+    "./contracts/account-settings": {
+      "types": "./src/contracts/account-settings.ts",
+      "development": "./src/contracts/account-settings.ts",
+      "default": "./dist/contracts/account-settings.js"
+    },
+    "./contracts/account-folders": {
+      "types": "./src/contracts/account-folders.ts",
+      "development": "./src/contracts/account-folders.ts",
+      "default": "./dist/contracts/account-folders.js"
+    },
+    "./contracts/space-declaration": {
+      "types": "./src/contracts/space-declaration.ts",
+      "development": "./src/contracts/space-declaration.ts",
+      "default": "./dist/contracts/space-declaration.js"
+    },
+    "./contracts/tool-call-hooks": {
+      "types": "./src/contracts/tool-call-hooks.ts",
+      "development": "./src/contracts/tool-call-hooks.ts",
+      "default": "./dist/contracts/tool-call-hooks.js"
+    },
+    "./contracts/task-effects": {
+      "types": "./src/contracts/task-effects.ts",
+      "development": "./src/contracts/task-effects.ts",
+      "default": "./dist/contracts/task-effects.js"
+    },
+    "./contracts/task-intake": {
+      "types": "./src/contracts/task-intake.ts",
+      "development": "./src/contracts/task-intake.ts",
+      "default": "./dist/contracts/task-intake.js"
+    },
+    "./contracts/artifact": {
+      "types": "./src/contracts/artifact.ts",
+      "development": "./src/contracts/artifact.ts",
+      "default": "./dist/contracts/artifact.js"
+    },
+    "./contracts/message-send": {
+      "types": "./src/contracts/message-send.ts",
+      "development": "./src/contracts/message-send.ts",
+      "default": "./dist/contracts/message-send.js"
+    },
+    "./contracts/turn-from": {
+      "types": "./src/contracts/turn-from.ts",
+      "development": "./src/contracts/turn-from.ts",
+      "default": "./dist/contracts/turn-from.js"
+    },
+    "./contracts/identity-palette": {
+      "types": "./src/contracts/identity-palette.ts",
+      "development": "./src/contracts/identity-palette.ts",
+      "default": "./dist/contracts/identity-palette.js"
+    },
+    "./contracts/config-draft": {
+      "types": "./src/contracts/config-draft.ts",
+      "development": "./src/contracts/config-draft.ts",
+      "default": "./dist/contracts/config-draft.js"
+    },
+    "./contracts/question": {
+      "types": "./src/contracts/question.ts",
+      "development": "./src/contracts/question.ts",
+      "default": "./dist/contracts/question.js"
+    },
+    "./contracts/processor-setup": {
+      "types": "./src/contracts/processor-setup.ts",
+      "development": "./src/contracts/processor-setup.ts",
+      "default": "./dist/contracts/processor-setup.js"
+    },
+    "./contracts/passwords": {
+      "types": "./src/contracts/passwords.ts",
+      "development": "./src/contracts/passwords.ts",
+      "default": "./dist/contracts/passwords.js"
+    },
+    "./contracts/plugin-data": {
+      "types": "./src/contracts/plugin-data.ts",
+      "development": "./src/contracts/plugin-data.ts",
+      "default": "./dist/contracts/plugin-data.js"
+    },
+    "./contracts/vm-place": {
+      "types": "./src/contracts/vm-place.ts",
+      "development": "./src/contracts/vm-place.ts",
+      "default": "./dist/contracts/vm-place.js"
+    },
+    "./contracts/latency-report": {
+      "types": "./src/contracts/latency-report.ts",
+      "development": "./src/contracts/latency-report.ts",
+      "default": "./dist/contracts/latency-report.js"
+    },
+    "./contracts/user-setup": {
+      "types": "./src/contracts/user-setup.ts",
+      "development": "./src/contracts/user-setup.ts",
+      "default": "./dist/contracts/user-setup.js"
+    },
+    "./contracts/space-activity": {
+      "types": "./src/contracts/space-activity.ts",
+      "development": "./src/contracts/space-activity.ts",
+      "default": "./dist/contracts/space-activity.js"
+    },
+    "./contracts/gateway-api-app-operation-schemas": {
+      "types": "./src/contracts/gateway-api-app-operation-schemas.ts",
+      "development": "./src/contracts/gateway-api-app-operation-schemas.ts",
+      "default": "./dist/contracts/gateway-api-app-operation-schemas.js"
+    },
+    "./contracts/gateway-api-schema-bindings": {
+      "types": "./src/contracts/gateway-api-schema-bindings.ts",
+      "development": "./src/contracts/gateway-api-schema-bindings.ts",
+      "default": "./dist/contracts/gateway-api-schema-bindings.js"
+    },
+    "./contracts/execution-surface-placement": {
+      "types": "./src/contracts/execution-surface-placement.ts",
+      "development": "./src/contracts/execution-surface-placement.ts",
+      "default": "./dist/contracts/execution-surface-placement.js"
+    },
+    "./contracts/json-rpc": {
+      "types": "./src/contracts/json-rpc.ts",
+      "development": "./src/contracts/json-rpc.ts",
+      "default": "./dist/contracts/json-rpc.js"
+    },
+    "./contracts/attempt-api-grant": {
+      "types": "./src/contracts/attempt-api-grant.ts",
+      "development": "./src/contracts/attempt-api-grant.ts",
+      "default": "./dist/contracts/attempt-api-grant.js"
+    },
+    "./contracts/space-messages": {
+      "types": "./src/contracts/space-messages.ts",
+      "development": "./src/contracts/space-messages.ts",
+      "default": "./dist/contracts/space-messages.js"
+    },
+    "./contracts/space-permissions": {
+      "types": "./src/contracts/space-permissions.ts",
+      "development": "./src/contracts/space-permissions.ts",
+      "default": "./dist/contracts/space-permissions.js"
+    },
+    "./contracts/task-execution": {
+      "types": "./src/contracts/task-execution.ts",
+      "development": "./src/contracts/task-execution.ts",
+      "default": "./dist/contracts/task-execution.js"
+    },
+    "./contracts/native-input": {
+      "types": "./src/contracts/native-input.ts",
+      "development": "./src/contracts/native-input.ts",
+      "default": "./dist/contracts/native-input.js"
+    },
+    "./contracts/user-plugins": {
+      "types": "./src/contracts/user-plugins.ts",
+      "development": "./src/contracts/user-plugins.ts",
+      "default": "./dist/contracts/user-plugins.js"
+    },
+    "./contracts/plugin-dependencies": {
+      "types": "./src/contracts/plugin-dependencies.ts",
+      "development": "./src/contracts/plugin-dependencies.ts",
+      "default": "./dist/contracts/plugin-dependencies.js"
+    },
+    "./contracts/plugin-host-declarations": {
+      "types": "./src/contracts/plugin-host-declarations.ts",
+      "development": "./src/contracts/plugin-host-declarations.ts",
+      "default": "./dist/contracts/plugin-host-declarations.js"
+    },
+    "./contracts/task-files": {
+      "types": "./src/contracts/task-files.ts",
+      "development": "./src/contracts/task-files.ts",
+      "default": "./dist/contracts/task-files.js"
+    },
+    "./contracts/current-location": {
+      "types": "./src/contracts/current-location.ts",
+      "development": "./src/contracts/current-location.ts",
+      "default": "./dist/contracts/current-location.js"
+    },
+    "./contracts/served-port": {
+      "types": "./src/contracts/served-port.ts",
+      "development": "./src/contracts/served-port.ts",
+      "default": "./dist/contracts/served-port.js"
+    },
+    "./contracts/served-port-peer": {
+      "types": "./src/contracts/served-port-peer.ts",
+      "development": "./src/contracts/served-port-peer.ts",
+      "default": "./dist/contracts/served-port-peer.js"
+    }
+  },
+  "files": [
+    "LICENSE",
+    "NOTICE",
+    "dist"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "exports": {
+      "./contracts/folder-instructions": {
+        "types": "./dist/contracts/folder-instructions.d.ts",
+        "default": "./dist/contracts/folder-instructions.js"
+      },
+      "./contracts/private-network": {
+        "types": "./dist/contracts/private-network.d.ts",
+        "default": "./dist/contracts/private-network.js"
+      },
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "./bun": {
+        "types": "./dist/bun.d.ts",
+        "default": "./dist/bun.js"
+      },
+      "./host": {
+        "types": "./dist/host.d.ts",
+        "default": "./dist/host.js"
+      },
+      "./client-identity-host": {
+        "types": "./dist/client-identity-host.d.ts",
+        "default": "./dist/client-identity-host.js"
+      },
+      "./gateway-registry-crypto": {
+        "types": "./dist/gateway-registry-crypto.d.ts",
+        "default": "./dist/gateway-registry-crypto.js"
+      },
+      "./http": {
+        "types": "./dist/http.d.ts",
+        "default": "./dist/http.js"
+      },
+      "./contracts": {
+        "types": "./dist/contracts/index.d.ts",
+        "default": "./dist/contracts/index.js"
+      },
+      "./contracts/workspace-witness-content": {
+        "types": "./dist/contracts/workspace-witness-content.d.ts",
+        "default": "./dist/contracts/workspace-witness-content.js"
+      },
+      "./contracts/place": {
+        "types": "./dist/contracts/place.d.ts",
+        "default": "./dist/contracts/place.js"
+      },
+      "./contracts/space-places": {
+        "types": "./dist/contracts/space-places.d.ts",
+        "default": "./dist/contracts/space-places.js"
+      },
+      "./contracts/place-call": {
+        "types": "./dist/contracts/place-call.d.ts",
+        "default": "./dist/contracts/place-call.js"
+      },
+      "./contracts/place-server": {
+        "types": "./dist/contracts/place-server.d.ts",
+        "default": "./dist/contracts/place-server.js"
+      },
+      "./contracts/folder-commits": {
+        "types": "./dist/contracts/folder-commits.d.ts",
+        "default": "./dist/contracts/folder-commits.js"
+      },
+      "./contracts/place-peer": {
+        "types": "./dist/contracts/place-peer.d.ts",
+        "default": "./dist/contracts/place-peer.js"
+      },
+      "./contracts/harness-session-peer": {
+        "types": "./dist/contracts/harness-session-peer.d.ts",
+        "default": "./dist/contracts/harness-session-peer.js"
+      },
+      "./contracts/manager-computers": {
+        "types": "./dist/contracts/manager-computers.d.ts",
+        "default": "./dist/contracts/manager-computers.js"
+      },
+      "./contracts/channel-receiver": {
+        "types": "./dist/contracts/channel-receiver.d.ts",
+        "default": "./dist/contracts/channel-receiver.js"
+      },
+      "./contracts/journal": {
+        "types": "./dist/contracts/journal.d.ts",
+        "default": "./dist/contracts/journal.js"
+      },
+      "./contracts/space-refs": {
+        "types": "./dist/contracts/space-refs.d.ts",
+        "default": "./dist/contracts/space-refs.js"
+      },
+      "./contracts/space-thread": {
+        "types": "./dist/contracts/space-thread.d.ts",
+        "default": "./dist/contracts/space-thread.js"
+      },
+      "./contracts/emission": {
+        "types": "./dist/contracts/emission.d.ts",
+        "default": "./dist/contracts/emission.js"
+      },
+      "./contracts/worker-instruction": {
+        "types": "./dist/contracts/worker-instruction.d.ts",
+        "default": "./dist/contracts/worker-instruction.js"
+      },
+      "./contracts/instruction-artifacts": {
+        "types": "./dist/contracts/instruction-artifacts.d.ts",
+        "default": "./dist/contracts/instruction-artifacts.js"
+      },
+      "./contracts/folder-space": {
+        "types": "./dist/contracts/folder-space.d.ts",
+        "default": "./dist/contracts/folder-space.js"
+      },
+      "./contracts/space": {
+        "types": "./dist/contracts/space.d.ts",
+        "default": "./dist/contracts/space.js"
+      },
+      "./contracts/task-graph": {
+        "types": "./dist/contracts/task-graph.d.ts",
+        "default": "./dist/contracts/task-graph.js"
+      },
+      "./contracts/invocation-continuity": {
+        "types": "./dist/contracts/invocation-continuity.d.ts",
+        "default": "./dist/contracts/invocation-continuity.js"
+      },
+      "./contracts/task-tools": {
+        "types": "./dist/contracts/task-tools.d.ts",
+        "default": "./dist/contracts/task-tools.js"
+      },
+      "./contracts/space-subtree-command": {
+        "types": "./dist/contracts/space-subtree-command.d.ts",
+        "default": "./dist/contracts/space-subtree-command.js"
+      },
+      "./contracts/terminal-companion-release": {
+        "types": "./dist/contracts/terminal-companion-release.d.ts",
+        "default": "./dist/contracts/terminal-companion-release.js"
+      },
+      "./contracts/desktop-startup-progress": {
+        "types": "./dist/contracts/desktop-startup-progress.d.ts",
+        "default": "./dist/contracts/desktop-startup-progress.js"
+      },
+      "./contracts/gateway-host-target": {
+        "types": "./dist/contracts/gateway-host-target.d.ts",
+        "default": "./dist/contracts/gateway-host-target.js"
+      },
+      "./contracts/apps": {
+        "types": "./dist/contracts/apps.d.ts",
+        "default": "./dist/contracts/apps.js"
+      },
+      "./contracts/app-socket-rpc": {
+        "types": "./dist/contracts/app-socket-rpc.d.ts",
+        "default": "./dist/contracts/app-socket-rpc.js"
+      },
+      "./contracts/plugin-runtime-services": {
+        "types": "./dist/contracts/plugin-runtime-services.d.ts",
+        "default": "./dist/contracts/plugin-runtime-services.js"
+      },
+      "./contracts/plugin-api-version": {
+        "types": "./dist/contracts/plugin-api-version.d.ts",
+        "default": "./dist/contracts/plugin-api-version.js"
+      },
+      "./contracts/plugin-presentation": {
+        "types": "./dist/contracts/plugin-presentation.d.ts",
+        "default": "./dist/contracts/plugin-presentation.js"
+      },
+      "./contracts/presentation-action": {
+        "types": "./dist/contracts/presentation-action.d.ts",
+        "default": "./dist/contracts/presentation-action.js"
+      },
+      "./contracts/folder-kind-provider": {
+        "types": "./dist/contracts/folder-kind-provider.d.ts",
+        "default": "./dist/contracts/folder-kind-provider.js"
+      },
+      "./contracts/catalog-provider": {
+        "types": "./dist/contracts/catalog-provider.d.ts",
+        "default": "./dist/contracts/catalog-provider.js"
+      },
+      "./contracts/addresses": {
+        "types": "./dist/contracts/addresses.d.ts",
+        "default": "./dist/contracts/addresses.js"
+      },
+      "./contracts/address-refs": {
+        "types": "./dist/contracts/address-refs.d.ts",
+        "default": "./dist/contracts/address-refs.js"
+      },
+      "./contracts/api-permission": {
+        "types": "./dist/contracts/api-permission.d.ts",
+        "default": "./dist/contracts/api-permission.js"
+      },
+      "./contracts/admit-submission": {
+        "types": "./dist/contracts/admit-submission.d.ts",
+        "default": "./dist/contracts/admit-submission.js"
+      },
+      "./contracts/correlation": {
+        "types": "./dist/contracts/correlation.d.ts",
+        "default": "./dist/contracts/correlation.js"
+      },
+      "./contracts/channel-routing": {
+        "types": "./dist/contracts/channel-routing.d.ts",
+        "default": "./dist/contracts/channel-routing.js"
+      },
+      "./contracts/channel-delivery-route": {
+        "types": "./dist/contracts/channel-delivery-route.d.ts",
+        "default": "./dist/contracts/channel-delivery-route.js"
+      },
+      "./contracts/client-identity": {
+        "types": "./dist/contracts/client-identity.d.ts",
+        "default": "./dist/contracts/client-identity.js"
+      },
+      "./contracts/common": {
+        "types": "./dist/contracts/common.d.ts",
+        "default": "./dist/contracts/common.js"
+      },
+      "./contracts/composer": {
+        "types": "./dist/contracts/composer.d.ts",
+        "default": "./dist/contracts/composer.js"
+      },
+      "./contracts/collective-context": {
+        "types": "./dist/contracts/collective-context.d.ts",
+        "default": "./dist/contracts/collective-context.js"
+      },
+      "./contracts/collective-activity": {
+        "types": "./dist/contracts/collective-activity.d.ts",
+        "default": "./dist/contracts/collective-activity.js"
+      },
+      "./contracts/context-identity": {
+        "types": "./dist/contracts/context-identity.d.ts",
+        "default": "./dist/contracts/context-identity.js"
+      },
+      "./contracts/context-members": {
+        "types": "./dist/contracts/context-members.d.ts",
+        "default": "./dist/contracts/context-members.js"
+      },
+      "./contracts/fleet-entry-policy": {
+        "types": "./dist/contracts/fleet-entry-policy.d.ts",
+        "default": "./dist/contracts/fleet-entry-policy.js"
+      },
+      "./contracts/fleet-space-credential-custody": {
+        "types": "./dist/contracts/fleet-space-credential-custody.d.ts",
+        "default": "./dist/contracts/fleet-space-credential-custody.js"
+      },
+      "./contracts/fleet-authority": {
+        "types": "./dist/contracts/fleet-authority.d.ts",
+        "default": "./dist/contracts/fleet-authority.js"
+      },
+      "./contracts/fleet-fact": {
+        "types": "./dist/contracts/fleet-fact.d.ts",
+        "default": "./dist/contracts/fleet-fact.js"
+      },
+      "./contracts/fleet-roster": {
+        "types": "./dist/contracts/fleet-roster.d.ts",
+        "default": "./dist/contracts/fleet-roster.js"
+      },
+      "./contracts/fleet-seat": {
+        "types": "./dist/contracts/fleet-seat.d.ts",
+        "default": "./dist/contracts/fleet-seat.js"
+      },
+      "./contracts/fleet-pairing": {
+        "types": "./dist/contracts/fleet-pairing.d.ts",
+        "default": "./dist/contracts/fleet-pairing.js"
+      },
+      "./contracts/plugin-folders": {
+        "types": "./dist/contracts/plugin-folders.d.ts",
+        "default": "./dist/contracts/plugin-folders.js"
+      },
+      "./contracts/plugin-space-usage": {
+        "types": "./dist/contracts/plugin-space-usage.d.ts",
+        "default": "./dist/contracts/plugin-space-usage.js"
+      },
+      "./contracts/product-plugin-lifecycle": {
+        "types": "./dist/contracts/product-plugin-lifecycle.d.ts",
+        "default": "./dist/contracts/product-plugin-lifecycle.js"
+      },
+      "./contracts/unified-product-contract-set": {
+        "types": "./dist/contracts/unified-product-contract-set.d.ts",
+        "default": "./dist/contracts/unified-product-contract-set.js"
+      },
+      "./contracts/evidence": {
+        "types": "./dist/contracts/evidence.d.ts",
+        "default": "./dist/contracts/evidence.js"
+      },
+      "./contracts/execution-credentials": {
+        "types": "./dist/contracts/execution-credentials.d.ts",
+        "default": "./dist/contracts/execution-credentials.js"
+      },
+      "./contracts/execution-egress": {
+        "types": "./dist/contracts/execution-egress.d.ts",
+        "default": "./dist/contracts/execution-egress.js"
+      },
+      "./contracts/vm-setup": {
+        "types": "./dist/contracts/vm-setup.d.ts",
+        "default": "./dist/contracts/vm-setup.js"
+      },
+      "./contracts/computer-setup": {
+        "types": "./dist/contracts/computer-setup.d.ts",
+        "default": "./dist/contracts/computer-setup.js"
+      },
+      "./contracts/computer-addresses": {
+        "types": "./dist/contracts/computer-addresses.d.ts",
+        "default": "./dist/contracts/computer-addresses.js"
+      },
+      "./contracts/network-option": {
+        "types": "./dist/contracts/network-option.d.ts",
+        "default": "./dist/contracts/network-option.js"
+      },
+      "./contracts/execution-host": {
+        "types": "./dist/contracts/execution-host.d.ts",
+        "default": "./dist/contracts/execution-host.js"
+      },
+      "./contracts/event-bus": {
+        "types": "./dist/contracts/event-bus.d.ts",
+        "default": "./dist/contracts/event-bus.js"
+      },
+      "./contracts/effective-external-context": {
+        "types": "./dist/contracts/effective-external-context.d.ts",
+        "default": "./dist/contracts/effective-external-context.js"
+      },
+      "./contracts/gateway-identity-registry": {
+        "types": "./dist/contracts/gateway-identity-registry.d.ts",
+        "default": "./dist/contracts/gateway-identity-registry.js"
+      },
+      "./contracts/gateway-connectivity": {
+        "types": "./dist/contracts/gateway-connectivity.d.ts",
+        "default": "./dist/contracts/gateway-connectivity.js"
+      },
+      "./contracts/gateway-connectivity-handshake": {
+        "types": "./dist/contracts/gateway-connectivity-handshake.d.ts",
+        "default": "./dist/contracts/gateway-connectivity-handshake.js"
+      },
+      "./contracts/grant-principal": {
+        "types": "./dist/contracts/grant-principal.d.ts",
+        "default": "./dist/contracts/grant-principal.js"
+      },
+      "./contracts/effort": {
+        "types": "./dist/contracts/effort.d.ts",
+        "default": "./dist/contracts/effort.js"
+      },
+      "./contracts/invocation": {
+        "types": "./dist/contracts/invocation.d.ts",
+        "default": "./dist/contracts/invocation.js"
+      },
+      "./contracts/invocation-address": {
+        "types": "./dist/contracts/invocation-address.d.ts",
+        "default": "./dist/contracts/invocation-address.js"
+      },
+      "./contracts/invocation-resource-grant": {
+        "types": "./dist/contracts/invocation-resource-grant.d.ts",
+        "default": "./dist/contracts/invocation-resource-grant.js"
+      },
+      "./contracts/ingress-arrival": {
+        "types": "./dist/contracts/ingress-arrival.d.ts",
+        "default": "./dist/contracts/ingress-arrival.js"
+      },
+      "./contracts/ingress-refusal": {
+        "types": "./dist/contracts/ingress-refusal.d.ts",
+        "default": "./dist/contracts/ingress-refusal.js"
+      },
+      "./contracts/turn-intake": {
+        "types": "./dist/contracts/turn-intake.d.ts",
+        "default": "./dist/contracts/turn-intake.js"
+      },
+      "./contracts/intent-routing": {
+        "types": "./dist/contracts/intent-routing.d.ts",
+        "default": "./dist/contracts/intent-routing.js"
+      },
+      "./contracts/model": {
+        "types": "./dist/contracts/model.d.ts",
+        "default": "./dist/contracts/model.js"
+      },
+      "./contracts/runtime-pack-supply-target": {
+        "types": "./dist/contracts/runtime-pack-supply-target.d.ts",
+        "default": "./dist/contracts/runtime-pack-supply-target.js"
+      },
+      "./contracts/execution-surface-workload": {
+        "types": "./dist/contracts/execution-surface-workload.d.ts",
+        "default": "./dist/contracts/execution-surface-workload.js"
+      },
+      "./contracts/execution-surface-runtime-pack": {
+        "types": "./dist/contracts/execution-surface-runtime-pack.d.ts",
+        "default": "./dist/contracts/execution-surface-runtime-pack.js"
+      },
+      "./contracts/runtime-packs": {
+        "types": "./dist/contracts/runtime-packs.d.ts",
+        "default": "./dist/contracts/runtime-packs.js"
+      },
+      "./contracts/computer-identity": {
+        "types": "./dist/contracts/computer-identity.d.ts",
+        "default": "./dist/contracts/computer-identity.js"
+      },
+      "./contracts/computer-pairing": {
+        "types": "./dist/contracts/computer-pairing.d.ts",
+        "default": "./dist/contracts/computer-pairing.js"
+      },
+      "./contracts/computer-lead": {
+        "types": "./dist/contracts/computer-lead.d.ts",
+        "default": "./dist/contracts/computer-lead.js"
+      },
+      "./contracts/person-addressed-interaction": {
+        "types": "./dist/contracts/person-addressed-interaction.d.ts",
+        "default": "./dist/contracts/person-addressed-interaction.js"
+      },
+      "./contracts/owner-principal": {
+        "types": "./dist/contracts/owner-principal.d.ts",
+        "default": "./dist/contracts/owner-principal.js"
+      },
+      "./contracts/retention": {
+        "types": "./dist/contracts/retention.d.ts",
+        "default": "./dist/contracts/retention.js"
+      },
+      "./contracts/routing": {
+        "types": "./dist/contracts/routing.d.ts",
+        "default": "./dist/contracts/routing.js"
+      },
+      "./contracts/share-disclosure": {
+        "types": "./dist/contracts/share-disclosure.d.ts",
+        "default": "./dist/contracts/share-disclosure.js"
+      },
+      "./contracts/share-disclosure-projection": {
+        "types": "./dist/contracts/share-disclosure-projection.d.ts",
+        "default": "./dist/contracts/share-disclosure-projection.js"
+      },
+      "./contracts/target-share": {
+        "types": "./dist/contracts/target-share.d.ts",
+        "default": "./dist/contracts/target-share.js"
+      },
+      "./contracts/schema-version": {
+        "types": "./dist/contracts/schema-version.d.ts",
+        "default": "./dist/contracts/schema-version.js"
+      },
+      "./contracts/thread-trace": {
+        "types": "./dist/contracts/thread-trace.d.ts",
+        "default": "./dist/contracts/thread-trace.js"
+      },
+      "./contracts/space-environment": {
+        "types": "./dist/contracts/space-environment.d.ts",
+        "default": "./dist/contracts/space-environment.js"
+      },
+      "./contracts/space-last-message": {
+        "types": "./dist/contracts/space-last-message.d.ts",
+        "default": "./dist/contracts/space-last-message.js"
+      },
+      "./contracts/spaces": {
+        "types": "./dist/contracts/spaces.d.ts",
+        "default": "./dist/contracts/spaces.js"
+      },
+      "./contracts/space-folders": {
+        "types": "./dist/contracts/space-folders.d.ts",
+        "default": "./dist/contracts/space-folders.js"
+      },
+      "./contracts/prepared-skill": {
+        "types": "./dist/contracts/prepared-skill.d.ts",
+        "default": "./dist/contracts/prepared-skill.js"
+      },
+      "./contracts/task-tree": {
+        "types": "./dist/contracts/task-tree.d.ts",
+        "default": "./dist/contracts/task-tree.js"
+      },
+      "./contracts/task-context": {
+        "types": "./dist/contracts/task-context.d.ts",
+        "default": "./dist/contracts/task-context.js"
+      },
+      "./contracts/task-transcript": {
+        "types": "./dist/contracts/task-transcript.d.ts",
+        "default": "./dist/contracts/task-transcript.js"
+      },
+      "./contracts/task-refs": {
+        "types": "./dist/contracts/task-refs.d.ts",
+        "default": "./dist/contracts/task-refs.js"
+      },
+      "./contracts/task-tenancy-owner": {
+        "types": "./dist/contracts/task-tenancy-owner.d.ts",
+        "default": "./dist/contracts/task-tenancy-owner.js"
+      },
+      "./contracts/task-contract-set": {
+        "types": "./dist/contracts/task-contract-set.d.ts",
+        "default": "./dist/contracts/task-contract-set.js"
+      },
+      "./contracts/task": {
+        "types": "./dist/contracts/task.d.ts",
+        "default": "./dist/contracts/task.js"
+      },
+      "./contracts/task-external": {
+        "types": "./dist/contracts/task-external.d.ts",
+        "default": "./dist/contracts/task-external.js"
+      },
+      "./contracts/raise": {
+        "types": "./dist/contracts/raise.d.ts",
+        "default": "./dist/contracts/raise.js"
+      },
+      "./contracts/task-trigger": {
+        "types": "./dist/contracts/task-trigger.d.ts",
+        "default": "./dist/contracts/task-trigger.js"
+      },
+      "./contracts/workspace": {
+        "types": "./dist/contracts/workspace.d.ts",
+        "default": "./dist/contracts/workspace.js"
+      },
+      "./contracts/transcripts-runs": {
+        "types": "./dist/contracts/transcripts-runs.d.ts",
+        "default": "./dist/contracts/transcripts-runs.js"
+      },
+      "./contracts/runtime-event-payloads": {
+        "types": "./dist/contracts/runtime-event-payloads.d.ts",
+        "default": "./dist/contracts/runtime-event-payloads.js"
+      },
+      "./contracts/journal-command": {
+        "types": "./dist/contracts/journal-command.d.ts",
+        "default": "./dist/contracts/journal-command.js"
+      },
+      "./contracts/journal-command-kinds": {
+        "types": "./dist/contracts/journal-command-kinds.d.ts",
+        "default": "./dist/contracts/journal-command-kinds.js"
+      },
+      "./contracts/peer-wire": {
+        "types": "./dist/contracts/peer-wire.d.ts",
+        "default": "./dist/contracts/peer-wire.js"
+      },
+      "./contracts/runtime-rpc": {
+        "types": "./dist/contracts/runtime-rpc.d.ts",
+        "default": "./dist/contracts/runtime-rpc.js"
+      },
+      "./contracts/space-view": {
+        "types": "./dist/contracts/space-view.d.ts",
+        "default": "./dist/contracts/space-view.js"
+      },
+      "./contracts/users-auth": {
+        "types": "./dist/contracts/users-auth.d.ts",
+        "default": "./dist/contracts/users-auth.js"
+      },
+      "./contracts/web-gateway-physical-session": {
+        "types": "./dist/contracts/web-gateway-physical-session.d.ts",
+        "development": "./src/contracts/web-gateway-physical-session.ts",
+        "default": "./dist/contracts/web-gateway-physical-session.js"
+      },
+      "./database": {
+        "types": "./dist/database.d.ts",
+        "default": "./dist/database.js"
+      },
+      "./substrate": {
+        "types": "./dist/substrate/index.d.ts",
+        "default": "./dist/substrate/index.js"
+      },
+      "./runtime": {
+        "types": "./dist/runtime.d.ts",
+        "default": "./dist/runtime.js"
+      },
+      "./contracts/execution-selection": {
+        "types": "./dist/contracts/execution-selection.d.ts",
+        "default": "./dist/contracts/execution-selection.js"
+      },
+      "./contracts/collective-authority": {
+        "types": "./dist/contracts/collective-authority.d.ts",
+        "default": "./dist/contracts/collective-authority.js"
+      },
+      "./contracts/evidence-object": {
+        "types": "./dist/contracts/evidence-object.d.ts",
+        "default": "./dist/contracts/evidence-object.js"
+      },
+      "./contracts/fleet-session-exchange": {
+        "types": "./dist/contracts/fleet-session-exchange.d.ts",
+        "default": "./dist/contracts/fleet-session-exchange.js"
+      },
+      "./contracts/root-goal": {
+        "types": "./dist/contracts/root-goal.d.ts",
+        "default": "./dist/contracts/root-goal.js"
+      },
+      "./contracts/task-authority": {
+        "types": "./dist/contracts/task-authority.d.ts",
+        "default": "./dist/contracts/task-authority.js"
+      },
+      "./contracts/task-responsibility-graph": {
+        "types": "./dist/contracts/task-responsibility-graph.d.ts",
+        "default": "./dist/contracts/task-responsibility-graph.js"
+      },
+      "./contracts/record-refs": {
+        "types": "./dist/contracts/record-refs.d.ts",
+        "default": "./dist/contracts/record-refs.js"
+      },
+      "./contracts/task-authorizations": {
+        "types": "./dist/contracts/task-authorizations.d.ts",
+        "default": "./dist/contracts/task-authorizations.js"
+      },
+      "./contracts/task-commands": {
+        "types": "./dist/contracts/task-commands.d.ts",
+        "default": "./dist/contracts/task-commands.js"
+      },
+      "./contracts/folder-credential-binding": {
+        "types": "./dist/contracts/folder-credential-binding.d.ts",
+        "default": "./dist/contracts/folder-credential-binding.js"
+      },
+      "./contracts/callable-admission": {
+        "types": "./dist/contracts/callable-admission.d.ts",
+        "default": "./dist/contracts/callable-admission.js"
+      },
+      "./contracts/task-graph-primitives": {
+        "types": "./dist/contracts/task-graph-primitives.d.ts",
+        "default": "./dist/contracts/task-graph-primitives.js"
+      },
+      "./contracts/substrate-snapshot-attestation": {
+        "types": "./dist/contracts/substrate-snapshot-attestation.d.ts",
+        "default": "./dist/contracts/substrate-snapshot-attestation.js"
+      },
+      "./contracts/execution-purpose": {
+        "types": "./dist/contracts/execution-purpose.d.ts",
+        "default": "./dist/contracts/execution-purpose.js"
+      },
+      "./contracts/fleet-frontier-content": {
+        "types": "./dist/contracts/fleet-frontier-content.d.ts",
+        "default": "./dist/contracts/fleet-frontier-content.js"
+      },
+      "./contracts/place-requirements": {
+        "types": "./dist/contracts/place-requirements.d.ts",
+        "default": "./dist/contracts/place-requirements.js"
+      },
+      "./contracts/fleet-space-credential": {
+        "types": "./dist/contracts/fleet-space-credential.d.ts",
+        "default": "./dist/contracts/fleet-space-credential.js"
+      },
+      "./contracts/fleet-app-route": {
+        "types": "./dist/contracts/fleet-app-route.d.ts",
+        "default": "./dist/contracts/fleet-app-route.js"
+      },
+      "./contracts/task-interruptions": {
+        "types": "./dist/contracts/task-interruptions.d.ts",
+        "default": "./dist/contracts/task-interruptions.js"
+      },
+      "./contracts/gateway-api-disposition": {
+        "types": "./dist/contracts/gateway-api-disposition.d.ts",
+        "default": "./dist/contracts/gateway-api-disposition.js"
+      },
+      "./contracts/gateway-api-operation-schemas": {
+        "types": "./dist/contracts/gateway-api-operation-schemas.d.ts",
+        "default": "./dist/contracts/gateway-api-operation-schemas.js"
+      },
+      "./contracts/gateway-api-operations": {
+        "types": "./dist/contracts/gateway-api-operations.d.ts",
+        "default": "./dist/contracts/gateway-api-operations.js"
+      },
+      "./contracts/contract-rule": {
+        "types": "./dist/contracts/contract-rule.d.ts",
+        "default": "./dist/contracts/contract-rule.js"
+      },
+      "./contracts/contract-rules": {
+        "types": "./dist/contracts/contract-rules.d.ts",
+        "default": "./dist/contracts/contract-rules.js"
+      },
+      "./contracts/contract-revision": {
+        "types": "./dist/contracts/contract-revision.d.ts",
+        "default": "./dist/contracts/contract-revision.js"
+      },
+      "./contracts/contract-revisions": {
+        "types": "./dist/contracts/contract-revisions.d.ts",
+        "default": "./dist/contracts/contract-revisions.js"
+      },
+      "./contracts/gateway-error": {
+        "types": "./dist/contracts/gateway-error.d.ts",
+        "default": "./dist/contracts/gateway-error.js"
+      },
+      "./contracts/contract-translation": {
+        "types": "./dist/contracts/contract-translation.d.ts",
+        "default": "./dist/contracts/contract-translation.js"
+      },
+      "./contracts/gateway-api-component-schemas": {
+        "types": "./dist/contracts/gateway-api-component-schemas.d.ts",
+        "default": "./dist/contracts/gateway-api-component-schemas.js"
+      },
+      "./contracts/runtime": {
+        "types": "./dist/contracts/runtime.d.ts",
+        "default": "./dist/contracts/runtime.js"
+      },
+      "./contracts/dictation-transcription": {
+        "types": "./dist/contracts/dictation-transcription.d.ts",
+        "default": "./dist/contracts/dictation-transcription.js"
+      },
+      "./contracts/images": {
+        "types": "./dist/contracts/images.d.ts",
+        "default": "./dist/contracts/images.js"
+      },
+      "./contracts/gateway-api-operation-inventory": {
+        "types": "./dist/contracts/gateway-api-operation-inventory.d.ts",
+        "default": "./dist/contracts/gateway-api-operation-inventory.js"
+      },
+      "./contracts/mcp": {
+        "types": "./dist/contracts/mcp.d.ts",
+        "default": "./dist/contracts/mcp.js"
+      },
+      "./contracts/app-place": {
+        "types": "./dist/contracts/app-place.d.ts",
+        "default": "./dist/contracts/app-place.js"
+      },
+      "./contracts/user-budget": {
+        "types": "./dist/contracts/user-budget.d.ts",
+        "default": "./dist/contracts/user-budget.js"
+      },
+      "./contracts/fleet-provisioning": {
+        "types": "./dist/contracts/fleet-provisioning.d.ts",
+        "default": "./dist/contracts/fleet-provisioning.js"
+      },
+      "./contracts/collective-space-commands": {
+        "types": "./dist/contracts/collective-space-commands.d.ts",
+        "default": "./dist/contracts/collective-space-commands.js"
+      },
+      "./contracts/space-rules": {
+        "types": "./dist/contracts/space-rules.d.ts",
+        "default": "./dist/contracts/space-rules.js"
+      },
+      "./contracts/space-place-permission": {
+        "types": "./dist/contracts/space-place-permission.d.ts",
+        "default": "./dist/contracts/space-place-permission.js"
+      },
+      "./contracts/account-settings": {
+        "types": "./dist/contracts/account-settings.d.ts",
+        "default": "./dist/contracts/account-settings.js"
+      },
+      "./contracts/account-folders": {
+        "types": "./dist/contracts/account-folders.d.ts",
+        "default": "./dist/contracts/account-folders.js"
+      },
+      "./contracts/processor-setup": {
+        "types": "./dist/contracts/processor-setup.d.ts",
+        "default": "./dist/contracts/processor-setup.js"
+      },
+      "./contracts/passwords": {
+        "types": "./dist/contracts/passwords.d.ts",
+        "default": "./dist/contracts/passwords.js"
+      },
+      "./contracts/plugin-data": {
+        "types": "./dist/contracts/plugin-data.d.ts",
+        "default": "./dist/contracts/plugin-data.js"
+      },
+      "./contracts/vm-place": {
+        "types": "./dist/contracts/vm-place.d.ts",
+        "default": "./dist/contracts/vm-place.js"
+      },
+      "./contracts/user-setup": {
+        "types": "./dist/contracts/user-setup.d.ts",
+        "default": "./dist/contracts/user-setup.js"
+      },
+      "./contracts/space-activity": {
+        "types": "./dist/contracts/space-activity.d.ts",
+        "default": "./dist/contracts/space-activity.js"
+      },
+      "./contracts/gateway-api-app-operation-schemas": {
+        "types": "./dist/contracts/gateway-api-app-operation-schemas.d.ts",
+        "default": "./dist/contracts/gateway-api-app-operation-schemas.js"
+      },
+      "./contracts/gateway-api-schema-bindings": {
+        "types": "./dist/contracts/gateway-api-schema-bindings.d.ts",
+        "default": "./dist/contracts/gateway-api-schema-bindings.js"
+      },
+      "./contracts/execution-surface-placement": {
+        "types": "./dist/contracts/execution-surface-placement.d.ts",
+        "default": "./dist/contracts/execution-surface-placement.js"
+      },
+      "./contracts/json-rpc": {
+        "types": "./dist/contracts/json-rpc.d.ts",
+        "default": "./dist/contracts/json-rpc.js"
+      },
+      "./contracts/space-messages": {
+        "types": "./dist/contracts/space-messages.d.ts",
+        "default": "./dist/contracts/space-messages.js"
+      },
+      "./contracts/space-permissions": {
+        "types": "./dist/contracts/space-permissions.d.ts",
+        "default": "./dist/contracts/space-permissions.js"
+      },
+      "./contracts/fleet-replication-law": {
+        "types": "./dist/contracts/fleet-replication-law.d.ts",
+        "default": "./dist/contracts/fleet-replication-law.js"
+      },
+      "./contracts/fleet-content-stream": {
+        "types": "./dist/contracts/fleet-content-stream.d.ts",
+        "default": "./dist/contracts/fleet-content-stream.js"
+      },
+      "./contracts/fleet-fact-sync": {
+        "types": "./dist/contracts/fleet-fact-sync.d.ts",
+        "default": "./dist/contracts/fleet-fact-sync.js"
+      },
+      "./contracts/fleet-computer-author-law-binding": {
+        "types": "./dist/contracts/fleet-computer-author-law-binding.d.ts",
+        "default": "./dist/contracts/fleet-computer-author-law-binding.js"
+      },
+      "./contracts/fleet-replica-bootstrap": {
+        "types": "./dist/contracts/fleet-replica-bootstrap.d.ts",
+        "default": "./dist/contracts/fleet-replica-bootstrap.js"
+      },
+      "./contracts/fleet-owner-public-authority": {
+        "types": "./dist/contracts/fleet-owner-public-authority.d.ts",
+        "default": "./dist/contracts/fleet-owner-public-authority.js"
+      },
+      "./contracts/attempt-api-grant": {
+        "types": "./dist/contracts/attempt-api-grant.d.ts",
+        "default": "./dist/contracts/attempt-api-grant.js"
+      },
+      "./contracts/task-execution": {
+        "types": "./dist/contracts/task-execution.d.ts",
+        "default": "./dist/contracts/task-execution.js"
+      },
+      "./contracts/native-input": {
+        "types": "./dist/contracts/native-input.d.ts",
+        "default": "./dist/contracts/native-input.js"
+      },
+      "./contracts/user-plugins": {
+        "types": "./dist/contracts/user-plugins.d.ts",
+        "default": "./dist/contracts/user-plugins.js"
+      },
+      "./contracts/task-files": {
+        "types": "./dist/contracts/task-files.d.ts",
+        "default": "./dist/contracts/task-files.js"
+      },
+      "./contracts/served-port": {
+        "types": "./dist/contracts/served-port.d.ts",
+        "default": "./dist/contracts/served-port.js"
+      },
+      "./contracts/served-port-peer": {
+        "types": "./dist/contracts/served-port-peer.d.ts",
+        "default": "./dist/contracts/served-port-peer.js"
+      }
+    },
+    "imports": {
+      "#http/*.js": {
+        "types": "./dist/http/*.d.ts",
+        "default": "./dist/http/*.js"
+      },
+      "#execution-surface-placement.js": {
+        "types": "./dist/contracts/execution-surface-placement.d.ts",
+        "default": "./dist/contracts/execution-surface-placement.js"
+      },
+      "#evidence-visibility.js": {
+        "types": "./dist/contracts/evidence-visibility.d.ts",
+        "default": "./dist/contracts/evidence-visibility.js"
+      },
+      "#task-refs.js": {
+        "types": "./dist/contracts/task-refs.d.ts",
+        "default": "./dist/contracts/task-refs.js"
+      },
+      "#target-share-space-ref.js": {
+        "types": "./dist/contracts/target-share-space-ref.d.ts",
+        "default": "./dist/contracts/target-share-space-ref.js"
+      },
+      "#index.js": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "#runtime.js": {
+        "types": "./dist/runtime.d.ts",
+        "default": "./dist/runtime.js"
+      },
+      "#types.js": {
+        "types": "./dist/types.d.ts",
+        "default": "./dist/types.js"
+      },
+      "#common.js": {
+        "types": "./dist/contracts/common.d.ts",
+        "default": "./dist/contracts/common.js"
+      },
+      "#mcp.js": {
+        "types": "./dist/contracts/mcp.d.ts",
+        "default": "./dist/contracts/mcp.js"
+      },
+      "#prepared-skill.js": {
+        "types": "./dist/contracts/prepared-skill.d.ts",
+        "default": "./dist/contracts/prepared-skill.js"
+      },
+      "#computer-identity.js": {
+        "types": "./dist/contracts/computer-identity.d.ts",
+        "default": "./dist/contracts/computer-identity.js"
+      },
+      "#space-folders.js": {
+        "types": "./dist/contracts/space-folders.d.ts",
+        "default": "./dist/contracts/space-folders.js"
+      }
+    }
+  },
+  "imports": {
+    "#http/*.js": {
+      "types": "./src/http/*.ts",
+      "development": "./src/http/*.ts",
+      "default": "./dist/http/*.js"
+    },
+    "#execution-surface-placement.js": {
+      "types": "./src/contracts/execution-surface-placement.ts",
+      "development": "./src/contracts/execution-surface-placement.ts",
+      "default": "./dist/contracts/execution-surface-placement.js"
+    },
+    "#evidence-visibility.js": {
+      "types": "./src/contracts/evidence-visibility.ts",
+      "development": "./src/contracts/evidence-visibility.ts",
+      "default": "./dist/contracts/evidence-visibility.js"
+    },
+    "#task-refs.js": {
+      "types": "./src/contracts/task-refs.ts",
+      "development": "./src/contracts/task-refs.ts",
+      "default": "./dist/contracts/task-refs.js"
+    },
+    "#target-share-space-ref.js": {
+      "types": "./src/contracts/target-share-space-ref.ts",
+      "development": "./src/contracts/target-share-space-ref.ts",
+      "default": "./dist/contracts/target-share-space-ref.js"
+    },
+    "#index.js": {
+      "types": "./src/index.ts",
+      "development": "./src/index.ts",
+      "default": "./dist/index.js"
+    },
+    "#runtime.js": {
+      "types": "./src/runtime.ts",
+      "development": "./src/runtime.ts",
+      "default": "./dist/runtime.js"
+    },
+    "#types.js": {
+      "types": "./src/types.ts",
+      "development": "./src/types.ts",
+      "default": "./dist/types.js"
+    },
+    "#common.js": {
+      "types": "./src/contracts/common.ts",
+      "development": "./src/contracts/common.ts",
+      "default": "./dist/contracts/common.js"
+    },
+    "#mcp.js": {
+      "types": "./src/contracts/mcp.ts",
+      "development": "./src/contracts/mcp.ts",
+      "default": "./dist/contracts/mcp.js"
+    },
+    "#prepared-skill.js": {
+      "types": "./src/contracts/prepared-skill.ts",
+      "development": "./src/contracts/prepared-skill.ts",
+      "default": "./dist/contracts/prepared-skill.js"
+    },
+    "#computer-identity.js": {
+      "types": "./src/contracts/computer-identity.ts",
+      "development": "./src/contracts/computer-identity.ts",
+      "default": "./dist/contracts/computer-identity.js"
+    },
+    "#space-folders.js": {
+      "types": "./src/contracts/space-folders.ts",
+      "development": "./src/contracts/space-folders.ts",
+      "default": "./dist/contracts/space-folders.js"
+    }
+  },
+  "dependencies": {
+    "@outer/fencing": "workspace:*",
+    "@outer/settlement": "workspace:*",
+    "@effect/platform-bun": "catalog:",
+    "@noble/hashes": "catalog:",
+    "@outer/utils": "workspace:*",
+    "effect": "catalog:",
+    "@outer/process-environment": "workspace:*",
+    "@outer/fleet-computer-provider": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "typescript": "catalog:"
+  }
+}

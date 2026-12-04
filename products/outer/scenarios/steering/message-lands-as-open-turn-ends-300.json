@@ -1,0 +1,305 @@
+{
+  "id": "message-lands-as-open-turn-ends-300-{trial}",
+  "lane": "L2",
+  "budgetMs": 60000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "steering",
+    "shows": "The closing reply of a turn on a Space's conversation root is ordered with a 300 ms delay and a person's message is sent 300 ms after the order, aimed to land as that turn ends. The message is answered by exactly one model request and the root stays open",
+    "step": "execution-core 4A"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "mo300t{trial}-first",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "turns.submit",
+        "input": {
+          "body": {
+            "idempotencyKey": "mo300t{trial}-first",
+            "to": {
+              "kind": "space",
+              "spaceId": {
+                "$binding": "space"
+              }
+            },
+            "submission": {
+              "kind": "prompt",
+              "parts": [
+                {
+                  "kind": "text",
+                  "text": "first-message-mo300t{trial}"
+                }
+              ]
+            },
+            "requestedAt": "2026-10-13T00:00:00.000Z"
+          }
+        },
+        "select": "/data/outcome"
+      },
+      "assert": [
+        {
+          "pointer": "/kind",
+          "expect": {
+            "equals": "task_steered"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mo300t{trial}-first-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["first-message-mo300t{trial}"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "mo300t{trial}-running",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "mo300t{trial}-first",
+          "pointer": "/rootId"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/endedAt",
+          "expect": {
+            "present": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "mo300t{trial}-closing",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "mo300t{trial}-first-request"
+        },
+        "actions": [
+          {
+            "delayMs": 300
+          },
+          {
+            "say": "First answer."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mo300t{trial}-pause",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["never-present-mo300t{trial}"]
+        },
+        "timeoutMs": 300
+      },
+      "expectError": "deadline_exceeded",
+      "assert": [
+        {
+          "pointer": "/error/code",
+          "expect": {
+            "equals": "deadline_exceeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mo300t{trial}-message",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "turns.submit",
+        "input": {
+          "body": {
+            "idempotencyKey": "mo300t{trial}-message",
+            "to": {
+              "kind": "space",
+              "spaceId": {
+                "$binding": "space"
+              }
+            },
+            "submission": {
+              "kind": "prompt",
+              "parts": [
+                {
+                  "kind": "text",
+                  "text": "second-message-mo300t{trial}"
+                }
+              ]
+            },
+            "requestedAt": "2026-10-13T00:00:00.000Z"
+          }
+        },
+        "select": "/data/outcome"
+      },
+      "assert": [
+        {
+          "pointer": "/kind",
+          "expect": {
+            "equals": "task_steered"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mo300t{trial}-answered",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["second-message-mo300t{trial}"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "mo300t{trial}-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "mo300t{trial}-answered"
+        },
+        "actions": [
+          {
+            "say": "Second answer."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mo300t{trial}-no-second-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["second-message-mo300t{trial}"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 3000
+      },
+      "expectError": "deadline_exceeded",
+      "assert": [
+        {
+          "pointer": "/error/code",
+          "expect": {
+            "equals": "deadline_exceeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mo300t{trial}-asked-once",
+      "operation": "model.requests",
+      "input": {
+        "match": {
+          "messageIncludes": ["second-message-mo300t{trial}"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        }
+      },
+      "retain": "/count",
+      "assert": [
+        {
+          "pointer": "/count",
+          "expect": {
+            "equals": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "mo300t{trial}-idle",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "mo300t{trial}-first",
+          "pointer": "/rootId"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/endedAt",
+          "expect": {
+            "present": true
+          }
+        },
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "present": false
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,207 @@
+{
+  "id": "raises-conversation",
+  "lane": "L1",
+  "budgetMs": 30000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "raises",
+    "shows": "scenarios is Main, its conversation root answers a first message, the program sandbox has full access, and raised problems are held for the raise units instead of answered in the background"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "rc-hold-raises",
+      "operation": "model.rules",
+      "input": {
+        "rules": [
+          {
+            "id": {
+              "$binding": "harness",
+              "pointer": "/compaction/rule"
+            },
+            "match": {
+              "$binding": "harness",
+              "pointer": "/compaction/request"
+            },
+            "actions": [
+              {
+                "say": {
+                  "$binding": "harness",
+                  "pointer": "/compaction/reply"
+                }
+              }
+            ]
+          },
+          {
+            "id": "background-scribe",
+            "match": {
+              "messageIncludes": ["Your trigger \"every-30-minutes\" fired"]
+            },
+            "actions": [
+              {
+                "say": "Nothing new since the last run."
+              }
+            ]
+          },
+          {
+            "id": "background-reminder",
+            "match": {
+              "messageIncludes": ["Your trigger \"every-hour\" fired"]
+            },
+            "actions": [
+              {
+                "say": "Nothing was forgotten."
+              }
+            ]
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/configured",
+          "expect": {
+            "equals": 3
+          }
+        }
+      ]
+    },
+    {
+      "id": "rc-main",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "gateway.internal.bots.designate",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "look": {
+              "agentName": "Scenarios",
+              "avatar": null,
+              "color": null
+            },
+            "main": true
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "rc-full-access",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "configure_place_permissions",
+            "placeId": "local-computer-sandboxed",
+            "choice": "full_access",
+            "commandRules": []
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "rcv-message",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "turns.submit",
+        "input": {
+          "body": {
+            "idempotencyKey": "rcv-message",
+            "to": {
+              "kind": "main"
+            },
+            "submission": {
+              "kind": "prompt",
+              "parts": [
+                {
+                  "kind": "text",
+                  "text": "Raise checks start here."
+                }
+              ]
+            },
+            "requestedAt": "2026-10-22T00:00:00.000Z"
+          }
+        },
+        "select": "/data/outcome"
+      },
+      "retain": "/rootId",
+      "assert": [
+        {
+          "pointer": "/kind",
+          "expect": {
+            "equals": "task_steered"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rcv-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "rcv-message"
+        },
+        "match": {
+          "messageIncludes": ["Raise checks start here."]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "rcv-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "rcv-request"
+        },
+        "actions": [
+          {
+            "say": "Ready."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    }
+  ]
+}

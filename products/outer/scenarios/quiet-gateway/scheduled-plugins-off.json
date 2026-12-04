@@ -1,0 +1,72 @@
+{
+  "id": "scheduled-plugins-off",
+  "lane": "L1",
+  "budgetMs": 30000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "quiet-gateway",
+    "shows": "The Scribe, Reminder and Memory plugins are off in this Space before anything is measured. Each wakes on the wall clock, not on what the Space does: the Scribe at :00 and :30, the Reminder at :15 and Memory at 03:00 UTC, and a run they place adds its own turn, its seat and its fleet traffic to the window. A 75-second idle window that held one of those times failed the guards that follow, though nothing had gone wrong: about one run in twenty-five"
+  },
+  "requires": ["space"],
+  "steps": [
+    {
+      "id": "scribe-off",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.disable",
+        "input": {
+          "path": { "pluginId": "scribe" },
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "commandId": "quiet-scribe-off",
+            "reason": "no wall-clock run inside the idle window",
+            "occurredAt": "2026-11-05T00:00:00.000Z",
+            "space": "scenarios"
+          }
+        },
+        "select": "/data/plugin/enabled"
+      },
+      "assert": [{ "pointer": "", "expect": { "equals": false } }]
+    },
+    {
+      "id": "reminder-off",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.disable",
+        "input": {
+          "path": { "pluginId": "reminder" },
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "commandId": "quiet-reminder-off",
+            "reason": "no wall-clock run inside the idle window",
+            "occurredAt": "2026-11-05T00:00:00.000Z",
+            "space": "scenarios"
+          }
+        },
+        "select": "/data/plugin/enabled"
+      },
+      "assert": [{ "pointer": "", "expect": { "equals": false } }]
+    },
+    {
+      "id": "memory-off",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.disable",
+        "input": {
+          "path": { "pluginId": "memory" },
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "commandId": "quiet-memory-off",
+            "reason": "no wall-clock run inside the idle window",
+            "occurredAt": "2026-11-05T00:00:00.000Z",
+            "space": "scenarios"
+          }
+        },
+        "select": "/data/plugin/enabled"
+      },
+      "assert": [{ "pointer": "", "expect": { "equals": false } }]
+    }
+  ]
+}

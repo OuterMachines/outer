@@ -1,0 +1,229 @@
+{
+  "id": "agent-graph-sibling-starts",
+  "lane": "L2",
+  "budgetMs": 60000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "core",
+    "shows": "A parent makes two children in one create_task call, the second waiting on the first; when the first child's turn ends it settles by itself, because a Task other than its parent waits on it, and the second child starts told the first succeeded; when the second ends done, the parent is woken with both",
+    "owner": "guard for D1.1: an agent-made graph stalled at its first edge, because the child a sibling waited on ended done for its parent to settle while the parent still waited on the sibling"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "graph-parent",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "graph-parent",
+            "space": { "$binding": "space" },
+            "roots": true,
+            "trees": [
+              {
+                "key": "graph-parent",
+                "goal": {
+                  "statement": "Make the first part and a second part that waits on it.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [{ "pointer": "", "expect": { "present": true } }]
+    },
+    {
+      "id": "graph-parent-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "graph-parent" },
+        "match": { "$binding": "harness", "pointer": "/turn" },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "graph-parent-creates-children",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "graph-parent-request" },
+        "actions": [
+          {
+            "tool": "create_task",
+            "input": {
+              "nodes": [
+                {
+                  "key": "first-part",
+                  "goal": {
+                    "statement": "Make the first part of the graph.",
+                    "details": null
+                  },
+                  "executionSelection": {
+                    "$binding": "harness",
+                    "pointer": "/selection"
+                  },
+                  "place": "local-computer-sandboxed"
+                },
+                {
+                  "key": "second-part",
+                  "goal": {
+                    "statement": "Make the second part of the graph after the first.",
+                    "details": null
+                  },
+                  "executionSelection": {
+                    "$binding": "harness",
+                    "pointer": "/selection"
+                  },
+                  "place": "local-computer-sandboxed",
+                  "dependsOn": ["first-part"]
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "graph-parent-after-create",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "graph-parent" },
+        "match": {
+          "messageIncludes": [
+            "Make the first part and a second part that waits on it."
+          ],
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "graph-parent-ends-turn",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "graph-parent-after-create" },
+        "actions": [{ "say": "Waiting for both parts." }]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "first-part-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["Make the first part of the graph."],
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "first-part-ends-turn",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "first-part-request" },
+        "actions": [{ "say": "first-part-made" }]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "second-part-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": [
+            "Make the second part of the graph after the first."
+          ],
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "capture": [
+        {
+          "as": "second-part-told-first-settled",
+          "pointer": "/0/conversation/messages/*/parts/*/text",
+          "pattern": "The Tasks this Task waited on have settled:"
+        },
+        {
+          "as": "second-part-heard-first-result",
+          "pointer": "/0/conversation/messages/*/parts/*/text",
+          "pattern": "first-part-made"
+        }
+      ],
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "second-part-ends-turn",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "second-part-request" },
+        "actions": [{ "say": "second-part-made" }]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "graph-parent-woken",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "graph-parent" },
+        "match": {
+          "messageIncludes": ["second-part-made"],
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "capture": [
+        {
+          "as": "graph-parent-heard-first",
+          "pointer": "/0/conversation/messages/*/parts/*/text",
+          "pattern": "first-part-made"
+        }
+      ],
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "graph-parent-finishes",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "graph-parent-woken" },
+        "actions": [{ "say": "Both parts are made." }]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "graph-parent-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": { "$binding": "graph-parent" },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        { "pointer": "/task/lifecycle", "expect": { "equals": "done" } }
+      ]
+    }
+  ]
+}

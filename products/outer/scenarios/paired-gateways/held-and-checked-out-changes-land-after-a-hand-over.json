@@ -1,0 +1,1248 @@
+{
+  "id": "held-and-checked-out-changes-land-after-a-hand-over",
+  "lane": "L1",
+  "budgetMs": 30000,
+  "prerequisites": [
+    "The paired configure unit and the prepare-space setup have completed; both Gateways use isolated roots and the same scripted model server"
+  ],
+  "artifacts": {
+    "suite": "paired-gateways",
+    "shows": "On first, one Task writes held.txt in the Space's folder without a checkout and another checks the folder out and writes copied.txt in its working copy, and both end their turns. first hands its seats over to second and sleeps; each Task's next turn runs on second, reads its own file as it wrote it on first, and merges it at the call from second while first still sleeps, which answers that it merged into the folder. Once first wakes, both Tasks are done, and a new Task reads both files in the Space's folder as it is now"
+  },
+  "requires": [
+    "paired-space-id",
+    "paired-first-computer",
+    "paired-second-computer",
+    "harness"
+  ],
+  "setup": "paired-gateways/prepare-space",
+  "steps": [
+    {
+      "id": "ho-held",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "ho-held",
+            "space": {
+              "$binding": "paired-space-id"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "ho-held",
+                "goal": {
+                  "statement": "Work on the Space's files as the messages say. [ho-held]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ho-held-first",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ho-held"
+        },
+        "match": {
+          "messageIncludes": ["[ho-held]"]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/gateway",
+          "expect": {
+            "equals": "first"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ho-held-write",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ho-held-first"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "write",
+              "path": "folder/held.txt",
+              "text": "held-before-hand-over\n"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ho-held-write-said",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ho-held"
+        },
+        "match": {
+          "messageIncludes": [
+            "[ho-held]",
+            "folder/held.txt on your own branch of folder/",
+            "No file was copied"
+          ]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ho-held-pause",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ho-held-write-said"
+        },
+        "actions": [
+          {
+            "say": "Written."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ho-held-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "ho-held"
+              }
+            }
+          },
+          "select": "/data/task/attempts/0/status"
+        },
+        "pointer": "",
+        "expect": {
+          "equals": "completed"
+        },
+        "timeoutMs": 20000,
+        "retryStatuses": [404, 409, 503]
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "completed"
+          }
+        }
+      ],
+      "retain": ""
+    },
+    {
+      "id": "ho-copy",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "ho-copy",
+            "space": {
+              "$binding": "paired-space-id"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "ho-copy",
+                "goal": {
+                  "statement": "Work on the Space's files as the messages say. [ho-copy]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ho-copy-first",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ho-copy"
+        },
+        "match": {
+          "messageIncludes": ["[ho-copy]"]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/gateway",
+          "expect": {
+            "equals": "first"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ho-copy-checkout",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ho-copy-first"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "checkout",
+              "folders": ["folder"]
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ho-copy-checkout-said",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ho-copy"
+        },
+        "match": {
+          "messageIncludes": [
+            "[ho-copy]",
+            "Checked out folder/ in ",
+            "a working copy of your own branch of the Space's folder as it is now."
+          ]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ho-copy-write",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ho-copy-checkout-said"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "write",
+              "path": "folder/copied.txt",
+              "text": "copied-before-hand-over\n"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ho-copy-write-said",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ho-copy"
+        },
+        "match": {
+          "messageIncludes": [
+            "[ho-copy]",
+            "Made folder/copied.txt in your own working copy of folder/"
+          ]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ho-copy-pause",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ho-copy-write-said"
+        },
+        "actions": [
+          {
+            "say": "Written."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ho-copy-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "ho-copy"
+              }
+            }
+          },
+          "select": "/data/task/attempts/0/status"
+        },
+        "pointer": "",
+        "expect": {
+          "equals": "completed"
+        },
+        "timeoutMs": 20000,
+        "retryStatuses": [404, 409, 503]
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "completed"
+          }
+        }
+      ],
+      "retain": ""
+    },
+    {
+      "id": "ho-head-on-first",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "gateway.internal.accountSettings.get",
+          "filter": {
+            "pointer": "/path",
+            "equals": "computers.json"
+          },
+          "select": "/data/files"
+        },
+        "pointer": "/0/content",
+        "expect": {
+          "contains": {
+            "$concat": [
+              "\"",
+              {
+                "$binding": "paired-space-id"
+              },
+              "\": \"",
+              {
+                "$binding": "paired-first-computer"
+              },
+              "\""
+            ]
+          }
+        },
+        "timeoutMs": 30000,
+        "retryStatuses": [400, 404, 409, 503]
+      },
+      "assert": [
+        {
+          "pointer": "/0/path",
+          "expect": {
+            "equals": "computers.json"
+          }
+        }
+      ],
+      "retain": "/0/path"
+    },
+    {
+      "id": "ho-hand-over",
+      "operation": "env.request",
+      "input": {
+        "method": "POST",
+        "path": "/__outer/desktop/seats-hand-over",
+        "localSecret": true
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": 200
+          }
+        },
+        {
+          "pointer": "/body/data/taken",
+          "expect": {
+            "atLeast": 3
+          }
+        }
+      ],
+      "retain": "/status"
+    },
+    {
+      "id": "ho-first-sleeps",
+      "operation": "env.freeze",
+      "input": {
+        "state": "frozen"
+      },
+      "assert": [
+        {
+          "pointer": "/frozen",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ho-head-on-second",
+      "gateway": "second",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "gateway.internal.accountSettings.get",
+          "filter": {
+            "pointer": "/path",
+            "equals": "computers.json"
+          },
+          "select": "/data/files"
+        },
+        "pointer": "/0/content",
+        "expect": {
+          "contains": {
+            "$concat": [
+              "\"",
+              {
+                "$binding": "paired-space-id"
+              },
+              "\": \"",
+              {
+                "$binding": "paired-second-computer"
+              },
+              "\""
+            ]
+          }
+        },
+        "timeoutMs": 15000,
+        "retryStatuses": [400, 404, 409, 503]
+      },
+      "assert": [
+        {
+          "pointer": "/0/path",
+          "expect": {
+            "equals": "computers.json"
+          }
+        }
+      ],
+      "retain": "/0/path"
+    },
+    {
+      "id": "ho-held-again",
+      "gateway": "second",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.turn",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "ho-held"
+            }
+          },
+          "body": {
+            "text": "ho-held-turn-on-second",
+            "whenBusy": "followUp",
+            "key": "ho-held-again"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "oneOf": [200, 202]
+          }
+        }
+      ]
+    },
+    {
+      "id": "ho-held-on-second",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ho-held"
+        },
+        "match": {
+          "messageIncludes": ["ho-held-turn-on-second"]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/gateway",
+          "expect": {
+            "equals": "second"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ho-held-read",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ho-held-on-second"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "read",
+              "path": "folder/held.txt"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ho-held-read-said",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ho-held"
+        },
+        "match": {
+          "messageIncludes": [
+            "[ho-held]",
+            "folder/held.txt, lines 1",
+            "held-before-hand-over"
+          ]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/gateway",
+          "expect": {
+            "equals": "second"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ho-held-merge",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ho-held-read-said"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "merge"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ho-held-merge-said",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ho-held"
+        },
+        "match": {
+          "messageIncludes": ["[ho-held]", "Merged your changes into folder."]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/gateway",
+          "expect": {
+            "equals": "second"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ho-held-end",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ho-held-merge-said"
+        },
+        "actions": [
+          {
+            "say": "Merged."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ho-copy-again",
+      "gateway": "second",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.turn",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "ho-copy"
+            }
+          },
+          "body": {
+            "text": "ho-copy-turn-on-second",
+            "whenBusy": "followUp",
+            "key": "ho-copy-again"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "oneOf": [200, 202]
+          }
+        }
+      ]
+    },
+    {
+      "id": "ho-copy-on-second",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ho-copy"
+        },
+        "match": {
+          "messageIncludes": ["ho-copy-turn-on-second"]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/gateway",
+          "expect": {
+            "equals": "second"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ho-copy-read",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ho-copy-on-second"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "read",
+              "path": "folder/copied.txt"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ho-copy-read-said",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ho-copy"
+        },
+        "match": {
+          "messageIncludes": [
+            "[ho-copy]",
+            "folder/copied.txt, lines 1",
+            "copied-before-hand-over"
+          ]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/gateway",
+          "expect": {
+            "equals": "second"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ho-copy-merge",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ho-copy-read-said"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "merge"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ho-copy-merge-said",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ho-copy"
+        },
+        "match": {
+          "messageIncludes": ["[ho-copy]", "Merged your changes into folder."]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/gateway",
+          "expect": {
+            "equals": "second"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ho-copy-end",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ho-copy-merge-said"
+        },
+        "actions": [
+          {
+            "say": "Merged."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ho-first-wakes",
+      "operation": "env.freeze",
+      "input": {
+        "state": "thawed"
+      },
+      "assert": [
+        {
+          "pointer": "/frozen",
+          "expect": {
+            "equals": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "ho-first-takes-back",
+      "operation": "env.request",
+      "input": {
+        "method": "POST",
+        "path": "/__outer/desktop/seats-take-back",
+        "localSecret": true
+      },
+      "retain": "/status",
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": 200
+          }
+        },
+        {
+          "pointer": "/body/data/asked",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ho-first-back-on-second",
+      "gateway": "second",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "users.me.spaces.executionSettings.get",
+          "input": {
+            "path": {
+              "spaceSlug": "scenarios"
+            }
+          },
+          "select": "/data/managerComputers/0"
+        },
+        "pointer": "/computer/computerId",
+        "expect": {
+          "equals": {
+            "$binding": "paired-first-computer"
+          }
+        },
+        "timeoutMs": 30000,
+        "retryStatuses": [400, 404, 409, 503]
+      },
+      "retain": "/computer/computerId",
+      "assert": [
+        {
+          "pointer": "/thinksHere",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ho-held-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "ho-held"
+        },
+        "timeoutMs": 90000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ho-copy-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "ho-copy"
+        },
+        "timeoutMs": 90000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ho-reader",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "ho-reader",
+            "space": {
+              "$binding": "paired-space-id"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "ho-reader",
+                "goal": {
+                  "statement": "Read what landed. [ho-reader]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ho-reader-first",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ho-reader"
+        },
+        "match": {
+          "messageIncludes": ["[ho-reader]"]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ho-reader-held",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ho-reader-first"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "read",
+              "path": "folder/held.txt",
+              "origin": true
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ho-reader-held-said",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ho-reader"
+        },
+        "match": {
+          "messageIncludes": ["[ho-reader]", "held-before-hand-over"]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ho-reader-copied",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ho-reader-held-said"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "read",
+              "path": "folder/copied.txt",
+              "origin": true
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ho-reader-copied-said",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ho-reader"
+        },
+        "match": {
+          "messageIncludes": ["[ho-reader]", "copied-before-hand-over"]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ho-reader-end",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ho-reader-copied-said"
+        },
+        "actions": [
+          {
+            "say": "Read."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ho-reader-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "ho-reader"
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    }
+  ]
+}

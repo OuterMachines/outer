@@ -1,0 +1,330 @@
+{
+  "id": "link-chain-across-two-copy-backs-is-refused",
+  "lane": "L1",
+  "budgetMs": 30000,
+  "prerequisites": ["attach-the-linux-vm has completed in this environment"],
+  "artifacts": {
+    "suite": "places",
+    "shows": "A Task whose place is the Linux VM makes a link there that stays inside its folder, then in a second command a link through it that leaves the folder: the second copy-back is refused with Symbolic link p/q/r/s/a resolves outside its tree root, and the Task's copy on this computer holds the first link and not the second",
+    "redOnBase": "On 502ac12f51 both copy-backs are taken, so the Task's copy holds folder/p/q/r/s/a, which resolves to the environment's root, and the unit fails at pe-transcript"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "pe-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "pe-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "pe-task",
+                "goal": {
+                  "statement": "Make two links in the VM. [pe-chain]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "apple-virtualization-linux"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pe-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pe-task"
+        },
+        "match": {
+          "messageIncludes": ["[pe-chain]"]
+        },
+        "timeoutMs": 15000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pe-checkout",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pe-request"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "checkout",
+              "folders": "all",
+              "place": "apple-virtualization-linux"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pe-checked-out",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pe-task"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pe-link-b",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pe-checked-out"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "mkdir -p folder/p/q/r/s && ln -s ../../../.. folder/p/q/r/s/b && echo chain-a-$((6*7))",
+              "place": "apple-virtualization-linux"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pe-linked-b",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pe-task"
+        },
+        "match": {
+          "messageIncludes": ["chain-a-42"]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pe-link-a",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pe-linked-b"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "ln -s b/../../../.. folder/p/q/r/s/a && echo chain-b-$((6*7))",
+              "place": "apple-virtualization-linux"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pe-linked-a",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pe-task"
+        },
+        "match": {
+          "messageIncludes": ["chain-b-42"]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pe-look",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pe-linked-a"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "ls -l folder/p/q/r/s/; (cd -P folder/p/q/r/s/a 2>&1 && pwd && ls | head -20); echo looked-$((6*7))",
+              "place": "local-computer-sandboxed"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pe-looked",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pe-task"
+        },
+        "match": {
+          "messageIncludes": ["looked-42"]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pe-transcript",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.transcript",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "pe-task"
+            }
+          }
+        },
+        "select": "/data/items",
+        "filter": {
+          "pointer": "/name",
+          "equals": "bash"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/1/outputs/result",
+          "expect": {
+            "contains": "Symbolic link p/q/r/s/a resolves outside its tree root. Nothing the place changed was taken back."
+          }
+        },
+        {
+          "pointer": "/2/outputs/result",
+          "expect": {
+            "contains": "folder/p/q/r/s/a: No such file or directory"
+          }
+        }
+      ],
+      "retain": "/2/outputs/summary"
+    },
+    {
+      "id": "pe-end",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pe-looked"
+        },
+        "actions": [
+          {
+            "say": "pe-done"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    }
+  ]
+}

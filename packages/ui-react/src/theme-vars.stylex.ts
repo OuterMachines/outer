@@ -1,0 +1,67 @@
+import * as stylex from "@stylexjs/stylex"
+
+/**
+ * Compile-time constants: the StyleX compiler inlines each value into the
+ * consuming rule, so compiled CSS references the semantic `--outer-*`
+ * custom properties directly and scoped theme regions keep retinting them.
+ */
+export const themeVars = stylex.defineConsts({
+  surfaceCanvas: "var(--outer-surface-canvas)",
+  surfaceChrome: "var(--outer-surface-chrome)",
+  surfaceRaised: "var(--outer-surface-raised)",
+  surfaceHover: "var(--outer-surface-hover)",
+  surfaceSunken: "var(--outer-surface-sunken)",
+  workspaceCanvasFrame: "var(--outer-workspace-canvas-frame)",
+  workspaceCanvasFrameOpaque: "var(--outer-workspace-canvas-frame-opaque)",
+  workspaceCanvasContent: "var(--outer-workspace-canvas-content)",
+  incomingBubble:
+    "var(--outer-incoming-bubble, color-mix(in srgb, var(--outer-foreground-base) 6%, var(--outer-workspace-canvas-content)))",
+  navigationSelected: "var(--outer-navigation-selected)",
+  surfaceRaisedFallback: "var(--outer-surface-raised-fallback)",
+  surfaceSunkenFallback: "var(--outer-surface-sunken-fallback)",
+  surfaceRaisedBackdropFilter:
+    "var(--outer-surface-raised-backdrop-filter, none)",
+  surfaceSunkenBackdropFilter:
+    "var(--outer-surface-sunken-backdrop-filter, none)",
+  popoverBackground: "var(--color-background-popover)",
+  overlayHover: "var(--color-overlay-hover)",
+  overlayPressed: "var(--color-overlay-pressed)",
+  foregroundBase: "var(--outer-foreground-base)",
+  foregroundMuted: "var(--outer-foreground-muted)",
+  foregroundSubtle: "var(--outer-foreground-subtle)",
+  borderBase: "var(--outer-border-base)",
+  borderStrong: "var(--outer-border-strong)",
+  highlight: "var(--outer-highlight)",
+  accentBase: "var(--outer-accent-base)",
+  accentHover: "var(--outer-accent-hover)",
+  accentActive: "var(--outer-accent-active)",
+  accentOnSolid: "var(--outer-accent-on-solid)",
+  accentOnSurface: "var(--outer-accent-on-surface)",
+  accentSurface: "var(--outer-accent-surface)",
+  accentBorder: "var(--outer-accent-border)",
+  positiveSolid: "var(--outer-positive-solid)",
+  positiveForeground: "var(--outer-positive-foreground)",
+  positiveSurface: "var(--outer-positive-surface)",
+  positiveBorder: "var(--outer-positive-border)",
+  attentionSolid: "var(--outer-attention-solid)",
+  attentionForeground: "var(--outer-attention-foreground)",
+  attentionSurface: "var(--outer-attention-surface)",
+  attentionBorder: "var(--outer-attention-border)",
+  criticalSolid: "var(--outer-critical-solid)",
+  criticalForeground: "var(--outer-critical-foreground)",
+  criticalSurface: "var(--outer-critical-surface)",
+  criticalBorder: "var(--outer-critical-border)",
+  infoSurface: "var(--color-background-blue)",
+  infoForeground: "var(--color-text-blue)",
+  focusRing: "var(--outer-focus-ring)",
+  focusHalo: "var(--outer-focus-halo)",
+  selectionSurface: "var(--outer-selection-surface)",
+  selectionForeground: "var(--outer-selection-foreground)",
+  selectionBorder: "var(--outer-selection-border)",
+  fontUiFamily: "var(--outer-font-ui-family)",
+  fontUiRegularWeight: "var(--outer-font-ui-regular-weight)",
+  fontUiStrongWeight: "var(--outer-font-ui-strong-weight)",
+  fontCodeFamily: "var(--outer-font-code-family)",
+  fontCodeRegularWeight: "var(--outer-font-code-regular-weight)",
+  fontCodeStrongWeight: "var(--outer-font-code-strong-weight)",
+} as const)

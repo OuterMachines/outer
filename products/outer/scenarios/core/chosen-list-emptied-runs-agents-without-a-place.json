@@ -1,0 +1,852 @@
+{
+  "id": "chosen-list-emptied-runs-agents-without-a-place",
+  "lane": "L2",
+  "budgetMs": 150000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment",
+    "space-made-with-agent-plugins-runs-a-task has made the shared sandbox-only Space made-ready"
+  ],
+  "artifacts": {
+    "suite": "core",
+    "step": "execution-core 4A",
+    "shows": "A Space whose person chose the sandbox for its Tasks and has since detached it attaches no place: the choice stands and is shown as an empty order for agents and for programs, a turn on a Task already there reaches the model with the line that the Space has no place and is offered no shell, since no place hosts the harness's file and shell tools, and the turn ends, a new agent Task is admitted and reaches the model the same way, a new program is refused, and once the sandbox is attached and chosen again the next turn is offered the shell again and runs in it"
+  },
+  "requires": ["space", "harness", "mr-space", "mr-done"],
+  "steps": [
+    {
+      "id": "em-attached",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.get",
+        "input": {
+          "path": {
+            "spaceSlug": "made-ready"
+          }
+        },
+        "select": "/data/places"
+      },
+      "retain": "/*/placeId",
+      "assert": [
+        {
+          "pointer": "/*/placeId",
+          "expect": {
+            "equals": [
+              "local-computer-sandboxed",
+              "local-computer-unsafe",
+              "local-computer"
+            ]
+          }
+        },
+        {
+          "pointer": "/*/attached",
+          "expect": {
+            "equals": [true, false, false]
+          }
+        },
+        {
+          "pointer": "/*/isDefault",
+          "expect": {
+            "equals": [true, false, false]
+          }
+        }
+      ]
+    },
+    {
+      "id": "em-execution",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "made-ready"
+          },
+          "body": {
+            "kind": "select_execution",
+            "choiceId": "[\"pi\",\"pi-model\",\"anthropic:claude-haiku-4-5\"]"
+          }
+        },
+        "select": "/data/selectedChoiceId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "em-order",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.get",
+        "input": {
+          "path": {
+            "spaceSlug": "made-ready"
+          }
+        },
+        "select": "/data/placeOrder"
+      },
+      "assert": [
+        {
+          "pointer": "/agents/chosen",
+          "expect": {
+            "equals": true
+          }
+        },
+        {
+          "pointer": "/agents/places/*/placeId",
+          "expect": {
+            "equals": ["local-computer-sandboxed"]
+          }
+        },
+        {
+          "pointer": "/programs/chosen",
+          "expect": {
+            "equals": true
+          }
+        },
+        {
+          "pointer": "/programs/places/*/placeId",
+          "expect": {
+            "equals": ["local-computer-sandboxed"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "em-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "em-task",
+            "space": {
+              "$binding": "mr-space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "em-task",
+                "goal": {
+                  "statement": "Answer each turn briefly and wait for the next one. [made-ready]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "standing": true
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "em-request-one",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": [
+            "Answer each turn briefly and wait for the next one. [made-ready]"
+          ],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "em-first",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "em-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/number",
+          "expect": {
+            "equals": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "em-answer-one",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "em-request-one"
+        },
+        "actions": [
+          {
+            "say": "First turn done."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "em-first-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "em-task"
+        },
+        "attemptId": {
+          "$binding": "em-first",
+          "pointer": "/attempt/attemptId"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/endedAt",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "em-detach-sandbox",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "made-ready"
+          },
+          "body": {
+            "kind": "detach_place",
+            "placeId": "local-computer-sandboxed"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "em-order-emptied",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.get",
+        "input": {
+          "path": {
+            "spaceSlug": "made-ready"
+          }
+        },
+        "select": "/data/placeOrder"
+      },
+      "assert": [
+        {
+          "pointer": "/agents/chosen",
+          "expect": {
+            "equals": true
+          }
+        },
+        {
+          "pointer": "/agents/places/*/placeId",
+          "expect": {
+            "equals": []
+          }
+        },
+        {
+          "pointer": "/programs/chosen",
+          "expect": {
+            "equals": true
+          }
+        },
+        {
+          "pointer": "/programs/places/*/placeId",
+          "expect": {
+            "equals": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "em-turn",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.turn",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "em-task"
+            }
+          },
+          "body": {
+            "text": "A turn while the Space has no place. [made-ready]",
+            "key": "em-turn"
+          }
+        }
+      },
+      "retain": "/ok",
+      "assert": [
+        {
+          "pointer": "/ok",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "em-request-noplace",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": [
+            "A turn while the Space has no place. [made-ready]",
+            "This Space has no place, so your commands are refused"
+          ],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 30000,
+        "taskId": {
+          "$binding": "em-task"
+        }
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/conversation/tools/*/name",
+          "expect": {
+            "noneEquals": "bash"
+          }
+        }
+      ]
+    },
+    {
+      "id": "em-answer-noplace",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "em-request-noplace"
+        },
+        "actions": [
+          {
+            "say": "Nothing can run: this Space has no place."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "em-noplace-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "em-task"
+              }
+            }
+          },
+          "select": "/data/task"
+        },
+        "pointer": "/attempts/1/status",
+        "expect": {
+          "equals": "completed"
+        },
+        "timeoutMs": 30000,
+        "retryStatuses": [404, 409, 503]
+      },
+      "retain": "/status",
+      "assert": [
+        {
+          "pointer": "/attempts/1/status",
+          "expect": {
+            "equals": "completed"
+          }
+        },
+        {
+          "pointer": "/attempts/1/place/placeId",
+          "expect": {
+            "equals": "unplaced"
+          }
+        }
+      ]
+    },
+    {
+      "id": "em-new-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "em-new-task",
+            "space": {
+              "$binding": "mr-space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "em-new-task",
+                "goal": {
+                  "statement": "Answer once, then finish. [made-ready-new]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "em-new-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": [
+            "Answer once, then finish. [made-ready-new]",
+            "This Space has no place, so your commands are refused"
+          ],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 30000,
+        "taskId": {
+          "$binding": "em-new-task"
+        }
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "em-new-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "em-new-request"
+        },
+        "actions": [
+          {
+            "say": "Done with no place."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "em-new-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "em-new-task"
+              }
+            }
+          },
+          "select": "/data/task"
+        },
+        "pointer": "/attempts/0/status",
+        "expect": {
+          "equals": "completed"
+        },
+        "timeoutMs": 30000,
+        "retryStatuses": [404, 409, 503]
+      },
+      "retain": "/status",
+      "assert": [
+        {
+          "pointer": "/attempts/0/status",
+          "expect": {
+            "equals": "completed"
+          }
+        },
+        {
+          "pointer": "/attempts/0/place/placeId",
+          "expect": {
+            "equals": "unplaced"
+          }
+        }
+      ]
+    },
+    {
+      "id": "em-new-program",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "em-new-program",
+            "space": {
+              "$binding": "mr-space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "em-new-program",
+                "goal": {
+                  "statement": "Print once. [made-ready-program]",
+                  "details": null
+                },
+                "executor": {
+                  "kind": "program",
+                  "language": "shell",
+                  "source": "printf made-ready-program"
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "/error/refusal/status",
+          "expect": {
+            "equals": 400
+          }
+        }
+      ],
+      "expectError": "operation_failed"
+    },
+    {
+      "id": "em-attach-again",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "made-ready"
+          },
+          "body": {
+            "kind": "attach_place",
+            "placeId": "local-computer-sandboxed"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "em-default-again",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "made-ready"
+          },
+          "body": {
+            "kind": "set_default_place",
+            "placeId": "local-computer-sandboxed"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "em-order-again",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.get",
+        "input": {
+          "path": {
+            "spaceSlug": "made-ready"
+          }
+        },
+        "select": "/data/placeOrder"
+      },
+      "assert": [
+        {
+          "pointer": "/agents/chosen",
+          "expect": {
+            "equals": true
+          }
+        },
+        {
+          "pointer": "/agents/places/*/placeId",
+          "expect": {
+            "equals": ["local-computer-sandboxed"]
+          }
+        },
+        {
+          "pointer": "/programs/chosen",
+          "expect": {
+            "equals": true
+          }
+        },
+        {
+          "pointer": "/programs/places/*/placeId",
+          "expect": {
+            "equals": ["local-computer-sandboxed"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "em-turn-again",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.turn",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "em-task"
+            }
+          },
+          "body": {
+            "text": "A turn after the sandbox is attached again. [made-ready]",
+            "key": "em-turn-again"
+          }
+        }
+      },
+      "retain": "/ok",
+      "assert": [
+        {
+          "pointer": "/ok",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "em-request-again",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": [
+            "A turn after the sandbox is attached again. [made-ready]"
+          ],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/conversation/tools/*/name",
+          "expect": {
+            "contains": "bash"
+          }
+        }
+      ]
+    },
+    {
+      "id": "em-third",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "em-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/number",
+          "expect": {
+            "equals": 3
+          }
+        }
+      ]
+    },
+    {
+      "id": "em-answer-again",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "em-request-again"
+        },
+        "actions": [
+          {
+            "say": "Running again."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "em-last-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "em-task"
+        },
+        "attemptId": {
+          "$binding": "em-third",
+          "pointer": "/attempt/attemptId"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "em-cancel",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.cancel",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "em-task"
+            }
+          },
+          "body": {
+            "reason": "Shared scenario Space cleanup",
+            "key": "em-cancel"
+          }
+        }
+      },
+      "retain": "/ok",
+      "assert": [
+        {
+          "pointer": "/ok",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    }
+  ]
+}

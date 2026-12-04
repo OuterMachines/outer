@@ -1,0 +1,291 @@
+{
+  "id": "usage-limit-wait-resumes-at-its-reset",
+  "lane": "L2",
+  "budgetMs": 200000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "triggers",
+    "shows": "A run that hits the plan's usage limit waits on a one-time schedule trigger keyed usage-limit at the reset time; at that time its next Attempt starts once, told the limit reset, and the trigger is gone"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "ul-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "ul-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "ul-task",
+                "goal": {
+                  "statement": "Work until the limit. [ul-task]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ul-first",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ul-task"
+        },
+        "match": {
+          "messageIncludes": ["[ul-task]"]
+        },
+        "timeoutMs": 40000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ul-limit",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ul-first"
+        },
+        "actions": [
+          {
+            "usageLimitResetsInSeconds": 45
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ul-waiting",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "ul-task"
+              }
+            }
+          },
+          "select": "/data/task"
+        },
+        "pointer": "/triggers/0/key",
+        "expect": {
+          "equals": "usage-limit"
+        },
+        "timeoutMs": 40000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ul-view",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "ul-task"
+            }
+          }
+        },
+        "select": "/data/task"
+      },
+      "retain": "/attempts/0/settlement",
+      "assert": [
+        {
+          "pointer": "/triggers/0/source/schedule/kind",
+          "expect": {
+            "equals": "once"
+          }
+        },
+        {
+          "pointer": "/triggers/0/nextAt",
+          "expect": {
+            "present": true
+          }
+        },
+        {
+          "pointer": "/attempts/0/settlement/lifecycle",
+          "expect": {
+            "equals": "waiting"
+          }
+        },
+        {
+          "pointer": "/attempts/0/settlement/continuation/kind",
+          "expect": {
+            "equals": "await_event"
+          }
+        },
+        {
+          "pointer": "/attempts",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ul-resumed",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ul-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "[ul-task]",
+            "The plan's usage limit was reached, so this Task waited for it to reset at"
+          ]
+        },
+        "timeoutMs": 120000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ul-after",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "ul-task"
+            }
+          }
+        },
+        "select": "/data/task"
+      },
+      "retain": "/attempts/0/status",
+      "assert": [
+        {
+          "pointer": "/triggers",
+          "expect": {
+            "present": false
+          }
+        },
+        {
+          "pointer": "/attempts",
+          "expect": {
+            "length": 2
+          }
+        },
+        {
+          "pointer": "/attempts/0/status",
+          "expect": {
+            "equals": "failed"
+          }
+        },
+        {
+          "pointer": "/attempts/0/settlement/terminalOutcome/summary",
+          "expect": {
+            "contains": "so this run waited for it to reset at"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ul-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ul-resumed"
+        },
+        "actions": [
+          {
+            "say": "Carried on."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ul-no-second",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ul-task"
+        },
+        "match": {
+          "messageIncludes": ["usage limit was reached"]
+        },
+        "timeoutMs": 10000
+      },
+      "expectError": "deadline_exceeded",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,404 @@
+{
+  "id": "plugin-installs-from-the-marketplace",
+  "lane": "L2",
+  "budgetMs": 120000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment",
+    "The Gateway reads its plugin marketplace at %{marketplace}, where publish:plugins published this checkout's plugins"
+  ],
+  "artifacts": {
+    "suite": "plugin-marketplace",
+    "shows": "Plugins from a hosted marketplace, installed-from-the-marketplace: the Gateway read its marketplace and lists tailscale-for-agents, which the app does not ship, from it; the plugin is installed, downloaded from the marketplace, turned on in a Space, its skill is turned on there, and a Task reads its skill with task_files without the marker a later build adds"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "mi-feed",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.list",
+        "select": "/data/marketplaces/0"
+      },
+      "assert": [
+        {
+          "pointer": "/address",
+          "expect": {
+            "equals": "%{marketplace}"
+          }
+        },
+        {
+          "pointer": "/reachable",
+          "expect": {
+            "equals": true
+          }
+        },
+        {
+          "pointer": "/lastReadAt",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mi-listed",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.list",
+        "select": "/data/plugins",
+        "filter": {
+          "pointer": "/pluginId",
+          "equals": "tailscale-for-agents"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/marketplace",
+          "expect": {
+            "equals": "outer"
+          }
+        },
+        {
+          "pointer": "/0/default",
+          "expect": {
+            "equals": false
+          }
+        },
+        {
+          "pointer": "/0/installed",
+          "expect": {
+            "equals": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "mi-install",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.install",
+        "input": {
+          "path": {
+            "pluginId": "tailscale-for-agents"
+          },
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "commandId": "mi-install",
+            "reason": "a plugin the app does not ship",
+            "occurredAt": "2026-10-27T00:00:00.000Z"
+          }
+        },
+        "timeoutMs": 30000,
+        "select": "/data/action"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "install"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mi-passwords",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.enable",
+        "input": {
+          "path": {
+            "pluginId": "passwords"
+          },
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "commandId": "mi-passwords",
+            "reason": "tailscale-for-agents requires passwords",
+            "occurredAt": "2026-10-27T00:00:00.000Z",
+            "space": "scenarios",
+            "grants": {
+              "passwords": true
+            }
+          }
+        },
+        "select": "/data/action"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "enable"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mi-enable",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.enable",
+        "input": {
+          "path": {
+            "pluginId": "tailscale-for-agents"
+          },
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "commandId": "mi-enable",
+            "reason": "a plugin the app does not ship",
+            "occurredAt": "2026-10-27T00:00:00.000Z",
+            "space": "scenarios"
+          }
+        },
+        "select": "/data"
+      },
+      "retain": "/plugin/checksum",
+      "assert": [
+        {
+          "pointer": "/action",
+          "expect": {
+            "equals": "enable"
+          }
+        },
+        {
+          "pointer": "/plugin/enabled",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mi-skill-on",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.moduleMutations.apply",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "mutations": [
+              {
+                "type": "skill.policy.set",
+                "skillId": "tailscale-for-agents",
+                "enabled": true
+              }
+            ]
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mi-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "mi-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "mi-task",
+                "goal": {
+                  "statement": "Read the skill named tailscale-for-agents before you answer. This Task runs on the build installed from the marketplace.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mi-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "mi-task"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "capture": [
+        {
+          "as": "mi-skill-path",
+          "pointer": "/0/conversation/system",
+          "pattern": "(\\S+/tailscale-for-agents/SKILL\\.md)"
+        }
+      ],
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "mi-read",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "mi-request"
+        },
+        "actions": [
+          {
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/outer/checkout/actions/0/tool"
+            },
+            "input": {
+              "action": "read",
+              "path": {
+                "$binding": "mi-skill-path"
+              }
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mi-after-read",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "mi-task"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "mi-skill-text",
+      "operation": "model.requests",
+      "input": {
+        "match": {
+          "messageIncludes": [
+            "Read the skill named tailscale-for-agents before you answer. This Task runs on the build installed from the marketplace.",
+            "name: tailscale-for-agents"
+          ],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "occurrencesOf": ["%{marker}"]
+      },
+      "retain": "/count",
+      "assert": [
+        {
+          "pointer": "/count",
+          "expect": {
+            "equals": 1
+          }
+        },
+        {
+          "pointer": "/requests/0/occurrences/0/count",
+          "expect": {
+            "equals": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "mi-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "mi-after-read"
+        },
+        "actions": [
+          {
+            "say": "Read the skill."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mi-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "mi-task"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    }
+  ]
+}

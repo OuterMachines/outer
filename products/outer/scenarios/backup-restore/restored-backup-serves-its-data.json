@@ -1,0 +1,663 @@
+{
+  "id": "restored-backup-serves-its-data",
+  "lane": "L2",
+  "budgetMs": 300000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment",
+    "The environment's Gateway takes scheduled backups"
+  ],
+  "artifacts": {
+    "suite": "backup-restore",
+    "shows": "A computer restored from its newest backup onto an empty disk starts as a new computer and reads its settled Task, its conversation and its Space folder as they were before the backup; its person signs in to it again and sets the model provider's key again, since backups hold no secrets"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "rs-file-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "rs-file-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "rs-file-task",
+                "goal": {
+                  "statement": "Write one file with your own write tool, merge it, then finish.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rs-file-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "rs-file-task"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "rs-file-write-checkout",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "rs-file-request" },
+        "actions": {
+          "$binding": "harness",
+          "pointer": "/outer/checkout/actions"
+        }
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "rs-file-write-checked-out",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "rs-file-task" },
+        "match": { "$binding": "harness", "pointer": "/turn" },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "rs-file-write",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "rs-file-write-checked-out" },
+        "actions": {
+          "$binding": "harness",
+          "pointer": "/native/writeB/actions"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rs-file-after-write",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "rs-file-task"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "rs-file-merge",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "rs-file-after-write"
+        },
+        "actions": {
+          "$binding": "harness",
+          "pointer": "/outer/merge/actions"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rs-file-after-merge",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "rs-file-task"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "rs-file-settle",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "rs-file-after-merge"
+        },
+        "actions": {
+          "$binding": "harness",
+          "pointer": "/outer/settle/actions"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rs-file-after-settle",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "rs-file-task"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "rs-file-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "rs-file-after-settle"
+        },
+        "actions": [
+          {
+            "say": "Wrote and merged the file."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rs-file-settled",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "rs-file-task"
+        },
+        "timeoutMs": 20000,
+        "settled": true
+      },
+      "assert": [
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rs-file-before",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "rs-file-task"
+            }
+          }
+        },
+        "select": "/data/task/settlement"
+      },
+      "assert": [
+        {
+          "pointer": "/terminalOutcome/summary",
+          "expect": {
+            "equals": "Wrote and merged the file."
+          }
+        }
+      ]
+    },
+    {
+      "id": "rs-file-content-before",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "rs-file-task"
+            }
+          }
+        },
+        "select": "/data/task/content"
+      },
+      "assert": [
+        {
+          "pointer": "/turns",
+          "expect": {
+            "minLength": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "rs-chat",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "turns.submit",
+        "input": {
+          "body": {
+            "idempotencyKey": "rs-chat",
+            "to": {
+              "kind": "space",
+              "spaceId": {
+                "$binding": "space"
+              }
+            },
+            "submission": {
+              "kind": "prompt",
+              "parts": [
+                {
+                  "kind": "text",
+                  "text": "Say something I can find after a restore."
+                }
+              ]
+            },
+            "requestedAt": "2026-11-11T00:00:00.000Z"
+          }
+        },
+        "select": "/data/outcome/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rs-chat-message",
+      "operation": "model.respond",
+      "input": {
+        "taskId": {
+          "$binding": "rs-chat"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000,
+        "actions": [
+          {
+            "tool": "send_message",
+            "input": {
+              "text": "restore-chat-reply"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rs-chat-end",
+      "operation": "model.respond",
+      "input": {
+        "taskId": {
+          "$binding": "rs-chat"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000,
+        "actions": [
+          {
+            "say": "Said something to find after a restore."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rs-chat-attempt",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "rs-chat"
+        }
+      },
+      "retain": "/attempt/attemptId",
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rs-chat-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "rs-chat"
+        },
+        "attemptId": {
+          "$binding": "rs-chat-attempt"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/attempt/outcome",
+      "assert": [
+        {
+          "pointer": "/attempt/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rs-chat-before",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.transcript",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "rs-chat"
+            }
+          }
+        },
+        "select": "/data/items"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "minLength": 2
+          }
+        }
+      ]
+    },
+    {
+      "id": "rs-folder-before",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "spaceFolders.list",
+        "input": {
+          "query": {
+            "spaceId": {
+              "$binding": "space"
+            }
+          }
+        },
+        "select": "/data/folders"
+      },
+      "assert": [
+        {
+          "pointer": "/*/displayName",
+          "expect": {
+            "equals": ["Space folder"]
+          }
+        }
+      ],
+      "retain": "/*/folderId"
+    },
+    {
+      "id": "rs-restore",
+      "operation": "env.restore",
+      "input": {
+        "timeoutMs": 120000
+      },
+      "assert": [
+        {
+          "pointer": "/restored",
+          "expect": {
+            "equals": true
+          }
+        },
+        {
+          "pointer": "/current/computerId",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rs-file-after",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "rs-file-task"
+            }
+          }
+        },
+        "select": "/data/task/settlement"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": {
+              "$binding": "rs-file-before"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "rs-file-content-after",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "rs-file-task"
+            }
+          }
+        },
+        "select": "/data/task/content"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": {
+              "$binding": "rs-file-content-before"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "rs-chat-after",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.transcript",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "rs-chat"
+            }
+          }
+        },
+        "select": "/data/items"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": {
+              "$binding": "rs-chat-before"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "rs-folder-after",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "spaceFolders.list",
+        "input": {
+          "query": {
+            "spaceId": {
+              "$binding": "space"
+            }
+          }
+        },
+        "select": "/data/folders"
+      },
+      "assert": [
+        {
+          "pointer": "/*/folderId",
+          "expect": {
+            "equals": {
+              "$binding": "rs-folder-before"
+            }
+          }
+        },
+        {
+          "pointer": "/*/status",
+          "expect": {
+            "equals": ["active"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "rs-key-again",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.auth.providers.apiKey.set",
+        "input": {
+          "path": {
+            "providerId": "anthropic"
+          },
+          "body": {
+            "apiKey": "sk-ant-scripted-scenarios"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    }
+  ]
+}

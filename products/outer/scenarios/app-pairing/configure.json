@@ -1,0 +1,20 @@
+{
+  "id": "configure",
+  "lane": "L1",
+  "budgetMs": 10000,
+  "prerequisites": [
+    "The driver has started its isolated Gateway and scripted model server and set up its account"
+  ],
+  "artifacts": {
+    "suite": "app-pairing",
+    "shows": "A fresh isolated Gateway whose account the driver set up after it started, with no Space yet and every model request held"
+  },
+  "steps": [
+    {
+      "id": "app-pairing-hold",
+      "operation": "model.hold",
+      "input": { "enabled": true },
+      "assert": [{ "pointer": "/configured", "expect": { "equals": true } }]
+    }
+  ]
+}

@@ -1,0 +1,153 @@
+import type { ResourceObserverPublisher } from "@outer/constellation"
+import { Effect, Layer, Schema } from "effect"
+
+import {
+  appSettingsUnavailable,
+  type AppSettingsGeneralPatch,
+  type AppSettingsRecord,
+  type AppSettingsRecordEncoded,
+  AppSettingsRecordSchema,
+  AppSettingsGeneralPatchSchema,
+} from "#internal/app-settings-contract"
+import {
+  OuterClientAppSettings,
+  type OuterClientAppSettingsService,
+} from "#internal/app-settings"
+
+export const AppSettingsFixtureId = "app-settings-record" as const
+
+const decodeRecord = Schema.decodeUnknownSync(AppSettingsRecordSchema, {
+  onExcessProperty: "error",
+})
+const encodeRecord = Schema.encodeSync(AppSettingsRecordSchema)
+
+/** The mock's General page: everything on, stable channel. */
+export const APP_SETTINGS_FIXTURE_RECORD: AppSettingsRecord = decodeRecord({
+  version: 1,
+  account: {
+    name: "Sam Rivera",
+    description: "Manage your account, plan, and usage.",
+  },
+  general: {
+    launchAtLogin: true,
+    menuBar: true,
+    installUpdatesAutomatically: true,
+    updateChannel: "stable",
+  },
+  updateChannels: ["stable", "beta", "local"],
+  updates: { currentVersion: "0.42.0", status: "up-to-date" },
+  releaseServer: { address: "http://127.0.0.1:47100/" },
+  commandLine: { onPath: false },
+  resetData: {},
+})
+
+const definedEntries = ({
+  releaseServerAddress: _releaseServerAddress,
+  ...patch
+}: AppSettingsGeneralPatch): Partial<AppSettingsRecord["general"]> =>
+  Schema.decodeUnknownSync(AppSettingsGeneralPatchSchema)(
+    Object.fromEntries(
+      Object.entries(patch).filter(([, value]) => value !== undefined),
+    ),
+  )
+
+const releaseServerAfter = (
+  record: AppSettingsRecord,
+  address: string | undefined,
+) =>
+  address === undefined || record.releaseServer === undefined
+    ? Effect.succeed(record.releaseServer)
+    : Effect.try(() => new URL(address.trim())).pipe(
+        Effect.filterOrFail(
+          (url) =>
+            url.protocol === "https:" ||
+            (url.protocol === "http:" &&
+              /^(?:127\.\d+\.\d+\.\d+|localhost|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d+\.\d+|(?:[a-z0-9-]+\.)+ts\.net)$/u.test(
+                url.hostname,
+              )),
+        ),
+        Effect.map((url) => ({
+          address: `${url.origin}${url.pathname.replace(/\/$/u, "")}/`,
+        })),
+        Effect.mapError(appSettingsUnavailable),
+      )
+
+/**
+ * An in-memory application settings record: every observer receives it as
+ * its initial publication, and each General patch republishes it live.
+ */
+export const makeAppSettingsFixtureLayer = (
+  initial: AppSettingsRecord = APP_SETTINGS_FIXTURE_RECORD,
+): Layer.Layer<OuterClientAppSettings> =>
+  Layer.sync(OuterClientAppSettings, () => {
+    let record = initial
+    const subscribers = new Set<
+      ResourceObserverPublisher<AppSettingsRecordEncoded>
+    >()
+    const publishRecord = () => {
+      const encoded = encodeRecord(record)
+      return Effect.forEach(
+        Array.from(subscribers),
+        (subscriber) => subscriber.live(encoded),
+        { discard: true },
+      )
+    }
+    const service: OuterClientAppSettingsService = {
+      observe: ({ publish }) =>
+        Effect.gen(function* () {
+          yield* publish.initial(encodeRecord(record))
+          yield* publish.drain
+          subscribers.add(publish)
+          yield* Effect.addFinalizer(() =>
+            Effect.sync(() => {
+              subscribers.delete(publish)
+            }),
+          )
+          yield* Effect.never
+        }),
+      updateGeneral: ({ patch }) =>
+        Effect.gen(function* () {
+          const releaseServer = yield* releaseServerAfter(
+            record,
+            patch.releaseServerAddress,
+          )
+          record = {
+            ...record,
+            general: { ...record.general, ...definedEntries(patch) },
+            ...(releaseServer === undefined ? {} : { releaseServer }),
+          }
+          yield* publishRecord()
+        }),
+      runUpdate: ({ step }) =>
+        Effect.suspend(() => {
+          if (record.updates === undefined) return Effect.void
+          record = {
+            ...record,
+            updates:
+              step === "check"
+                ? {
+                    ...record.updates,
+                    status: "available",
+                    availableVersion: "0.43.0",
+                  }
+                : { ...record.updates, status: "downloaded" },
+          }
+          return publishRecord()
+        }),
+      changeCommandLine: ({ step }) =>
+        Effect.suspend(() => {
+          if (record.commandLine === undefined) return Effect.void
+          record = {
+            ...record,
+            commandLine:
+              step === "install"
+                ? { installedPath: "/opt/homebrew/bin/outer", onPath: true }
+                : { onPath: false },
+          }
+          return publishRecord()
+        }),
+      resetData: Effect.void,
+      signOut: Effect.void,
+    }
+    return service
+  })

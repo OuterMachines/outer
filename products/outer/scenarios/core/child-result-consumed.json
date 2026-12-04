@@ -1,0 +1,414 @@
+{
+  "id": "child-result-consumed",
+  "lane": "L2",
+  "budgetMs": 150000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "core",
+    "shows": "The model calls create_task; the child, listed on the sandbox, becomes a dependency of its parent; when the parent's turn ends the parent shows as waiting on the child; the child runs on the sandbox and its turn ends with it done, not settled; the parent gets a second Attempt whose dependency results name the child and whose model request carries the child's result and says the child is done; the parent ends its turn done too, and when its person settles it the child settles with it",
+    "owner": "step 4 (settle), for the outcome of the Attempt that ends while its Task waits on a child",
+    "cannotAssert": "The design says an Attempt that ends because its work now waits on a child it created has the outcome waiting; main records it as succeeded, so the unit asserts the Task's waiting status and leaves that Attempt's outcome unasserted"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "parent-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "parent-task",
+            "space": { "$binding": "space" },
+            "roots": true,
+            "trees": [
+              {
+                "key": "parent-task",
+                "goal": {
+                  "statement": "Delegate one piece of work to a child Task, then report its result.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [{ "pointer": "", "expect": { "present": true } }]
+    },
+    {
+      "id": "parent-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "parent-task" },
+        "match": { "$binding": "harness", "pointer": "/turn" },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "parent-running",
+      "operation": "inspect",
+      "input": { "taskId": { "$binding": "parent-task" } },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": { "equals": "local-computer-sandboxed" }
+        },
+        { "pointer": "/attempt/endedAt", "expect": { "present": false } },
+        { "pointer": "/task/outcome", "expect": { "present": false } },
+        { "pointer": "/attempt/number", "expect": { "equals": 1 } }
+      ]
+    },
+    {
+      "id": "parent-creates-child",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "parent-request" },
+        "actions": [
+          {
+            "tool": "create_task",
+            "input": {
+              "nodes": [
+                {
+                  "key": "child",
+                  "goal": {
+                    "statement": "Produce the child result.",
+                    "details": null
+                  },
+                  "executionSelection": {
+                    "$binding": "harness",
+                    "pointer": "/selection"
+                  },
+                  "place": "local-computer-sandboxed"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "parent-after-create",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "parent-task" },
+        "match": {
+          "messageIncludes": [
+            "Delegate one piece of work to a child Task, then report its result."
+          ],
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "parent-depends-on-child",
+      "operation": "inspect",
+      "input": { "taskId": { "$binding": "parent-task" } },
+      "assert": [
+        { "pointer": "/dependencies/taskIds", "expect": { "length": 1 } },
+        {
+          "pointer": "/attempt/attemptId",
+          "expect": {
+            "equals": {
+              "$binding": "parent-running",
+              "pointer": "/attempt/attemptId"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "parent-ends-turn",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "parent-after-create" },
+        "actions": [{ "say": "Waiting for the child." }]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "parent-turn-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": { "$binding": "parent-task" },
+        "attemptId": {
+          "$binding": "parent-running",
+          "pointer": "/attempt/attemptId"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        { "pointer": "/attempt/endedAt", "expect": { "present": true } },
+        { "pointer": "/task/outcome", "expect": { "present": false } }
+      ]
+    },
+    {
+      "id": "parent-waits-on-child",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": { "path": { "taskId": { "$binding": "parent-task" } } },
+        "select": "/data/task"
+      },
+      "retain": "/status",
+      "assert": [
+        { "pointer": "/status", "expect": { "equals": "waiting" } },
+        {
+          "pointer": "/waitingOn",
+          "expect": {
+            "equals": [
+              {
+                "$binding": "parent-depends-on-child",
+                "pointer": "/dependencies/taskIds/0"
+              }
+            ]
+          }
+        },
+        { "pointer": "/attempts", "expect": { "length": 1 } }
+      ]
+    },
+    {
+      "id": "child-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "parent-depends-on-child",
+          "pointer": "/dependencies/taskIds/0"
+        },
+        "match": {
+          "messageIncludes": ["Produce the child result."],
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "child-running",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "parent-depends-on-child",
+          "pointer": "/dependencies/taskIds/0"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": { "equals": "local-computer-sandboxed" }
+        },
+        { "pointer": "/attempt/endedAt", "expect": { "present": false } },
+        { "pointer": "/task/outcome", "expect": { "present": false } },
+        {
+          "pointer": "/task/rootTaskId",
+          "expect": { "equals": { "$binding": "parent-task" } }
+        },
+        { "pointer": "/attempt/number", "expect": { "equals": 1 } }
+      ]
+    },
+    {
+      "id": "child-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "child-request" },
+        "actions": [{ "say": "child-result-ok" }]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "child-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "parent-depends-on-child",
+          "pointer": "/dependencies/taskIds/0"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        { "pointer": "/task/lifecycle", "expect": { "equals": "done" } },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": { "equals": "local-computer-sandboxed" }
+        }
+      ]
+    },
+    {
+      "id": "child-executor",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "parent-depends-on-child",
+              "pointer": "/dependencies/taskIds/0"
+            }
+          }
+        },
+        "select": "/data/task/executor"
+      },
+      "retain": "/kind",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": {
+              "kind": "agent"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "parent-request-two",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "parent-task" },
+        "match": {
+          "messageIncludes": [
+            "Delegate one piece of work to a child Task, then report its result."
+          ],
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "capture": [
+        {
+          "as": "child-result-heard",
+          "pointer": "/0/conversation/messages/*/parts/*/text",
+          "pattern": "child-result-ok"
+        },
+        {
+          "as": "child-done-heard",
+          "pointer": "/0/conversation/messages/*/parts/*/text",
+          "pattern": "is done: it finished its turn"
+        }
+      ],
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "parent-second",
+      "operation": "inspect",
+      "input": { "taskId": { "$binding": "parent-task" } },
+      "assert": [
+        { "pointer": "/attempt/number", "expect": { "equals": 2 } },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": { "equals": "local-computer-sandboxed" }
+        },
+        { "pointer": "/task/outcome", "expect": { "present": false } }
+      ]
+    },
+    {
+      "id": "parent-consumed",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": { "path": { "taskId": { "$binding": "parent-task" } } },
+        "select": "/data/task"
+      },
+      "retain": "/status",
+      "assert": [
+        { "pointer": "/attempts", "expect": { "length": 2 } },
+        {
+          "pointer": "/attempts/1/dependencyResults",
+          "expect": { "length": 1 }
+        },
+        {
+          "pointer": "/attempts/1/dependencyResults/0/taskId",
+          "expect": {
+            "equals": {
+              "$binding": "parent-depends-on-child",
+              "pointer": "/dependencies/taskIds/0"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "parent-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "parent-request-two" },
+        "actions": [{ "say": "The child produced its result." }]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "parent-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": { "$binding": "parent-task" },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        { "pointer": "/task/lifecycle", "expect": { "equals": "done" } }
+      ]
+    },
+    {
+      "id": "child-still-done",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "parent-depends-on-child",
+          "pointer": "/dependencies/taskIds/0"
+        }
+      },
+      "assert": [
+        { "pointer": "/task/lifecycle", "expect": { "equals": "done" } }
+      ]
+    },
+    {
+      "id": "person-settles-parent",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.settle",
+        "input": {
+          "path": { "taskId": { "$binding": "parent-task" } },
+          "body": { "reason": "The parent's result is what I wanted." }
+        },
+        "select": "/data/task/status"
+      },
+      "assert": [{ "pointer": "", "expect": { "equals": "settled" } }]
+    },
+    {
+      "id": "child-settled-with-parent",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "parent-depends-on-child",
+          "pointer": "/dependencies/taskIds/0"
+        },
+        "settled": true,
+        "timeoutMs": 20000
+      },
+      "assert": [
+        { "pointer": "/task/outcome", "expect": { "equals": "succeeded" } }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,9 @@
+diff --git a/package.json b/package.json
+--- a/package.json
++++ b/package.json
+@@ -36,4 +36,5 @@
+     "exports": {
+         ".": {
+             "types": "./out/mod.d.ts",
++            "bun": "./out/web.mjs",
+             "node": "./out/mod.js",

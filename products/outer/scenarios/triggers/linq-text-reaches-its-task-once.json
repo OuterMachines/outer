@@ -1,0 +1,584 @@
+{
+  "id": "linq-text-reaches-its-task-once",
+  "lane": "L2",
+  "budgetMs": 300000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment",
+    "The environment serves the Linq stand-in sites api.linqapp.com, prod.zero-service.linqapp.com and webhook.linqapp.com, and the product's marketplace lists linq"
+  ],
+  "artifacts": {
+    "shows": "With a Linq account added for the person's phone, the Linq app holds its relay; a text from that phone reaches the person's own Task in the sandbox once, its send_message reaches the chat, and a follow-up text in the same chat reaches the same Task once as a turn",
+    "guards": "A fault that reached a person: from 2026-11-21 to 2026-11-22 the Linq app never started, so no text reached Outer"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "lt-linq",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.downloads",
+        "input": {
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "occurredAt": "2026-11-26T00:00:00.000Z",
+            "space": "scenarios",
+            "pluginIds": ["linq"]
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "lt-linq-installed",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "productPlugins.list",
+          "select": "/data/plugins",
+          "filter": {
+            "pointer": "/pluginId",
+            "equals": "linq"
+          }
+        },
+        "pointer": "/0/installed",
+        "expect": {
+          "equals": true
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/0/installed",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "lt-sites",
+      "operation": "env.status",
+      "input": {},
+      "retain": "/sites",
+      "assert": [
+        {
+          "pointer": "/sites/0/hostname",
+          "expect": {
+            "equals": "api.linqapp.com"
+          }
+        }
+      ]
+    },
+    {
+      "id": "lt-addresses",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.plugins.settings.update",
+        "input": {
+          "path": {
+            "pluginId": "linq"
+          },
+          "body": {
+            "settings": {
+              "apiUrl": {
+                "$concat": [
+                  {
+                    "$binding": "lt-sites",
+                    "pointer": "/0/origin"
+                  },
+                  "/api/partner"
+                ]
+              },
+              "backendUrl": {
+                "$binding": "lt-sites",
+                "pointer": "/0/origin"
+              },
+              "relayUrl": {
+                "$binding": "lt-sites",
+                "pointer": "/0/origin"
+              },
+              "relaySocketUrl": {
+                "$concat": [
+                  {
+                    "$binding": "lt-sites",
+                    "pointer": "/0/socketOrigin"
+                  },
+                  "/prod"
+                ]
+              }
+            }
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "lt-account",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.plugins.accounts.change",
+        "input": {
+          "path": {
+            "pluginId": "linq"
+          },
+          "body": {
+            "action": "add",
+            "kindId": "linq",
+            "secret": "outer-fake-linq-guard",
+            "fields": {
+              "phone": "+15550003333"
+            }
+          }
+        },
+        "select": "/data/accountId",
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "lt-enable",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.enable",
+        "input": {
+          "path": {
+            "pluginId": "linq"
+          },
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "commandId": "lt-enable",
+            "reason": "the person texts this Space",
+            "occurredAt": "2026-11-26T00:00:00.000Z",
+            "space": "scenarios"
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ],
+      "acceptError": "operation_failed"
+    },
+    {
+      "id": "lt-choose",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.plugins.accounts.change",
+        "input": {
+          "path": {
+            "pluginId": "linq"
+          },
+          "body": {
+            "action": "choose_for_space",
+            "space": "scenarios",
+            "accountId": {
+              "$binding": "lt-account"
+            }
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "lt-relay",
+      "operation": "wait",
+      "input": {
+        "kind": "log",
+        "match": "Linq relay connected for",
+        "timeoutMs": 30000
+      },
+      "retain": "/cursor",
+      "assert": [
+        {
+          "pointer": "/lines",
+          "expect": {
+            "minLength": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "lt-text",
+      "operation": "env.linq",
+      "input": {
+        "text": {
+          "from": "+15550003333",
+          "body": "Are you there lt-guard-one"
+        }
+      },
+      "retain": "/routed",
+      "assert": [
+        {
+          "pointer": "/routed",
+          "expect": {
+            "equals": true
+          }
+        },
+        {
+          "pointer": "/deliveries/0/delivered",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "lt-turn",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["lt-guard-one"]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "lt-in-sandbox",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "lt-turn",
+          "pointer": "/taskId"
+        }
+      },
+      "retain": "/attempt/placeId",
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "lt-reply",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "lt-turn",
+          "pointer": "/requestId"
+        },
+        "actions": [
+          {
+            "tool": "send_message",
+            "input": {
+              "text": "lt reply one"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "lt-after-reply",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "lt-turn",
+          "pointer": "/taskId"
+        },
+        "match": {
+          "messageIncludes": ["lt-guard-one"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "lt-end",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "lt-after-reply"
+        },
+        "actions": [
+          {
+            "say": "lt done one"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "lt-quiet",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "lt-turn",
+          "pointer": "/taskId"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 5000
+      },
+      "expectError": "deadline_exceeded",
+      "assert": [
+        {
+          "pointer": "/error",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "lt-heard-once",
+      "operation": "model.requests",
+      "input": {
+        "match": {
+          "messageIncludes": ["lt-guard-one"]
+        }
+      },
+      "retain": "/count",
+      "assert": [
+        {
+          "pointer": "/count",
+          "expect": {
+            "equals": 2
+          }
+        }
+      ]
+    },
+    {
+      "id": "lt-reply-in-chat",
+      "operation": "env.linq",
+      "input": {},
+      "retain": "/state/relay",
+      "assert": [
+        {
+          "pointer": "/state/chats/0/messages/*/text",
+          "expect": {
+            "contains": "lt reply one"
+          }
+        }
+      ]
+    },
+    {
+      "id": "lt-follow",
+      "operation": "env.linq",
+      "input": {
+        "text": {
+          "from": "+15550003333",
+          "body": "One more thing lt-guard-two"
+        }
+      },
+      "retain": "/routed",
+      "assert": [
+        {
+          "pointer": "/routed",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "lt-follow-turn",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["lt-guard-two"]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "lt-same-task",
+      "operation": "model.requests",
+      "input": {
+        "taskId": {
+          "$binding": "lt-turn",
+          "pointer": "/taskId"
+        },
+        "match": {
+          "messageIncludes": ["lt-guard-two"]
+        }
+      },
+      "retain": "/count",
+      "assert": [
+        {
+          "pointer": "/count",
+          "expect": {
+            "equals": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "lt-follow-end",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "lt-follow-turn"
+        },
+        "actions": [
+          {
+            "say": "lt done two"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "lt-follow-quiet",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "lt-turn",
+          "pointer": "/taskId"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 5000
+      },
+      "expectError": "deadline_exceeded",
+      "assert": [
+        {
+          "pointer": "/error",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "lt-follow-once",
+      "operation": "model.requests",
+      "input": {
+        "match": {
+          "messageIncludes": ["lt-guard-two"]
+        }
+      },
+      "retain": "/count",
+      "assert": [
+        {
+          "pointer": "/count",
+          "expect": {
+            "equals": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "lt-account-removed",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.plugins.accounts.change",
+        "input": {
+          "path": {
+            "pluginId": "linq"
+          },
+          "body": {
+            "action": "remove",
+            "accountId": {
+              "$binding": "lt-account"
+            }
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    }
+  ]
+}

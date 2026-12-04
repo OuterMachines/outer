@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json.schemastore.org/package.json",
+  "name": "@outer/scripted-model-server",
+  "version": "0.10.0",
+  "private": true,
+  "type": "module",
+  "description": "Test-only scripted model server that speaks Anthropic Messages and OpenAI Responses so proofs drive the real harnesses.",
+  "license": "Apache-2.0",
+  "imports": {
+    "#scripted-model/*": "./src/*.ts"
+  },
+  "exports": {
+    ".": {
+      "types": "./src/server.ts",
+      "development": "./src/server.ts",
+      "default": "./src/server.ts"
+    },
+    "./transcription": {
+      "types": "./src/transcription.ts",
+      "development": "./src/transcription.ts",
+      "default": "./src/transcription.ts"
+    },
+    "./cursor-agent": {
+      "types": "./src/cursor-agent.ts",
+      "development": "./src/cursor-agent.ts",
+      "default": "./src/cursor-agent.ts"
+    },
+    "./realtime-call": {
+      "types": "./src/realtime-call.ts",
+      "development": "./src/realtime-call.ts",
+      "default": "./src/realtime-call.ts"
+    },
+    "./gateway-header": {
+      "types": "./src/gateway-header.ts",
+      "development": "./src/gateway-header.ts",
+      "default": "./src/gateway-header.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "effect-tsgo tsrs --noEmit"
+  },
+  "dependencies": {
+    "@outer/utils": "workspace:*",
+    "@effect/platform-bun": "catalog:",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@anthropic-ai/sdk": "catalog:",
+    "openai": "7.19.0"
+  }
+}

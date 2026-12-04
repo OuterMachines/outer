@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="en" data-outer-theme-appearance="system">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Outer</title>
+    <link
+      rel="icon"
+      type="image/png"
+      sizes="32x32"
+      href="./icons/outer-icon-32.png"
+    />
+    <link
+      rel="icon"
+      type="image/png"
+      sizes="16x16"
+      href="./icons/outer-icon-16.png"
+    />
+    <link
+      rel="apple-touch-icon"
+      href="./icons/outer-touch-icon.png"
+    />
+    <style>
+      html,
+      body,
+      #root {
+        min-height: 100%;
+        margin: 0;
+        background: rgb(250 250 250);
+      }
+      @media (prefers-color-scheme: dark) {
+        html,
+        body,
+        #root {
+          background: rgb(13 13 13);
+        }
+      }
+      html[data-outer-platform="desktop"][data-outer-desktop-booting="true"],
+      html[data-outer-platform="desktop"][data-outer-desktop-booting="true"]
+        body,
+      html[data-outer-platform="desktop"][data-outer-desktop-booting="true"]
+        #root {
+        background: transparent;
+      }
+      #outer-boot {
+        position: fixed;
+        inset: 0;
+        display: flex;
+        justify-content: center;
+        align-items: flex-start;
+        box-sizing: border-box;
+        padding-top: max(24px, calc(50vh - 100px));
+        background: light-dark(rgb(254 254 254 / 72%), rgb(11 11 11 / 72%));
+        pointer-events: none;
+      }
+      #outer-boot span {
+        position: relative;
+        overflow: hidden;
+        width: 96px;
+        height: 96px;
+        color: var(--outer-identity-accent, #55c2fb);
+        mask: url("../../packages/ui-react/src/icons/outer-logo/outer-logo.png")
+          center / contain no-repeat;
+      }
+      #outer-boot span::before,
+      #outer-boot span::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+      }
+      #outer-boot span::before {
+        background: currentColor;
+        opacity: 0.32;
+      }
+      #outer-boot span::after {
+        background-image: linear-gradient(
+          110deg,
+          transparent 20%,
+          currentColor 50%,
+          transparent 80%
+        );
+        opacity: 0.8;
+        animation: outer-boot-sweep 2.4s ease-in-out infinite;
+      }
+      @keyframes outer-boot-sweep {
+        0%,
+        15% {
+          transform: translateX(-140%);
+        }
+        75%,
+        100% {
+          transform: translateX(140%);
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #outer-boot span::before {
+          opacity: 0.65;
+        }
+        #outer-boot span::after {
+          display: none;
+        }
+      }
+      #outer-boot[data-state="failed"] {
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        padding: 24px;
+        color: light-dark(rgb(23 23 23), rgb(237 237 237));
+        font-family: "Geist", ui-sans-serif, system-ui, sans-serif;
+        text-align: center;
+        pointer-events: auto;
+      }
+      #outer-boot[data-state="failed"] span {
+        width: 56px;
+        height: 56px;
+        margin-bottom: 12px;
+        color: var(--outer-identity-accent, #55c2fb);
+      }
+      #outer-boot[data-state="failed"] span::before {
+        opacity: 0.85;
+      }
+      #outer-boot[data-state="failed"] span::after {
+        display: none;
+      }
+      #outer-boot h1 {
+        margin: 0;
+        font-size: 17px;
+        line-height: 24px;
+        font-weight: 600;
+      }
+      #outer-boot p {
+        max-width: 420px;
+        margin: 0 0 12px;
+        color: light-dark(rgb(115 115 115), rgb(161 161 161));
+        font-size: 13px;
+        line-height: 20px;
+      }
+      #outer-boot button {
+        height: 32px;
+        min-width: 112px;
+        padding-inline: 18px;
+        border: 1px solid color-mix(in srgb, currentColor 14%, transparent);
+        border-radius: 999px;
+        background-color: color-mix(in srgb, currentColor 10%, transparent);
+        background-image: linear-gradient(rgb(255 255 255 / 5%), transparent);
+        box-shadow:
+          inset 0 1px 0 rgb(255 255 255 / 8%),
+          0 1px 2px rgb(0 0 0 / 24%);
+        color: inherit;
+        font: inherit;
+        font-size: 13px;
+        line-height: 18px;
+        font-weight: 500;
+        cursor: pointer;
+      }
+      #outer-boot button:hover {
+        background-color: color-mix(in srgb, currentColor 14%, transparent);
+      }
+      #outer-boot button:active {
+        background-color: color-mix(in srgb, currentColor 7%, transparent);
+      }
+    </style>
+    <!--OUTER_WEB_BOOTSTRAP-->
+  </head>
+  <body>
+    <div id="outer-boot" aria-hidden="true"><span></span></div>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

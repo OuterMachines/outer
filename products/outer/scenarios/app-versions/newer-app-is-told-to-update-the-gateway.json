@@ -1,0 +1,26 @@
+{
+  "id": "newer-app-is-told-to-update-the-gateway",
+  "lane": "L1",
+  "budgetMs": 20000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "app-versions",
+    "shows": "An app newer than every contract revision the Gateway speaks is refused with 426 and told to update the Gateway, instead of a generic invalid request"
+  },
+  "steps": [
+    {
+      "id": "an-refused",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "spaces.list",
+        "contractRevision": 999999999
+      },
+      "expectRefusal": "update_gateway",
+      "assert": [
+        { "pointer": "/error/refusal/status", "expect": { "equals": 426 } }
+      ]
+    }
+  ]
+}

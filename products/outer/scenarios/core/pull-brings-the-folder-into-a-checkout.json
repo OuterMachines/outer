@@ -1,0 +1,1245 @@
+{
+  "id": "pull-brings-the-folder-into-a-checkout",
+  "lane": "L2",
+  "budgetMs": 300000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "core",
+    "shows": "A Task that checked out is told its copy is already current while the Space's folder has not moved; after another Task merges a new file and its own version of a file the first also added, the first Task's task_files pull names the clash with what each side did and writes nothing, so its copy has neither the new file nor the folder's version; pulling again with resolve take task brings the new file in, keeps its version and bases the copy on the folder's version, so its merge lands cleanly and a later checkout holds all three files with the kept version; a Task with no copy is told it has nothing to pull"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "pf-tree",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "pf-tree",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "pf-a",
+                "goal": {
+                  "statement": "Work on the Space's files as the messages say. [pf-a]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              },
+              {
+                "key": "pf-b",
+                "goal": {
+                  "statement": "Work on the Space's files as the messages say. [pf-b]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 2
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-a-first",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pf-tree",
+          "pointer": "/0/taskId"
+        },
+        "match": {
+          "messageIncludes": ["[pf-a]"]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-a-checkout",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pf-a-first"
+        },
+        "actions": {
+          "$binding": "harness",
+          "pointer": "/outer/checkout/actions"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-a-checked-out",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pf-tree",
+          "pointer": "/0/taskId"
+        },
+        "match": {
+          "messageIncludes": ["[pf-a]", "Checked out"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-a-pull-early",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pf-a-checked-out"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "pull"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-a-already-current",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pf-tree",
+          "pointer": "/0/taskId"
+        },
+        "match": {
+          "messageIncludes": ["[pf-a]", "is already current"]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-a-write-own",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pf-a-already-current"
+        },
+        "actions": {
+          "$binding": "harness",
+          "pointer": "/native/writePullMine/actions"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-a-wrote-own",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pf-tree",
+          "pointer": "/0/taskId"
+        },
+        "match": {
+          "messageIncludes": ["[pf-a]"]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-a-write-clash",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pf-a-wrote-own"
+        },
+        "actions": {
+          "$binding": "harness",
+          "pointer": "/native/writePullOwn/actions"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-a-wrote-clash",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pf-tree",
+          "pointer": "/0/taskId"
+        },
+        "match": {
+          "messageIncludes": ["[pf-a]"]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-b-first",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pf-tree",
+          "pointer": "/1/taskId"
+        },
+        "match": {
+          "messageIncludes": ["[pf-b]"]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-b-checkout",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pf-b-first"
+        },
+        "actions": {
+          "$binding": "harness",
+          "pointer": "/outer/checkout/actions"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-b-checked-out",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pf-tree",
+          "pointer": "/1/taskId"
+        },
+        "match": {
+          "messageIncludes": ["[pf-b]", "Checked out"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-b-write",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pf-b-checked-out"
+        },
+        "actions": {
+          "$binding": "harness",
+          "pointer": "/native/writePullNew/actions"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-b-wrote",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pf-tree",
+          "pointer": "/1/taskId"
+        },
+        "match": {
+          "messageIncludes": ["[pf-b]"]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-b-write-clash",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pf-b-wrote"
+        },
+        "actions": {
+          "$binding": "harness",
+          "pointer": "/native/writePullFolder/actions"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-b-wrote-clash",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pf-tree",
+          "pointer": "/1/taskId"
+        },
+        "match": {
+          "messageIncludes": ["[pf-b]"]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-b-merge",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pf-b-wrote-clash"
+        },
+        "actions": {
+          "$binding": "harness",
+          "pointer": "/outer/merge/actions"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-b-merge-asked",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pf-tree",
+          "pointer": "/1/taskId"
+        },
+        "match": {
+          "messageIncludes": ["[pf-b]", "Merged your changes into folder"]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-b-settle",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pf-b-merge-asked"
+        },
+        "actions": {
+          "$binding": "harness",
+          "pointer": "/outer/settle/actions"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-b-settle-asked",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pf-tree",
+          "pointer": "/1/taskId"
+        },
+        "match": {
+          "messageIncludes": ["[pf-b]", "settle"]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-b-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pf-b-settle-asked"
+        },
+        "actions": [
+          {
+            "say": "Merged."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-b-settled",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "settled": true,
+        "taskId": {
+          "$binding": "pf-tree",
+          "pointer": "/1/taskId"
+        },
+        "timeoutMs": 25000
+      },
+      "assert": [
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-a-pull",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pf-a-wrote-clash"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "pull"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-a-pulled",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pf-tree",
+          "pointer": "/0/taskId"
+        },
+        "match": {
+          "messageIncludes": [
+            "[pf-a]",
+            "Nothing was pulled into your working copy of folder/, which is as it was",
+            "folder/scenario-pull.txt (added in the working copy, added in the folder)"
+          ]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-a-has-nothing-of-the-pull",
+      "operation": "verify.effect",
+      "input": {
+        "kind": "file",
+        "taskId": {
+          "$binding": "pf-tree",
+          "pointer": "/0/taskId"
+        },
+        "path": {
+          "$concat": [
+            "folder",
+            "/",
+            {
+              "$binding": "harness",
+              "pointer": "/native/writePullNew/path"
+            }
+          ]
+        },
+        "exists": false
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "passed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-a-keeps-its-own-file",
+      "operation": "verify.effect",
+      "input": {
+        "kind": "file",
+        "taskId": {
+          "$binding": "pf-tree",
+          "pointer": "/0/taskId"
+        },
+        "path": {
+          "$concat": [
+            "folder",
+            "/",
+            {
+              "$binding": "harness",
+              "pointer": "/native/writePullMine/path"
+            }
+          ]
+        },
+        "equals": {
+          "$binding": "harness",
+          "pointer": "/native/writePullMine/content"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "passed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-a-clash-not-overwritten",
+      "operation": "verify.effect",
+      "input": {
+        "kind": "file",
+        "taskId": {
+          "$binding": "pf-tree",
+          "pointer": "/0/taskId"
+        },
+        "path": {
+          "$concat": [
+            "folder",
+            "/",
+            {
+              "$binding": "harness",
+              "pointer": "/native/writePullOwn/path"
+            }
+          ]
+        },
+        "equals": {
+          "$binding": "harness",
+          "pointer": "/native/writePullOwn/content"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "passed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-a-resolve",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pf-a-pulled"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "pull",
+              "resolve": [
+                {
+                  "path": "folder/scenario-pull.txt",
+                  "take": "task"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-a-resolved",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pf-tree",
+          "pointer": "/0/taskId"
+        },
+        "match": {
+          "messageIncludes": [
+            "[pf-a]",
+            "keeps its own version of folder/scenario-pull.txt",
+            "now based on the folder's current version"
+          ]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-a-has-the-merged-file",
+      "operation": "verify.effect",
+      "input": {
+        "kind": "file",
+        "taskId": {
+          "$binding": "pf-tree",
+          "pointer": "/0/taskId"
+        },
+        "path": {
+          "$concat": [
+            "folder",
+            "/",
+            {
+              "$binding": "harness",
+              "pointer": "/native/writePullNew/path"
+            }
+          ]
+        },
+        "equals": {
+          "$binding": "harness",
+          "pointer": "/native/writePullNew/content"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "passed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-a-still-own-after-resolve",
+      "operation": "verify.effect",
+      "input": {
+        "kind": "file",
+        "taskId": {
+          "$binding": "pf-tree",
+          "pointer": "/0/taskId"
+        },
+        "path": {
+          "$concat": [
+            "folder",
+            "/",
+            {
+              "$binding": "harness",
+              "pointer": "/native/writePullOwn/path"
+            }
+          ]
+        },
+        "equals": {
+          "$binding": "harness",
+          "pointer": "/native/writePullOwn/content"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "passed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-a-merge",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pf-a-resolved"
+        },
+        "actions": {
+          "$binding": "harness",
+          "pointer": "/outer/merge/actions"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-a-merge-asked",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pf-tree",
+          "pointer": "/0/taskId"
+        },
+        "match": {
+          "messageIncludes": ["[pf-a]", "Merged your changes into folder"]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-a-settle",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pf-a-merge-asked"
+        },
+        "actions": {
+          "$binding": "harness",
+          "pointer": "/outer/settle/actions"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-a-settle-asked",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pf-tree",
+          "pointer": "/0/taskId"
+        },
+        "match": {
+          "messageIncludes": ["[pf-a]", "You settle when this turn ends"]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-a-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pf-a-settle-asked"
+        },
+        "actions": [
+          {
+            "say": "Pulled and merged."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-a-settled",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "settled": true,
+        "taskId": {
+          "$binding": "pf-tree",
+          "pointer": "/0/taskId"
+        },
+        "timeoutMs": 25000
+      },
+      "assert": [
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-reader",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "pf-reader",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "pf-reader",
+                "goal": {
+                  "statement": "Work on the Space's files as the messages say. [pf-reader]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-reader-first",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pf-reader"
+        },
+        "match": {
+          "messageIncludes": ["[pf-reader]"]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-reader-pull",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pf-reader-first"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "pull"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-reader-nothing-to-pull",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pf-reader"
+        },
+        "match": {
+          "messageIncludes": ["[pf-reader]", "no working copy to pull into"]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-reader-checkout",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pf-reader-nothing-to-pull"
+        },
+        "actions": {
+          "$binding": "harness",
+          "pointer": "/outer/checkout/actions"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-reader-checked-out",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pf-reader"
+        },
+        "match": {
+          "messageIncludes": ["[pf-reader]", "Checked out"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-folder-has-the-kept-side",
+      "operation": "verify.effect",
+      "input": {
+        "kind": "file",
+        "taskId": {
+          "$binding": "pf-reader"
+        },
+        "path": {
+          "$concat": [
+            "folder",
+            "/",
+            {
+              "$binding": "harness",
+              "pointer": "/native/writePullOwn/path"
+            }
+          ]
+        },
+        "equals": {
+          "$binding": "harness",
+          "pointer": "/native/writePullOwn/content"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "passed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-folder-has-the-first-merge",
+      "operation": "verify.effect",
+      "input": {
+        "kind": "file",
+        "taskId": {
+          "$binding": "pf-reader"
+        },
+        "path": {
+          "$concat": [
+            "folder",
+            "/",
+            {
+              "$binding": "harness",
+              "pointer": "/native/writePullNew/path"
+            }
+          ]
+        },
+        "equals": {
+          "$binding": "harness",
+          "pointer": "/native/writePullNew/content"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "passed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-folder-has-the-own-file",
+      "operation": "verify.effect",
+      "input": {
+        "kind": "file",
+        "taskId": {
+          "$binding": "pf-reader"
+        },
+        "path": {
+          "$concat": [
+            "folder",
+            "/",
+            {
+              "$binding": "harness",
+              "pointer": "/native/writePullMine/path"
+            }
+          ]
+        },
+        "equals": {
+          "$binding": "harness",
+          "pointer": "/native/writePullMine/content"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "passed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-reader-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pf-reader-checked-out"
+        },
+        "actions": [
+          {
+            "say": "Read."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,740 @@
+{
+  "schemaVersion": "outer.scenario-suites.v1",
+  "suites": {
+    "core": {
+      "environment": "shared",
+      "harnesses": ["pi"],
+      "units": [
+        "fresh-task-settles",
+        "native-file-effect",
+        "outer-tool-effect",
+        "warm-second-turn",
+        "steer-running-task",
+        "follow-up-next-attempt",
+        "busy-turn-refused",
+        "stop-and-resume",
+        "cancel-is-final",
+        "question-and-answer",
+        "child-result-consumed",
+        "agent-graph-sibling-starts",
+        "settled-result-is-the-settling-attempts",
+        "check-fails-and-the-work-is-fixed",
+        "edit-merged-dependent-starts",
+        "edit-without-checkout-merges",
+        "write-makes-the-copy",
+        "copy-entry-cannot-become-a-link",
+        "here-document-runs-at-the-task-folder-top",
+        "direct-network-sandbox-reaches-no-socket-outside-it",
+        "here-document-arithmetic-asks-nothing",
+        "edit-refuses-what-it-must-not-change",
+        "checkout-leaves-a-folder-out",
+        "budget-ends-attempt",
+        "gateway-restart-continues",
+        "lost-worker",
+        "rules-change-asks-the-person",
+        "skills-stay-after-a-child-changes-the-rules",
+        "rules-change-gives-warm-task-new-sandbox",
+        "space-made-with-agent-plugins-runs-a-task",
+        "chosen-list-emptied-runs-agents-without-a-place",
+        "attached-own-computer-is-a-fallback-until-detached",
+        "space-without-harness-takes-no-agent-task",
+        "message-while-waiting-wakes-the-task",
+        "message-wakes-a-task-waiting-on-its-question",
+        "child-asking-a-question-wakes-its-parent",
+        "plugin-enabled-while-a-question-waits-is-ready",
+        "key-looking-setup-script-is-refused",
+        "open-socket-hears-space-changes-across-a-restart",
+        "full-access-runs-a-forced-rm",
+        "forbidden-command-is-refused-through-wrappers",
+        "pull-brings-the-folder-into-a-checkout",
+        "folder-prewarm-follows-its-setting",
+        "task-cannot-attach-a-place-through-module-mutations",
+        "review-that-cannot-run-ends-denied",
+        "reviewers-missing-folder-is-its-own-error"
+      ]
+    },
+    "plugin-install": {
+      "harnesses": ["pi"],
+      "units": ["installed-plugin-is-in-the-next-account-read"]
+    },
+    "app-pairing": {
+      "harnesses": ["pi"],
+      "configure": "app-pairing/configure",
+      "units": [
+        "app-pairing-approved-right-after-setup",
+        "paired-app-reaches-its-runtime-alone"
+      ]
+    },
+    "app-versions": {
+      "environment": "shared",
+      "harnesses": ["pi"],
+      "units": [
+        "paired-app-reads-and-opens-its-socket",
+        "app-at-the-gateway-revision-is-answered",
+        "newer-app-is-told-to-update-the-gateway"
+      ]
+    },
+    "messages": {
+      "harnesses": ["pi"],
+      "units": [
+        "idle-root-message-is-a-turn",
+        "twice-typed-root-sends-message",
+        "person-message-reactions",
+        "child-speaks-in-its-thread",
+        "artifact-sent-from-its-folder"
+      ]
+    },
+    "delegation": {
+      "harnesses": ["pi"],
+      "units": [
+        "delegation-spaces",
+        "main-message-delegates",
+        "space-message-delegates",
+        "typed-root-turn-stays-in-root",
+        "unmounted-space-is-refused",
+        "ordered-roots-start-in-order",
+        "created-root-cannot-delegate",
+        "delivery-gives-no-authority",
+        "harness-enabled-elsewhere-leaves-space-running",
+        "restricted-llm-reaches-only-allowed-harness",
+        "turn-llm-call-on-own-harness"
+      ]
+    },
+    "task-view": {
+      "environment": "shared",
+      "harnesses": ["pi"],
+      "units": [
+        "closed-task-view-keeps-client-fields",
+        "task-view-keeps-every-turn-in-order",
+        "attempt-phase-launching-then-working",
+        "new-tasks-are-found-by-short-id"
+      ]
+    },
+    "conformance": {
+      "environment": "shared",
+      "harnesses": ["pi", "claude", "codex", "opencode", "cursor"],
+      "units": [
+        "core/fresh-task-settles",
+        "core/native-file-effect",
+        "core/outer-tool-effect",
+        "core/warm-second-turn",
+        "core/steer-running-task",
+        "core/stop-and-resume",
+        "permission-ask",
+        "skill-read-first-turn",
+        "native-read-recorded-once",
+        "outer-database-call-recorded-once",
+        "home-inside-root",
+        "compaction-next-turn-works",
+        "core/gateway-restart-continues"
+      ]
+    },
+    "latency": {
+      "harnesses": ["pi", "claude", "codex", "opencode", "cursor"],
+      "units": [
+        "warm-ten-turns-first",
+        "warm-ten-turns-second",
+        "seven-more-standing-tasks",
+        "warm-ten-turns-tenth",
+        "warm-timing",
+        "standing-tasks-timing"
+      ],
+      "measure": {
+        "series": "warm",
+        "samples": 30,
+        "p95LimitMs": 200
+      }
+    },
+    "latency-paths": {
+      "harnesses": ["pi", "claude", "codex", "opencode", "cursor"],
+      "units": [
+        "task-goes-quiet-before-its-place-session-idles",
+        "message-while-scheduled-runs-start",
+        "place-session-idles-out",
+        "message-after-the-place-session-idles-out",
+        "latency-report-tells-scheduled-runs-and-idle-closes-apart"
+      ]
+    },
+    "programs": {
+      "environment": "shared",
+      "harnesses": ["pi"],
+      "units": [
+        "program-shell-file-and-result",
+        "program-with-only-run-in-its-tools-settles",
+        "program-that-catches-its-call-limit-keeps-its-result",
+        "standing-program-second-turn-same-worker",
+        "stop-ends-program-process-tree",
+        "program-checks-its-draft-and-drafts-again",
+        "harness-child-runs-in-parent-workspace",
+        "gateway-restart-does-not-rerun-shell-command",
+        "wake-does-not-rerun-dispatched-tool-call",
+        "agent-is-told-of-crashed-child-it-does-not-wait-on",
+        "crashed-workspace-child-is-canceled-when-its-parent-settles",
+        "stop-ends-live-codemode-call",
+        "program-llm-call-is-metered",
+        "program-command-card-is-answered-from-its-root",
+        "send-file-by-tool-reference",
+        "send-stored-file-reference"
+      ]
+    },
+    "triggers": {
+      "environment": "shared",
+      "harnesses": ["pi"],
+      "sites": [
+        "api.linqapp.com",
+        "prod.zero-service.linqapp.com",
+        "webhook.linqapp.com"
+      ],
+      "units": [
+        "listener-runs-once-per-settled-task",
+        "program-reads-the-event-it-started-with",
+        "schedule-runs-each-time-and-catches-up-once",
+        "usage-limit-wait-resumes-at-its-reset",
+        "root-with-a-waiting-child-wakes-on-its-own-trigger",
+        "linq-text-reaches-its-task-once"
+      ]
+    },
+    "prewarm": {
+      "environment": "shared",
+      "harnesses": ["pi"],
+      "units": [
+        "scripted-folder-gets-a-prewarm-task",
+        "prewarm-runs-when-made",
+        "prewarm-runs-when-the-folder-changes",
+        "prewarm-runs-again",
+        "checkout-holds-the-prewarmed-outputs"
+      ]
+    },
+    "raises": {
+      "harnesses": ["pi"],
+      "units": [
+        "raises-conversation",
+        "failed-child-run-goes-up-to-the-conversation",
+        "failed-root-run-is-handled-by-the-watchdog",
+        "program-failure-is-for-the-agent-not-the-person",
+        "message-with-wake-wakes-the-conversation",
+        "approvals-come-from-the-person-or-their-reviewer",
+        "failed-root-run-without-a-catcher-reaches-the-conversation"
+      ]
+    },
+    "steering": {
+      "harnesses": ["pi", "claude", "codex", "opencode", "cursor"],
+      "units": [
+        "result-lands-as-turn-ends-280",
+        "message-lands-as-closing-turn-ends-300",
+        "message-lands-as-open-turn-ends-300",
+        "message-in-flight-when-stopped",
+        "result-in-flight-when-stopped"
+      ],
+      "trials": 1
+    },
+    "restarts": {
+      "environment": "shared",
+      "harnesses": ["pi"],
+      "units": [
+        "three-kills-keep-the-host",
+        "steer-before-kill-is-read-after-restart",
+        "message-while-a-saved-reply-is-handed-on-is-the-next-turn"
+      ],
+      "trials": 1
+    },
+    "space-startup": {
+      "harnesses": ["pi"],
+      "units": [
+        "visit-before-setup-brings-no-greeting",
+        "finishing-setup-starts-the-space-and-greets",
+        "second-visit-brings-no-second-greeting",
+        "restart-then-visit-brings-no-greeting",
+        "arriving-work-starts-an-unvisited-space",
+        "visit-without-a-model-brings-no-greeting",
+        "connecting-a-model-starts-the-space-and-greets",
+        "failed-greeting-is-greeted-again"
+      ]
+    },
+    "passwords": {
+      "environment": "shared",
+      "harnesses": ["pi"],
+      "units": [
+        "agent-asks-and-lists-a-password",
+        "scoped-password-kept-across-restart"
+      ]
+    },
+    "mcp-events": {
+      "harnesses": ["pi"],
+      "sites": ["events.test"],
+      "units": [
+        "triggers/mcp-server-lists-its-events",
+        "triggers/mcp-wait-wakes-its-task-once",
+        "triggers/mcp-standing-task-runs-once-per-event",
+        "triggers/mcp-events-are-heard-once-across-a-restart",
+        "triggers/mcp-events-wait-while-their-task-is-stopped",
+        "triggers/mcp-skipped-events-show-as-a-gap",
+        "triggers/mcp-wait-past-its-expiry-wakes-once"
+      ]
+    },
+    "account-families": {
+      "harnesses": ["pi"],
+      "sites": [
+        "accounts.google.com",
+        "oauth2.googleapis.com",
+        "gmailmcp.googleapis.com",
+        "calendarmcp.googleapis.com"
+      ],
+      "units": [
+        "one-google-sign-in-serves-gmail-and-calendar",
+        "split-google-accounts-per-plugin",
+        "account-missing-scopes-asks-to-allow",
+        "commit-identity-chosen-once-for-git-and-jujutsu"
+      ]
+    },
+    "mcp-tools": {
+      "harnesses": ["pi"],
+      "sites": ["mcp.test"],
+      "units": [
+        "remote-mcp-call-from-the-place",
+        "remote-mcp-call-that-acts-asks-first",
+        "remote-mcp-servers-on-one-url-each-use-their-own-token",
+        "re-added-remote-mcp-server-answers-in-the-same-turn",
+        "removed-remote-mcp-server-is-refused-at-the-proxy",
+        "python3-command-server-is-listed-and-answers",
+        "tasks-run-in-a-space-with-a-dozen-mcp-servers"
+      ]
+    },
+    "memory": {
+      "environment": "shared",
+      "harnesses": ["pi"],
+      "units": [
+        "remembered-note-lands-in-the-notes",
+        "next-task-finds-then-forgets-the-note",
+        "first-task-after-restart-is-offered-memory"
+      ]
+    },
+    "search": {
+      "harnesses": ["pi"],
+      "units": ["result-text-finds-its-task"]
+    },
+    "streaming": {
+      "environment": "shared",
+      "harnesses": ["claude", "codex", "opencode"],
+      "units": ["long-reply-arrives-whole"]
+    },
+    "harness-withdrawn": {
+      "harnesses": ["pi"],
+      "units": [
+        "turn-while-harness-disabled",
+        "waiting-attempt-is-handed-a-result"
+      ]
+    },
+    "plugin-withdrawal": {
+      "harnesses": ["pi", "codex", "claude"],
+      "units": ["disabled-plugin-ends-warm-place"]
+    },
+    "plugin-in-use": {
+      "harnesses": ["codex", "claude"],
+      "units": ["in-use-plugin-is-disabled-after-stop"]
+    },
+    "commits": {
+      "environment": "shared",
+      "harnesses": ["pi"],
+      "units": ["end-read-then-kill-01"]
+    },
+    "simultaneous-starts": {
+      "harnesses": ["pi", "codex"],
+      "units": ["ten-starts-at-once-none-refused"],
+      "spans": true
+    },
+    "skill-folders": {
+      "harnesses": ["pi"],
+      "units": [
+        "narrower-start-leaves-a-running-skill-and-withdrawal-removes-it"
+      ]
+    },
+    "quiet-gateway": {
+      "harnesses": ["pi", "cursor"],
+      "units": [
+        "scheduled-plugins-off",
+        "latency/warm-ten-turns-first",
+        "latency/warm-ten-turns-second",
+        "latency/seven-more-standing-tasks",
+        "latency/warm-ten-turns-tenth",
+        "standing-workers-stay-idle",
+        "seat-tick-finds-due-seats-in-memory",
+        "idle-tasks-cost-no-renewal"
+      ],
+      "spans": true
+    },
+    "seat-renewal": {
+      "harnesses": ["pi"],
+      "units": [
+        "task-born-after-start-settles-a-turn",
+        "first-lease-passes",
+        "turn-after-first-lease-reaches-the-model"
+      ],
+      "trials": 2
+    },
+    "context-size": {
+      "environment": "shared",
+      "harnesses": ["pi", "claude", "codex", "opencode", "cursor"],
+      "units": ["first-turn-fits-its-budget"]
+    },
+    "cache-reuse": {
+      "environment": "shared",
+      "harnesses": ["pi", "claude", "codex", "opencode", "cursor"],
+      "units": ["warm-reuses-previous", "tasks-share-space-prefix"]
+    },
+    "pricing": {
+      "environment": "shared",
+      "harnesses": ["pi", "claude", "codex", "opencode", "cursor"],
+      "units": [
+        "priced-turn",
+        "reply-failed-in-stream-is-not-a-completed-call",
+        "unknown-model-is-unpriced",
+        "route-model-prices-unknown-reply"
+      ]
+    },
+    "pi-bash": {
+      "harnesses": ["pi"],
+      "units": []
+    },
+    "codex-sign-in": {
+      "harnesses": ["codex"],
+      "units": []
+    },
+    "spending-budget": {
+      "harnesses": ["pi", "claude", "codex", "opencode", "cursor"],
+      "units": ["used-up-budget-refuses-the-next-call"]
+    },
+    "usage": {
+      "environment": "shared",
+      "harnesses": ["pi"],
+      "units": ["turn-usage-reaches-task-metrics"]
+    },
+    "kept-session": {
+      "harnesses": ["pi", "claude", "codex", "opencode", "cursor"],
+      "units": [
+        "conversation-after-the-harness-process-ends",
+        "reply-after-the-harness-process-ends-mid-turn",
+        "conversation-after-the-worker-ends",
+        "conversation-after-a-plugin-is-turned-off-and-on",
+        "conversation-after-a-rules-change",
+        "conversation-after-a-model-change",
+        "conversation-after-an-effort-change",
+        "conversation-after-a-tools-change",
+        "latency/standing-tasks-beyond-one-instance"
+      ]
+    },
+    "worker-ends": {
+      "harnesses": ["pi", "claude", "codex", "opencode", "cursor"],
+      "units": ["kept-session/worker-ends-between-turns"]
+    },
+    "visit-resumes": {
+      "harnesses": ["claude"],
+      "units": [
+        "kept-session/conversation-resumes-on-a-visit",
+        "kept-session/task-resumes-when-its-thread-opens"
+      ]
+    },
+    "context-too-long": {
+      "harnesses": ["pi", "claude", "codex", "opencode", "cursor"],
+      "units": ["compacts-and-keeps-the-session"]
+    },
+    "shared-space": {
+      "harnesses": ["pi"],
+      "units": [
+        "second-person-leaves-the-owners-tasks-placed",
+        "member-reads-the-shared-space",
+        "member-work-waits-for-a-place-that-runs-it",
+        "member-note-lands-with-its-author",
+        "member-request-is-reviewed-by-their-own-reviewer",
+        "restricting-a-member-leaves-the-owners-tasks-placed",
+        "restricting-the-space-owner-leaves-the-member-the-folder",
+        "space-owner-may-not-turn-on-anothers-web-access",
+        "group-conversation-acts-for-the-asker"
+      ]
+    },
+    "paired-gateways": {
+      "harnesses": ["pi"],
+      "configure": "paired-gateways/configure",
+      "units": [
+        "two-gateways-pair",
+        "task-is-readable-on-peer",
+        "canceled-task-attempt-ends-on-peer",
+        "turn-journal-reaches-peer",
+        "child-on-second-wakes-its-parent-on-first",
+        "sleeping-computer-hands-its-seats-over",
+        "task-starts-when-an-unheard-computer-answers",
+        "space-deleted-on-second-is-gone-from-first",
+        "message-at-once-after-pairing-reaches-the-model",
+        "child-crashed-on-second-wakes-its-parent-on-first",
+        "lone-computer-keeps-its-schedule",
+        "member-computer-holds-none-of-the-owners-main",
+        "cleanly-stopped-computer-reads-unreachable-after-a-restart",
+        "held-and-checked-out-changes-land-after-a-hand-over",
+        "listener-values-go-with-its-seat"
+      ]
+    },
+    "joined-through-another": {
+      "harnesses": ["pi"],
+      "configure": "paired-gateways/configure",
+      "units": [
+        "third-joins-through-second",
+        "joined-computer-reaches-every-computer"
+      ]
+    },
+    "paired-app-approval": {
+      "harnesses": ["pi"],
+      "configure": "paired-gateways/configure",
+      "units": ["phone-approved-on-second-computer"]
+    },
+    "device-card-code": {
+      "harnesses": ["pi"],
+      "configure": "paired-gateways/configure",
+      "units": ["card-code-made-where-the-card-is-held"]
+    },
+    "paired-app-lead": {
+      "harnesses": ["pi"],
+      "configure": "paired-gateways/configure",
+      "units": ["app-reaches-the-lead-while-its-computer-is-off"]
+    },
+    "paired-first-stopped": {
+      "harnesses": ["pi"],
+      "configure": "paired-first-stopped/configure",
+      "units": ["phone-approved-with-first-stopped"]
+    },
+    "managed-policy": {
+      "harnesses": ["pi"],
+      "units": ["organization-policy-stops-only-its-spaces"]
+    },
+    "collective-gateways": {
+      "harnesses": ["pi"],
+      "units": [
+        "gateway-the-collective-owns-takes-its-seat",
+        "collective-space-runs-a-members-task"
+      ]
+    },
+    "network-options": {
+      "harnesses": ["pi"],
+      "configure": "paired-gateways/configure",
+      "networkOptions": true,
+      "tailnet": true,
+      "units": [
+        "option-switches-off-and-on-while-running",
+        "paired-computers-hold-each-others-addresses",
+        "computers-move-off-a-cut-address",
+        "option-entrance-is-never-this-computer",
+        "tailscale-admits-the-devices-it-is-told-to",
+        "tailscale-alone-carries-a-task-across"
+      ]
+    },
+    "update-probation": {
+      "harnesses": ["pi"],
+      "configure": "paired-gateways/configure",
+      "networkOptions": true,
+      "tailnet": true,
+      "units": ["update-is-kept-when-direct-routes-hang"]
+    },
+    "paired-gateways-long": {
+      "harnesses": ["pi"],
+      "configure": "paired-gateways/configure",
+      "manual": true,
+      "units": [
+        "stopped-holder-is-taken-over",
+        "cut-off-holder-accepts-the-take-over",
+        "message-after-a-restart-reaches-its-task"
+      ]
+    },
+    "agents": {
+      "environment": "shared",
+      "harnesses": ["pi"],
+      "units": ["space-follows-its-agent"]
+    },
+    "backup-restore": {
+      "harnesses": ["pi"],
+      "backups": true,
+      "units": [
+        "restored-backup-serves-its-data",
+        "restored-computer-takes-the-space",
+        "restored-computer-runs-new-work"
+      ]
+    },
+    "restored-rejoins": {
+      "harnesses": ["pi"],
+      "backups": true,
+      "configure": "paired-gateways/configure",
+      "units": [
+        "restored-computer-rejoins-its-paired-computer",
+        "restored-computer-runs-a-task-from-the-other"
+      ]
+    },
+    "places": {
+      "harnesses": ["pi"],
+      "vms": ["apple-virtualization-linux"],
+      "manual": true,
+      "units": [
+        "places-tool-lists-every-place",
+        "command-runs-in-the-place-it-names",
+        "file-written-in-one-place-is-read-in-the-other",
+        "approval-card-names-the-place",
+        "program-fans-out-to-every-place",
+        "read-through-a-link-out-of-the-folder-is-refused",
+        "link-chain-across-two-copy-backs-is-refused",
+        "file-changed-in-both-places-stays-in-each",
+        "file-a-command-made-in-a-place-is-sent",
+        "write-outside-the-sandbox-is-refused-without-a-card",
+        "prewarmed-folder-is-in-the-spare-before-a-task",
+        "vm-shared-by-two-tasks-is-gone-when-neither-holds-it",
+        "children-work-in-the-copy-in-the-vm"
+      ]
+    },
+    "places-paired": {
+      "harnesses": ["pi"],
+      "configure": "paired-gateways/configure",
+      "units": [
+        "place-on-another-computer-runs-the-call",
+        "each-computers-place-has-its-own-name",
+        "place-on-a-stopped-computer-fails-at-once",
+        "checkout-on-another-computer-carries-an-empty-file",
+        "slow-send-to-another-computer-completes",
+        "place-answers-after-a-stopped-turn-was-opening-it",
+        "a-terminal-on-another-computer-is-reached-by-its-id",
+        "terminal-on-another-computer-ends-with-its-task",
+        "terminal-on-an-away-computer-ends-when-it-returns",
+        "terminal-held-on-this-computer-is-taken-over-after-a-restart",
+        "parent-copy-child-names-its-computer",
+        "children-work-in-the-copy-on-another-computer",
+        "command-child-on-another-computer-keeps-the-jujutsu-copy"
+      ]
+    },
+    "pulls": {
+      "harnesses": ["pi"],
+      "units": [
+        "pull-moves-a-git-copys-base",
+        "pull-moves-a-jujutsu-copys-base",
+        "fetch-brings-the-folders-commit-under-a-name"
+      ]
+    },
+    "place-hosted-tools": {
+      "harnesses": ["pi"],
+      "units": [
+        "shell-runs-only-where-a-place-hosts-it",
+        "shell-in-the-model-only-place-is-refused",
+        "space-with-only-an-app-offers-no-shell",
+        "tool-server-keeps-running-across-a-restart"
+      ]
+    },
+    "versions": {
+      "harnesses": ["pi"],
+      "units": [
+        "restore-takes-a-folder-back-to-a-saved-version",
+        "restore-takes-named-files-back-to-the-base",
+        "restore-to-a-version-keeps-what-others-merged"
+      ]
+    },
+    "rex-place": {
+      "harnesses": ["pi"],
+      "units": [
+        "places-lists-rex",
+        "rex-look-refuses-to-act",
+        "rex-refuses-what-it-cannot-read",
+        "rex-refuses-flags-before-a-subcommand",
+        "saved-login-never-reaches-rex",
+        "terminal-runs-and-its-screen-is-read",
+        "acting-asks-first-and-runs-once-approved",
+        "only-look-refuses-rex",
+        "password-prompt-is-handed-over",
+        "settled-task-leaves-its-terminal-running",
+        "command-in-the-persons-session-makes-none",
+        "stopped-rex-is-answered-at-once"
+      ]
+    },
+    "joined-places": {
+      "harnesses": ["pi"],
+      "units": [
+        "joined-runner-is-listed-with-its-labels",
+        "joined-place-is-never-the-spaces-default",
+        "two-joined-machines-each-run-their-own-calls",
+        "command-runs-and-files-travel-in-the-joined-place",
+        "task-that-names-no-place-runs-in-the-sandbox",
+        "call-naming-the-sandbox-stays-in-the-sandbox",
+        "joined-place-and-its-process-outlive-a-restart",
+        "joined-command-output-is-read-in-full-after-a-restart",
+        "joined-tool-server-and-task-folder-outlive-a-restart",
+        "revoked-token-is-refused-at-join",
+        "expired-token-is-refused-at-join",
+        "single-use-token-joins-once",
+        "released-place-ends-its-runner",
+        "ended-job-takes-the-place-away",
+        "quit-releases-every-joined-machine",
+        "join-port-is-kept-after-every-token-is-revoked"
+      ]
+    },
+    "local-places": {
+      "harnesses": ["pi"],
+      "units": [
+        "sandboxed-command-cannot-reach-the-gateways-socket",
+        "restart-keeps-a-running-command-and-its-output",
+        "a-kept-command-ends-with-its-task",
+        "quit-ends-every-process-of-this-computers-places",
+        "kept-command-network-waits-for-the-gateway",
+        "a-stalled-place-keeps-its-turn-and-command"
+      ],
+      "sites": ["site.test"]
+    },
+    "message-links": {
+      "harnesses": ["pi"],
+      "sites": ["site.test"],
+      "units": ["links-are-recorded-with-their-preview"]
+    },
+    "terminals": {
+      "harnesses": ["pi"],
+      "sites": ["site.test"],
+      "units": [
+        "terminal-opens-and-shows-its-output",
+        "terminal-keeps-its-shell-between-turns",
+        "line-typed-at-a-prompt-shows-the-bash-card",
+        "hidden-input-is-handed-to-the-person",
+        "sandbox-terminal-holds-the-settle-until-stopped",
+        "an-ordinary-shell-line-runs-unreviewed",
+        "a-forced-rm-waits-for-the-reviewer",
+        "an-agent-terminal-starts-without-the-persons-rc",
+        "editing-keys-at-the-prompt-are-refused",
+        "program-input-reuses-its-review-until-a-bad-score",
+        "program-input-card-shows-the-exact-keys-and-screen",
+        "local-computer-reuse-runs-one-action-ahead",
+        "a-terminal-is-reached-by-its-id-alone",
+        "a-forged-hello-is-refused-by-the-host",
+        "two-spaces-keep-their-own-local-computer-terminals",
+        "outer-terminal-attach-shows-the-screen-and-holds-the-typing",
+        "a-local-computer-terminal-closes-when-its-task-settles",
+        "a-task-made-to-keep-a-program-running-holds-its-terminal",
+        "seeded-text-and-a-forged-prompt-never-run-with-a-line",
+        "approve-for-this-task-covers-one-terminal",
+        "a-function-defined-on-one-line-is-gone-on-the-next",
+        "a-terminal-carries-its-folder-and-variables-between-lines",
+        "names-that-change-how-bash-reads-a-line-do-not-carry",
+        "text-typed-into-a-program-never-runs-after-it-ends",
+        "what-a-program-leaves-unread-is-discarded",
+        "a-terminal-keeps-job-control",
+        "a-full-access-terminal-keeps-its-shell",
+        "a-full-access-terminal-is-fully-reviewed-once-the-place-asks",
+        "a-place-set-to-your-shell-reviews-every-send",
+        "a-line-cannot-plant-code-in-the-terminal-helper",
+        "input-to-a-repl-takes-a-full-review",
+        "a-background-job-cannot-change-what-a-later-line-runs",
+        "a-command-line-reader-anywhere-in-front-takes-a-full-review",
+        "a-shell-escape-typed-into-vim-takes-a-full-review",
+        "a-64-kb-line-runs-and-its-output-reads-back",
+        "stopping-a-task-ends-only-its-own-terminals-on-a-shared-host",
+        "a-copy-of-python-named-docker-takes-a-full-review",
+        "a-holder-a-line-names-is-never-what-outer-stops",
+        "a-stopped-task-opens-terminals-again",
+        "hidden-input-is-handed-to-the-person-under-approve-for-me",
+        "a-signal-key-to-a-dev-server-is-ordinary-program-input",
+        "a-signal-key-to-a-repl-is-ordinary-program-input",
+        "terminals-keep-running-through-a-gateway-restart",
+        "a-stopped-task-keeps-its-sandbox-network",
+        "a-stop-owed-through-a-gateway-restart-still-ends-its-terminal"
+      ]
+    }
+  }
+}

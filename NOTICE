@@ -1,0 +1,70 @@
+Outer
+Copyright 2026 John Osman-Short
+
+capabilities/plugins/place-apple-macos/swift/OuterVirtualizationMacOfflinePatcher.swift
+is adapted from Lume's MacOSOfflineSetupPatcher.swift and DiskImageSession.swift
+(https://github.com/trycua/cua, libs/lume). Their license:
+
+MIT License
+
+Copyright (c) 2025 Cua AI, Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+packages/vm-network/native is adapted from the Cua network gateway (cua-netgw,
+https://github.com/trycua/cua, libs/cua/netgw), Copyright (c) 2026 Cua AI, Inc.,
+under the MIT License printed above, and includes software from gvisor-tap-vsock
+(https://github.com/containers/gvisor-tap-vsock) under the Apache License,
+Version 2.0. packages/vm-network/native/NOTICE says which files are adapted and
+how, and packages/vm-network/native/LICENSES holds both licenses.
+
+packages/ui-react draws its Plugins and Computers glyphs from the puzzle and
+server SVG paths of Tabler Icons 3.44.0 (https://github.com/tabler/tabler-icons).
+Their license:
+
+MIT License
+
+Copyright (c) 2020-2026 Paweł Kuna
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+The names and logos of other companies and products in this repository, such as
+the images under capabilities/plugins/*/assets, are trademarks of their owners.
+They are here to identify the services a plugin connects to. They are not
+licensed under the Apache License, and their presence does not mean that those
+owners endorse or are affiliated with Outer.
+
+Released builds carry the notices of the third-party packages they bundle in
+THIRD-PARTY-NOTICES.txt.

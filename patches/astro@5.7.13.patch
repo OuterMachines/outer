@@ -1,0 +1,14 @@
+diff --git a/package.json b/package.json
+index 3b419649b359c4690c9cf4b764b61a8bff8ae21c..4a25146dec802090037cc2bab271604126b75c19 100644
+--- a/package.json
++++ b/package.json
+@@ -159,9 +159,6 @@
+     "@astrojs/telemetry": "3.2.1",
+     "@astrojs/internal-helpers": "0.6.1"
+   },
+-  "optionalDependencies": {
+-    "sharp": "^0.33.3"
+-  },
+   "devDependencies": {
+     "@astrojs/check": "^0.9.4",
+     "@playwright/test": "^1.51.1",

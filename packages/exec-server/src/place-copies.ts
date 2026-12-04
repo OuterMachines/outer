@@ -1,0 +1,437 @@
+import { FolderWorkspaceIdSchema } from "@outer/gate/contracts/space-folders"
+import {
+  placeError,
+  PlaceError,
+  type PlaceCopies,
+  type PlaceCopyDisk,
+  type PlaceCopyDiskUsed,
+} from "@outer/services/place"
+import type { FolderContentStore } from "@outer/services/folder-content"
+import { nodeStreamingHashLayer } from "@outer/services/streaming-hash"
+import {
+  type Context,
+  Effect,
+  type FileSystem,
+  type Path,
+  Schema,
+} from "effect"
+import { captureExecLogicalWorkspace } from "#exec-server/workspace-capture"
+import { execTaskWorkspaceId } from "#exec-server/workspace-materialization"
+import type { makeExecWorkspaceTransfer } from "#exec-server/workspace-transfer"
+import type * as Crypto from "@outer/utils/crypto"
+
+type PlaceCopyHeldDisk = {
+  readonly slot: number
+  readonly serial: string
+  readonly folderKey: string
+  readonly want: PlaceCopyDisk["want"]
+  readonly used: PlaceCopyDiskUsed
+}
+
+type PlaceCopyWorkspace = {
+  readonly execWorkspaceId: string
+  readonly logicalTarget: string
+  readonly disk?: PlaceCopyHeldDisk
+}
+
+export type ExecFolderDisks = {
+  readonly attach: (input: {
+    readonly folderKey: string
+    readonly want: PlaceCopyDisk["want"]
+    readonly letGo: (serial: string) => Effect.Effect<boolean>
+  }) => Effect.Effect<
+    {
+      readonly slot: number
+      readonly serial: string
+      readonly image: {
+        readonly imageId: string
+        readonly label: string
+      } | null
+    } | null,
+    PlaceError
+  >
+  readonly release: (slot: number) => Effect.Effect<void>
+  readonly forget: (slot: number) => Effect.Effect<void>
+  readonly save: (input: {
+    readonly slot: number
+    readonly folderKey: string
+    readonly label: string
+  }) => Effect.Effect<
+    { readonly imageId: string; readonly allocatedBytes: number } | null,
+    PlaceError
+  >
+}
+
+const DISK_FOLDER = ".outer-disk"
+
+const DISK_KEPT = [DISK_FOLDER, "lost+found"]
+
+const keptByDisk = (path: string) =>
+  DISK_KEPT.some((kept) => path === kept || path.startsWith(`${kept}/`))
+
+const holdsDiskFolder = (entries: ReadonlyArray<{ readonly path: string }>) =>
+  entries.some(
+    (entry) =>
+      entry.path === DISK_FOLDER || entry.path.startsWith(`${DISK_FOLDER}/`),
+  )
+
+export const placeContentsStore = (spaceId: string) =>
+  `outer.place-contents.v1:${spaceId}`
+
+const placeCopyFailure = (cause: unknown) =>
+  cause instanceof PlaceError
+    ? cause
+    : placeError({
+        code: "validation_failed",
+        message: cause instanceof Error ? cause.message : String(cause),
+        cause,
+      })
+
+export const makeExecPlaceCopies = (input: {
+  readonly transfer: Effect.Success<
+    ReturnType<typeof makeExecWorkspaceTransfer>
+  >
+  readonly taskId: string
+  readonly spaceId: string
+  readonly processId: string
+  readonly content: Pick<FolderContentStore, "readChunk">
+  readonly gate: {
+    readonly withPermits: (
+      permits: number,
+    ) => <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>
+  }
+  readonly services: Context.Context<
+    FileSystem.FileSystem | Path.Path | Crypto.Crypto
+  >
+  readonly taskFolderAt: (folder: string) => string | undefined
+  readonly folderDisks?: ExecFolderDisks | undefined
+}): PlaceCopies & { readonly letDisksGo: Effect.Effect<void> } => {
+  const held = new Map<string, PlaceCopyWorkspace>()
+  const folderDisks = input.folderDisks
+  const letGo = (workspaceId: string, serial: string) =>
+    input.transfer.letDiskGo(workspaceId, serial).pipe(
+      Effect.as(true),
+      Effect.catch((cause) =>
+        Effect.logWarning(
+          "A folder disk is still in use in its VM, so its slot is not emptied; a later copy empties it once nothing in the VM uses it.",
+          { code: "folder_disk_slot_held", reason: cause.message },
+        ).pipe(Effect.as(false)),
+      ),
+    )
+  const letDiskGo = (
+    disk: PlaceCopyHeldDisk,
+    workspaceId: string,
+    discarding: boolean,
+  ) =>
+    Effect.gen(function* () {
+      if (folderDisks === undefined) return
+      if (discarding)
+        yield* input.transfer.discard(workspaceId).pipe(Effect.ignore)
+      if (yield* letGo(workspaceId, disk.serial))
+        yield* folderDisks.release(disk.slot)
+      else yield* folderDisks.forget(disk.slot)
+    })
+  const attachDisk = (
+    copy: {
+      readonly key: string
+      readonly disk?: PlaceCopyDisk | undefined
+      readonly entries: ReadonlyArray<{ readonly path: string }>
+    },
+    workspaceId: string,
+  ) =>
+    Effect.gen(function* () {
+      const disk = copy.disk
+      if (
+        disk === undefined ||
+        folderDisks === undefined ||
+        holdsDiskFolder(copy.entries)
+      )
+        return null
+      const kept = held.get(copy.key)
+      if (kept?.disk !== undefined) {
+        held.delete(copy.key)
+        yield* letDiskGo(kept.disk, kept.execWorkspaceId, true)
+      }
+      const attached = yield* folderDisks
+        .attach({
+          folderKey: disk.folderKey,
+          want: disk.want,
+          letGo: (serial) => letGo(workspaceId, serial),
+        })
+        .pipe(
+          Effect.catch((cause) =>
+            Effect.logWarning(
+              "A Task's copy of a Folder was laid out file by file: its folder disk could not be attached.",
+              { code: "folder_image_unavailable", reason: cause.message },
+            ).pipe(Effect.as(null)),
+          ),
+        )
+      if (attached === null) return null
+      return {
+        slot: attached.slot,
+        serial: attached.serial,
+        folderKey: disk.folderKey,
+        want: disk.want,
+        used: {
+          imageId: attached.image?.imageId ?? null,
+          label: attached.image?.label ?? null,
+        },
+      } satisfies PlaceCopyHeldDisk
+    })
+  let opened = 0
+  const copyOf = (key: string): Effect.Effect<PlaceCopyWorkspace, Error> =>
+    Effect.suspend(() => {
+      const found = held.get(key)
+      return found === undefined
+        ? Effect.fail(
+            new Error(
+              "This place holds no copy of that folder, so it cannot take its changes.",
+            ),
+          )
+        : Effect.succeed(found)
+    })
+  const placedWithin = (
+    at: { readonly folder: string; readonly name: string } | undefined,
+  ) => {
+    if (at === undefined) return Effect.succeed(undefined)
+    const workspaceId = input.taskFolderAt(at.folder)
+    return workspaceId === undefined
+      ? Effect.fail(
+          new Error(
+            `${at.folder} is not a Task folder this place made, so the copy of ${at.name} was not put in it.`,
+          ),
+        )
+      : Effect.succeed({ workspaceId, name: at.name })
+  }
+  return {
+    laysOutIn: (folder: string) => input.taskFolderAt(folder) !== undefined,
+    open: (copy) =>
+      Effect.gen(function* () {
+        const within = yield* placedWithin(copy.at)
+        const place = yield* execTaskWorkspaceId({
+          taskId: input.taskId,
+          target: copy.logicalTarget,
+          session: copy.key,
+        })
+        opened += 1
+        const session = `${input.processId}:place:${String(opened)}`
+        const fresh = yield* execTaskWorkspaceId({
+          taskId: input.taskId,
+          target: copy.logicalTarget,
+          session,
+        })
+        const again = yield* execTaskWorkspaceId({
+          taskId: input.taskId,
+          target: copy.logicalTarget,
+          session: `${session}:whole`,
+        })
+        const earlier = held.get(copy.key)
+        if (
+          earlier !== undefined &&
+          copy.disk?.want === "fresh" &&
+          folderDisks !== undefined
+        ) {
+          held.delete(copy.key)
+          if (earlier.disk === undefined)
+            yield* input.transfer
+              .discard(earlier.execWorkspaceId)
+              .pipe(Effect.ignore)
+          else yield* letDiskGo(earlier.disk, earlier.execWorkspaceId, true)
+          yield* Effect.logInfo(
+            "A prewarm run after a failed one starts its Folder's copy on a new disk instead of the one the failed run used.",
+            { code: "folder_image_fresh_again" },
+          )
+        }
+        const found = held.get(copy.key)
+        const reusing =
+          found !== undefined && input.transfer.holds(found.execWorkspaceId)
+            ? found
+            : undefined
+        const disk =
+          reusing === undefined ? yield* attachDisk(copy, fresh) : null
+        const materialize = (withDisk: typeof disk) =>
+          input.transfer.materializePlace(place, fresh, copy.entries, {
+            content: input.content.readChunk,
+            store: { name: placeContentsStore(input.spaceId), again },
+            within,
+            ...(withDisk === null
+              ? {}
+              : {
+                  disk: {
+                    serial: withDisk.serial,
+                    fresh: withDisk.used.imageId === null,
+                  },
+                }),
+          })
+        const placed =
+          disk === null
+            ? yield* materialize(null)
+            : yield* materialize(disk).pipe(
+                Effect.catch((cause) =>
+                  Effect.logWarning(
+                    "A Task's copy of a Folder could not start from its folder disk, so it is laid out file by file.",
+                    { code: "folder_image_unavailable", reason: cause.message },
+                  ).pipe(
+                    Effect.andThen(letDiskGo(disk, fresh, true)),
+                    Effect.andThen(materialize(null)),
+                  ),
+                ),
+              )
+        const onDisk = disk !== null && placed.onDisk
+        if (disk !== null && !onDisk)
+          yield* letDiskGo(disk, placed.workspaceId, false)
+        if (reusing?.disk !== undefined && !placed.reused) {
+          yield* Effect.logInfo(
+            "A place's copy of a Folder on a disk of its own clashed with the Task's changes and was made again file by file; its disk was let go.",
+            { code: "folder_image_copy_replaced" },
+          )
+          yield* letDiskGo(reusing.disk, reusing.execWorkspaceId, true)
+        }
+        const keptDisk = onDisk
+          ? disk
+          : reusing?.disk !== undefined && placed.reused
+            ? reusing.disk
+            : undefined
+        held.set(copy.key, {
+          execWorkspaceId: placed.workspaceId,
+          logicalTarget: copy.logicalTarget,
+          ...(keptDisk === undefined ? {} : { disk: keptDisk }),
+        })
+        const used = onDisk
+          ? disk.used
+          : placed.reused
+            ? reusing?.disk?.used
+            : undefined
+        if (onDisk)
+          yield* Effect.logInfo(
+            "A Task's copy of a Folder started from its folder disk; only the files its commit changes were written.",
+            {
+              code: "folder_image_attached",
+              imageId: disk.used.imageId,
+              fresh: disk.used.imageId === null,
+              held: placed.imageHeld,
+              written: copy.entries.length - placed.imageHeld,
+            },
+          )
+        return {
+          root: placed.root,
+          reused: placed.reused,
+          ...(used === undefined ? {} : { disk: used }),
+        }
+      }).pipe(
+        input.gate.withPermits(1),
+        Effect.provide(input.services),
+        Effect.mapError(placeCopyFailure),
+      ),
+    diskOf: (key) => held.get(key)?.disk?.used,
+    letDisksGo: Effect.gen(function* () {
+      for (const [key, copy] of held)
+        if (copy.disk !== undefined) {
+          held.delete(key)
+          yield* letDiskGo(copy.disk, copy.execWorkspaceId, true)
+        }
+    }).pipe(input.gate.withPermits(1)),
+    surveyOutputs: (key) =>
+      copyOf(key).pipe(
+        Effect.flatMap((found) => input.transfer.survey(found.execWorkspaceId)),
+        Effect.mapError(placeCopyFailure),
+      ),
+    saveDisk: (key, saving) =>
+      Effect.gen(function* () {
+        const found = yield* copyOf(key)
+        const disk = found.disk
+        if (disk === undefined || folderDisks === undefined) return null
+        if (disk.want === "image" || disk.folderKey !== saving.folderKey)
+          return yield* Effect.fail(
+            placeError({
+              code: "validation_failed",
+              message:
+                "Only a prewarm's copy of a Folder is saved as its disk image, and only under the Folder and place its disk was opened for.",
+            }),
+          )
+        yield* input.transfer.seal(found.execWorkspaceId, saving.drop)
+        return yield* folderDisks
+          .save({
+            slot: disk.slot,
+            folderKey: saving.folderKey,
+            label: saving.label,
+          })
+          .pipe(
+            Effect.ensuring(
+              input.transfer.thaw(found.execWorkspaceId).pipe(Effect.ignore),
+            ),
+          )
+      }).pipe(input.gate.withPermits(1), Effect.mapError(placeCopyFailure)),
+    update: (key, changes) =>
+      copyOf(key).pipe(
+        Effect.flatMap((found) => {
+          const kept =
+            found.disk === undefined
+              ? []
+              : [
+                  ...changes.entries.map((entry) => entry.path),
+                  ...changes.removed,
+                ].filter(keptByDisk)
+          return kept.length > 0
+            ? Effect.logInfo(
+                "A change names a folder a copy's disk keeps for itself, so it stays out of the place's copy.",
+                { code: "folder_image_kept_path", paths: kept.slice(0, 20) },
+              ).pipe(Effect.as({ kind: "clash" as const, paths: kept }))
+            : input.transfer.update(found.execWorkspaceId, changes, {
+                content: input.content.readChunk,
+              })
+        }),
+        Effect.map((updated) =>
+          updated.kind === "applied"
+            ? { kind: "applied" as const }
+            : { kind: "clash" as const, paths: updated.paths },
+        ),
+        Effect.mapError(placeCopyFailure),
+      ),
+    hold: (key, changes) =>
+      copyOf(key).pipe(
+        Effect.flatMap((found) =>
+          input.transfer.hold(found.execWorkspaceId, changes),
+        ),
+        Effect.flatMap((held) =>
+          held
+            ? Effect.void
+            : Effect.fail(
+                new Error(
+                  "This place's copy of the folder is no longer one this Gateway follows.",
+                ),
+              ),
+        ),
+        Effect.mapError(placeCopyFailure),
+      ),
+    capture: (key, since) =>
+      Effect.gen(function* () {
+        const found = yield* copyOf(key)
+        return yield* captureExecLogicalWorkspace({
+          transfer: input.transfer,
+          execWorkspaceId: found.execWorkspaceId,
+          workspaceId: yield* Schema.decodeUnknownEffect(
+            FolderWorkspaceIdSchema,
+          )(key),
+          logicalTarget: found.logicalTarget,
+          since,
+        })
+      }).pipe(
+        Effect.provide(nodeStreamingHashLayer),
+        Effect.provide(input.services),
+        Effect.mapError(placeCopyFailure),
+      ),
+    read: (request) =>
+      copyOf(request.key).pipe(
+        Effect.flatMap((found) =>
+          input.transfer.read(found.execWorkspaceId, {
+            path: request.path,
+            contentDigest: request.contentDigest,
+            offset: request.offset,
+          }),
+        ),
+        Effect.provide(input.services),
+        Effect.mapError(placeCopyFailure),
+      ),
+  }
+}

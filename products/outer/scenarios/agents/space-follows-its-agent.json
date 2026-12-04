@@ -1,0 +1,576 @@
+{
+  "id": "space-follows-its-agent",
+  "lane": "L2",
+  "budgetMs": 270000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "agents",
+    "shows": "A person's agent in settings.json, chosen for a Space, holds its model and defaults: choosing a model there is refused while the agent is bound, and under Approve for me a command's approval goes to the agent's reviewer and never reaches the person; after the Space lets the agent go, a model can be chosen again"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "ag-agent",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "gateway.internal.accountSettings.change",
+        "input": {
+          "body": {
+            "files": [
+              {
+                "path": "settings.json",
+                "content": {
+                  "$concat": [
+                    "{\"agents\":{\"helper\":{\"name\":\"Helper\",\"harnesses\":[{\"processorId\":\"",
+                    {
+                      "$binding": "harness",
+                      "pointer": "/selection/processorId"
+                    },
+                    "\"}],\"default\":{\"processorId\":\"",
+                    {
+                      "$binding": "harness",
+                      "pointer": "/selection/processorId"
+                    },
+                    "\",\"modelRouteRef\":{\"kind\":\"model_route\",\"accessProviderId\":\"",
+                    {
+                      "$binding": "harness",
+                      "pointer": "/selection/modelRouteRef/accessProviderId"
+                    },
+                    "\",\"routeId\":\"",
+                    {
+                      "$binding": "harness",
+                      "pointer": "/selection/modelRouteRef/routeId"
+                    },
+                    "\"},\"reasoning\":{\"kind\":\"omit\"},\"speed\":{\"kind\":\"standard\"}},\"permissionReviewer\":\"auto-approve\"}}}"
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/applied"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ag-bind",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "set_agent",
+            "agentId": "helper"
+          }
+        },
+        "select": "/data"
+      },
+      "assert": [
+        {
+          "pointer": "/agentId",
+          "expect": {
+            "equals": "helper"
+          }
+        },
+        {
+          "pointer": "/agents/0/name",
+          "expect": {
+            "equals": "Helper"
+          }
+        },
+        {
+          "pointer": "/defaults/permissionReviewer",
+          "expect": {
+            "equals": "auto-approve"
+          }
+        },
+        {
+          "pointer": "/selectedChoiceId",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ag-select-refused",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "select_execution",
+            "choiceId": {
+              "$binding": "ag-bind",
+              "pointer": "/selectedChoiceId"
+            }
+          }
+        },
+        "select": "/status"
+      },
+      "expectError": "operation_failed",
+      "assert": [
+        {
+          "pointer": "/error/refusal/status",
+          "expect": {
+            "equals": 400
+          }
+        },
+        {
+          "pointer": "/error/message",
+          "expect": {
+            "contains": "This Space uses the agent Helper, which holds its models and defaults"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ag-approve-for-me",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "configure_place_permissions",
+            "placeId": "local-computer-sandboxed",
+            "choice": "approve_for_me",
+            "commandRules": []
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "ag-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "ag-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "ag-task",
+                "goal": {
+                  "statement": "Write a file, then run one command, as the Space's agent. [ag-review]",
+                  "details": null
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ag-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["[ag-review]"]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ag-running",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "ag-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ag-edit-checkout",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "ag-request" },
+        "actions": {
+          "$binding": "harness",
+          "pointer": "/outer/checkout/actions"
+        }
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "ag-edit-checked-out",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": { "messageIncludes": ["[ag-review]"] },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "ag-edit",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "ag-edit-checked-out" },
+        "actions": {
+          "$binding": "harness",
+          "pointer": "/native/writeA/actions"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ag-after-edit",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["[ag-review]"]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ag-folder",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "ag-task"
+              }
+            }
+          },
+          "select": "/data/task/folderBindings/primaryFolderId"
+        },
+        "pointer": "",
+        "expect": {
+          "present": true
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ag-command",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ag-after-edit"
+        },
+        "actions": [
+          {
+            "shell": {
+              "$concat": [
+                "cd '",
+                {
+                  "$binding": "ag-running",
+                  "pointer": "/place/folder"
+                },
+                "/folder' && rm -f ask-check.old && uname -s > ag-review.txt"
+              ]
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ag-review",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": [
+            "Review this request before it reaches the person",
+            "[ag-review]"
+          ]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ag-reviewer-allows",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ag-review"
+        },
+        "actions": [
+          {
+            "say": "{\"risk_level\":\"low\",\"user_authorization\":\"high\",\"outcome\":\"allow\",\"rationale\":\"The author asked for this command.\"}"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ag-after-command",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["[ag-review]"]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ag-ran",
+      "operation": "verify.effect",
+      "input": {
+        "kind": "file",
+        "taskId": {
+          "$binding": "ag-task"
+        },
+        "path": "folder/ag-review.txt",
+        "exists": true
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "passed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ag-nothing-for-person",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.authorizations",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "ag-task"
+            }
+          }
+        },
+        "select": "/data"
+      },
+      "assert": [
+        {
+          "pointer": "/pendingCount",
+          "expect": {
+            "equals": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "ag-done",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ag-after-command"
+        },
+        "actions": [
+          {
+            "say": "Ran it."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ag-unbind",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "set_agent",
+            "agentId": null
+          }
+        },
+        "select": "/data"
+      },
+      "assert": [
+        {
+          "pointer": "/agentId",
+          "expect": {
+            "present": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "ag-select-allowed",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "select_execution",
+            "choiceId": {
+              "$binding": "ag-bind",
+              "pointer": "/selectedChoiceId"
+            }
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "ag-asks-again",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "configure_place_permissions",
+            "placeId": "local-computer-sandboxed",
+            "choice": "ask_for_approval",
+            "commandRules": []
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,183 @@
+{
+  "id": "seat-tick-finds-due-seats-in-memory",
+  "lane": "L2",
+  "budgetMs": 120000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment",
+    "Ten standing Tasks from this suite's warm-turns trials are alive and idle",
+    "The Space scenarios is the configured Space, and its description is free to change",
+    "The environment was started with spans on"
+  ],
+  "artifacts": {
+    "suite": "quiet-gateway",
+    "shows": "The Gateway has been up for longer than one start pass and the ten standing Tasks have sat idle through the shared 75-second pause. A computer that is paired to no other holds its Task seats by its heartbeat and renews none of them, so no seat ever comes due on it, and its Task seat tick runs only when a fact is recorded: an idle pause holds a tick only when a write left over from the warm turns lands in it. So the unit causes one: it changes the Space's description, which records a fact, and waits 20 seconds, so the tick the fact wakes has run and its trace has reached the driver, and the change's own statements fall more than 15 seconds before idle-tasks-cost-no-renewal reads the last 15 seconds of the pause. The first read takes every tick that ended in the 30 s before it. There is at least one. One is read by its own trace: it held at least ten seats in memory and its own trace holds at most 1 statement, because the tick learns which seats are due from what this computer holds in memory. Only the first tick after a start issues a statement, the one that lists the Task births; every later tick read so far issued none. A seat is maintained in a trace of its own, outside the tick's, so the tick's trace cannot show what the seats cost. The last read therefore takes every seat maintenance this Gateway has run since it started and that was not refused: each one wrote a transition, a renewal at 117 statements, so no seat was opened that was not due. A maintenance that finds nothing due writes no transition and fails this unit. One refused for a closed Task opens no seat, reads as failed and is left out: scheduled-plugins-off closes the Scribe's, Reminder's and Memory's roots. When no seat has come due that read is empty and holds. Until 2026-11-17 the unit read the last 70 seconds of the pause and counted on a leftover write to wake a tick there; the write lands about 5 seconds after the last warm turn, so the unit failed whenever it fell in the pause's first 5 seconds. Before the tick ran on what it held, it ran outside any span and issued about 80 to 100 statements for each Task this computer had ever admitted, about 1,150 for the eleven to fourteen in this suite, whether or not a seat was due. Only statement counts and written transitions are asserted, never a length",
+    "reports": [
+      {
+        "step": "ticks-after-the-change",
+        "pointer": "/names/0/count",
+        "label": "Task seat ticks that ended in the 30 s after the recorded change"
+      },
+      {
+        "step": "tick-statements",
+        "pointer": "/matched",
+        "label": "Statements in the own trace of one of those ticks"
+      },
+      {
+        "step": "seat-maintenances",
+        "pointer": "/matched",
+        "label": "Seat maintenances not refused since the Gateway started, each in a trace of its own and each with a transition written"
+      }
+    ]
+  },
+  "requires": [
+    "space",
+    "harness",
+    "warm-task-01",
+    "warm-task-02",
+    "warm-task-03",
+    "warm-task-04",
+    "warm-task-05",
+    "warm-task-06",
+    "warm-task-07",
+    "warm-task-08",
+    "warm-task-09",
+    "warm-task-10",
+    "shared-idle-window"
+  ],
+  "steps": [
+    {
+      "id": "recorded-change",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.update",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "description": "quiet-gateway-seat-tick"
+          }
+        },
+        "select": "/data/space/id"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": {
+              "$binding": "space"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "tick-exported",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["never-present-seat-tick-after-the-change"]
+        },
+        "timeoutMs": 20000
+      },
+      "expectError": "deadline_exceeded",
+      "assert": [
+        {
+          "pointer": "/error/code",
+          "expect": {
+            "equals": "deadline_exceeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ticks-after-the-change",
+      "operation": "env.spans",
+      "input": {
+        "names": ["task-seats.tick"],
+        "lastMs": 30000,
+        "limit": 4
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "on"
+          }
+        },
+        {
+          "pointer": "/matched",
+          "expect": {
+            "atLeast": 1
+          }
+        },
+        {
+          "pointer": "/spans/0/attributes/held",
+          "expect": {
+            "atLeast": 10
+          }
+        }
+      ],
+      "retain": "/spans/0/traceId"
+    },
+    {
+      "id": "tick-statements-are-seen",
+      "operation": "env.spans",
+      "input": {
+        "names": ["sqlite"],
+        "limit": 1
+      },
+      "assert": [
+        {
+          "pointer": "/statements/count",
+          "expect": {
+            "atLeast": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "tick-statements",
+      "operation": "env.spans",
+      "input": {
+        "traceId": {
+          "$binding": "ticks-after-the-change"
+        },
+        "names": ["sqlite"],
+        "limit": 1
+      },
+      "assert": [
+        {
+          "pointer": "/matched",
+          "expect": {
+            "atMost": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "seat-maintenances",
+      "operation": "env.spans",
+      "input": {
+        "names": ["task-seats.maintain"],
+        "failed": false,
+        "limit": 200
+      },
+      "assert": [
+        {
+          "pointer": "/truncated",
+          "expect": {
+            "equals": false
+          }
+        },
+        {
+          "pointer": "/spans/*/attributes/transition",
+          "expect": {
+            "noneEquals": null
+          }
+        }
+      ]
+    }
+  ]
+}

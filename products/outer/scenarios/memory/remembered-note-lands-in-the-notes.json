@@ -1,0 +1,243 @@
+{
+  "id": "remembered-note-lands-in-the-notes",
+  "lane": "L2",
+  "budgetMs": 100000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "memory",
+    "shows": "A Task in the sandbox remembers a preference with the memory plugin's remember tool and its own memory search finds it; the Space's notes Folder now has a version written by that Task; the Task ran in the sandbox and ended done"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "rn-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "rn-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "rn-task",
+                "goal": {
+                  "statement": "Remember a preference and look it up, then finish. [rn-task]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rn-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "rn-task"
+        },
+        "match": {
+          "messageIncludes": ["[rn-task]"],
+          "toolName": "codemode"
+        },
+        "timeoutMs": 40000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "rn-running",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "rn-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rn-remember",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "rn-request"
+        },
+        "actions": [
+          {
+            "tool": "codemode",
+            "input": {
+              "code": "let out = []; try { out.push('rn-remembered ' + JSON.stringify(await tools.mcp__outer__mcp_memory_remember({ id: 'journey-note', kind: 'preference', text: 'journey-fact-green-tea' }))) } catch (error) { out.push('rn-remember-refused ' + String(error && error.message)) } try { const found = JSON.stringify(await tools.mcp__outer__mcp_memory_search_memory({ query: 'green tea' })); out.push(found.includes('journey-fact-green-tea') ? 'rn-found-yes' : 'rn-found-no') } catch (error) { out.push('rn-search-refused ' + String(error && error.message)) } console.log(out.join(' | '))"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rn-reported",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "rn-task"
+        },
+        "match": {
+          "messageIncludes": ["[rn-task]", "rn-remembered", "rn-found-yes"]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "rn-finish",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "rn-reported"
+        },
+        "actions": [
+          {
+            "say": "rn-done"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rn-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "rn-task"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rn-notes",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "spaceFolders.list",
+        "input": {
+          "query": {
+            "spaceId": {
+              "$binding": "space"
+            }
+          }
+        },
+        "select": "/data/folders",
+        "filter": {
+          "pointer": "/mentionHandle",
+          "equals": "plugin-memory-notes"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/0/folderId",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rn-head",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "spaceFolders.head",
+        "input": {
+          "query": {
+            "folderId": {
+              "$binding": "rn-notes",
+              "pointer": "/0/folderId"
+            }
+          }
+        },
+        "select": "/data"
+      },
+      "assert": [
+        {
+          "pointer": "/producerTaskRef/taskId",
+          "expect": {
+            "equals": {
+              "$binding": "rn-task"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

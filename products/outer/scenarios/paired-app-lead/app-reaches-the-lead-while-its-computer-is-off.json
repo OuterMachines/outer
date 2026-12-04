@@ -1,0 +1,598 @@
+{
+  "id": "app-reaches-the-lead-while-its-computer-is-off",
+  "lane": "L2",
+  "budgetMs": 260000,
+  "prerequisites": [
+    "The paired configure unit and the prepare-space setup have completed; both Gateways use isolated roots and the same scripted model server"
+  ],
+  "artifacts": {
+    "suite": "paired-app-lead",
+    "shows": "A phone paired with the person's first computer, while the second leads them, reads the lead order and the acting lead; with the first computer stopped it still reads its connection, the person's Spaces, the Task it started and the person's computers through the lead, opens its live socket there and sees a turn it sends reach the model on the lead and the Task's attempt start working; when the first computer starts again it holds that turn, and the phone reads its connection again"
+  },
+  "requires": ["harness"],
+  "setup": "paired-gateways/prepare-space",
+  "steps": [
+    {
+      "id": "al-order",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "computers.lead.order.set",
+        "input": {
+          "body": {
+            "order": [
+              {
+                "$binding": "paired-second-computer"
+              },
+              {
+                "$binding": "paired-first-computer"
+              }
+            ]
+          }
+        },
+        "select": "/data/lead/order"
+      },
+      "assert": [
+        {
+          "pointer": "/0",
+          "expect": {
+            "equals": {
+              "$binding": "paired-second-computer"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "al-acting-on-first",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "computers.pair.overview",
+          "select": "/data/lead/acting"
+        },
+        "pointer": "",
+        "expect": {
+          "equals": {
+            "$binding": "paired-second-computer"
+          }
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": {
+              "$binding": "paired-second-computer"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "al-acting-on-second",
+      "operation": "wait",
+      "gateway": "second",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "computers.pair.overview",
+          "select": "/data/lead/acting"
+        },
+        "pointer": "",
+        "expect": {
+          "equals": {
+            "$binding": "paired-second-computer"
+          }
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": {
+              "$binding": "paired-second-computer"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "al-pair",
+      "operation": "env.pair-app",
+      "input": {
+        "name": "lead-phone",
+        "timeoutMs": 60000
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "paired"
+          }
+        }
+      ]
+    },
+    {
+      "id": "al-app-reads-the-lead",
+      "operation": "api.invoke",
+      "app": "lead-phone",
+      "input": {
+        "operationId": "apps.computers.list",
+        "select": "/data/lead"
+      },
+      "assert": [
+        {
+          "pointer": "/acting",
+          "expect": {
+            "equals": {
+              "$binding": "paired-second-computer"
+            }
+          }
+        },
+        {
+          "pointer": "/order/0",
+          "expect": {
+            "equals": {
+              "$binding": "paired-second-computer"
+            }
+          }
+        },
+        {
+          "pointer": "/order/1",
+          "expect": {
+            "equals": {
+              "$binding": "paired-first-computer"
+            }
+          }
+        },
+        {
+          "pointer": "/on",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "al-app-reads-the-leads-list",
+      "operation": "api.invoke",
+      "app": "lead-phone",
+      "input": {
+        "operationId": "apps.computers.list",
+        "select": "/data/computers",
+        "filter": {
+          "pointer": "/computer/identity/computerId",
+          "equals": {
+            "$binding": "paired-second-computer"
+          }
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/0/addresses/payload/computer/computerId",
+          "expect": {
+            "equals": {
+              "$binding": "paired-second-computer"
+            }
+          }
+        },
+        {
+          "pointer": "/0/addresses/signature",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "al-first-turn",
+      "operation": "api.invoke",
+      "app": "lead-phone",
+      "input": {
+        "operationId": "apps.appIntake.submit",
+        "input": {
+          "body": {
+            "kind": "turn",
+            "turn": {
+              "idempotencyKey": "al-first-turn",
+              "to": {
+                "kind": "space",
+                "spaceId": {
+                  "$binding": "paired-space-id"
+                }
+              },
+              "requestedAt": "2026-11-20T12:00:00.000Z",
+              "submission": {
+                "kind": "prompt",
+                "summary": "al-first-message",
+                "parts": [
+                  {
+                    "kind": "text",
+                    "text": "al-first-message"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "select": "/data/outcome/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "al-first-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["al-first-message"]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "al-first-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "al-first-request"
+        },
+        "actions": [
+          {
+            "say": "al-first-answer"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "al-first-off",
+      "operation": "env.gateway-stop",
+      "input": {},
+      "assert": [
+        {
+          "pointer": "/stopped",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "al-reads-its-connection",
+      "operation": "api.invoke",
+      "app": "lead-phone",
+      "input": {
+        "operationId": "apps.connection.current",
+        "select": "/data/connection/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "active"
+          }
+        }
+      ]
+    },
+    {
+      "id": "al-reads-the-spaces",
+      "operation": "api.invoke",
+      "app": "lead-phone",
+      "input": {
+        "operationId": "apps.spaces.list",
+        "select": "/data/spaces/*/slug"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "contains": "scenarios"
+          }
+        }
+      ]
+    },
+    {
+      "id": "al-reads-the-task",
+      "operation": "api.invoke",
+      "app": "lead-phone",
+      "input": {
+        "operationId": "apps.appTask.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "al-first-turn"
+            }
+          }
+        },
+        "select": "/data/task/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": {
+              "$binding": "al-first-turn"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "al-reads-through-the-lead",
+      "operation": "api.invoke",
+      "app": "lead-phone",
+      "input": {
+        "operationId": "apps.computers.list",
+        "select": "/data/computer/identity/computerId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": {
+              "$binding": "paired-second-computer"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "al-socket",
+      "operation": "socket.open",
+      "app": "lead-phone",
+      "input": {
+        "spaceSlug": "scenarios"
+      },
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "open"
+          }
+        }
+      ]
+    },
+    {
+      "id": "al-connected",
+      "operation": "wait",
+      "app": "lead-phone",
+      "input": {
+        "kind": "socket",
+        "connectionId": {
+          "$binding": "al-socket",
+          "pointer": "/connectionId"
+        },
+        "type": "server.connected",
+        "timeoutMs": 15000
+      },
+      "retain": "/frame/index",
+      "assert": [
+        {
+          "pointer": "/frame/event/type",
+          "expect": {
+            "equals": "server.connected"
+          }
+        }
+      ]
+    },
+    {
+      "id": "al-second-turn",
+      "operation": "api.invoke",
+      "app": "lead-phone",
+      "input": {
+        "operationId": "apps.appIntake.submit",
+        "input": {
+          "body": {
+            "kind": "turn",
+            "turn": {
+              "idempotencyKey": "al-second-turn",
+              "to": {
+                "kind": "task",
+                "taskId": {
+                  "$binding": "al-first-turn"
+                }
+              },
+              "requestedAt": "2026-11-20T12:01:00.000Z",
+              "submission": {
+                "kind": "prompt",
+                "summary": "al-second-message",
+                "parts": [
+                  {
+                    "kind": "text",
+                    "text": "al-second-message"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "select": "/data/outcome/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": {
+              "$binding": "al-first-turn"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "al-second-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["al-second-message"]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "al-live",
+      "operation": "wait",
+      "app": "lead-phone",
+      "input": {
+        "kind": "socket",
+        "connectionId": {
+          "$binding": "al-socket",
+          "pointer": "/connectionId"
+        },
+        "type": "task.attempt.phase",
+        "after": {
+          "$binding": "al-connected"
+        },
+        "match": {
+          "properties": {
+            "taskId": {
+              "$binding": "al-first-turn"
+            },
+            "phase": "working"
+          }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/frame/event/properties/phase",
+      "assert": [
+        {
+          "pointer": "/frame/event/properties/phase",
+          "expect": {
+            "equals": "working"
+          }
+        },
+        {
+          "pointer": "/frame/event/properties/taskId",
+          "expect": {
+            "equals": {
+              "$binding": "al-first-turn"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "al-second-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "al-second-request"
+        },
+        "actions": [
+          {
+            "say": "al-second-answer"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "al-first-on",
+      "operation": "env.restart",
+      "input": {
+        "timeoutMs": 60000
+      },
+      "assert": [
+        {
+          "pointer": "/restarted",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "al-first-holds-the-turn",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.transcript",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "al-first-turn"
+              }
+            }
+          },
+          "select": "/data/items/*/turn/submission/summary"
+        },
+        "pointer": "",
+        "expect": {
+          "contains": "al-second-message"
+        },
+        "timeoutMs": 30000,
+        "retryStatuses": [404, 409, 503]
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "contains": "al-second-message"
+          }
+        }
+      ]
+    },
+    {
+      "id": "al-reads-again",
+      "operation": "api.invoke",
+      "app": "lead-phone",
+      "input": {
+        "operationId": "apps.connection.current",
+        "select": "/data/connection/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "active"
+          }
+        }
+      ]
+    }
+  ]
+}

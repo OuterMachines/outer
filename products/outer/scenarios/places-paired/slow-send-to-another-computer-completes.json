@@ -1,0 +1,392 @@
+{
+  "id": "slow-send-to-another-computer-completes",
+  "lane": "L2",
+  "budgetMs": 170000,
+  "prerequisites": [
+    "The paired configure unit has completed; both Gateways use isolated roots and the same scripted model server",
+    "The paired setup unit has made the shared Space with each computer's own sandbox attached and Pi chosen"
+  ],
+  "artifacts": {
+    "suite": "places-paired",
+    "shows": "Over a link that carries 500 KB a second, a Pi Task on first checks a 4 MiB file of its copy out in second's sandbox: the checkout completes, and the next command there finds the whole file"
+  },
+  "requires": [
+    "paired-space-id",
+    "paired-first-computer",
+    "paired-second-computer",
+    "harness"
+  ],
+  "setup": "paired-gateways/prepare-space",
+  "steps": [
+    {
+      "id": "pl-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "pl-task",
+            "space": {
+              "$binding": "paired-space-id"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "pl-task",
+                "goal": {
+                  "statement": "Check out a large file on the other computer over a slow link. [pl]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": {
+                  "$concat": [
+                    "local-computer-sandboxed@",
+                    { "$binding": "paired-first-computer" }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pl-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pl-task"
+        },
+        "match": {
+          "messageIncludes": ["[pl]"],
+          "toolName": "bash"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pl-own-checkout",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pl-request"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "checkout",
+              "folders": "all",
+              "place": {
+                "$concat": [
+                  "local-computer-sandboxed@",
+                  {
+                    "$binding": "paired-first-computer"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pl-own-checked-out",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pl-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "a working copy of your own branch of the Space's folder as it is now"
+          ]
+        },
+        "timeoutMs": 15000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pl-make",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pl-own-checked-out"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "head -c 4194304 /dev/urandom > folder/large.bin && echo pl-made-$(wc -c < folder/large.bin | tr -d ' ')",
+              "place": {
+                "$concat": [
+                  "local-computer-sandboxed@",
+                  {
+                    "$binding": "paired-first-computer"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pl-made",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pl-task"
+        },
+        "match": {
+          "messageIncludes": ["pl-made-4194304"]
+        },
+        "timeoutMs": 15000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pl-slow",
+      "operation": "env.link",
+      "input": {
+        "bytesPerSecond": 500000
+      },
+      "retain": "/relays/0/bytesPerSecond",
+      "assert": [
+        {
+          "pointer": "/relays/*/bytesPerSecond",
+          "expect": {
+            "everyEquals": 500000
+          }
+        }
+      ]
+    },
+    {
+      "id": "pl-checkout",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pl-made"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "checkout",
+              "folders": "all",
+              "place": {
+                "$concat": [
+                  "local-computer-sandboxed@",
+                  {
+                    "$binding": "paired-second-computer"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pl-checked-out",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pl-task"
+        },
+        "match": {
+          "messageIncludes": ["is not on the disk your working copy is kept on"]
+        },
+        "timeoutMs": 60000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pl-look",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pl-checked-out"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "echo pl-there-$(wc -c < folder/large.bin | tr -d ' ')",
+              "place": {
+                "$concat": [
+                  "local-computer-sandboxed@",
+                  {
+                    "$binding": "paired-second-computer"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pl-seen",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pl-task"
+        },
+        "match": {
+          "messageIncludes": ["pl-there-4194304"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pl-fast",
+      "operation": "env.link",
+      "input": {
+        "bytesPerSecond": 0
+      },
+      "retain": "/relays/0/bytesPerSecond",
+      "assert": [
+        {
+          "pointer": "/relays/*/bytesPerSecond",
+          "expect": {
+            "everyEquals": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "pl-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pl-seen"
+        },
+        "actions": [
+          {
+            "say": "pl-done"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pl-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "pl-task"
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/task/lifecycle",
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    }
+  ]
+}

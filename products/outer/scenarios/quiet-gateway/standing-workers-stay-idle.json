@@ -1,0 +1,49 @@
+{
+  "id": "standing-workers-stay-idle",
+  "lane": "L2",
+  "budgetMs": 90000,
+  "prerequisites": [
+    "Ten standing Tasks completed the warm-turn journey in the sandbox; the last worker is still retained",
+    "The Space's plugins that wake on the wall clock are off, so no scheduled run falls inside the interval"
+  ],
+  "artifacts": {
+    "suite": "quiet-gateway",
+    "shows": "The last standing worker remains alive through one 75-second idle interval, shared by both statement and seat-tick guards"
+  },
+  "requires": [
+    "memory-off",
+    "warm-task-01",
+    "warm-task-02",
+    "warm-task-03",
+    "warm-task-04",
+    "warm-task-05",
+    "warm-task-06",
+    "warm-task-07",
+    "warm-task-08",
+    "warm-task-09",
+    "warm-task-10",
+    "warm-cold-10"
+  ],
+  "steps": [
+    {
+      "id": "shared-idle-window",
+      "operation": "wait",
+      "input": {
+        "kind": "process",
+        "processId": {
+          "$binding": "warm-cold-10"
+        },
+        "timeoutMs": 75000
+      },
+      "expectError": "deadline_exceeded",
+      "assert": [
+        {
+          "pointer": "/error/code",
+          "expect": {
+            "equals": "deadline_exceeded"
+          }
+        }
+      ]
+    }
+  ]
+}

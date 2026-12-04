@@ -1,0 +1,176 @@
+{
+  "$schema": "https://json.schemastore.org/package.json",
+  "name": "@outer/distro",
+  "version": "0.10.0",
+  "type": "module",
+  "description": "Generic distributed-intelligence runtime and product-distribution mechanics.",
+  "license": "Apache-2.0",
+  "bin": {
+    "outer-substrate": "./dist/database/substrate-cli.js"
+  },
+  "imports": {
+    "#outer/*": {
+      "types": "./src/*.ts",
+      "development": "./src/*.ts",
+      "default": "./dist/*.js"
+    },
+    "#outer-json/*": "./src/*.json",
+    "#outer-openapi-hand-written.json": "./src/gateway/http/openapi-hand-written.json"
+  },
+  "scripts": {
+    "dev": "OUTER_PROCESS_NAME='Outer Distro Source Gateway' bun --conditions=development src/runtime-executable/entrypoint.ts run-gateway",
+    "build:runtime-executable": "bun --conditions=development src/runtime-executable/build-cli.ts",
+    "bench:protocol-boundary": "bun --conditions=development src/benchmarks/protocol-boundary-decode-overhead.ts",
+    "bench:space-folders": "bun --conditions=development src/benchmarks/space-folder-materialization.ts",
+    "managed-app:launcher": "bun --conditions=development src/runtime/services/plugin-runtime/managed-app-launcher-cli.ts",
+    "validate:gateway-env-template": "bun --conditions=development src/gateway/validate-boot-env-template.ts",
+    "generate:openapi": "bun --conditions=development src/gateway/http/generate-openapi.ts",
+    "check:openapi-artifacts": "bun --conditions=development scripts/verify-openapi-artifacts.ts",
+    "check:gateway-router": "bun --conditions=development scripts/check-gateway-router.ts",
+    "check:plugin-code-imports": "bun --conditions=development scripts/check-plugin-code-imports.ts",
+    "check:contract-revision": "bun --conditions=development scripts/contract-revision.ts",
+    "seal:contract-revision": "bun --conditions=development scripts/contract-revision.ts --seal",
+    "step:contract-revision": "bun --conditions=development scripts/contract-revision.ts --step",
+    "record:peer-baseline": "bun --conditions=development scripts/contract-revision.ts --peer-baseline",
+    "generate:current-schema-roster": "bun --conditions=development scripts/generate-current-schema-roster.ts",
+    "check:current-schema-roster": "bun --conditions=development scripts/generate-current-schema-roster.ts --check",
+    "seal:current-schema-roster": "bun --conditions=development scripts/generate-current-schema-roster.ts --seal",
+    "substrate:backup:restore": "bun --conditions=development src/database/substrate-cli.ts backup:restore",
+    "substrate:backup:verify": "bun --conditions=development src/database/substrate-cli.ts backup:verify",
+    "substrate:backup:restore:dist": "bun dist/database/substrate-cli.js backup:restore",
+    "substrate:backup:verify:dist": "bun dist/database/substrate-cli.js backup:verify",
+    "typecheck": "effect-tsgo tsrs --noEmit && effect-tsgo tsrs --noEmit -p tsconfig.scripts.json",
+    "build": "bun -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && bun x --bun effect-tsgo tsrs --declaration"
+  },
+  "exports": {
+    "./testing/test-scratch": {
+      "types": "./src/testing/test-scratch.ts",
+      "development": "./src/testing/test-scratch.ts",
+      "default": "./src/testing/test-scratch.ts"
+    },
+    ".": {
+      "types": "./src/index.ts",
+      "development": "./src/index.ts",
+      "default": "./dist/index.js"
+    },
+    "./task": {
+      "types": "./src/task/index.ts",
+      "development": "./src/task/index.ts",
+      "default": "./dist/task/index.js"
+    },
+    "./roots": {
+      "types": "./src/roots/index.ts",
+      "development": "./src/roots/index.ts",
+      "default": "./dist/roots/index.js"
+    },
+    "./runtime-executable": {
+      "types": "./src/runtime-executable/entrypoint.ts",
+      "development": "./src/runtime-executable/entrypoint.ts",
+      "default": "./dist/runtime-executable/entrypoint.js"
+    },
+    "./runtime-target-artifacts": {
+      "types": "./src/runtime-executable/runtime-target-resources.ts",
+      "development": "./src/runtime-executable/runtime-target-resources.ts",
+      "default": "./dist/runtime-executable/runtime-target-resources.js"
+    },
+    "./hosted-marketplace": {
+      "types": "./src/distribution/hosted-marketplace.ts",
+      "development": "./src/distribution/hosted-marketplace.ts",
+      "default": "./dist/distribution/hosted-marketplace.js"
+    },
+    "./product-distribution": {
+      "types": "./src/distribution/product-distribution.ts",
+      "development": "./src/distribution/product-distribution.ts",
+      "default": "./dist/distribution/product-distribution.js"
+    },
+    "./platform/crypto": {
+      "types": "./src/crypto/platform/bun-crypto.ts",
+      "development": "./src/crypto/platform/bun-crypto.ts",
+      "default": "./dist/crypto/platform/bun-crypto.js"
+    }
+  },
+  "files": [
+    "LICENSE",
+    "NOTICE",
+    "dist",
+    "src/database/current-schema/generated-roster.json"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "./task": {
+        "types": "./dist/task/index.d.ts",
+        "default": "./dist/task/index.js"
+      },
+      "./roots": {
+        "types": "./dist/roots/index.d.ts",
+        "default": "./dist/roots/index.js"
+      },
+      "./runtime-executable": {
+        "types": "./dist/runtime-executable/entrypoint.d.ts",
+        "default": "./dist/runtime-executable/entrypoint.js"
+      },
+      "./runtime-target-artifacts": {
+        "types": "./dist/runtime-executable/runtime-target-resources.d.ts",
+        "default": "./dist/runtime-executable/runtime-target-resources.js"
+      },
+      "./product-distribution": {
+        "types": "./dist/distribution/product-distribution.d.ts",
+        "default": "./dist/distribution/product-distribution.js"
+      },
+      "./platform/crypto": {
+        "types": "./dist/crypto/platform/bun-crypto.d.ts",
+        "default": "./dist/crypto/platform/bun-crypto.js"
+      },
+      "./testing/test-scratch": {
+        "types": "./dist/testing/test-scratch.d.ts",
+        "default": "./dist/testing/test-scratch.js"
+      }
+    }
+  },
+  "dependencies": {
+    "@noble/hashes": "catalog:",
+    "@outer/artifact-runtime": "workspace:*",
+    "@outer/settlement": "workspace:*",
+    "@outer/processor": "workspace:*",
+    "@outer/authoring": "workspace:*",
+    "@outer/effect-drizzle-sqlite": "workspace:*",
+    "@outer/effect-sqlite-bun": "workspace:*",
+    "@outer/exec-server": "workspace:*",
+    "@outer/fleet-computer-provider": "workspace:*",
+    "@outer/fencing": "workspace:*",
+    "@outer/gate": "workspace:*",
+    "@outer/gate-adapters": "workspace:*",
+    "@outer/invocation-kernel": "workspace:*",
+    "@outer/invocation-runtime": "workspace:*",
+    "@outer/invocation-runtime-protocol": "workspace:*",
+    "@outer/sdk": "workspace:*",
+    "@outer/services": "workspace:*",
+    "@outer/spaces": "workspace:*",
+    "@outer/tools": "workspace:*",
+    "@outer/utils": "workspace:*",
+    "@effect/platform-bun": "catalog:",
+    "@modelcontextprotocol/sdk": "catalog:",
+    "drizzle-orm": "catalog:",
+    "effect": "catalog:",
+    "tldts": "6.1.86",
+    "typescript": "catalog:",
+    "undici": "8.3.0",
+    "ws": "8.18.3",
+    "@outer/fleet-virtual-endpoint": "workspace:*",
+    "@outer/process-environment": "workspace:*",
+    "@outer/api-client": "workspace:*",
+    "@outer/cli": "workspace:*",
+    "@outer/environment-driver": "workspace:*"
+  },
+  "devDependencies": {
+    "@effect/platform-node": "catalog:",
+    "@types/node": "catalog:",
+    "@types/ws": "8.18.1",
+    "drizzle-kit": "catalog:"
+  }
+}

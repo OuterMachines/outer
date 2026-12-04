@@ -1,0 +1,282 @@
+{
+  "id": "conversation-after-a-model-change",
+  "lane": "L2",
+  "budgetMs": 180000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "kept-session",
+    "shows": "A standing Task answers a turn. The Space's model is then changed to another model of the same harness while no turn is running. The next turn is answered, and the request that reaches the model carries the first turn's reply: the session the Task opens after the change continues the conversation it had. The harness file names the other model",
+    "cannotAssert": "That the request names the new model. A Task's harness, model and effort are recorded once, at its first start, and no operation changes them afterwards: the Space's choice is what a person changes, and it reaches a Task that has started only as a change to the Space's rules. The request names the model the Task started with"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "cm-outer-api",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.enable",
+        "input": {
+          "path": { "pluginId": "outer-api" },
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "commandId": "cm-outer-api",
+            "reason": "the product enables outer-api by default",
+            "occurredAt": "2026-10-13T00:00:00.000Z",
+            "space": "scenarios"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [{ "pointer": "", "expect": { "equals": 200 } }]
+    },
+    {
+      "id": "cm-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "cm-task",
+            "space": { "$binding": "space" },
+            "roots": true,
+            "trees": [
+              {
+                "key": "cm-task",
+                "goal": {
+                  "statement": "Answer carry-model-one briefly and wait for the next turn.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed",
+                "standing": true
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [{ "pointer": "", "expect": { "present": true } }]
+    },
+    {
+      "id": "cm-request-one",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["carry-model-one"],
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
+        },
+        "timeoutMs": 45000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "cm-first",
+      "operation": "inspect",
+      "input": { "taskId": { "$binding": "cm-task" } },
+      "retain": "/attempt/attemptId",
+      "assert": [
+        { "pointer": "/attempt/number", "expect": { "equals": 1 } },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": { "equals": "local-computer-sandboxed" }
+        },
+        { "pointer": "/attempt/endedAt", "expect": { "present": false } }
+      ]
+    },
+    {
+      "id": "cm-worker-one",
+      "operation": "process.list",
+      "input": { "taskId": { "$binding": "cm-task" } },
+      "assert": [{ "pointer": "/processes", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "cm-answer-one",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "cm-request-one" },
+        "actions": [{ "say": "carry-model-reply-one" }]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "cm-first-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": { "$binding": "cm-task" },
+        "attemptId": { "$binding": "cm-first" },
+        "timeoutMs": 30000
+      },
+      "retain": "/attempt/outcome",
+      "assert": [
+        { "pointer": "/attempt/outcome", "expect": { "equals": "succeeded" } },
+        { "pointer": "/task/outcome", "expect": { "present": false } }
+      ]
+    },
+    {
+      "id": "cm-model-changed",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": { "spaceSlug": "scenarios" },
+          "body": {
+            "kind": "select_execution",
+            "choiceId": {
+              "$binding": "harness",
+              "pointer": "/space/otherModel"
+            }
+          }
+        },
+        "select": "/data/selectedChoiceId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": { "$binding": "harness", "pointer": "/space/otherModel" }
+          }
+        }
+      ]
+    },
+    {
+      "id": "cm-turn-two",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.turn",
+        "input": {
+          "path": { "taskId": { "$binding": "cm-task" } },
+          "body": {
+            "text": "Now answer carry-model-two.",
+            "key": "cm-turn-two"
+          }
+        }
+      },
+      "assert": [{ "pointer": "/ok", "expect": { "equals": true } }]
+    },
+    {
+      "id": "cm-request-two",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["carry-model-two", "carry-model-reply-one"],
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
+        },
+        "timeoutMs": 45000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "cm-second",
+      "operation": "inspect",
+      "input": { "taskId": { "$binding": "cm-task" } },
+      "retain": "/attempt/attemptId",
+      "assert": [
+        { "pointer": "/attempt/number", "expect": { "equals": 2 } },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": { "equals": "local-computer-sandboxed" }
+        },
+        { "pointer": "/attempt/endedAt", "expect": { "present": false } }
+      ]
+    },
+    {
+      "id": "cm-worker-two",
+      "operation": "process.list",
+      "input": { "taskId": { "$binding": "cm-task" } },
+      "assert": [{ "pointer": "/processes", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "cm-answer-two",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "cm-request-two" },
+        "actions": [{ "say": "carry-model-reply-two" }]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "cm-second-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": { "$binding": "cm-task" },
+        "attemptId": { "$binding": "cm-second" },
+        "timeoutMs": 30000
+      },
+      "retain": "/attempt/outcome",
+      "assert": [
+        { "pointer": "/attempt/outcome", "expect": { "equals": "succeeded" } },
+        { "pointer": "/task/outcome", "expect": { "present": false } }
+      ]
+    },
+    {
+      "id": "cm-attempts",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": { "path": { "taskId": { "$binding": "cm-task" } } },
+        "select": "/data/task/attempts"
+      },
+      "assert": [
+        {
+          "pointer": "/*/status",
+          "expect": { "equals": ["completed", "completed"] }
+        }
+      ]
+    },
+    {
+      "id": "cm-cancel",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.cancel",
+        "input": {
+          "path": { "taskId": { "$binding": "cm-task" } },
+          "body": { "reason": "The unit is over", "key": "cm-cancel" }
+        },
+        "select": "/ok"
+      },
+      "assert": [{ "pointer": "", "expect": { "equals": true } }]
+    },
+    {
+      "id": "cm-released",
+      "operation": "wait",
+      "input": {
+        "kind": "process",
+        "taskId": { "$binding": "cm-task" },
+        "present": false,
+        "timeoutMs": 30000
+      },
+      "assert": [{ "pointer": "/processes", "expect": { "length": 0 } }]
+    },
+    {
+      "id": "cm-model-restored",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": { "spaceSlug": "scenarios" },
+          "body": {
+            "kind": "set_defaults",
+            "defaults": {
+              "schemaVersion": "space-execution-defaults.v1",
+              "processorSelection": { "mode": "all" },
+              "default": { "$binding": "harness", "pointer": "/selection" }
+            }
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [{ "pointer": "", "expect": { "equals": 200 } }]
+    }
+  ]
+}

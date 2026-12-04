@@ -1,0 +1,465 @@
+{
+  "id": "sleeping-computer-hands-its-seats-over",
+  "lane": "L2",
+  "budgetMs": 150000,
+  "prerequisites": [
+    "The paired configure unit and the prepare-space setup have completed; both Gateways use isolated roots and the same scripted model server"
+  ],
+  "artifacts": {
+    "suite": "paired-gateways",
+    "shows": "Before first sleeps, the route its desktop app calls hands the Space head and an idle Task to second: second names itself as the head holder and runs a message to the Task in its own sandbox while first is frozen, and that turn's request carries the Task's conversation from first",
+    "guards": "On 2026-11-13 the person's Mac slept holding the Space's head and Task seats, which nothing handed over; the other computers waited out its lease and took them over, and the Mac woke into a fork"
+  },
+  "requires": [
+    "paired-space-id",
+    "paired-first-computer",
+    "paired-second-computer",
+    "harness"
+  ],
+  "setup": "paired-gateways/prepare-space",
+  "steps": [
+    {
+      "id": "sleeping-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "sleeping-task",
+            "space": {
+              "$binding": "paired-space-id"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "sleeping-task",
+                "goal": {
+                  "statement": "sleeping-hand-over-goal",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sleeping-first-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "sleeping-task"
+        },
+        "match": {
+          "messageIncludes": ["sleeping-hand-over-goal"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/gateway",
+          "expect": {
+            "equals": "first"
+          }
+        }
+      ]
+    },
+    {
+      "id": "sleeping-first-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "sleeping-first-request"
+        },
+        "actions": [
+          {
+            "say": "sleeping-first-answer"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sleeping-first-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "sleeping-task"
+              }
+            }
+          },
+          "select": "/data/task/attempts/0/status"
+        },
+        "pointer": "",
+        "expect": {
+          "equals": "completed"
+        },
+        "timeoutMs": 20000,
+        "retryStatuses": [404, 409, 503]
+      },
+      "retain": "",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "completed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "sleeping-head-on-first",
+      "gateway": "second",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "gateway.internal.accountSettings.get",
+          "filter": {
+            "pointer": "/path",
+            "equals": "computers.json"
+          },
+          "select": "/data/files"
+        },
+        "pointer": "/0/content",
+        "expect": {
+          "contains": {
+            "$concat": [
+              "\"",
+              {
+                "$binding": "paired-space-id"
+              },
+              "\": \"",
+              {
+                "$binding": "paired-first-computer"
+              },
+              "\""
+            ]
+          }
+        },
+        "timeoutMs": 30000,
+        "retryStatuses": [400, 404, 409, 503]
+      },
+      "retain": "/0/path",
+      "assert": [
+        {
+          "pointer": "/0/path",
+          "expect": {
+            "equals": "computers.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "sleeping-hand-over",
+      "operation": "env.request",
+      "input": {
+        "method": "POST",
+        "path": "/__outer/desktop/seats-hand-over",
+        "localSecret": true
+      },
+      "retain": "/status",
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": 200
+          }
+        },
+        {
+          "pointer": "/body/data/taken",
+          "expect": {
+            "atLeast": 2
+          }
+        }
+      ]
+    },
+    {
+      "id": "sleeping-first-sleeps",
+      "operation": "env.freeze",
+      "input": {
+        "state": "frozen"
+      },
+      "assert": [
+        {
+          "pointer": "/frozen",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sleeping-head-on-second",
+      "gateway": "second",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "gateway.internal.accountSettings.get",
+          "filter": {
+            "pointer": "/path",
+            "equals": "computers.json"
+          },
+          "select": "/data/files"
+        },
+        "pointer": "/0/content",
+        "expect": {
+          "contains": {
+            "$concat": [
+              "\"",
+              {
+                "$binding": "paired-space-id"
+              },
+              "\": \"",
+              {
+                "$binding": "paired-second-computer"
+              },
+              "\""
+            ]
+          }
+        },
+        "timeoutMs": 15000,
+        "retryStatuses": [400, 404, 409, 503]
+      },
+      "retain": "/0/path",
+      "assert": [
+        {
+          "pointer": "/0/path",
+          "expect": {
+            "equals": "computers.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "sleeping-turn",
+      "gateway": "second",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.turn",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "sleeping-task"
+            }
+          },
+          "body": {
+            "text": "sleeping-turn-while-first-sleeps",
+            "whenBusy": "followUp",
+            "key": "sleeping-turn"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "oneOf": [200, 202]
+          }
+        }
+      ]
+    },
+    {
+      "id": "sleeping-second-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "sleeping-task"
+        },
+        "match": {
+          "messageIncludes": ["sleeping-turn-while-first-sleeps"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/gateway",
+          "expect": {
+            "equals": "second"
+          }
+        }
+      ]
+    },
+    {
+      "id": "sleeping-second-carries-first",
+      "operation": "model.requests",
+      "input": {
+        "taskId": {
+          "$binding": "sleeping-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "sleeping-turn-while-first-sleeps",
+            "sleeping-first-answer"
+          ],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        }
+      },
+      "retain": "/count",
+      "assert": [
+        {
+          "pointer": "/count",
+          "expect": {
+            "equals": 1
+          }
+        },
+        {
+          "pointer": "/requests/0/gateway",
+          "expect": {
+            "equals": "second"
+          }
+        }
+      ]
+    },
+    {
+      "id": "sleeping-second-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "sleeping-second-request"
+        },
+        "actions": [
+          {
+            "say": "sleeping-second-answer"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sleeping-first-wakes",
+      "operation": "env.freeze",
+      "input": {
+        "state": "thawed"
+      },
+      "assert": [
+        {
+          "pointer": "/frozen",
+          "expect": {
+            "equals": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "sleeping-first-takes-back",
+      "operation": "env.request",
+      "input": {
+        "method": "POST",
+        "path": "/__outer/desktop/seats-take-back",
+        "localSecret": true
+      },
+      "retain": "/status",
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": 200
+          }
+        },
+        {
+          "pointer": "/body/data/asked",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sleeping-first-back-on-second",
+      "gateway": "second",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "users.me.spaces.executionSettings.get",
+          "input": {
+            "path": {
+              "spaceSlug": "scenarios"
+            }
+          },
+          "select": "/data/managerComputers/0"
+        },
+        "pointer": "/computer/computerId",
+        "expect": {
+          "equals": {
+            "$binding": "paired-first-computer"
+          }
+        },
+        "timeoutMs": 30000,
+        "retryStatuses": [400, 404, 409, 503]
+      },
+      "retain": "/computer/computerId",
+      "assert": [
+        {
+          "pointer": "/thinksHere",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    }
+  ]
+}

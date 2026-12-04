@@ -1,0 +1,36 @@
+import {
+  ServedPortRefSchema,
+  ServedPortViewSchema,
+} from "@outer/gate/contracts/served-port"
+import {
+  ComputerLeadOrderInputSchema,
+  ComputerLeadOrderResultSchema,
+} from "@outer/gate/contracts/computer-lead"
+import {
+  ComputerRemoveInputSchema,
+  ComputerRemoveResultSchema,
+  ComputerPairingInfoSchema,
+  ComputerPairingOverviewSchema,
+  ComputerUpdateOuterInputSchema,
+  ComputerUpdateOuterResultSchema,
+} from "@outer/gate/contracts/computer-pairing"
+import { gatewayApiComponentBindings } from "@outer/gate/contracts/gateway-api-schema-bindings"
+import {
+  OuterNamesChangeSchema,
+  OuterNamesOnThisComputerSchema,
+} from "@outer/gate/contracts/private-network"
+
+export const GATEWAY_API_PEER_COMPONENT_SCHEMAS = gatewayApiComponentBindings({
+  OuterNamesOnThisComputer: OuterNamesOnThisComputerSchema,
+  OuterNamesChange: OuterNamesChangeSchema,
+  ServedPortRef: ServedPortRefSchema,
+  ServedPortView: ServedPortViewSchema,
+  ComputerPairingOverview: ComputerPairingOverviewSchema,
+  ComputerPairingInfo: ComputerPairingInfoSchema,
+  ComputerRemoveInput: ComputerRemoveInputSchema,
+  ComputerRemoveResult: ComputerRemoveResultSchema,
+  ComputerUpdateOuterInput: ComputerUpdateOuterInputSchema,
+  ComputerUpdateOuterResult: ComputerUpdateOuterResultSchema,
+  ComputerLeadOrderInput: ComputerLeadOrderInputSchema,
+  ComputerLeadOrderResult: ComputerLeadOrderResultSchema,
+})

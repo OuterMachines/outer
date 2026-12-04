@@ -1,0 +1,192 @@
+import { styles as s0 } from "#components/link-card/link-card.stylex"
+import { Button } from "#components/button/button"
+import {
+  type PopupMenuItem,
+  PointerMenu,
+} from "#components/popup-menu/popup-menu"
+import * as stylex from "@stylexjs/stylex"
+import {
+  type MouseEvent,
+  type PointerEvent,
+  type ReactNode,
+  type RefObject,
+  useCallback,
+  useRef,
+} from "react"
+
+export type LinkCardAction =
+  | {
+      readonly kind: "open"
+      readonly onOpen: () => void
+      readonly opening?: boolean | undefined
+    }
+  | {
+      readonly kind: "copy"
+      readonly onCopy: () => void
+      readonly copied?: boolean | undefined
+    }
+
+export interface LinkCardProps {
+  readonly title: string
+  readonly address: string
+  readonly image?: string | undefined
+  readonly closed?: boolean | undefined
+  readonly note?: string | undefined
+  readonly action?: LinkCardAction | undefined
+  readonly menu?: ReadonlyArray<PopupMenuItem> | undefined
+}
+
+function LinkGlobe() {
+  return (
+    <svg
+      {...stylex.props(s0.globe)}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <circle cx="12" cy="12" r="9" />
+      <path d="M3 12h18" />
+      <path d="M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3Z" />
+    </svg>
+  )
+}
+
+function LinkCardButton({ action }: { readonly action: LinkCardAction }) {
+  return action.kind === "open" ? (
+    <Button
+      variant="outline"
+      onPress={action.onOpen}
+      loading={action.opening === true}
+      loadingLabel="Opening"
+    >
+      Open
+    </Button>
+  ) : (
+    <Button variant="outline" onPress={action.onCopy}>
+      {action.copied === true ? "Copied" : "Copy"}
+    </Button>
+  )
+}
+
+const DOUBLE_CLICK_WAIT_MS = 300
+
+const CONTROLS = "button, a, input, textarea, select"
+
+const selectedText = () => window.getSelection()?.toString() ?? ""
+
+const stopWaiting = (
+  timer: RefObject<ReturnType<typeof setTimeout> | undefined>,
+) => {
+  clearTimeout(timer.current)
+  timer.current = undefined
+}
+
+function useCardOpening(onOpen: (() => void) | undefined) {
+  const textElement = useRef<HTMLDivElement | null>(null)
+  const selectionAtPress = useRef("")
+  const waitingForDoubleClick = useRef<ReturnType<typeof setTimeout>>(undefined)
+  const text = useCallback((element: HTMLDivElement | null) => {
+    textElement.current = element
+    return () => {
+      textElement.current = null
+      stopWaiting(waitingForDoubleClick)
+    }
+  }, [])
+  if (onOpen === undefined)
+    return { text, pointerDown: undefined, click: undefined }
+  const pressSelectedText = (selectedBefore: string) => {
+    const selected = selectedText()
+    return selected !== "" && selected !== selectedBefore
+  }
+  return {
+    text,
+    pointerDown: (event: PointerEvent<HTMLDivElement>) => {
+      if (event.isPrimary) selectionAtPress.current = selectedText()
+    },
+    click: (event: MouseEvent<HTMLDivElement>) => {
+      stopWaiting(waitingForDoubleClick)
+      if (event.defaultPrevented || event.button !== 0 || event.detail > 1)
+        return
+      const target = event.target
+      if (!(target instanceof Node)) return
+      if (target instanceof Element && target.closest(CONTROLS) !== null) return
+      const selectedBefore = selectionAtPress.current
+      if (pressSelectedText(selectedBefore)) return
+      if (textElement.current?.contains(target) !== true) {
+        onOpen()
+        return
+      }
+      waitingForDoubleClick.current = setTimeout(() => {
+        waitingForDoubleClick.current = undefined
+        if (!pressSelectedText(selectedBefore)) onOpen()
+      }, DOUBLE_CLICK_WAIT_MS)
+    },
+  }
+}
+
+function LinkCardBody({
+  title,
+  address,
+  image,
+  closed = false,
+  note,
+  action,
+}: Omit<LinkCardProps, "menu">) {
+  const open = action?.kind === "open" && !closed ? action : undefined
+  const busy = open?.opening === true
+  const opening = useCardOpening(busy ? undefined : open?.onOpen)
+  return (
+    <div
+      {...stylex.props(
+        s0.card,
+        open !== undefined && (busy ? s0.cardOpening : s0.cardOpenable),
+      )}
+      data-link-card={title}
+      aria-busy={busy || undefined}
+      onPointerDown={opening.pointerDown}
+      onClick={opening.click}
+    >
+      <div {...stylex.props(s0.picture, closed && s0.pictureClosed)}>
+        {image === undefined ? (
+          <LinkGlobe />
+        ) : (
+          <img {...stylex.props(s0.image)} src={image} alt="" />
+        )}
+      </div>
+      <div {...stylex.props(s0.footer)}>
+        <div {...stylex.props(s0.text)} ref={opening.text}>
+          <span {...stylex.props(s0.title)}>{title}</span>
+          <span {...stylex.props(s0.address)}>{address}</span>
+          {note === undefined ? null : (
+            <span {...stylex.props(s0.note)}>{note}</span>
+          )}
+        </div>
+        {action === undefined || closed ? null : (
+          <div {...stylex.props(s0.action)}>
+            <LinkCardButton action={action} />
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
+export function LinkCard({ menu: items, ...card }: LinkCardProps) {
+  return (
+    <PointerMenu
+      label="Link actions"
+      items={items}
+      triggerXstyle={s0.menuTrigger}
+    >
+      <LinkCardBody {...card} />
+    </PointerMenu>
+  )
+}
+
+export function LinkCards({ children }: { readonly children: ReactNode }) {
+  return <div {...stylex.props(s0.list)}>{children}</div>
+}

@@ -1,0 +1,53 @@
+{
+  "id": "restored-computer-takes-the-space",
+  "lane": "L2",
+  "budgetMs": 430000,
+  "prerequisites": [
+    "restored-backup-serves-its-data has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "backup-restore",
+    "shows": "The restored computer takes the Space's seat without waiting for the lease of the computer it replaced, which is removed, and the Space's sandbox is the one on the restored computer"
+  },
+  "requires": [],
+  "steps": [
+    {
+      "id": "rs-moved",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "users.me.spaces.executionSettings.get",
+          "input": {
+            "path": {
+              "spaceSlug": "scenarios"
+            }
+          },
+          "select": "/data/places",
+          "filter": {
+            "pointer": "/attached",
+            "equals": true
+          }
+        },
+        "pointer": "/*/computer/computerId",
+        "expect": {
+          "equals": [
+            {
+              "$binding": "rs-restore",
+              "pointer": "/current/computerId"
+            }
+          ]
+        },
+        "timeoutMs": 420000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    }
+  ]
+}

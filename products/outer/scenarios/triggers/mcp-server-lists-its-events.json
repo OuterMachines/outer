@@ -1,0 +1,106 @@
+{
+  "id": "mcp-server-lists-its-events",
+  "lane": "L1",
+  "budgetMs": 25000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment, which serves the stand-in site events.test"
+  ],
+  "artifacts": {
+    "suite": "mcp-events",
+    "shows": "A remote MCP server that speaks protocol 2026-07-28 with the events extension is added to the Space, and the Gateway learns its event types with server/discover and events/list"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "me-servers",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "gateway.internal.accountSettings.change",
+        "input": {
+          "body": {
+            "files": [
+              {
+                "path": "mcp.json",
+                "content": "{\"mcpServers\": {\"events\": {\"url\": \"https://events.test/mcp\"}}}\n"
+              }
+            ]
+          }
+        },
+        "select": "/data/applied"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "me-enable",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.mcpServers.update",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios",
+            "serverId": "events"
+          },
+          "body": {
+            "enabled": true
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "me-learned",
+      "operation": "wait",
+      "input": {
+        "kind": "log",
+        "match": "mcp_events_learned",
+        "timeoutMs": 20000
+      },
+      "retain": "/cursor",
+      "assert": [
+        {
+          "pointer": "/lines",
+          "expect": {
+            "minLength": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "me-asked",
+      "operation": "env.site-requests",
+      "input": {
+        "hostname": "events.test"
+      },
+      "retain": "/0/hostname",
+      "assert": [
+        {
+          "pointer": "/*/mcpMethod",
+          "expect": {
+            "contains": "server/discover"
+          }
+        },
+        {
+          "pointer": "/*/mcpMethod",
+          "expect": {
+            "contains": "events/list"
+          }
+        }
+      ]
+    }
+  ]
+}

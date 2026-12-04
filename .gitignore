@@ -1,0 +1,76 @@
+# dependencies
+node_modules/
+.bun/
+.cache/
+.astro/
+release-source-maps/
+products/docs/public/openapi.json
+products/docs/public/third-party-notices.txt
+
+# testing
+coverage/
+.vitest-*
+conversation-model-turn:*/
+conversation-tool-frame:*/
+
+# next.js
+.next/
+out/
+
+# production
+build/
+dist/
+
+# misc
+.DS_Store
+*.pem
+*.log
+.logs/
+release/
+release-mock/
+squashfs-root/
+
+# debug
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
+
+# env files
+.env*
+
+# vercel
+.vercel
+
+# typescript
+*.tsbuildinfo
+next-env.d.ts
+
+# swift
+**/.build/
+**/.swiftpm/
+**/xcuserdata/
+DerivedData/
+**/DerivedData/
+
+# jujutsu
+.jj/
+
+.opencode/
+.claude/
+.turbo/
+**/node-compile-cache/
+packages/**/.turbo/
+.idea/
+.tanstack
+__screenshots__/
+capabilities/plugins/*/compiled/
+products/desktop/resources/native/
+
+
+/capabilities/plugins/*/integrity.json
+/capabilities/plugins/*/contributions.json
+/capabilities/plugins/*/plugin.json
+/capabilities/plugins/*/bundle.json
+/capabilities/plugins/*/templates/*.template.json
+/capabilities/plugins/fleet-computer-exe/assets/outer-exec-server-linux-amd64

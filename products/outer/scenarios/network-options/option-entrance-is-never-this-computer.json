@@ -1,0 +1,317 @@
+{
+  "id": "option-entrance-is-never-this-computer",
+  "lane": "L1",
+  "budgetMs": 30000,
+  "prerequisites": [
+    "The paired configure unit has completed: first and second are paired, started with networkOptions and the scripted tailnet"
+  ],
+  "artifacts": {
+    "suite": "network-options",
+    "shows": "Network options: the route that hands this computer's owner a token answers on the Gateway's own port with this computer's local secret, and refuses that secret at the Network option's plain and encrypted addresses, also from an app on contract revision 1; first-account setup, which the Gateway rebuilds for an app on revision 1, is told on the own port that the Gateway is set up and at both addresses that it needs the setup code, so a request through an option is never taken as one from this computer"
+  },
+  "steps": [
+    {
+      "id": "nl-plain",
+      "operation": "env.link",
+      "input": {
+        "option": "network",
+        "encrypted": false
+      },
+      "assert": [
+        {
+          "pointer": "/relays",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/relays/*/state",
+          "expect": {
+            "everyEquals": "restored"
+          }
+        }
+      ],
+      "gateway": "first",
+      "retain": "/relays"
+    },
+    {
+      "id": "nl-encrypted",
+      "operation": "env.link",
+      "input": {
+        "option": "network",
+        "encrypted": true
+      },
+      "assert": [
+        {
+          "pointer": "/relays",
+          "expect": {
+            "length": 2
+          }
+        },
+        {
+          "pointer": "/relays/*/state",
+          "expect": {
+            "everyEquals": "restored"
+          }
+        }
+      ],
+      "gateway": "first",
+      "retain": "/relays"
+    },
+    {
+      "id": "nl-pin",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "computers.pair.overview",
+        "select": "/data/addresses/payload/certificate/sha256"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "matches": "^[a-f0-9]{64}$"
+          }
+        }
+      ]
+    },
+    {
+      "id": "nl-own-port",
+      "operation": "env.request",
+      "input": {
+        "method": "POST",
+        "path": "/__outer/web/local-token/refresh",
+        "localSecret": true
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ],
+      "retain": "/status"
+    },
+    {
+      "id": "nl-plain-refused",
+      "operation": "env.request",
+      "input": {
+        "method": "POST",
+        "path": "/__outer/web/local-token/refresh",
+        "localSecret": true,
+        "address": {
+          "$binding": "nl-plain",
+          "pointer": "/0/origin"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": 401
+          }
+        },
+        {
+          "pointer": "/body/data/message",
+          "expect": {
+            "equals": "Local token routes require loopback or bearer auth"
+          }
+        }
+      ],
+      "retain": "/status"
+    },
+    {
+      "id": "nl-encrypted-refused",
+      "operation": "env.request",
+      "input": {
+        "method": "POST",
+        "path": "/__outer/web/local-token/refresh",
+        "localSecret": true,
+        "address": {
+          "$binding": "nl-encrypted",
+          "pointer": "/0/origin"
+        },
+        "pin": {
+          "$binding": "nl-pin"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": 401
+          }
+        },
+        {
+          "pointer": "/body/data/message",
+          "expect": {
+            "equals": "Local token routes require loopback or bearer auth"
+          }
+        }
+      ],
+      "retain": "/status"
+    },
+    {
+      "id": "nl-plain-older-refused",
+      "operation": "env.request",
+      "input": {
+        "method": "POST",
+        "path": "/__outer/web/local-token/refresh",
+        "localSecret": true,
+        "address": {
+          "$binding": "nl-plain",
+          "pointer": "/0/origin"
+        },
+        "contractRevision": 1
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": 401
+          }
+        },
+        {
+          "pointer": "/body/data/message",
+          "expect": {
+            "equals": "Local token routes require loopback or bearer auth"
+          }
+        }
+      ],
+      "retain": "/status"
+    },
+    {
+      "id": "nl-encrypted-older-refused",
+      "operation": "env.request",
+      "input": {
+        "method": "POST",
+        "path": "/__outer/web/local-token/refresh",
+        "localSecret": true,
+        "address": {
+          "$binding": "nl-encrypted",
+          "pointer": "/0/origin"
+        },
+        "pin": {
+          "$binding": "nl-pin"
+        },
+        "contractRevision": 1
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": 401
+          }
+        },
+        {
+          "pointer": "/body/data/message",
+          "expect": {
+            "equals": "Local token routes require loopback or bearer auth"
+          }
+        }
+      ],
+      "retain": "/status"
+    },
+    {
+      "id": "nl-setup-own-port",
+      "operation": "env.request",
+      "input": {
+        "method": "POST",
+        "path": "/gateway/v1/auth/setup/admin",
+        "localSecret": true,
+        "origin": true,
+        "contractRevision": 1,
+        "body": {
+          "name": "Not Created",
+          "password": "network-options-not-created"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": 409
+          }
+        },
+        {
+          "pointer": "/body/code",
+          "expect": {
+            "equals": "setup_complete"
+          }
+        }
+      ],
+      "retain": "/status"
+    },
+    {
+      "id": "nl-setup-encrypted-older",
+      "operation": "env.request",
+      "input": {
+        "method": "POST",
+        "path": "/gateway/v1/auth/setup/admin",
+        "localSecret": true,
+        "origin": true,
+        "contractRevision": 1,
+        "body": {
+          "name": "Not Created",
+          "password": "network-options-not-created"
+        },
+        "address": {
+          "$binding": "nl-encrypted",
+          "pointer": "/0/origin"
+        },
+        "pin": {
+          "$binding": "nl-pin"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": 401
+          }
+        },
+        {
+          "pointer": "/body/data/message",
+          "expect": {
+            "equals": "Creating the first account needs the setup code shown where Outer started"
+          }
+        }
+      ],
+      "retain": "/status"
+    },
+    {
+      "id": "nl-setup-plain-older",
+      "operation": "env.request",
+      "input": {
+        "method": "POST",
+        "path": "/gateway/v1/auth/setup/admin",
+        "localSecret": true,
+        "origin": true,
+        "contractRevision": 1,
+        "body": {
+          "name": "Not Created",
+          "password": "network-options-not-created"
+        },
+        "address": {
+          "$binding": "nl-plain",
+          "pointer": "/0/origin"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": 401
+          }
+        },
+        {
+          "pointer": "/body/data/message",
+          "expect": {
+            "equals": "Creating the first account needs the setup code shown where Outer started"
+          }
+        }
+      ],
+      "retain": "/status"
+    }
+  ]
+}

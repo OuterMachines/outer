@@ -1,0 +1,91 @@
+{
+  "id": "plugins-start-offline-from-the-cached-marketplace",
+  "lane": "L1",
+  "budgetMs": 30000,
+  "prerequisites": [
+    "plugin-installs-from-the-marketplace has completed in this environment",
+    "Nothing answers at %{marketplace} any more"
+  ],
+  "artifacts": {
+    "suite": "plugin-marketplace",
+    "shows": "Plugins from a hosted marketplace, offline-start: with the marketplace gone, the Gateway restarts, still lists the marketplace's plugins from its last good copy, and says the marketplace is unreachable"
+  },
+  "requires": ["space"],
+  "steps": [
+    {
+      "id": "mo-restart",
+      "operation": "env.restart",
+      "input": {
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/restarted",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mo-refresh",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.marketplaces.refresh",
+        "select": "/data/marketplaces/0"
+      },
+      "assert": [
+        {
+          "pointer": "/reachable",
+          "expect": {
+            "equals": false
+          }
+        },
+        {
+          "pointer": "/lastReadAt",
+          "expect": {
+            "present": true
+          }
+        },
+        {
+          "pointer": "/error",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mo-listed",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.list",
+        "select": "/data/plugins",
+        "filter": {
+          "pointer": "/pluginId",
+          "equals": "tailscale-for-agents"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/marketplace",
+          "expect": {
+            "equals": "outer"
+          }
+        },
+        {
+          "pointer": "/0/installed",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    }
+  ]
+}

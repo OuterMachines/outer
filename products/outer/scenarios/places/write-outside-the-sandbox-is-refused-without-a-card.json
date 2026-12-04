@@ -1,0 +1,293 @@
+{
+  "id": "write-outside-the-sandbox-is-refused-without-a-card",
+  "lane": "L1",
+  "budgetMs": 30000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment, so the sandbox asks before a call outside its folder",
+    "The places setup unit has attached the Apple Linux VM beside the sandbox, which stays the default"
+  ],
+  "artifacts": {
+    "suite": "places",
+    "shows": "A Pi write to /tmp in the sandbox, which its confinement never lets it make, is refused at once with a sentence the agent can act on and no approval card, while a write inside the Task's folder, in its temporary folder, is made and read back"
+  },
+  "requires": ["space", "harness", "pv-warm-result"],
+  "setup": "places/attach-the-linux-vm",
+  "steps": [
+    {
+      "id": "wb-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "wb-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "wb-task",
+                "goal": {
+                  "statement": "Write outside the sandbox's folder, then inside it. [wb]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "wb-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "wb-task"
+        },
+        "match": {
+          "messageIncludes": ["[wb]"],
+          "toolName": "write"
+        },
+        "timeoutMs": 15000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "wb-write-out",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "wb-request"
+        },
+        "actions": [
+          {
+            "tool": "write",
+            "input": {
+              "path": "/tmp/outer-wb-outside.txt",
+              "content": "wb-outside"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "wb-refused",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "wb-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "local-computer-sandboxed can only write inside its folder and the places it was given, so /tmp/outer-wb-outside.txt was not changed. Use local-computer to write there, or write inside the Task folder."
+          ]
+        },
+        "timeoutMs": 5000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "wb-no-card",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.authorizations",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "wb-task"
+            }
+          }
+        },
+        "select": "/data/pendingCount"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "wb-write-in",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "wb-refused"
+        },
+        "actions": [
+          {
+            "tool": "write",
+            "input": {
+              "path": "temporary/wb-inside.txt",
+              "content": "wb-inside-made"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "wb-written",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "wb-task"
+        },
+        "match": {
+          "messageIncludes": ["Successfully wrote to temporary/wb-inside.txt"]
+        },
+        "timeoutMs": 5000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "wb-read-in",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "wb-written"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "cat temporary/wb-inside.txt"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "wb-read",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "wb-task"
+        },
+        "match": {
+          "messageIncludes": ["wb-inside-made"]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "wb-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "wb-read"
+        },
+        "actions": [
+          {
+            "say": "wb-done"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "wb-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "wb-task"
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/task/lifecycle",
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    }
+  ]
+}

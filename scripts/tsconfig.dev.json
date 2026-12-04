@@ -1,0 +1,31 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "types": ["bun"],
+    "allowJs": true,
+    "noEmit": true
+  },
+  "include": [
+    "dev-workspace.ts",
+    "workspace-dependency-build.ts",
+    "desktop-staged-backend.ts",
+    "release-local.ts",
+    "release-publish.ts",
+    "release-publish-plugins.ts",
+    "lib/plugin-publication.ts",
+    "public-mirror.ts",
+    "lib/public-mirror.ts",
+    "release-notes.ts",
+    "lib/release-notes.ts",
+    "release-local-plugins.ts",
+    "release-server.ts",
+    "publish-plugins.ts",
+    "lib/local-releases.ts",
+    "lib/local-release-build.ts",
+    "lib/hosted-release-feed.ts",
+    "write-hosted-release-note.ts",
+    "lib/runtime-pack-feed.ts",
+    "reset-local-outer.ts",
+    "check-mobile-hermes.ts"
+  ]
+}

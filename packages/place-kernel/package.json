@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json.schemastore.org/package.json",
+  "name": "@outer/place-kernel",
+  "version": "0.10.0",
+  "private": true,
+  "type": "module",
+  "description": "Private place lifecycle, artifact, driver, and conformance kernel.",
+  "license": "Apache-2.0",
+  "scripts": {
+    "typecheck": "bun x --bun effect-tsgo tsrs --noEmit",
+    "build": "bun x --bun effect-tsgo tsrs -b tsconfig.json --clean --declaration --declarationMap && bun x --bun effect-tsgo tsrs -p tsconfig.build.json --declaration --declarationMap"
+  },
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "development": "./src/index.ts",
+      "default": "./dist/index.js"
+    },
+    "./exec-server-host-protocol": {
+      "types": "./src/exec-server-host-protocol.ts",
+      "development": "./src/exec-server-host-protocol.ts",
+      "default": "./dist/exec-server-host-protocol.js"
+    },
+    "./primitives": {
+      "types": "./src/primitives.ts",
+      "development": "./src/primitives.ts",
+      "default": "./dist/primitives.js"
+    }
+  },
+  "dependencies": {
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "typescript": "catalog:"
+  }
+}

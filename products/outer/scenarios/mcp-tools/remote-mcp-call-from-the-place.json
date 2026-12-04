@@ -1,0 +1,457 @@
+{
+  "id": "remote-mcp-call-from-the-place",
+  "lane": "L2",
+  "budgetMs": 190000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment",
+    "The place serves the site mcp.test"
+  ],
+  "artifacts": {
+    "suite": "mcp-tools",
+    "shows": "A person saves a token named mcp-site-token for mcp.test in their account Space's Passwords vault and adds the remote MCP server notes at https://mcp.test/mcp with it; a sandboxed Task's read-only call to the server returns the server's answer and asks nothing, the server received the person's Bearer token, and neither the Task's place, its home nor its requests to the model hold the token; the Task ran in the sandbox and ended done"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "mt-account",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "gateway.internal.accountSettings.get",
+        "select": "/data/spaceId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mt-secret",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "gateway.internal.passwords.save",
+        "input": {
+          "body": {
+            "spaceId": {
+              "$binding": "mt-account"
+            },
+            "holder": "space",
+            "site": "mcp.test",
+            "username": "mcp-site-token",
+            "kind": "token",
+            "password": "journey-remote-mcp-bearer",
+            "name": "mcp-site-token"
+          }
+        },
+        "select": "/data/name"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "mcp-site-token"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mt-servers",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "gateway.internal.accountSettings.change",
+        "input": {
+          "body": {
+            "files": [
+              {
+                "path": "mcp.json",
+                "content": "{\"mcpServers\": {\"notes\": {\"url\": \"https://mcp.test/mcp\", \"auth\": {\"secret\": \"mcp-site-token\"}}}}\n"
+              }
+            ]
+          }
+        },
+        "select": "/data/applied"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mt-enable",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.mcpServers.update",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios",
+            "serverId": "notes"
+          },
+          "body": {
+            "enabled": true
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "mt-ready",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "gateway.internal.mcp.capabilities",
+          "input": {
+            "body": {
+              "spaceSlug": "scenarios"
+            }
+          },
+          "select": "/data/servers"
+        },
+        "pointer": "/*/serverId",
+        "expect": {
+          "contains": "notes"
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "/*/runtimeState",
+          "expect": {
+            "contains": "ready"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mt-admitted",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "users.me.spaces.capabilities.get",
+          "input": {
+            "path": {
+              "spaceSlug": "scenarios"
+            }
+          },
+          "select": "/data/callableInventory/entries"
+        },
+        "pointer": "/*/name",
+        "expect": {
+          "contains": "read_note"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/*/name",
+          "expect": {
+            "contains": "post_note"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mt-read",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "mt-read",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "mt-read",
+                "goal": {
+                  "statement": "Read the site's note, check your place, then finish. [mt-read]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mt-read-first",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "mt-read"
+        },
+        "match": {
+          "messageIncludes": ["[mt-read]"],
+          "toolName": "codemode"
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "mt-read-in-sandbox",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "mt-read"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mt-read-call",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "mt-read-first"
+        },
+        "actions": [
+          {
+            "tool": "codemode",
+            "input": {
+              "code": "text(JSON.stringify(await tools.mcp__outer__mcp_notes_read_note({})))"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mt-read-result",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "mt-read"
+        },
+        "match": {
+          "messageIncludes": ["[mt-read]", "site-note: hello"]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "mt-read-asked-nothing",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.authorizations",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "mt-read"
+            }
+          }
+        },
+        "select": "/data/pendingCount"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "mt-read-site",
+      "operation": "env.site-requests",
+      "input": {
+        "hostname": "mcp.test"
+      },
+      "assert": [
+        {
+          "pointer": "/*/mcpMethod",
+          "expect": {
+            "contains": "tools/call"
+          }
+        },
+        {
+          "pointer": "/*/authorization",
+          "expect": {
+            "everyEquals": "Bearer journey-remote-mcp-bearer"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mt-read-env",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "mt-read-result"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "T=journey-remote-mcp-; T=${T}bearer; printf 'env=%s home=%s\\n' \"$(env | grep -c \"$T\")\" \"$(grep -rl \"$T\" \"$HOME\" 2>/dev/null | wc -l | tr -d ' ')\"; echo mt-env-checked"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mt-read-env-result",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "mt-read"
+        },
+        "match": {
+          "messageIncludes": ["[mt-read]", "env=0 home=0", "mt-env-checked"]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "mt-read-requests",
+      "operation": "model.requests",
+      "input": {
+        "taskId": {
+          "$binding": "mt-read"
+        },
+        "match": {
+          "messageIncludes": ["journey-remote-mcp-bearer"]
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/count",
+          "expect": {
+            "equals": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "mt-read-finish",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "mt-read-env-result"
+        },
+        "actions": [
+          {
+            "say": "mt-read-done"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mt-read-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "mt-read"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    }
+  ]
+}

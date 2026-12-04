@@ -1,0 +1,810 @@
+{
+  "id": "data-survives-an-update",
+  "lane": "L2",
+  "budgetMs": 300000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment",
+    "A newer app build, the same source with one more Task column and its store migration, is prepared at %{newer_distribution_root}, its distribution at %{newer_distribution_file}"
+  ],
+  "artifacts": {
+    "suite": "store-updates",
+    "shows": "A person's data survives an update that changes the store's layout: a Task with its message and the result it settled with through update_task settle, a Folder and the Space are made on the old app, the Gateway restarts as the newer app, every one of them reads back the same, and a new Task runs and settles itself the same way on the newer app"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "su-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "su-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "su-task",
+                "goal": {
+                  "statement": "Send one message with send_message, then finish. This Task is made before the app update.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "su-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "su-task" },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "su-running",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "su-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "su-message",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "su-request"
+        },
+        "actions": {
+          "$binding": "harness",
+          "pointer": "/outer/message/actions"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "su-after-message",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "su-task" },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "su-asks-to-settle",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "su-after-message" },
+        "actions": { "$binding": "harness", "pointer": "/outer/settle/actions" }
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "su-after-settle",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "su-task" },
+        "match": { "$binding": "harness", "pointer": "/turn" },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "su-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "su-after-settle" },
+        "actions": [
+          {
+            "say": "store-update-check-result-before"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "su-settled",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "settled": true,
+        "taskId": {
+          "$binding": "su-task"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "su-shelf",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "spaceFolders.register",
+        "input": {
+          "body": {
+            "spaceId": {
+              "$binding": "space"
+            },
+            "displayName": "su shelf",
+            "mentionHandle": "su-shelf",
+            "boundaryRequirement": null,
+            "family": "materializable_file_tree",
+            "kindId": "outer.native.managed-file-tree",
+            "descriptorSchemaVersion": "managed-file-tree-descriptor.v1",
+            "descriptor": {},
+            "credentialBinding": null
+          }
+        },
+        "select": "/data/folderId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "su-shelf-attach",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "spaceFolders.attach",
+        "input": {
+          "body": {
+            "folderId": {
+              "$binding": "su-shelf"
+            },
+            "spaceId": {
+              "$binding": "space"
+            }
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "su-before-settlement",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "su-task"
+            }
+          }
+        },
+        "select": "/data/task/settlement"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "su-before-goal",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "su-task"
+            }
+          }
+        },
+        "select": "/data/task/goalContent"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "su-before-transcript",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.transcript",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "su-task"
+            }
+          }
+        },
+        "select": "/data/items"
+      },
+      "assert": [
+        {
+          "pointer": "/*/text",
+          "expect": {
+            "contains": {
+              "$binding": "harness",
+              "pointer": "/outer/message/text"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "su-before-folders",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "spaceFolders.list",
+        "input": {
+          "query": {
+            "spaceId": {
+              "$binding": "space"
+            }
+          }
+        },
+        "select": "/data/folders"
+      },
+      "assert": [
+        {
+          "pointer": "/*/folderId",
+          "expect": {
+            "contains": {
+              "$binding": "su-shelf"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "su-before-spaces",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "spaces.list",
+        "select": "/data/spaces"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "su-update",
+      "operation": "env.restart",
+      "input": {
+        "distribution": {
+          "file": "%{newer_distribution_file}",
+          "root": "%{newer_distribution_root}"
+        },
+        "timeoutMs": 120000
+      },
+      "assert": [
+        {
+          "pointer": "/restarted",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "su-newer-runs",
+      "operation": "env.status",
+      "input": {},
+      "assert": [
+        {
+          "pointer": "/runtimeLaunch/workingDirectory",
+          "expect": {
+            "equals": "%{newer_distribution_root}"
+          }
+        },
+        {
+          "pointer": "/processes/0/state",
+          "expect": {
+            "equals": "running"
+          }
+        }
+      ]
+    },
+    {
+      "id": "su-after-settlement",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "su-task"
+            }
+          }
+        },
+        "select": "/data/task/settlement"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": {
+              "$binding": "su-before-settlement"
+            }
+          }
+        },
+        {
+          "pointer": "/terminalOutcome/summary",
+          "expect": {
+            "equals": "store-update-check-result-before"
+          }
+        }
+      ]
+    },
+    {
+      "id": "su-after-goal",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "su-task"
+            }
+          }
+        },
+        "select": "/data/task/goalContent"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": {
+              "$binding": "su-before-goal"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "su-after-transcript",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.transcript",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "su-task"
+            }
+          }
+        },
+        "select": "/data/items"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": {
+              "$binding": "su-before-transcript"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "su-after-folders",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "spaceFolders.list",
+        "input": {
+          "query": {
+            "spaceId": {
+              "$binding": "space"
+            }
+          }
+        },
+        "select": "/data/folders"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": {
+              "$binding": "su-before-folders"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "su-after-spaces",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "spaces.list",
+        "select": "/data/spaces"
+      },
+      "assert": [
+        {
+          "pointer": "/*/id",
+          "expect": {
+            "equals": {
+              "$binding": "su-before-spaces",
+              "pointer": "/*/id"
+            }
+          }
+        },
+        {
+          "pointer": "/*/ownerPrincipal",
+          "expect": {
+            "equals": {
+              "$binding": "su-before-spaces",
+              "pointer": "/*/ownerPrincipal"
+            }
+          }
+        },
+        {
+          "pointer": "/*/slug",
+          "expect": {
+            "equals": {
+              "$binding": "su-before-spaces",
+              "pointer": "/*/slug"
+            }
+          }
+        },
+        {
+          "pointer": "/*/displayName",
+          "expect": {
+            "equals": {
+              "$binding": "su-before-spaces",
+              "pointer": "/*/displayName"
+            }
+          }
+        },
+        {
+          "pointer": "/*/description",
+          "expect": {
+            "equals": {
+              "$binding": "su-before-spaces",
+              "pointer": "/*/description"
+            }
+          }
+        },
+        {
+          "pointer": "/*/spaceAvatar",
+          "expect": {
+            "equals": {
+              "$binding": "su-before-spaces",
+              "pointer": "/*/spaceAvatar"
+            }
+          }
+        },
+        {
+          "pointer": "/*/spaceColor",
+          "expect": {
+            "equals": {
+              "$binding": "su-before-spaces",
+              "pointer": "/*/spaceColor"
+            }
+          }
+        },
+        {
+          "pointer": "/*/workspaceMode",
+          "expect": {
+            "equals": {
+              "$binding": "su-before-spaces",
+              "pointer": "/*/workspaceMode"
+            }
+          }
+        },
+        {
+          "pointer": "/*/createdAt",
+          "expect": {
+            "equals": {
+              "$binding": "su-before-spaces",
+              "pointer": "/*/createdAt"
+            }
+          }
+        },
+        {
+          "pointer": "/*/activeThreadId",
+          "expect": {
+            "equals": {
+              "$binding": "su-before-spaces",
+              "pointer": "/*/activeThreadId"
+            }
+          }
+        },
+        {
+          "pointer": "/*/workspace",
+          "expect": {
+            "equals": {
+              "$binding": "su-before-spaces",
+              "pointer": "/*/workspace"
+            }
+          }
+        },
+        {
+          "pointer": "/*/workspaceProviderId",
+          "expect": {
+            "equals": {
+              "$binding": "su-before-spaces",
+              "pointer": "/*/workspaceProviderId"
+            }
+          }
+        },
+        {
+          "pointer": "/*/sandbox",
+          "expect": {
+            "equals": {
+              "$binding": "su-before-spaces",
+              "pointer": "/*/sandbox"
+            }
+          }
+        },
+        {
+          "pointer": "/*/places",
+          "expect": {
+            "equals": {
+              "$binding": "su-before-spaces",
+              "pointer": "/*/places"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "su-next",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "su-next",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "su-next",
+                "goal": {
+                  "statement": "Answer once, then finish. This Task is made after the app update.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "su-next-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "su-next" },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "su-next-running",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "su-next"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "su-next-asks-to-settle",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "su-next-request" },
+        "actions": { "$binding": "harness", "pointer": "/outer/settle/actions" }
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "su-next-after-settle",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "su-next" },
+        "match": { "$binding": "harness", "pointer": "/turn" },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "su-next-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "su-next-after-settle" },
+        "actions": [
+          {
+            "say": "store-update-check-result-after"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "su-next-settled",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "settled": true,
+        "taskId": {
+          "$binding": "su-next"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "su-next-result",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "su-next"
+            }
+          }
+        },
+        "select": "/data/task/settlement/terminalOutcome/summary"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "store-update-check-result-after"
+          }
+        }
+      ]
+    }
+  ]
+}

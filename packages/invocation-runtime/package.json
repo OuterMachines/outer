@@ -1,0 +1,205 @@
+{
+  "name": "@outer/invocation-runtime",
+  "version": "0.10.0",
+  "license": "Apache-2.0",
+  "type": "module",
+  "packageManager": "bun@1.4.0",
+  "description": "Sandbox-side invocation runtime for Outer",
+  "main": "dist/index.js",
+  "imports": {
+    "#runner-bootstrap": {
+      "types": "./src/bootstrap.ts",
+      "development": "./src/bootstrap.ts",
+      "default": "./dist/bootstrap.js"
+    },
+    "#runner-place-worker": {
+      "types": "./src/place-worker.ts",
+      "development": "./src/place-worker.ts",
+      "default": "./dist/place-worker.js"
+    },
+    "#runner-effect-runtime": {
+      "types": "./src/effect/run-service.ts",
+      "development": "./src/effect/run-service.ts",
+      "default": "./dist/effect/run-service.js"
+    },
+    "#runner-services/*": {
+      "types": "./src/services/*.ts",
+      "development": "./src/services/*.ts",
+      "default": "./dist/services/*.js"
+    },
+    "#execution-surface-runtime": {
+      "types": "./src/execution-surfaces/runtime.ts",
+      "development": "./src/execution-surfaces/runtime.ts",
+      "default": "./dist/execution-surfaces/runtime.js"
+    },
+    "#runner-main": {
+      "types": "./src/main.ts",
+      "development": "./src/main.ts",
+      "default": "./dist/main.js"
+    },
+    "#runner-channel": {
+      "types": "./src/runner-channel.ts",
+      "development": "./src/runner-channel.ts",
+      "default": "./dist/runner-channel.js"
+    },
+    "#processor-contract": {
+      "types": "./src/host/processor-contract.ts",
+      "development": "./src/host/processor-contract.ts",
+      "default": "./dist/host/processor-contract.js"
+    },
+    "#turn-finalization": {
+      "types": "./src/turn-finalization.ts",
+      "development": "./src/turn-finalization.ts",
+      "default": "./dist/turn-finalization.js"
+    },
+    "#runner-host/*": {
+      "types": "./src/host/*.ts",
+      "development": "./src/host/*.ts",
+      "default": "./dist/host/*.js"
+    }
+  },
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "development": "./src/index.ts",
+      "default": "./dist/index.js"
+    },
+    "./runner-channel": {
+      "types": "./src/runner-channel.ts",
+      "development": "./src/runner-channel.ts",
+      "default": "./dist/runner-channel.js"
+    },
+    "./host/execution-surface-host-control": {
+      "types": "./src/host/execution-surface-host-control.ts",
+      "development": "./src/host/execution-surface-host-control.ts",
+      "default": "./dist/host/execution-surface-host-control.js"
+    },
+    "./host/guest-runtime-packs": {
+      "types": "./src/host/guest-runtime-packs.ts",
+      "development": "./src/host/guest-runtime-packs.ts",
+      "default": "./dist/host/guest-runtime-packs.js"
+    },
+    "./host/harness-code-mode-port": {
+      "types": "./src/host/harness-code-mode-port.ts",
+      "development": "./src/host/harness-code-mode-port.ts",
+      "default": "./dist/host/harness-code-mode-port.js"
+    },
+    "./host/tool-files": {
+      "types": "./src/host/tool-files.ts",
+      "development": "./src/host/tool-files.ts",
+      "default": "./dist/host/tool-files.js"
+    },
+    "./host/harness-runtime-packs": {
+      "types": "./src/host/harness-runtime-packs.ts",
+      "development": "./src/host/harness-runtime-packs.ts",
+      "default": "./dist/host/harness-runtime-packs.js"
+    },
+    "./host/model-transport-endpoint": {
+      "types": "./src/host/model-transport-endpoint.ts",
+      "development": "./src/host/model-transport-endpoint.ts",
+      "default": "./dist/host/model-transport-endpoint.js"
+    },
+    "./host/runtime-factory": {
+      "types": "./src/host/runtime-factory.ts",
+      "development": "./src/host/runtime-factory.ts",
+      "default": "./dist/host/runtime-factory.js"
+    },
+    "./execution-surfaces/runtime": {
+      "types": "./src/execution-surfaces/runtime.ts",
+      "development": "./src/execution-surfaces/runtime.ts",
+      "default": "./dist/execution-surfaces/runtime.js"
+    },
+    "./host/native-harness-runtime": {
+      "types": "./src/host/native-harness-runtime.ts",
+      "development": "./src/host/native-harness-runtime.ts",
+      "default": "./dist/host/native-harness-runtime.js"
+    },
+    "./host/tool-call-hooks": {
+      "types": "./src/host/tool-call-hooks.ts",
+      "development": "./src/host/tool-call-hooks.ts",
+      "default": "./dist/host/tool-call-hooks.js"
+    },
+    "./host/program-place": {
+      "types": "./src/host/program-place.ts",
+      "development": "./src/host/program-place.ts",
+      "default": "./dist/host/program-place.js"
+    },
+    "./host/virtual-shell": {
+      "types": "./src/host/virtual-shell.ts",
+      "development": "./src/host/virtual-shell.ts",
+      "default": "./dist/host/virtual-shell.js"
+    },
+    "./host/tool-dispatch-call-id": {
+      "types": "./src/host/tool-dispatch-call-id.ts",
+      "development": "./src/host/tool-dispatch-call-id.ts",
+      "default": "./dist/host/tool-dispatch-call-id.js"
+    },
+    "./host/tool-run-once": {
+      "types": "./src/host/tool-run-once.ts",
+      "development": "./src/host/tool-run-once.ts",
+      "default": "./dist/host/tool-run-once.js"
+    },
+    "./host/llm-host": {
+      "types": "./src/host/llm-host.ts",
+      "development": "./src/host/llm-host.ts",
+      "default": "./dist/host/llm-host.js"
+    },
+    "./host/llm-harnesses": {
+      "types": "./src/host/llm-harnesses.ts",
+      "development": "./src/host/llm-harnesses.ts",
+      "default": "./dist/host/llm-harnesses.js"
+    },
+    "./host/invocation-session": {
+      "types": "./src/host/invocation-session.ts",
+      "development": "./src/host/invocation-session.ts",
+      "default": "./dist/host/invocation-session.js"
+    },
+    "./host/invocation-resource-controller": {
+      "types": "./src/host/invocation-resource-controller.ts",
+      "development": "./src/host/invocation-resource-controller.ts",
+      "default": "./dist/host/invocation-resource-controller.js"
+    },
+    "./tools/mcp-proxy": {
+      "types": "./src/tools/mcp-proxy.ts",
+      "development": "./src/tools/mcp-proxy.ts",
+      "default": "./dist/tools/mcp-proxy.js"
+    },
+    "./tools/host-bridge": {
+      "types": "./src/tools/host-bridge.ts",
+      "development": "./src/tools/host-bridge.ts",
+      "default": "./dist/tools/host-bridge.js"
+    },
+    "./tools/remote-mcp": {
+      "types": "./src/tools/remote-mcp.ts",
+      "development": "./src/tools/remote-mcp.ts",
+      "default": "./dist/tools/remote-mcp.js"
+    },
+    "./tools/permission": {
+      "types": "./src/tools/permission.ts",
+      "development": "./src/tools/permission.ts",
+      "default": "./dist/tools/permission.js"
+    }
+  },
+  "scripts": {
+    "build": "bun -e \"import { rmSync } from 'node:fs'; rmSync('dist', { recursive: true, force: true })\" && effect-tsgo tsrs --declaration && bun build src/index.ts --target=bun --format=esm --minify-whitespace --sourcemap=external --outdir dist --entry-naming bundle.mjs",
+    "typecheck": "effect-tsgo tsrs --noEmit",
+    "start": "bun dist/index.js"
+  },
+  "dependencies": {
+    "@effect/platform-bun": "catalog:",
+    "@outer/processor": "workspace:*",
+    "@outer/invocation-runtime-protocol": "workspace:*",
+    "@outer/process-environment": "workspace:*",
+    "@outer/authoring": "workspace:*",
+    "@outer/services": "workspace:*",
+    "@outer/tools": "workspace:*",
+    "@outer/utils": "workspace:*",
+    "effect": "catalog:",
+    "just-bash": "3.6.0",
+    "@outer/gate": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "typescript": "catalog:"
+  }
+}

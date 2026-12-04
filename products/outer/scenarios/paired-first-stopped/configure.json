@@ -1,0 +1,120 @@
+{
+  "id": "configure",
+  "lane": "L2",
+  "budgetMs": 120000,
+  "prerequisites": [
+    "The driver has started its isolated first Gateway and scripted model server"
+  ],
+  "artifacts": {
+    "suite": "paired-first-stopped",
+    "shows": "A fresh isolated second Gateway pairs with the first with a computer pairing code; the first vouches for it, so the person's computers file on the second lists both computers as members; and an app pairs with a client code the second makes, so both computers have settled their pairing."
+  },
+  "requires": ["harness"],
+  "steps": [
+    {
+      "id": "second-hold",
+      "operation": "model.hold",
+      "input": {
+        "enabled": true
+      },
+      "assert": [
+        {
+          "pointer": "/configured",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "second-pair",
+      "operation": "env.pair",
+      "input": {
+        "name": "second",
+        "timeoutMs": 60000
+      },
+      "assert": [
+        {
+          "pointer": "/paired",
+          "expect": {
+            "equals": true
+          }
+        },
+        {
+          "pointer": "/gateway",
+          "expect": {
+            "equals": "second"
+          }
+        }
+      ]
+    },
+    {
+      "id": "second-holds-the-account",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "gateway.internal.accountSettings.get",
+          "select": "/data/files",
+          "filter": {
+            "pointer": "/path",
+            "equals": "computers.json"
+          }
+        },
+        "pointer": "/0/path",
+        "expect": {
+          "equals": "computers.json"
+        },
+        "timeoutMs": 30000,
+        "retryStatuses": [404, 409, 503]
+      },
+      "assert": [
+        {
+          "pointer": "/0/path",
+          "expect": {
+            "equals": "computers.json"
+          }
+        }
+      ],
+      "gateway": "second"
+    },
+    {
+      "id": "second-is-member",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "gateway.internal.accountSettings.get",
+        "select": "/data/files",
+        "filter": {
+          "pointer": "/path",
+          "equals": "computers.json"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/0/content",
+          "expect": {
+            "matches": "\"kind\": \"computer\"[\\s\\S]*\"kind\": \"computer\""
+          }
+        }
+      ],
+      "gateway": "second"
+    },
+    {
+      "id": "second-settle-request",
+      "operation": "env.pair-app",
+      "input": {
+        "name": "settled-phone",
+        "timeoutMs": 40000
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "paired"
+          }
+        }
+      ],
+      "gateway": "second"
+    }
+  ]
+}

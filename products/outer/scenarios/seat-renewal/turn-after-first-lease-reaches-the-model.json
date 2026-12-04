@@ -1,0 +1,114 @@
+{
+  "id": "turn-after-first-lease-reaches-the-model",
+  "lane": "L2",
+  "budgetMs": 90000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment",
+    "This suite's two first-lease-passes pauses have just ended: the Task this suite created after the Gateway started has had nothing asked of it for 340 seconds, longer than the lease it was born with"
+  ],
+  "artifacts": {
+    "suite": "seat-renewal",
+    "shows": "The Task, born after the Gateway started, takes a second turn more than one lease after its birth: the turn reaches the model, its Attempt succeeds, and the Task is canceled and reads back canceled. A Gateway that let the hold it took on the Task at its birth lapse while the Task sat idle refused both"
+  },
+  "requires": ["harness", "renewal-task"],
+  "steps": [
+    {
+      "id": "renewal-turn",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.turn",
+        "input": {
+          "path": { "taskId": { "$binding": "renewal-task" } },
+          "body": {
+            "text": "Answer a second turn on the same Task.",
+            "key": "renewal-turn"
+          }
+        },
+        "correlationId": "renewal-turn"
+      },
+      "retain": "/ok",
+      "assert": [
+        { "pointer": "/ok", "expect": { "equals": true } },
+        { "pointer": "/status", "expect": { "equals": 200 } }
+      ]
+    },
+    {
+      "id": "renewal-request-two",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "renewal-task" },
+        "match": { "$binding": "harness", "pointer": "/turn" },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "renewal-second",
+      "operation": "inspect",
+      "input": { "taskId": { "$binding": "renewal-task" } },
+      "assert": [
+        { "pointer": "/attempt/number", "expect": { "equals": 2 } },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": { "equals": "local-computer-sandboxed" }
+        }
+      ]
+    },
+    {
+      "id": "renewal-answer-two",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "renewal-request-two" },
+        "actions": [{ "say": "Second turn done." }]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "renewal-ended-two",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": { "$binding": "renewal-task" },
+        "attemptId": {
+          "$binding": "renewal-second",
+          "pointer": "/attempt/attemptId"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        { "pointer": "/attempt/outcome", "expect": { "equals": "succeeded" } },
+        { "pointer": "/task/outcome", "expect": { "present": false } }
+      ]
+    },
+    {
+      "id": "renewal-cancel",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.cancel",
+        "input": {
+          "path": { "taskId": { "$binding": "renewal-task" } },
+          "body": {
+            "reason": "Scenario cancel",
+            "key": "renewal-cancel"
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [{ "pointer": "", "expect": { "equals": true } }]
+    },
+    {
+      "id": "renewal-canceled",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": { "$binding": "renewal-task" },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        { "pointer": "/task/outcome", "expect": { "equals": "canceled" } }
+      ]
+    }
+  ]
+}

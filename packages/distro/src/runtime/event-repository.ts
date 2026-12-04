@@ -1,0 +1,216 @@
+import {
+  type RuntimeEventEnvelope,
+  RuntimeEventEnvelopeSchema,
+} from "@outer/gate"
+import { SqliteGatewayDatabase } from "@outer/gate-adapters/sqlite"
+import { and, asc, count, eq, max } from "drizzle-orm"
+import { Effect, Context as EffectContext, Layer, Option, Schema } from "effect"
+import {
+  outerRuntimeEventReceipts,
+  outerRuntimeEvents,
+} from "#outer/database/runtime-event-schema"
+import { withSqliteTransaction } from "#outer/database/sqlite-transaction"
+
+type RuntimeEventAppendResult = {
+  readonly event: RuntimeEventEnvelope
+  readonly inserted: boolean
+}
+
+type OuterRuntimeEventRepositoryApi = {
+  readonly appendRuntimeEvent: (input: {
+    readonly event: RuntimeEventEnvelope
+    readonly maxReplayEvents: number
+  }) => Effect.Effect<RuntimeEventAppendResult>
+  readonly getRuntimeEventById: (
+    eventId: string,
+  ) => Effect.Effect<Option.Option<RuntimeEventEnvelope>>
+  readonly replayRuntimeEvents: (input: {
+    readonly personId: string
+    readonly topic?: string
+  }) => Effect.Effect<ReadonlyArray<RuntimeEventEnvelope>>
+}
+
+export class OuterRuntimeEventRepository extends EffectContext.Service<
+  OuterRuntimeEventRepository,
+  OuterRuntimeEventRepositoryApi
+>()("@outer/distro/OuterRuntimeEventRepository") {}
+
+const decodeRuntimeEvent = Schema.decodeUnknownSync(RuntimeEventEnvelopeSchema)
+const decodeRuntimeEventPropertiesJson = Schema.decodeUnknownSync(
+  Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)),
+)
+const decodeRuntimeEventJson = Schema.decodeUnknownSync(
+  Schema.fromJsonString(RuntimeEventEnvelopeSchema),
+)
+
+type RuntimeEventOptionalFields = {
+  runId?: string
+  spaceId?: string
+  threadId?: string
+  chatJid?: string
+  connectionId?: string
+}
+
+function toRuntimeEvent(
+  row: typeof outerRuntimeEvents.$inferSelect,
+): RuntimeEventEnvelope {
+  const optional: RuntimeEventOptionalFields = {}
+  if (row.runId) optional.runId = row.runId
+  if (row.spaceId) optional.spaceId = row.spaceId
+  if (row.threadId) optional.threadId = row.threadId
+  if (row.chatJid) optional.chatJid = row.chatJid
+  if (row.connectionId) optional.connectionId = row.connectionId
+  return decodeRuntimeEvent({
+    eventId: row.eventId,
+    occurredAt: row.occurredAt,
+    type: row.type,
+    personId: row.personId,
+    tenantId: row.tenantId,
+    source: row.source,
+    requestId: row.requestId,
+    ...optional,
+    properties: decodeRuntimeEventPropertiesJson(row.propertiesJson),
+  })
+}
+
+export const outerRuntimeEventRepositoryLayer = Layer.effect(
+  OuterRuntimeEventRepository,
+  Effect.gen(function* () {
+    const sqlite = yield* SqliteGatewayDatabase
+    const db = sqlite.db
+
+    return OuterRuntimeEventRepository.of({
+      appendRuntimeEvent: (input) =>
+        Effect.gen(function* () {
+          const event = decodeRuntimeEvent({
+            ...input.event,
+            personId: input.event.personId,
+          })
+          return yield* withSqliteTransaction(
+            Effect.gen(function* () {
+              const tx = db
+              const receipt = yield* tx
+                .select()
+                .from(outerRuntimeEventReceipts)
+                .where(eq(outerRuntimeEventReceipts.eventId, event.eventId))
+                .get()
+              if (receipt) {
+                return {
+                  event: decodeRuntimeEventJson(receipt.eventJson),
+                  inserted: false,
+                }
+              }
+
+              yield* tx.insert(outerRuntimeEventReceipts).values({
+                eventId: event.eventId,
+                personId: event.personId,
+                eventJson: JSON.stringify(event),
+                recordedAt: event.occurredAt,
+              })
+              const recorded = yield* tx
+                .select({ value: max(outerRuntimeEvents.sequence) })
+                .from(outerRuntimeEvents)
+                .where(eq(outerRuntimeEvents.personId, event.personId))
+                .get()
+              yield* tx
+                .insert(outerRuntimeEvents)
+                .values({
+                  eventId: event.eventId,
+                  occurredAt: event.occurredAt,
+                  sequence: (recorded?.value ?? 0) + 1,
+                  type: event.type,
+                  personId: event.personId,
+                  tenantId: event.tenantId ?? null,
+                  source: event.source,
+                  requestId: event.requestId,
+                  runId: event.runId ?? null,
+                  spaceId: event.spaceId ?? null,
+                  threadId: event.threadId ?? null,
+                  chatJid: event.chatJid ?? null,
+                  connectionId: event.connectionId ?? null,
+                  propertiesJson: JSON.stringify(event.properties),
+                })
+                .onConflictDoUpdate({
+                  target: outerRuntimeEvents.eventId,
+                  set: {
+                    occurredAt: event.occurredAt,
+                    type: event.type,
+                    personId: event.personId,
+                    tenantId: event.tenantId ?? null,
+                    source: event.source,
+                    requestId: event.requestId,
+                    runId: event.runId ?? null,
+                    spaceId: event.spaceId ?? null,
+                    threadId: event.threadId ?? null,
+                    chatJid: event.chatJid ?? null,
+                    connectionId: event.connectionId ?? null,
+                    propertiesJson: JSON.stringify(event.properties),
+                  },
+                })
+
+              const replayCount = yield* tx
+                .select({ value: count() })
+                .from(outerRuntimeEvents)
+                .where(eq(outerRuntimeEvents.personId, event.personId))
+                .get()
+              const overflowCount = Math.max(
+                0,
+                (replayCount?.value ?? 0) - input.maxReplayEvents,
+              )
+              const overflow =
+                overflowCount > 0
+                  ? yield* tx
+                      .select({ eventId: outerRuntimeEvents.eventId })
+                      .from(outerRuntimeEvents)
+                      .where(eq(outerRuntimeEvents.personId, event.personId))
+                      .orderBy(
+                        asc(outerRuntimeEvents.occurredAt),
+                        asc(outerRuntimeEvents.sequence),
+                      )
+                      .limit(overflowCount)
+                      .all()
+                  : []
+              for (const eventRow of overflow) {
+                yield* tx
+                  .delete(outerRuntimeEvents)
+                  .where(eq(outerRuntimeEvents.eventId, eventRow.eventId))
+              }
+              return { event, inserted: true }
+            }),
+            sqlite,
+          )
+        }).pipe(Effect.orDie),
+      getRuntimeEventById: (eventId) =>
+        Effect.gen(function* () {
+          const receipt = yield* db
+            .select()
+            .from(outerRuntimeEventReceipts)
+            .where(eq(outerRuntimeEventReceipts.eventId, eventId))
+            .get()
+          return receipt
+            ? Option.some(decodeRuntimeEventJson(receipt.eventJson))
+            : Option.none()
+        }).pipe(Effect.orDie),
+      replayRuntimeEvents: (input) =>
+        Effect.gen(function* () {
+          const personId = input.personId
+          const where = input.topic
+            ? and(
+                eq(outerRuntimeEvents.personId, personId),
+                eq(outerRuntimeEvents.type, input.topic),
+              )
+            : eq(outerRuntimeEvents.personId, personId)
+          const rows = yield* db
+            .select()
+            .from(outerRuntimeEvents)
+            .where(where)
+            .orderBy(
+              asc(outerRuntimeEvents.occurredAt),
+              asc(outerRuntimeEvents.sequence),
+            )
+            .all()
+          return rows.map(toRuntimeEvent)
+        }).pipe(Effect.orDie),
+    })
+  }),
+)

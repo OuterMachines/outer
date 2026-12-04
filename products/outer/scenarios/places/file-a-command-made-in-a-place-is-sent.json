@@ -1,0 +1,340 @@
+{
+  "id": "file-a-command-made-in-a-place-is-sent",
+  "lane": "L1",
+  "budgetMs": 30000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment",
+    "The places setup unit has attached the Apple Linux VM beside the sandbox, which stays the default, and the VM's setup is ready"
+  ],
+  "artifacts": {
+    "suite": "places",
+    "shows": "A Task whose only place is the Linux VM sends a file a command made in its folder there, read back by its sha256, and a link planted there is refused"
+  },
+  "requires": ["space", "harness", "pv-warm-result"],
+  "setup": "places/attach-the-linux-vm",
+  "steps": [
+    {
+      "id": "cs-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "cs-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "cs-task",
+                "goal": {
+                  "statement": "Send a file a command made in the VM. [cs]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "apple-virtualization-linux"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cs-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "cs-task"
+        },
+        "match": {
+          "messageIncludes": ["[cs]"],
+          "toolName": "bash"
+        },
+        "timeoutMs": 15000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "cs-checkout",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "cs-request" },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "checkout",
+              "folders": "all",
+              "place": "apple-virtualization-linux"
+            }
+          }
+        ]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "cs-checked-out",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "cs-task" },
+        "match": { "messageIncludes": ["[cs]"], "toolName": "bash" },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "cs-make",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "cs-checked-out"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "yes 'outer-runner-channel-file-0123456789abcdefghijklmnopqrstuvwxyz' | head -c 200000 > folder/made.bin && ln -sfn /etc/hosts folder/linked.bin && echo cs-made-$(wc -c < folder/made.bin)",
+              "place": "apple-virtualization-linux"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cs-made",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "cs-task"
+        },
+        "match": {
+          "messageIncludes": ["cs-made-200000"]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "cs-send-link",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "cs-made"
+        },
+        "actions": [
+          {
+            "tool": "send_message",
+            "input": {
+              "text": "Here is linked.bin.",
+              "files": [
+                {
+                  "path": "folder/linked.bin"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cs-link-refused",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "cs-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "file_unreadable: folder/linked.bin is not a file in this Task's copy of the folder (a link is never followed)"
+          ]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "cs-send",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "cs-link-refused"
+        },
+        "actions": [
+          {
+            "tool": "send_message",
+            "input": {
+              "text": "Here is made.bin.",
+              "files": [
+                {
+                  "path": "folder/made.bin"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cs-sent",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "cs-task"
+        },
+        "match": {
+          "messageIncludes": ["[cs]"],
+          "toolName": "bash"
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "cs-file",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.messageFile",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "cs-task"
+            },
+            "sha256": "sha256:b0d61ad27c690fabf713e81cd1709f1ac767061c93e1fcb7ee12544d17f5e26a"
+          }
+        },
+        "select": "/data"
+      },
+      "assert": [
+        {
+          "pointer": "/name",
+          "expect": {
+            "equals": "made.bin"
+          }
+        },
+        {
+          "pointer": "/sizeBytes",
+          "expect": {
+            "equals": 200000
+          }
+        }
+      ]
+    },
+    {
+      "id": "cs-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "cs-sent"
+        },
+        "actions": [
+          {
+            "say": "cs-done"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cs-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "cs-task"
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/task/lifecycle",
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    }
+  ]
+}

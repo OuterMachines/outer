@@ -1,0 +1,313 @@
+{
+  "$schema": "https://json.schemastore.org/package.json",
+  "name": "@outer/ui-react",
+  "version": "0.10.0",
+  "type": "module",
+  "description": "Outer-owned React presentation primitives and theme bridge.",
+  "license": "Apache-2.0",
+  "sideEffects": [
+    "./styles.css",
+    "./generated/*.css"
+  ],
+  "scripts": {
+    "generate:theme": "bun node_modules/@astryxdesign/cli/clients/cli/bin/astryx.mjs theme build src/astryx-theme.ts --out generated/astryx-theme.css",
+    "check:theme": "bun node_modules/@astryxdesign/cli/clients/cli/bin/astryx.mjs theme build src/astryx-theme.ts --out generated/astryx-theme.css --check",
+    "typecheck": "effect-tsgo tsrs --noEmit",
+    "build": "effect-tsgo tsrs -p tsconfig.build.json --declaration"
+  },
+  "imports": {
+    "#components/*.stylex": {
+      "development": "./src/components/*.stylex.ts",
+      "types": "./dist/components/*.stylex.d.ts",
+      "default": "./dist/components/*.stylex.js"
+    },
+    "#components/*": {
+      "development": "./src/components/*.tsx",
+      "types": "./dist/components/*.d.ts",
+      "default": "./dist/components/*.js"
+    },
+    "#icons/*.stylex": {
+      "development": "./src/icons/*.stylex.ts",
+      "types": "./dist/icons/*.stylex.d.ts",
+      "default": "./dist/icons/*.stylex.js"
+    },
+    "#icons/types": {
+      "development": "./src/icons/types.ts",
+      "types": "./dist/icons/types.d.ts",
+      "default": "./dist/icons/types.js"
+    },
+    "#icons/*": {
+      "development": "./src/icons/*.tsx",
+      "types": "./dist/icons/*.d.ts",
+      "default": "./dist/icons/*.js"
+    },
+    "#bun": {
+      "development": "./src/bun.ts",
+      "types": "./dist/bun.d.ts",
+      "default": "./dist/bun.js"
+    },
+    "#generated/*": {
+      "development": "./generated/*.js",
+      "types": "./generated/*.d.ts",
+      "default": "./generated/*.js"
+    },
+    "#package-json": "./package.json",
+    "#presentation-preferences": {
+      "development": "./src/presentation-preferences.tsx",
+      "types": "./dist/presentation-preferences.d.ts",
+      "default": "./dist/presentation-preferences.js"
+    },
+    "#presentation-preferences-editor": {
+      "development": "./src/presentation-preferences-editor.tsx",
+      "types": "./dist/presentation-preferences-editor.d.ts",
+      "default": "./dist/presentation-preferences-editor.js"
+    },
+    "#theme-bridge": {
+      "development": "./src/theme-bridge.tsx",
+      "types": "./dist/theme-bridge.d.ts",
+      "default": "./dist/theme-bridge.js"
+    },
+    "#theme-profile-editor": {
+      "development": "./src/theme-profile-editor.tsx",
+      "types": "./dist/theme-profile-editor.d.ts",
+      "default": "./dist/theme-profile-editor.js"
+    },
+    "#theme-profile-transfer-controls": {
+      "development": "./src/theme-profile-transfer-controls.tsx",
+      "types": "./dist/theme-profile-transfer-controls.d.ts",
+      "default": "./dist/theme-profile-transfer-controls.js"
+    },
+    "#theme-region": {
+      "development": "./src/theme-region.tsx",
+      "types": "./dist/theme-region.d.ts",
+      "default": "./dist/theme-region.js"
+    },
+    "#theme-preview": {
+      "development": "./src/theme-preview.tsx",
+      "types": "./dist/theme-preview.d.ts",
+      "default": "./dist/theme-preview.js"
+    },
+    "#theme-selection-controls": {
+      "development": "./src/theme-selection-controls.tsx",
+      "types": "./dist/theme-selection-controls.d.ts",
+      "default": "./dist/theme-selection-controls.js"
+    },
+    "#ui-document": {
+      "development": "./src/ui-document.tsx",
+      "types": "./dist/ui-document.d.ts",
+      "default": "./dist/ui-document.js"
+    },
+    "#ui-document.stylex": {
+      "development": "./src/ui-document.stylex.ts",
+      "types": "./dist/ui-document.stylex.d.ts",
+      "default": "./dist/ui-document.stylex.js"
+    },
+    "#*": {
+      "development": "./src/*.ts",
+      "types": "./dist/*.d.ts",
+      "default": "./dist/*.js"
+    }
+  },
+  "exports": {
+    ".": {
+      "development": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./bun": {
+      "development": "./src/bun.ts",
+      "types": "./dist/bun.d.ts",
+      "default": "./dist/bun.js"
+    },
+    "./styles.css": "./styles.css",
+    "./outer-logo.png": {
+      "development": "./src/icons/outer-logo/outer-logo.png",
+      "types": "./src/icons/outer-logo/outer-logo.png.d.ts",
+      "default": "./src/icons/outer-logo/outer-logo.png"
+    },
+    "./vite": {
+      "development": "./src/vite.ts",
+      "types": "./dist/vite.d.ts",
+      "default": "./dist/vite.js"
+    }
+  },
+  "files": [
+    "LICENSE",
+    "NOTICE",
+    "dist",
+    "generated",
+    "src/icons/outer-logo/outer-logo.png",
+    "src/icons/outer-logo/outer-logo.png.d.ts",
+    "src/icons/outer-logo/outer-logo.stylex.ts",
+    "src/components/logo-loader/logo-loader.stylex.ts",
+    "src/components/startup-screen/startup-screen.stylex.ts",
+    "src/components/collapse-transition/collapse-transition.stylex.ts",
+    "src/components/settings-page/settings-page.stylex.ts",
+    "src/components/managed-control/managed-control.stylex.ts",
+    "src/components/settings-account-card/settings-account-card.stylex.ts",
+    "src/components/settings-sidebar/settings-sidebar.stylex.ts",
+    "src/components/plugin-mark/plugin-mark.stylex.ts",
+    "src/components/setup-screen/setup-screen.stylex.ts",
+    "src/components/setup-list/setup-list.stylex.ts",
+    "src/components/setup-section/setup-section.stylex.ts",
+    "src/components/setup-choice-row/setup-choice-row.stylex.ts",
+    "src/components/color-swatch-picker/color-swatch-picker.stylex.ts",
+    "src/components/plugin-card/plugin-card.stylex.ts",
+    "src/components/folder-card/folder-card.stylex.ts",
+    "src/components/folder-table/folder-table.stylex.ts",
+    "src/components/form-dialog/form-dialog.stylex.ts",
+    "src/components/plugin-detail-page/plugin-detail-page.stylex.ts",
+    "src/components/marketplace-section/marketplace-section.stylex.ts",
+    "src/components/marketplace-page/marketplace-page.stylex.ts",
+    "src/components/section-sidebar/section-sidebar.stylex.ts",
+    "src/components/appearance-cards/appearance-cards.stylex.ts",
+    "src/components/theme-swatches/theme-swatches.stylex.ts",
+    "src/components/activity-group/activity-group.stylex.ts",
+    "src/components/activity-list-item/activity-list-item.stylex.ts",
+    "src/components/activity-table/activity-table.stylex.ts",
+    "src/components/attachment-tray/attachment-tray.stylex.ts",
+    "src/components/attachment/attachment.stylex.ts",
+    "src/components/avatar/avatar.stylex.ts",
+    "src/components/button/button.stylex.ts",
+    "src/components/code-snippet/code-snippet.stylex.ts",
+    "src/components/copyable-code/copyable-code.stylex.ts",
+    "src/components/composer/composer.stylex.ts",
+    "src/components/command-palette/command-palette.stylex.ts",
+    "src/components/content-pane/content-pane.stylex.ts",
+    "src/components/date-separator/date-separator.stylex.ts",
+    "src/components/delegation-report/delegation-report.stylex.ts",
+    "src/components/detail-row/detail-row.stylex.ts",
+    "src/components/detail-section/detail-section.stylex.ts",
+    "src/components/disclosure/disclosure.stylex.ts",
+    "src/components/dock-prompt/dock-prompt.stylex.ts",
+    "src/components/empty-state/empty-state.stylex.ts",
+    "src/components/execution-branch/execution-branch.stylex.ts",
+    "src/components/filter-bar/filter-bar.stylex.ts",
+    "src/components/icon-button/icon-button.stylex.ts",
+    "src/components/inspector-footer/inspector-footer.stylex.ts",
+    "src/components/inspector-header/inspector-header.stylex.ts",
+    "src/components/inspector/inspector.stylex.ts",
+    "src/components/keyboard-legend/keyboard-legend.stylex.ts",
+    "src/components/message/message.stylex.ts",
+    "src/components/monitor-header/monitor-header.stylex.ts",
+    "src/components/navigation-row/navigation-row.stylex.ts",
+    "src/components/outcome-summary/outcome-summary.stylex.ts",
+    "src/components/preview-viewport/preview-viewport.stylex.ts",
+    "src/components/popup-menu/popup-menu.stylex.ts",
+    "src/components/property-list/property-list.stylex.ts",
+    "src/components/reply-preview/reply-preview.stylex.ts",
+    "src/components/row-action-reveal/row-action-reveal.stylex.ts",
+    "src/components/scope-trigger/scope-trigger.stylex.ts",
+    "src/components/scroll-area/scroll-area.stylex.ts",
+    "src/components/search-field/search-field.stylex.ts",
+    "src/components/search-trigger/search-trigger.stylex.ts",
+    "src/components/separator/separator.stylex.ts",
+    "src/components/shortcut-hint/shortcut-hint.stylex.ts",
+    "src/components/shortcut-recorder/shortcut-recorder.stylex.ts",
+    "src/components/space-switcher/space-switcher.stylex.ts",
+    "src/components/sidebar/sidebar.stylex.ts",
+    "src/components/sidebar-resize-handle/sidebar-resize-handle.stylex.ts",
+    "src/components/stack/stack.stylex.ts",
+    "src/components/status-badge/status-badge.stylex.ts",
+    "src/components/status-indicator/status-indicator.stylex.ts",
+    "src/components/surface/surface.stylex.ts",
+    "src/components/tabs/tabs.stylex.ts",
+    "src/components/task-bubble/task-bubble.stylex.ts",
+    "src/components/approval-request/approval-request.stylex.ts",
+    "src/components/text/text.stylex.ts",
+    "src/components/timeline-event/timeline-event.stylex.ts",
+    "src/components/title-trigger/title-trigger.stylex.ts",
+    "src/components/transcript/transcript.stylex.ts",
+    "src/components/window-background/window-background.stylex.ts",
+    "src/components/workspace-layout/workspace-layout.stylex.ts",
+    "src/components/navigation-rail/navigation-rail.stylex.ts",
+    "src/icons/icon-frame/icon-frame.stylex.ts",
+    "src/internal/presentation/activity.stylex.ts",
+    "src/internal/presentation/category-pill.stylex.ts",
+    "src/internal/presentation/conversation.stylex.ts",
+    "src/internal/presentation/primitives.stylex.ts",
+    "src/ui-document.stylex.ts",
+    "src/theme-preview.stylex.ts",
+    "src/theme-profile-editor.stylex.ts",
+    "src/theme-region.stylex.ts",
+    "src/theme-selection-controls.stylex.ts",
+    "src/theme-vars.stylex.ts",
+    "styles.css",
+    "src/components/document-preview/document-preview.stylex.ts",
+    "src/components/artifact-viewer/artifact-viewer.stylex.ts",
+    "src/components/artifact-viewer/artifact-card.stylex.ts"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "./bun": {
+        "types": "./dist/bun.d.ts",
+        "default": "./dist/bun.js"
+      },
+      "./styles.css": "./styles.css",
+      "./outer-logo.png": {
+        "types": "./src/icons/outer-logo/outer-logo.png.d.ts",
+        "default": "./src/icons/outer-logo/outer-logo.png"
+      },
+      "./vite": {
+        "types": "./dist/vite.d.ts",
+        "default": "./dist/vite.js"
+      }
+    }
+  },
+  "dependencies": {
+    "@outer/design-contract": "workspace:*",
+    "@outer/services": "workspace:*",
+    "@astryxdesign/core": "catalog:",
+    "@fontsource-variable/geist": "catalog:",
+    "@fontsource-variable/geist-mono": "catalog:",
+    "@pierre/diffs": "catalog:",
+    "@pierre/highlights": "catalog:",
+    "@stylexjs/stylex": "catalog:",
+    "effect": "catalog:",
+    "libphonenumber-js": "catalog:",
+    "marked": "catalog:",
+    "react": "catalog:"
+  },
+  "devDependencies": {
+    "@astryxdesign/cli": "catalog:",
+    "@stylexjs/unplugin": "catalog:",
+    "@types/node": "catalog:",
+    "@types/react": "catalog:",
+    "@types/react-dom": "catalog:",
+    "@vitejs/plugin-react": "^5.1.3",
+    "babel-plugin-react-compiler": "^1.0.0",
+    "lightningcss": "catalog:",
+    "react-dom": "catalog:",
+    "typescript": "catalog:",
+    "vite": "^7.3.1"
+  },
+  "peerDependencies": {
+    "@stylexjs/unplugin": "catalog:",
+    "@vitejs/plugin-react": "^5.1.3",
+    "babel-plugin-react-compiler": "^1.0.0",
+    "lightningcss": "catalog:",
+    "vite": "^7.3.1"
+  },
+  "peerDependenciesMeta": {
+    "@stylexjs/unplugin": {
+      "optional": true
+    },
+    "@vitejs/plugin-react": {
+      "optional": true
+    },
+    "babel-plugin-react-compiler": {
+      "optional": true
+    },
+    "lightningcss": {
+      "optional": true
+    },
+    "vite": {
+      "optional": true
+    }
+  }
+}

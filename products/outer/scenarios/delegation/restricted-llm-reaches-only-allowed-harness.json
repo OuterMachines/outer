@@ -1,0 +1,1069 @@
+{
+  "id": "restricted-llm-reaches-only-allowed-harness",
+  "lane": "L2",
+  "budgetMs": 300000,
+  "prerequisites": [
+    "The harness's configure unit has run: the Space scenarios, the harness, its provider and local-computer, the sandboxed local place, the model hold",
+    "delegation-spaces has run in this environment"
+  ],
+  "artifacts": {
+    "suite": "delegation",
+    "step": "execution-core 4A",
+    "shows": "What llm() may reach follows the Task's own read restriction. With OpenCode enabled beside Pi, a script in Main's conversation root that names OpenCode in llm() reaches the model through OpenCode: the scripted model receives the call's own request, and the script gets back what the model said. Harbour's rules are then changed to allow only Pi; once the root has consumed a result from Harbour the same call is refused as read-restricted, with the words that name the Space it read from, and after a Gateway restart, when the root's next Attempt is planned under that restriction with no harness prepared for llm() beyond its own, the call is refused the same way, by the restriction"
+  },
+  "requires": ["space", "harness", "ds-harbour"],
+  "steps": [
+    {
+      "id": "rl-main-only-sandbox",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.get",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          }
+        },
+        "select": "/data/places"
+      },
+      "retain": "/*/placeId",
+      "assert": [
+        {
+          "pointer": "/*/placeId",
+          "expect": {
+            "equals": [
+              "local-computer-sandboxed",
+              "local-computer-unsafe",
+              "local-computer"
+            ]
+          }
+        },
+        {
+          "pointer": "/*/attached",
+          "expect": {
+            "equals": [true, false, false]
+          }
+        },
+        {
+          "pointer": "/*/isDefault",
+          "expect": {
+            "equals": [true, false, false]
+          }
+        }
+      ]
+    },
+    {
+      "id": "rl-harbour-only-sandbox",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.get",
+        "input": {
+          "path": {
+            "spaceSlug": "harbour"
+          }
+        },
+        "select": "/data/places"
+      },
+      "retain": "/*/placeId",
+      "assert": [
+        {
+          "pointer": "/*/placeId",
+          "expect": {
+            "equals": [
+              "local-computer-sandboxed",
+              "local-computer-unsafe",
+              "local-computer"
+            ]
+          }
+        },
+        {
+          "pointer": "/*/attached",
+          "expect": {
+            "equals": [true, false, false]
+          }
+        },
+        {
+          "pointer": "/*/isDefault",
+          "expect": {
+            "equals": [true, false, false]
+          }
+        }
+      ]
+    },
+    {
+      "id": "rl-first",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "turns.submit",
+        "input": {
+          "body": {
+            "idempotencyKey": "rl-first",
+            "to": {
+              "kind": "main"
+            },
+            "submission": {
+              "kind": "prompt",
+              "parts": [
+                {
+                  "kind": "text",
+                  "text": "Answer briefly. [rl-first]"
+                }
+              ]
+            },
+            "requestedAt": "2026-10-12T00:00:00.000Z"
+          }
+        },
+        "select": "/data/outcome"
+      },
+      "assert": [
+        {
+          "pointer": "/kind",
+          "expect": {
+            "equals": "task_steered"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rl-first-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["Answer briefly. [rl-first]"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "rl-first-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "rl-first-request"
+        },
+        "actions": [
+          {
+            "say": "Ready."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rl-root-on-pi",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "rl-first",
+              "pointer": "/rootId"
+            }
+          }
+        },
+        "select": "/data/task/executionSelection/selection/processorId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "pi"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rl-opencode-main",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.enable",
+        "input": {
+          "path": {
+            "pluginId": "opencode"
+          },
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "commandId": "rl-opencode-main",
+            "reason": "isolated scripted model scenario",
+            "occurredAt": "2026-10-12T00:00:00.000Z",
+            "space": "scenarios"
+          }
+        },
+        "select": "/data/action"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rl-opencode-harbour",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.enable",
+        "input": {
+          "path": {
+            "pluginId": "opencode"
+          },
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "commandId": "rl-opencode-harbour",
+            "reason": "isolated scripted model scenario",
+            "occurredAt": "2026-10-12T00:00:00.000Z",
+            "space": "harbour"
+          }
+        },
+        "select": "/data/action"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rl-second",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "turns.submit",
+        "input": {
+          "body": {
+            "idempotencyKey": "rl-second",
+            "to": {
+              "kind": "main"
+            },
+            "submission": {
+              "kind": "prompt",
+              "parts": [
+                {
+                  "kind": "text",
+                  "text": "Ask what llm may reach, create work in Harbour, wait for it and ask again. [rl-second]"
+                }
+              ]
+            },
+            "requestedAt": "2026-10-12T00:00:00.000Z"
+          }
+        },
+        "select": "/data/outcome"
+      },
+      "assert": [
+        {
+          "pointer": "/kind",
+          "expect": {
+            "equals": "task_steered"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rl-open-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": [
+            "Ask what llm may reach, create work in Harbour, wait for it and ask again. [rl-second]"
+          ],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "rl-open-attempt",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "rl-first",
+          "pointer": "/rootId"
+        }
+      },
+      "retain": "/attempt/attemptId",
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/endedAt",
+          "expect": {
+            "present": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "rl-open-asks",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "rl-open-request"
+        },
+        "actions": [
+          {
+            "tool": "codemode",
+            "input": {
+              "code": "let asked; try { const called = await tools.mcp__outer__llm({ prompt: 'restricted-llm-ping', harness: 'opencode' }); asked = called && called.isError ? 'refused: ' + called.content.map((part) => part.text).join('') : called } catch (error) { asked = 'refused: ' + String(error && error.message) } console.log(JSON.stringify({ unrestricted: asked }))"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rl-open-llm-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["restricted-llm-ping"]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "rl-open-llm-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "rl-open-llm-request"
+        },
+        "actions": [
+          {
+            "say": "llm-pong-rl"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rl-open-answer",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": [
+            "Ask what llm may reach, create work in Harbour, wait for it and ask again. [rl-second]",
+            "Script completed"
+          ],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ],
+      "capture": [
+        {
+          "as": "rl-open-answer-shows",
+          "pointer": "/0/conversation/messages/*/parts/*/text",
+          "pattern": "\"unrestricted\":.*llm-pong-rl"
+        }
+      ]
+    },
+    {
+      "id": "rl-harbour-allows-pi",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "harbour"
+          },
+          "body": {
+            "kind": "set_defaults",
+            "defaults": {
+              "schemaVersion": "space-execution-defaults.v1",
+              "processorSelection": {
+                "mode": "selected",
+                "processorIds": ["pi"]
+              },
+              "default": {
+                "processorId": "pi",
+                "modelRouteRef": {
+                  "kind": "model_route",
+                  "accessProviderId": "pi-model",
+                  "routeId": "anthropic:claude-haiku-4-5"
+                },
+                "reasoning": {
+                  "kind": "omit"
+                },
+                "speed": {
+                  "kind": "standard"
+                }
+              }
+            }
+          }
+        },
+        "select": "/data/defaults/processorSelection/mode"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "selected"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rl-create",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "rl-open-answer"
+        },
+        "actions": [
+          {
+            "tool": "create_task",
+            "input": {
+              "key": "rl-create",
+              "space": {
+                "$binding": "ds-harbour"
+              },
+              "roots": true,
+              "nodes": [
+                {
+                  "key": "rl-work",
+                  "resultsTo": "creator",
+                  "goal": {
+                    "statement": "Work for the conversation in Harbour. [rl-work]",
+                    "details": null
+                  },
+                  "place": "local-computer-sandboxed"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rl-created",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": [
+            "Ask what llm may reach, create work in Harbour, wait for it and ask again. [rl-second]",
+            "rl-work"
+          ],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "rl-waits",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "rl-created"
+        },
+        "actions": [
+          {
+            "say": "Waiting for Harbour."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rl-work-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": [
+            "Work for the conversation in Harbour. [rl-work]"
+          ],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "rl-work-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "rl-work-request"
+        },
+        "actions": [
+          {
+            "say": "harbour-result-rl"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rl-woken",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["harbour-result-rl"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "rl-woken-attempt",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "rl-first",
+          "pointer": "/rootId"
+        }
+      },
+      "retain": "/attempt/attemptId",
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/endedAt",
+          "expect": {
+            "present": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "rl-woken-asks",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "rl-woken"
+        },
+        "actions": [
+          {
+            "tool": "codemode",
+            "input": {
+              "code": "let asked; try { const called = await tools.mcp__outer__llm({ prompt: 'restricted-llm-ping', harness: 'opencode' }); asked = called && called.isError ? 'refused: ' + called.content.map((part) => part.text).join('') : called } catch (error) { asked = 'refused: ' + String(error && error.message) } console.log(JSON.stringify({ afterRead: asked }))"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rl-woken-answer",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["harbour-result-rl", "afterRead"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ],
+      "capture": [
+        {
+          "as": "rl-woken-answer-shows",
+          "pointer": "/0/conversation/messages/*/parts/*/text",
+          "pattern": "\\{\"afterRead\":\"refused: llm_read_restricted: This Task read content from [^\"]*whose rules do not allow the harness opencode\\."
+        }
+      ]
+    },
+    {
+      "id": "rl-woken-done",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "rl-woken-answer"
+        },
+        "actions": [
+          {
+            "say": "Harbour's work is back."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rl-woken-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "rl-first",
+          "pointer": "/rootId"
+        },
+        "attemptId": {
+          "$binding": "rl-woken-attempt"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rl-idle-before-restart",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["never-present-rl"]
+        },
+        "timeoutMs": 2000
+      },
+      "expectError": "deadline_exceeded",
+      "assert": [
+        {
+          "pointer": "/error/code",
+          "expect": {
+            "equals": "deadline_exceeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rl-gateway",
+      "operation": "env.status",
+      "input": {},
+      "assert": [
+        {
+          "pointer": "/processes/0/processId",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rl-kill",
+      "operation": "process.interrupt",
+      "input": {
+        "processId": {
+          "$binding": "rl-gateway",
+          "pointer": "/processes/0/processId"
+        },
+        "signal": "SIGKILL"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rl-restart",
+      "operation": "env.restart",
+      "input": {
+        "timeoutMs": 60000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rl-third",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "turns.submit",
+        "input": {
+          "body": {
+            "idempotencyKey": "rl-third",
+            "to": {
+              "kind": "main"
+            },
+            "submission": {
+              "kind": "prompt",
+              "parts": [
+                {
+                  "kind": "text",
+                  "text": "Ask what llm may reach once more. [rl-third]"
+                }
+              ]
+            },
+            "requestedAt": "2026-10-12T00:00:00.000Z"
+          }
+        },
+        "select": "/data/outcome"
+      },
+      "assert": [
+        {
+          "pointer": "/kind",
+          "expect": {
+            "equals": "task_steered"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rl-restricted-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["Ask what llm may reach once more. [rl-third]"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 60000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "rl-restricted-asks",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "rl-restricted-request"
+        },
+        "actions": [
+          {
+            "tool": "codemode",
+            "input": {
+              "code": "let asked; try { const called = await tools.mcp__outer__llm({ prompt: 'restricted-llm-ping', harness: 'opencode' }); asked = called && called.isError ? 'refused: ' + called.content.map((part) => part.text).join('') : called } catch (error) { asked = 'refused: ' + String(error && error.message) } console.log(JSON.stringify({ freshSession: asked }))"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rl-restricted-answer",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": [
+            "Ask what llm may reach once more. [rl-third]",
+            "freshSession"
+          ],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ],
+      "capture": [
+        {
+          "as": "rl-restricted-answer-shows",
+          "pointer": "/0/conversation/messages/*/parts/*/text",
+          "pattern": "\\{\"freshSession\":\"refused: llm_read_restricted: This Task read content from [^\"]*whose rules do not allow the harness opencode\\."
+        }
+      ]
+    },
+    {
+      "id": "rl-restricted-attempt",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "rl-first",
+          "pointer": "/rootId"
+        }
+      },
+      "retain": "/attempt/attemptId",
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/endedAt",
+          "expect": {
+            "present": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "rl-restricted-done",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "rl-restricted-answer"
+        },
+        "actions": [
+          {
+            "say": "Asked again."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rl-restricted-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "rl-first",
+          "pointer": "/rootId"
+        },
+        "attemptId": {
+          "$binding": "rl-restricted-attempt"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rl-harbour-restored",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "harbour"
+          },
+          "body": {
+            "kind": "set_defaults",
+            "defaults": {
+              "schemaVersion": "space-execution-defaults.v1",
+              "processorSelection": {
+                "mode": "all"
+              },
+              "default": {
+                "processorId": "pi",
+                "modelRouteRef": {
+                  "kind": "model_route",
+                  "accessProviderId": "pi-model",
+                  "routeId": "anthropic:claude-haiku-4-5"
+                },
+                "reasoning": {
+                  "kind": "omit"
+                },
+                "speed": {
+                  "kind": "standard"
+                }
+              }
+            }
+          }
+        },
+        "select": "/data/defaults/processorSelection/mode"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "all"
+          }
+        }
+      ]
+    }
+  ]
+}

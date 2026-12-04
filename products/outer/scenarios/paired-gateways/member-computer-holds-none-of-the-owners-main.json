@@ -1,0 +1,260 @@
+{
+  "id": "member-computer-holds-none-of-the-owners-main",
+  "lane": "L2",
+  "budgetMs": 120000,
+  "prerequisites": [
+    "The paired configure unit and the prepare-space setup have completed: Main is the Space scenarios on first, with its plugins on"
+  ],
+  "artifacts": {
+    "suite": "paired-gateways",
+    "shows": "The owner shares a Space with a member whose own computer is paired through first. Once that computer lists the shared Space, it knows nothing of the owner's Main: asked for Main's capabilities, it answers exactly as it does for a Space it never heard of, instead of listing the tools of Main's plugins.",
+    "order": "after the units that use third: it adds the computer member-computer to the place"
+  },
+  "requires": ["paired-space-id", "harness"],
+  "steps": [
+    {
+      "id": "privacy-member",
+      "operation": "env.add-person",
+      "input": {
+        "name": "privacy-member"
+      },
+      "retain": "/contextIdentity",
+      "assert": [
+        {
+          "pointer": "/person",
+          "expect": {
+            "equals": "privacy-member"
+          }
+        }
+      ]
+    },
+    {
+      "id": "privacy-member-computer",
+      "operation": "env.pair",
+      "input": {
+        "name": "member-computer",
+        "person": "privacy-member",
+        "timeoutMs": 90000
+      },
+      "assert": [
+        {
+          "pointer": "/paired",
+          "expect": {
+            "equals": true
+          }
+        },
+        {
+          "pointer": "/gateway",
+          "expect": {
+            "equals": "member-computer"
+          }
+        }
+      ]
+    },
+    {
+      "id": "privacy-shared",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.create",
+        "input": {
+          "body": {
+            "slug": "privacy-shared",
+            "displayName": "Privacy shared"
+          }
+        },
+        "select": "/data/space/id",
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "privacy-member-added",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.members.add",
+        "input": {
+          "path": {
+            "spaceSlug": "privacy-shared"
+          },
+          "body": {
+            "member": {
+              "$binding": "privacy-member"
+            }
+          }
+        },
+        "select": "/data/membershipId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "privacy-member-home",
+      "operation": "api.invoke",
+      "gateway": "member-computer",
+      "input": {
+        "operationId": "users.me.spaces.create",
+        "input": {
+          "body": {
+            "slug": "privacy-member-home",
+            "displayName": "Home"
+          }
+        },
+        "select": "/data/space/id",
+        "timeoutMs": 60000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "privacy-member-main",
+      "operation": "api.invoke",
+      "gateway": "member-computer",
+      "input": {
+        "operationId": "gateway.internal.bots.designate",
+        "input": {
+          "path": {
+            "spaceSlug": "privacy-member-home"
+          },
+          "body": {
+            "main": true,
+            "look": {
+              "agentName": "Home",
+              "avatar": null,
+              "color": null
+            }
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "privacy-member-setup",
+      "operation": "api.invoke",
+      "gateway": "member-computer",
+      "input": {
+        "operationId": "gateway.internal.userSetup.update",
+        "input": {
+          "body": {
+            "kind": "complete",
+            "flowVersion": 1
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "privacy-member-lists-shared",
+      "operation": "wait",
+      "gateway": "member-computer",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "spaces.list",
+          "select": "/data/spaces/*/id"
+        },
+        "pointer": "",
+        "expect": {
+          "contains": {
+            "$binding": "privacy-shared"
+          }
+        },
+        "timeoutMs": 60000,
+        "retryStatuses": [400, 404, 409, 503]
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "contains": {
+              "$binding": "privacy-shared"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "privacy-unheard-capabilities",
+      "operation": "api.invoke",
+      "gateway": "member-computer",
+      "input": {
+        "operationId": "users.me.spaces.capabilities.get",
+        "input": {
+          "path": {
+            "spaceSlug": "00000000-0000-4000-8000-000000000000"
+          }
+        },
+        "select": "/data/callableInventory/revision"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "privacy-owner-main-capabilities",
+      "operation": "api.invoke",
+      "gateway": "member-computer",
+      "input": {
+        "operationId": "users.me.spaces.capabilities.get",
+        "input": {
+          "path": {
+            "spaceSlug": {
+              "$binding": "paired-space-id"
+            }
+          }
+        },
+        "select": "/data/callableInventory/revision"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": {
+              "$binding": "privacy-unheard-capabilities"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "setup": "paired-gateways/prepare-space"
+}

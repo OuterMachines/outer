@@ -1,0 +1,100 @@
+{
+  "$schema": "https://json.schemastore.org/package.json",
+  "name": "@outer/exec-server",
+  "version": "0.10.0",
+  "private": true,
+  "type": "module",
+  "description": "Common fenced exec-server protocol for Task places.",
+  "license": "Apache-2.0",
+  "imports": {
+    "#exec-server/*": "./src/*.ts"
+  },
+  "scripts": {
+    "typecheck": "bun x --bun effect-tsgo tsrs --noEmit",
+    "build": "bun x --bun effect-tsgo tsrs -b tsconfig.json --clean --declaration --declarationMap && bun x --bun effect-tsgo tsrs -p tsconfig.build.json --declaration --declarationMap"
+  },
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "development": "./src/index.ts",
+      "default": "./dist/index.js"
+    },
+    "./fence": {
+      "types": "./src/fence.ts",
+      "development": "./src/fence.ts",
+      "default": "./dist/fence.js"
+    },
+    "./protocol": {
+      "types": "./src/protocol.ts",
+      "development": "./src/protocol.ts",
+      "default": "./dist/protocol.js"
+    },
+    "./exec": {
+      "types": "./src/exec.ts",
+      "development": "./src/exec.ts",
+      "default": "./dist/exec.js"
+    },
+    "./worker-loss": {
+      "types": "./src/worker-loss.ts",
+      "development": "./src/worker-loss.ts",
+      "default": "./dist/worker-loss.js"
+    },
+    "./process": {
+      "types": "./src/process.ts",
+      "development": "./src/process.ts",
+      "default": "./dist/process.js"
+    },
+    "./egress": {
+      "types": "./src/egress.ts",
+      "development": "./src/egress.ts",
+      "default": "./dist/egress.js"
+    },
+    "./ports": {
+      "types": "./src/ports.ts",
+      "development": "./src/ports.ts",
+      "default": "./dist/ports.js"
+    },
+    "./script": {
+      "types": "./src/script.ts",
+      "development": "./src/script.ts",
+      "default": "./dist/script.js"
+    },
+    "./socket-client": {
+      "types": "./src/socket-client.ts",
+      "development": "./src/socket-client.ts",
+      "default": "./dist/socket-client.js"
+    },
+    "./workspace": {
+      "types": "./src/workspace.ts",
+      "development": "./src/workspace.ts",
+      "default": "./dist/workspace.js"
+    },
+    "./workspace-tar": {
+      "types": "./src/workspace-tar.ts",
+      "development": "./src/workspace-tar.ts",
+      "default": "./dist/workspace-tar.js"
+    },
+    "./vm-setup-sections": {
+      "types": "./src/vm-setup-sections.ts",
+      "development": "./src/vm-setup-sections.ts",
+      "default": "./dist/vm-setup-sections.js"
+    },
+    "./host": {
+      "types": "./src/host.ts",
+      "development": "./src/host.ts",
+      "default": "./dist/host.js"
+    }
+  },
+  "dependencies": {
+    "@outer/place-kernel": "workspace:*",
+    "@outer/gate": "workspace:*",
+    "@outer/process-environment": "workspace:*",
+    "@outer/services": "workspace:*",
+    "@outer/utils": "workspace:*",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "typescript": "catalog:",
+    "@effect/platform-bun": "catalog:"
+  }
+}

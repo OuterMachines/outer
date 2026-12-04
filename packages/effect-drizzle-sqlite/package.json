@@ -1,0 +1,76 @@
+{
+  "$schema": "https://json.schemastore.org/package.json",
+  "name": "@outer/effect-drizzle-sqlite",
+  "version": "0.10.0",
+  "type": "module",
+  "description": "Effect-yieldable Drizzle SQLite adapter over generic Effect SqlClient.",
+  "license": "Apache-2.0",
+  "scripts": {
+    "typecheck": "effect-tsgo tsrs --noEmit",
+    "build": "bun -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && effect-tsgo tsrs --declaration"
+  },
+  "imports": {
+    "#effect-drizzle-sqlite/*": {
+      "types": "./src/*.ts",
+      "development": "./src/*.ts",
+      "default": "./dist/*.js"
+    }
+  },
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "development": "./src/index.ts",
+      "default": "./dist/index.js"
+    },
+    "./effect-sqlite": {
+      "types": "./src/effect-sqlite/index.ts",
+      "development": "./src/effect-sqlite/index.ts",
+      "default": "./dist/effect-sqlite/index.js"
+    },
+    "./current-schema": {
+      "types": "./src/current-schema.ts",
+      "development": "./src/current-schema.ts",
+      "default": "./dist/current-schema.js"
+    },
+    "./sqlite-core/effect": {
+      "types": "./src/sqlite-core/effect/index.ts",
+      "development": "./src/sqlite-core/effect/index.ts",
+      "default": "./dist/sqlite-core/effect/index.js"
+    }
+  },
+  "files": [
+    "LICENSE",
+    "NOTICE",
+    "dist"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "./effect-sqlite": {
+        "types": "./dist/effect-sqlite/index.d.ts",
+        "default": "./dist/effect-sqlite/index.js"
+      },
+      "./current-schema": {
+        "types": "./dist/current-schema.d.ts",
+        "default": "./dist/current-schema.js"
+      },
+      "./sqlite-core/effect": {
+        "types": "./dist/sqlite-core/effect/index.d.ts",
+        "default": "./dist/sqlite-core/effect/index.js"
+      }
+    }
+  },
+  "dependencies": {
+    "drizzle-orm": "catalog:",
+    "effect": "catalog:",
+    "@noble/hashes": "catalog:"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "typescript": "catalog:"
+  }
+}

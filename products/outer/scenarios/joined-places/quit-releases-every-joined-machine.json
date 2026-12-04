@@ -1,0 +1,180 @@
+{
+  "id": "quit-releases-every-joined-machine",
+  "lane": "L2",
+  "budgetMs": 150000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment",
+    "The join-a-runner setup unit has joined the runner ci-1 to the Space as the place widgets run 4242"
+  ],
+  "artifacts": {
+    "suite": "joined-places",
+    "shows": "Quitting Outer releases every joined machine: a runner joined with --until-released returns with exit code 0 and its log says Outer quit, and once Outer has started again its place is listed as gone"
+  },
+  "requires": ["space", "js-token"],
+  "setup": "joined-places/join-a-runner",
+  "steps": [
+    {
+      "id": "jq-runner",
+      "operation": "env.place-runner",
+      "input": {
+        "runner": "ci-9",
+        "start": {
+          "token": {
+            "$binding": "js-token",
+            "pointer": "/secret"
+          },
+          "variables": {
+            "GITHUB_REPOSITORY": "acme/widgets",
+            "GITHUB_RUN_ID": "4309",
+            "GITHUB_REF": "refs/heads/main",
+            "GITHUB_SHA": "abc123"
+          },
+          "timeout": "30m"
+        }
+      },
+      "retain": "/joinedAs",
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "running"
+          }
+        },
+        {
+          "pointer": "/joinedAs",
+          "expect": {
+            "equals": "widgets run 4309"
+          }
+        }
+      ]
+    },
+    {
+      "id": "jq-place",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "users.me.spaces.joinedPlaces.list",
+          "input": {
+            "path": {
+              "spaceSlug": "scenarios"
+            }
+          },
+          "select": "/data/places",
+          "filter": {
+            "pointer": "/labels/GITHUB_RUN_ID",
+            "equals": "4309"
+          }
+        },
+        "pointer": "/0/state",
+        "expect": {
+          "equals": "running"
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/placeId",
+      "assert": [
+        {
+          "pointer": "/0/state",
+          "expect": {
+            "equals": "running"
+          }
+        }
+      ]
+    },
+    {
+      "id": "jq-quit",
+      "operation": "env.gateway-stop",
+      "input": {
+        "quit": true
+      },
+      "assert": [
+        {
+          "pointer": "/quit",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "jq-exited",
+      "operation": "env.place-runner",
+      "input": {
+        "runner": "ci-9",
+        "waitForExitMs": 20000
+      },
+      "retain": "/exitCode",
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "exited"
+          }
+        },
+        {
+          "pointer": "/exitCode",
+          "expect": {
+            "equals": 0
+          }
+        },
+        {
+          "pointer": "/log",
+          "expect": {
+            "contains": "outer-exec-server join: released: Outer quit"
+          }
+        }
+      ]
+    },
+    {
+      "id": "jq-started",
+      "operation": "env.restart",
+      "input": {},
+      "retain": "/observation",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "jq-gone",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "users.me.spaces.joinedPlaces.list",
+          "input": {
+            "path": {
+              "spaceSlug": "scenarios"
+            }
+          },
+          "select": "/data/places",
+          "filter": {
+            "pointer": "/placeId",
+            "equals": {
+              "$binding": "jq-place"
+            }
+          }
+        },
+        "pointer": "/0/state",
+        "expect": {
+          "equals": "gone"
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/state",
+      "assert": [
+        {
+          "pointer": "/0/state",
+          "expect": {
+            "equals": "gone"
+          }
+        }
+      ]
+    }
+  ]
+}

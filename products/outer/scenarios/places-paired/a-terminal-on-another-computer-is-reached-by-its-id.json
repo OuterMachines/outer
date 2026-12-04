@@ -1,0 +1,656 @@
+{
+  "id": "a-terminal-on-another-computer-is-reached-by-its-id",
+  "lane": "L2",
+  "budgetMs": 240000,
+  "prerequisites": [
+    "The paired configure unit has completed; both Gateways use isolated roots and the same scripted model server",
+    "The paired setup unit has made the shared Space with each computer's own sandbox attached and Pi chosen"
+  ],
+  "artifacts": {
+    "suite": "places-paired",
+    "shows": "A Task on first opens a terminal in second's sandbox; a later turn reaches it by its id alone with its folder and variable kept; on first, outer terminal ls lists it under second's place and outer terminal attach draws its screen and runs the person's line there, which the agent then reads; once second stops, attach and the agent's send fail at once with could not be reached, and nothing ran on first"
+  },
+  "requires": [
+    "harness",
+    "paired-space-id",
+    "paired-first-computer",
+    "paired-second-computer"
+  ],
+  "steps": [
+    {
+      "id": "pt-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "pt-task",
+            "space": {
+              "$binding": "paired-space-id"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "pt-task",
+                "goal": {
+                  "statement": "Work in a terminal on the other computer. [pt]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": {
+                  "$concat": [
+                    "local-computer-sandboxed@",
+                    {
+                      "$binding": "paired-first-computer"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pt-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pt-task"
+        },
+        "match": {
+          "messageIncludes": ["[pt]"],
+          "toolName": "codemode"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pt-open",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pt-request"
+        },
+        "actions": [
+          {
+            "tool": "codemode",
+            "input": {
+              "code": {
+                "$concat": [
+                  "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; const id = (text) => (JSON.stringify(text).match(/t-[a-z0-9]{6}/) || [''])[0]; ",
+                  "await call('opened', () => tools.mcp__outer__mcp_terminals_terminal_open({ label: 'ptbox', place: '",
+                  {
+                    "$concat": [
+                      "local-computer-sandboxed@",
+                      {
+                        "$binding": "paired-second-computer"
+                      }
+                    ]
+                  },
+                  "' })); store('pt', id(out[0])); await call('set', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('pt'), text: 'cd temporary && export PT=pt-$((6*7)) && echo pt-on-$(uname -s) $PWD', keys: ['Enter'] }));",
+                  " console.log(out.join(' | '))"
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pt-opened",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pt-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "opened {",
+            "(ptbox) in ",
+            "set {",
+            "pt-on-Darwin",
+            "/gateways/second/"
+          ]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pt-end-turn",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pt-opened"
+        },
+        "actions": [
+          {
+            "say": "pt-first-turn"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pt-turn",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.turn",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "pt-task"
+            }
+          },
+          "body": {
+            "text": "Go on. [pt-again]"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "pt-again",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pt-task"
+        },
+        "match": {
+          "messageIncludes": ["[pt-again]"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pt-send",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pt-again"
+        },
+        "actions": [
+          {
+            "tool": "codemode",
+            "input": {
+              "code": {
+                "$concat": [
+                  "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; const id = (text) => (JSON.stringify(text).match(/t-[a-z0-9]{6}/) || [''])[0]; ",
+                  "await call('echoed', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('pt'), text: 'echo \"[$PT]\"', keys: ['Enter'] })); await call('listed', () => tools.mcp__outer__mcp_terminals_terminal_list({}));",
+                  " console.log(out.join(' | '))"
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pt-sent",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pt-task"
+        },
+        "match": {
+          "messageIncludes": ["echoed {", "[pt-42]", "listed {", "(ptbox)"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pt-ls",
+      "operation": "env.outer",
+      "input": {
+        "args": ["terminal", "ls", "--space", "scenarios"],
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/exitCode",
+          "expect": {
+            "equals": 0
+          }
+        },
+        {
+          "pointer": "/stdout",
+          "expect": {
+            "contains": "(ptbox) in "
+          }
+        },
+        {
+          "pointer": "/stdout",
+          "expect": {
+            "contains": "local-computer-sandboxed@"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pt-attach",
+      "operation": "env.outer",
+      "input": {
+        "args": ["terminal", "attach", "ptbox", "--space", "scenarios"],
+        "session": "start",
+        "pty": {
+          "cols": 220,
+          "rows": 30
+        },
+        "waitFor": {
+          "text": "[pt-42]",
+          "timeoutMs": 10000
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/screen",
+          "expect": {
+            "contains": "[pt-42]"
+          }
+        },
+        {
+          "pointer": "/exited",
+          "expect": {
+            "equals": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "pt-person-types",
+      "operation": "env.outer",
+      "input": {
+        "session": {
+          "$binding": "pt-attach",
+          "pointer": "/sessionId"
+        },
+        "type": "echo pt-person-$((5*5)) $PWD\r",
+        "waitFor": {
+          "text": "pt-person-25 /",
+          "timeoutMs": 10000
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/screen",
+          "expect": {
+            "contains": "pt-person-25 /"
+          }
+        },
+        {
+          "pointer": "/screen",
+          "expect": {
+            "contains": "/gateways/second/"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pt-detach",
+      "operation": "env.outer",
+      "input": {
+        "session": {
+          "$binding": "pt-attach",
+          "pointer": "/sessionId"
+        },
+        "keys": ["C-]"],
+        "waitFor": {
+          "text": "pt-not-shown-after-detach",
+          "timeoutMs": 8000
+        }
+      },
+      "expectError": "operation_failed",
+      "assert": [
+        {
+          "pointer": "/error/message",
+          "expect": {
+            "contains": "exited with 0 before it showed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pt-attach-end",
+      "operation": "env.outer",
+      "input": {
+        "session": {
+          "$binding": "pt-attach",
+          "pointer": "/sessionId"
+        },
+        "end": true
+      },
+      "assert": [
+        {
+          "pointer": "/exited",
+          "expect": {
+            "equals": true
+          }
+        },
+        {
+          "pointer": "/exitCode",
+          "expect": {
+            "equals": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "pt-read-person",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pt-sent"
+        },
+        "actions": [
+          {
+            "tool": "codemode",
+            "input": {
+              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; await call('read', () => tools.mcp__outer__mcp_terminals_terminal_read({ terminal: load('pt') })); console.log(out.join(' | '))"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pt-read",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pt-task"
+        },
+        "match": {
+          "messageIncludes": ["read {", "pt-person-25 /"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pt-second-stopped",
+      "operation": "env.gateway-stop",
+      "gateway": "second",
+      "input": {},
+      "assert": [
+        {
+          "pointer": "/stopped",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pt-attach-away",
+      "operation": "env.outer",
+      "input": {
+        "args": ["terminal", "attach", "ptbox", "--space", "scenarios"],
+        "timeoutMs": 10000
+      },
+      "assert": [
+        {
+          "pointer": "/exitCode",
+          "expect": {
+            "equals": 1
+          }
+        },
+        {
+          "pointer": "/stdout",
+          "expect": {
+            "contains": "could not be reached"
+          }
+        },
+        {
+          "pointer": "/stdout",
+          "expect": {
+            "contains": "Nothing ran there or anywhere else."
+          }
+        }
+      ]
+    },
+    {
+      "id": "pt-after-stop",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pt-read"
+        },
+        "actions": [
+          {
+            "tool": "codemode",
+            "input": {
+              "code": {
+                "$concat": [
+                  "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; const id = (text) => (JSON.stringify(text).match(/t-[a-z0-9]{6}/) || [''])[0]; ",
+                  "await call('away', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('pt'), text: 'touch pt-after-stop', keys: ['Enter'] }));",
+                  " console.log(out.join(' | '))"
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pt-refused",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pt-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "away ",
+            "could not be reached",
+            "Nothing ran there or anywhere else."
+          ]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pt-none-here",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pt-refused"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "ls temporary/pt-after-stop pt-after-stop 2>&1; echo pt-none-$?"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pt-none",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pt-task"
+        },
+        "match": {
+          "messageIncludes": ["No such file", "pt-none-"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pt-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pt-none"
+        },
+        "actions": [
+          {
+            "say": "pt-done"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pt-second-restarted",
+      "operation": "env.restart",
+      "gateway": "second",
+      "input": {
+        "timeoutMs": 60000
+      },
+      "assert": [
+        {
+          "pointer": "/restarted",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    }
+  ],
+  "setup": "paired-gateways/prepare-space"
+}

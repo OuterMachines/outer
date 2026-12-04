@@ -1,0 +1,508 @@
+{
+  "id": "option-switches-off-and-on-while-running",
+  "lane": "L1",
+  "budgetMs": 30000,
+  "prerequisites": [
+    "The paired configure unit has completed: first and second are paired, started with networkOptions and the scripted tailnet"
+  ],
+  "artifacts": {
+    "suite": "network-options",
+    "shows": "Network options: from the first computer the person turns the second computer's Network option off and on again while both run. Off, the option reads off with no addresses, its addresses leave the second's signed list and the first's copy of it, and its encrypted address no longer answers; on, it reads ready, its addresses are back on both and the encrypted address answers as the second computer again, and the second's Gateway is the same process throughout"
+  },
+  "steps": [
+    {
+      "id": "nos-first-computer",
+      "operation": "api.get",
+      "input": {
+        "path": "/gateway/v1/computers/pair/info",
+        "select": "/data/data/computer/identity/computerId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "nos-second-computer",
+      "operation": "api.get",
+      "input": {
+        "path": "/gateway/v1/computers/pair/info",
+        "select": "/data/data/computer/identity/computerId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ],
+      "gateway": "second"
+    },
+    {
+      "id": "nos-second-process",
+      "operation": "env.status",
+      "input": {},
+      "assert": [
+        {
+          "pointer": "/processes/0/role",
+          "expect": {
+            "equals": "gateway"
+          }
+        },
+        {
+          "pointer": "/processes/0/state",
+          "expect": {
+            "equals": "running"
+          }
+        }
+      ],
+      "gateway": "second",
+      "retain": "/processes/0/pid"
+    },
+    {
+      "id": "nos-second-relays",
+      "operation": "env.link",
+      "input": {
+        "option": "network",
+        "encrypted": true
+      },
+      "assert": [
+        {
+          "pointer": "/relays",
+          "expect": {
+            "length": 2
+          }
+        },
+        {
+          "pointer": "/relays/*/state",
+          "expect": {
+            "everyEquals": "restored"
+          }
+        }
+      ],
+      "gateway": "second",
+      "retain": "/relays"
+    },
+    {
+      "id": "nos-second-known",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "computers.pair.overview",
+          "select": "/data/computers/0/addresses/payload/addresses/*/url"
+        },
+        "pointer": "",
+        "expect": {
+          "contains": {
+            "$binding": "nos-second-relays",
+            "pointer": "/0/origin"
+          }
+        },
+        "timeoutMs": 5000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "contains": {
+              "$binding": "nos-second-relays",
+              "pointer": "/0/origin"
+            }
+          }
+        }
+      ],
+      "retain": ""
+    },
+    {
+      "id": "nos-second-pin",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "computers.pair.overview",
+        "select": "/data/addresses/payload/certificate/sha256"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "matches": "^[a-f0-9]{64}$"
+          }
+        }
+      ],
+      "gateway": "second"
+    },
+    {
+      "id": "nos-second-ready",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.networkOptions.get",
+        "input": {
+          "path": {
+            "computerId": {
+              "$binding": "nos-second-computer"
+            }
+          }
+        },
+        "select": "/data/options",
+        "filter": {
+          "pointer": "/optionId",
+          "equals": "network"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/0/on",
+          "expect": {
+            "equals": true
+          }
+        },
+        {
+          "pointer": "/0/state",
+          "expect": {
+            "equals": "ready"
+          }
+        },
+        {
+          "pointer": "/0/addresses",
+          "expect": {
+            "minLength": 1
+          }
+        }
+      ],
+      "retain": "/0/state"
+    },
+    {
+      "id": "nos-reached",
+      "operation": "api.get",
+      "input": {
+        "path": "/gateway/v1/computers/pair/info",
+        "address": {
+          "$binding": "nos-second-relays",
+          "pointer": "/0/origin"
+        },
+        "pin": {
+          "$binding": "nos-second-pin"
+        },
+        "select": "/data/data/computer/identity/computerId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": {
+              "$binding": "nos-second-computer"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "nos-off",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.networkOptions.change",
+        "input": {
+          "path": {
+            "computerId": {
+              "$binding": "nos-second-computer"
+            },
+            "optionId": "network"
+          },
+          "body": {
+            "on": false
+          }
+        },
+        "select": "/data/options",
+        "filter": {
+          "pointer": "/optionId",
+          "equals": "network"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/0/on",
+          "expect": {
+            "equals": false
+          }
+        }
+      ],
+      "retain": "/0/state"
+    },
+    {
+      "id": "nos-off-there",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "computers.pair.overview",
+          "select": "/data/addresses/payload/addresses",
+          "filter": {
+            "pointer": "/optionId",
+            "equals": "network"
+          }
+        },
+        "pointer": "",
+        "expect": {
+          "equals": []
+        },
+        "timeoutMs": 5000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 0
+          }
+        }
+      ],
+      "gateway": "second",
+      "retain": ""
+    },
+    {
+      "id": "nos-off-held",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "computers.pair.overview",
+          "select": "/data/computers/0/addresses/payload/addresses",
+          "filter": {
+            "pointer": "/optionId",
+            "equals": "network"
+          }
+        },
+        "pointer": "",
+        "expect": {
+          "equals": []
+        },
+        "timeoutMs": 6000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 0
+          }
+        }
+      ],
+      "retain": ""
+    },
+    {
+      "id": "nos-off-view",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.networkOptions.get",
+        "input": {
+          "path": {
+            "computerId": {
+              "$binding": "nos-second-computer"
+            }
+          }
+        },
+        "select": "/data/options",
+        "filter": {
+          "pointer": "/optionId",
+          "equals": "network"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/0/on",
+          "expect": {
+            "equals": false
+          }
+        },
+        {
+          "pointer": "/0/state",
+          "expect": {
+            "equals": "off"
+          }
+        },
+        {
+          "pointer": "/0/addresses",
+          "expect": {
+            "length": 0
+          }
+        }
+      ],
+      "gateway": "second",
+      "retain": "/0/state"
+    },
+    {
+      "id": "nos-off-unreached",
+      "operation": "api.get",
+      "input": {
+        "path": "/gateway/v1/computers/pair/info",
+        "address": {
+          "$binding": "nos-second-relays",
+          "pointer": "/0/origin"
+        },
+        "pin": {
+          "$binding": "nos-second-pin"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/error/code",
+          "expect": {
+            "equals": "operation_failed"
+          }
+        }
+      ],
+      "expectError": "operation_failed"
+    },
+    {
+      "id": "nos-on",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.networkOptions.change",
+        "input": {
+          "path": {
+            "computerId": {
+              "$binding": "nos-second-computer"
+            },
+            "optionId": "network"
+          },
+          "body": {
+            "on": true
+          }
+        },
+        "select": "/data/options",
+        "filter": {
+          "pointer": "/optionId",
+          "equals": "network"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/0/on",
+          "expect": {
+            "equals": true
+          }
+        }
+      ],
+      "retain": "/0/state"
+    },
+    {
+      "id": "nos-on-there",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "users.me.networkOptions.get",
+          "input": {
+            "path": {
+              "computerId": {
+                "$binding": "nos-second-computer"
+              }
+            }
+          },
+          "select": "/data/options",
+          "filter": {
+            "pointer": "/optionId",
+            "equals": "network"
+          }
+        },
+        "pointer": "/0/state",
+        "expect": {
+          "equals": "ready"
+        },
+        "timeoutMs": 6000
+      },
+      "assert": [
+        {
+          "pointer": "/0/state",
+          "expect": {
+            "equals": "ready"
+          }
+        }
+      ],
+      "gateway": "second",
+      "retain": "/0/state"
+    },
+    {
+      "id": "nos-on-held",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "computers.pair.overview",
+          "select": "/data/computers/0/addresses/payload/addresses/*/url"
+        },
+        "pointer": "",
+        "expect": {
+          "contains": {
+            "$binding": "nos-second-relays",
+            "pointer": "/0/origin"
+          }
+        },
+        "timeoutMs": 6000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "contains": {
+              "$binding": "nos-second-relays",
+              "pointer": "/0/origin"
+            }
+          }
+        }
+      ],
+      "retain": ""
+    },
+    {
+      "id": "nos-reached-again",
+      "operation": "api.get",
+      "input": {
+        "path": "/gateway/v1/computers/pair/info",
+        "address": {
+          "$binding": "nos-second-relays",
+          "pointer": "/0/origin"
+        },
+        "pin": {
+          "$binding": "nos-second-pin"
+        },
+        "select": "/data/data/computer/identity/computerId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": {
+              "$binding": "nos-second-computer"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "nos-same-process",
+      "operation": "env.status",
+      "input": {},
+      "assert": [
+        {
+          "pointer": "/processes/0/pid",
+          "expect": {
+            "equals": {
+              "$binding": "nos-second-process"
+            }
+          }
+        },
+        {
+          "pointer": "/processes/0/state",
+          "expect": {
+            "equals": "running"
+          }
+        }
+      ],
+      "gateway": "second",
+      "retain": "/processes/0/pid"
+    }
+  ]
+}
