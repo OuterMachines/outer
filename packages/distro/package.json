@@ -159,7 +159,7 @@
     "effect": "catalog:",
     "tldts": "6.1.86",
     "typescript": "catalog:",
-    "undici": "8.3.0",
+    "undici": "8.12.2",
     "ws": "8.18.3",
     "@outer/fleet-virtual-endpoint": "workspace:*",
     "@outer/process-environment": "workspace:*",
