@@ -160,7 +160,7 @@
     "tldts": "6.1.86",
     "typescript": "catalog:",
     "undici": "8.3.0",
-    "ws": "8.18.3",
+    "ws": "8.23.0",
     "@outer/fleet-virtual-endpoint": "workspace:*",
     "@outer/process-environment": "workspace:*",
     "@outer/api-client": "workspace:*",
