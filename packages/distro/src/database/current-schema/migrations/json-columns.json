@@ -291,11 +291,8 @@
         "cwd": {
           "$ref": "#/components/schemas/TaskCwdEncoded"
         },
-        "outwardEffects": {
-          "$ref": "#/components/schemas/TaskEffects"
-        },
-        "reach": {
-          "$ref": "#/components/schemas/TaskReach"
+        "replyOnly": {
+          "type": "boolean"
         },
         "instructions": {
           "$ref": "#/components/schemas/TaskInstructions"
@@ -1073,42 +1070,6 @@
     },
     "TaskCwdEncoded": {
       "type": "string"
-    },
-    "TaskEffectTarget": {
-      "type": "object",
-      "additionalProperties": {
-        "type": "string"
-      },
-      "description": "The arguments an outward tool call must carry, by name. For send_message and react they are the fields of the destination: kind, and taskId for a conversation or channel and thread for an outside channel, such as {\"taskId\": \"$root\"}. A value starting with $delivery. names a field of the delivery that started the Task, such as $delivery.thread, $root names the Task's own root Task, such as its own conversation, and $conversation names the Space's conversation for the person the Task runs as."
-    },
-    "TaskEffect": {
-      "type": "object",
-      "properties": {
-        "tool": {
-          "type": "string"
-        },
-        "target": {
-          "$ref": "#/components/schemas/TaskEffectTarget"
-        }
-      },
-      "required": [
-        "tool"
-      ],
-      "additionalProperties": true,
-      "description": "One outward effect a Task may take: a tool by name, and optionally the target its calls must carry."
-    },
-    "TaskEffects": {
-      "type": "array",
-      "items": {
-        "$ref": "#/components/schemas/TaskEffect"
-      }
-    },
-    "TaskReach": {
-      "type": "string",
-      "enum": [
-        "internal"
-      ],
-      "description": "internal: the Task reaches outside Outer only through its outward effects. It gets Outer's own tools, tools marked internal and the outward tools it names, and none of its harness's built-in tools unless it names them; it keeps its harness's Code Mode tool, never Outer's program run or read. Its outward effects then narrow only itself, not the Tasks it creates. Omitted, the Task gets its harness's built-in tools and today's tool filter."
     },
     "TaskInstructions": {
       "type": "string",

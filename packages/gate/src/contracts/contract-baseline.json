@@ -1,6 +1,6 @@
 {
-  "revision": 5,
-  "peerProtocol": 103,
+  "revision": 6,
+  "peerProtocol": 104,
   "messages": {
     "http:appPlaces.pair request": {
       "$ref": "#/components/schemas/AppPlacesPairInput"
@@ -2794,8 +2794,8 @@
     "journal:task.webhook.connection-revealed.v1 request": {
       "$ref": "#/components/schemas/contract:stored:journal:task.webhook.connection-revealed.v1"
     },
-    "journal:task.updated.v4 request": {
-      "$ref": "#/components/schemas/contract:stored:journal:task.updated.v4"
+    "journal:task.updated.v5 request": {
+      "$ref": "#/components/schemas/contract:stored:journal:task.updated.v5"
     },
     "journal:task.graph-revised.v1 request": {
       "$ref": "#/components/schemas/contract:stored:journal:task.graph-revised.v1"
@@ -8144,11 +8144,14 @@
     "journal:task.webhook.configured.v1 request": {
       "readAs": "journal:task.webhook.configured.v3"
     },
+    "journal:task.updated.v4 request": {
+      "readAs": "journal:task.updated.v5"
+    },
     "journal:task.updated.v3 request": {
-      "readAs": "journal:task.updated.v4"
+      "readAs": "journal:task.updated.v5"
     },
     "journal:task.updated.v2 request": {
-      "readAs": "journal:task.updated.v4"
+      "readAs": "journal:task.updated.v5"
     }
   },
   "definitions": {
@@ -13993,15 +13996,6 @@
                       "type": "string"
                     }
                   },
-                  "effects": {
-                    "type": "array",
-                    "items": {
-                      "$ref": "#/components/schemas/TaskEffect"
-                    }
-                  },
-                  "reach": {
-                    "$ref": "#/components/schemas/TaskReach"
-                  },
                   "standing": {
                     "type": "boolean"
                   },
@@ -15385,15 +15379,6 @@
                     "items": {
                       "type": "string"
                     }
-                  },
-                  "effects": {
-                    "type": "array",
-                    "items": {
-                      "$ref": "#/components/schemas/TaskEffect"
-                    }
-                  },
-                  "reach": {
-                    "$ref": "#/components/schemas/TaskReach"
                   },
                   "standing": {
                     "type": "boolean"
@@ -40555,15 +40540,6 @@
                               "type": "string"
                             }
                           },
-                          "effects": {
-                            "type": "array",
-                            "items": {
-                              "$ref": "#/components/schemas/TaskEffect"
-                            }
-                          },
-                          "reach": {
-                            "$ref": "#/components/schemas/TaskReach"
-                          },
                           "standing": {
                             "type": "boolean"
                           },
@@ -41997,15 +41973,6 @@
                             "items": {
                               "type": "string"
                             }
-                          },
-                          "effects": {
-                            "type": "array",
-                            "items": {
-                              "$ref": "#/components/schemas/TaskEffect"
-                            }
-                          },
-                          "reach": {
-                            "$ref": "#/components/schemas/TaskReach"
                           },
                           "standing": {
                             "type": "boolean"
@@ -75029,7 +74996,7 @@
       ],
       "additionalProperties": true
     },
-    "contract:stored:journal:task.updated.v4": {
+    "contract:stored:journal:task.updated.v5": {
       "type": "object",
       "properties": {
         "changed": {
@@ -75380,20 +75347,10 @@
                   }
                 ]
               },
-              "outwardEffects": {
+              "replyOnly": {
                 "anyOf": [
                   {
-                    "$ref": "#/components/schemas/TaskEffects"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "reach": {
-                "anyOf": [
-                  {
-                    "$ref": "#/components/schemas/TaskReach"
+                    "type": "boolean"
                   },
                   {
                     "type": "null"
@@ -76024,8 +75981,7 @@
               "tools",
               "declaration",
               "cwd",
-              "outwardEffects",
-              "reach",
+              "replyOnly",
               "instructions",
               "budgets",
               "wake",
@@ -104929,11 +104885,8 @@
                     "cwd": {
                       "$ref": "#/components/schemas/TaskCwdEncoded"
                     },
-                    "outwardEffects": {
-                      "$ref": "#/components/schemas/TaskEffects"
-                    },
-                    "reach": {
-                      "$ref": "#/components/schemas/TaskReach"
+                    "replyOnly": {
+                      "type": "boolean"
                     },
                     "forkTurns": {
                       "$ref": "#/components/schemas/TaskForkedTurns"
@@ -120875,36 +120828,6 @@
         "all"
       ],
       "description": "How the Task wakes on the Tasks it waits on: \"each\" for a new Attempt as each one settles, or \"all\" (the default) once all have settled or one has failed."
-    },
-    "TaskEffectTarget": {
-      "type": "object",
-      "additionalProperties": {
-        "type": "string"
-      },
-      "description": "The arguments an outward tool call must carry, by name. For send_message and react they are the fields of the destination: kind, and taskId for a conversation or channel and thread for an outside channel, such as {\"taskId\": \"$root\"}. A value starting with $delivery. names a field of the delivery that started the Task, such as $delivery.thread, $root names the Task's own root Task, such as its own conversation, and $conversation names the Space's conversation for the person the Task runs as."
-    },
-    "TaskEffect": {
-      "type": "object",
-      "properties": {
-        "tool": {
-          "type": "string"
-        },
-        "target": {
-          "$ref": "#/components/schemas/TaskEffectTarget"
-        }
-      },
-      "required": [
-        "tool"
-      ],
-      "additionalProperties": true,
-      "description": "One outward effect a Task may take: a tool by name, and optionally the target its calls must carry."
-    },
-    "TaskReach": {
-      "type": "string",
-      "enum": [
-        "internal"
-      ],
-      "description": "internal: the Task reaches outside Outer only through its outward effects. It gets Outer's own tools, tools marked internal and the outward tools it names, and none of its harness's built-in tools unless it names them; it keeps its harness's Code Mode tool, never Outer's program run or read. Its outward effects then narrow only itself, not the Tasks it creates. Omitted, the Task gets its harness's built-in tools and today's tool filter."
     },
     "TaskWatchedStates": {
       "type": "array",
@@ -138655,35 +138578,6 @@
     "TaskCwdEncoded": {
       "type": "string"
     },
-    "TaskEffectTarget_1": {
-      "type": "object",
-      "additionalProperties": {
-        "type": "string"
-      },
-      "description": "The arguments an outward tool call must carry, by name. For send_message and react they are the fields of the destination: kind, and taskId for a conversation or channel and thread for an outside channel, such as {\"taskId\": \"$root\"}. A value starting with $delivery. names a field of the delivery that started the Task, such as $delivery.thread, $root names the Task's own root Task, such as its own conversation, and $conversation names the Space's conversation for the person the Task runs as."
-    },
-    "TaskEffect_1": {
-      "type": "object",
-      "properties": {
-        "tool": {
-          "type": "string"
-        },
-        "target": {
-          "$ref": "#/components/schemas/TaskEffectTarget_1"
-        }
-      },
-      "required": [
-        "tool"
-      ],
-      "additionalProperties": true,
-      "description": "One outward effect a Task may take: a tool by name, and optionally the target its calls must carry."
-    },
-    "TaskEffects": {
-      "type": "array",
-      "items": {
-        "$ref": "#/components/schemas/TaskEffect_1"
-      }
-    },
     "TaskForkTurns": {
       "anyOf": [
         {
@@ -139713,11 +139607,8 @@
         "cwd": {
           "$ref": "#/components/schemas/TaskCwdEncoded"
         },
-        "outwardEffects": {
-          "$ref": "#/components/schemas/TaskEffects"
-        },
-        "reach": {
-          "$ref": "#/components/schemas/TaskReach"
+        "replyOnly": {
+          "type": "boolean"
         },
         "forkTurns": {
           "$ref": "#/components/schemas/TaskForkedTurns"
@@ -145240,11 +145131,9 @@
         "tools": {
           "$ref": "#/components/schemas/TaskTools"
         },
-        "outwardEffects": {
-          "$ref": "#/components/schemas/TaskEffects"
-        },
-        "reach": {
-          "$ref": "#/components/schemas/TaskReach"
+        "replyOnly": {
+          "type": "boolean",
+          "description": "true: this Task may only reply in the thread that started it (send_message, react and request_location to any other destination are refused)."
         },
         "places": {
           "$ref": "#/components/schemas/TaskCreatePlaces"
@@ -152567,11 +152456,8 @@
                 "cwd": {
                   "$ref": "#/components/schemas/TaskCwdEncoded"
                 },
-                "outwardEffects": {
-                  "$ref": "#/components/schemas/TaskEffects"
-                },
-                "reach": {
-                  "$ref": "#/components/schemas/TaskReach"
+                "replyOnly": {
+                  "type": "boolean"
                 },
                 "forkTurns": {
                   "$ref": "#/components/schemas/TaskForkedTurns"
@@ -156869,8 +156755,8 @@
     "journal:task.webhook.connection-revealed.v1 request": {
       "$ref": "#/components/schemas/contract:stored:journal:task.webhook.connection-revealed.v1"
     },
-    "journal:task.updated.v4 request": {
-      "$ref": "#/components/schemas/contract:stored:journal:task.updated.v4"
+    "journal:task.updated.v5 request": {
+      "$ref": "#/components/schemas/contract:stored:journal:task.updated.v5"
     },
     "journal:task.graph-revised.v1 request": {
       "$ref": "#/components/schemas/contract:stored:journal:task.graph-revised.v1"
@@ -182914,7 +182800,7 @@
       ],
       "additionalProperties": true
     },
-    "contract:stored:journal:task.updated.v4": {
+    "contract:stored:journal:task.updated.v5": {
       "type": "object",
       "properties": {
         "changed": {
@@ -183209,11 +183095,8 @@
             "cwd": {
               "$ref": "#/components/schemas/TaskCwd"
             },
-            "outwardEffects": {
-              "$ref": "#/components/schemas/TaskEffects"
-            },
-            "reach": {
-              "$ref": "#/components/schemas/TaskReach"
+            "replyOnly": {
+              "type": "boolean"
             },
             "instructions": {
               "$ref": "#/components/schemas/TaskInstructions"
@@ -183680,8 +183563,7 @@
               "tools",
               "declaration",
               "cwd",
-              "outwardEffects",
-              "reach",
+              "replyOnly",
               "instructions",
               "budgets",
               "wake",
@@ -209105,11 +208987,8 @@
                     "cwd": {
                       "$ref": "#/components/schemas/TaskCwd"
                     },
-                    "outwardEffects": {
-                      "$ref": "#/components/schemas/TaskEffects"
-                    },
-                    "reach": {
-                      "$ref": "#/components/schemas/TaskReach"
+                    "replyOnly": {
+                      "type": "boolean"
                     },
                     "forkTurns": {
                       "$ref": "#/components/schemas/TaskForkedTurns"
@@ -214953,46 +214832,6 @@
         "minLength": 1
       }
     },
-    "TaskEffectTarget": {
-      "type": "object",
-      "additionalProperties": {
-        "type": "string",
-        "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
-        "minLength": 1
-      },
-      "description": "The arguments an outward tool call must carry, by name. For send_message and react they are the fields of the destination: kind, and taskId for a conversation or channel and thread for an outside channel, such as {\"taskId\": \"$root\"}. A value starting with $delivery. names a field of the delivery that started the Task, such as $delivery.thread, $root names the Task's own root Task, such as its own conversation, and $conversation names the Space's conversation for the person the Task runs as."
-    },
-    "TaskEffect": {
-      "type": "object",
-      "properties": {
-        "tool": {
-          "type": "string",
-          "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
-          "minLength": 1
-        },
-        "target": {
-          "$ref": "#/components/schemas/TaskEffectTarget"
-        }
-      },
-      "required": [
-        "tool"
-      ],
-      "additionalProperties": true,
-      "description": "One outward effect a Task may take: a tool by name, and optionally the target its calls must carry."
-    },
-    "TaskEffects": {
-      "type": "array",
-      "items": {
-        "$ref": "#/components/schemas/TaskEffect"
-      }
-    },
-    "TaskReach": {
-      "type": "string",
-      "enum": [
-        "internal"
-      ],
-      "description": "internal: the Task reaches outside Outer only through its outward effects. It gets Outer's own tools, tools marked internal and the outward tools it names, and none of its harness's built-in tools unless it names them; it keeps its harness's Code Mode tool, never Outer's program run or read. Its outward effects then narrow only itself, not the Tasks it creates. Omitted, the Task gets its harness's built-in tools and today's tool filter."
-    },
     "TaskWatchedStates": {
       "type": "array",
       "items": {
@@ -215593,12 +215432,6 @@
         },
         "tools": {
           "$ref": "#/components/schemas/TaskTools"
-        },
-        "effects": {
-          "$ref": "#/components/schemas/TaskEffects"
-        },
-        "reach": {
-          "$ref": "#/components/schemas/TaskReach"
         },
         "standing": {
           "type": "boolean"
@@ -216998,11 +216831,9 @@
         "tools": {
           "$ref": "#/components/schemas/TaskTools"
         },
-        "outwardEffects": {
-          "$ref": "#/components/schemas/TaskEffects"
-        },
-        "reach": {
-          "$ref": "#/components/schemas/TaskReach"
+        "replyOnly": {
+          "type": "boolean",
+          "description": "true: this Task may only reply in the thread that started it (send_message, react and request_location to any other destination are refused)."
         },
         "places": {
           "$ref": "#/components/schemas/TaskCreatePlaces"
@@ -228451,11 +228282,8 @@
                 "cwd": {
                   "$ref": "#/components/schemas/TaskCwd"
                 },
-                "outwardEffects": {
-                  "$ref": "#/components/schemas/TaskEffects"
-                },
-                "reach": {
-                  "$ref": "#/components/schemas/TaskReach"
+                "replyOnly": {
+                  "type": "boolean"
                 },
                 "forkTurns": {
                   "$ref": "#/components/schemas/TaskForkedTurns"

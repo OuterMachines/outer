@@ -165,5 +165,6 @@ export const CONTRACT_REVISIONS: ReadonlyArray<{
     ],
     contract:
       "sha256:bb159e1e0ed05b11ca707e8da0212bf6fd22b35d3edb474eadb7d94cbf686857",
+    sealed: true,
   },
 ]
