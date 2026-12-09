@@ -1,0 +1,126 @@
+{
+  "$schema": "https://json.schemastore.org/package.json",
+  "name": "@outer/constellation",
+  "version": "0.10.0",
+  "type": "module",
+  "description": "Effect-owned application framework contracts for Outer renderers.",
+  "license": "Apache-2.0",
+  "sideEffects": false,
+  "scripts": {
+    "typecheck": "effect-tsgo tsrs --noEmit",
+    "build": "effect-tsgo tsrs -p tsconfig.build.json --declaration"
+  },
+  "imports": {
+    "#*": {
+      "development": "./src/*.ts",
+      "types": "./dist/*.d.ts",
+      "default": "./dist/*.js"
+    }
+  },
+  "exports": {
+    ".": {
+      "development": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./react-dom": {
+      "development": "./src/react-dom.ts",
+      "types": "./dist/react-dom.d.ts",
+      "default": "./dist/react-dom.js"
+    },
+    "./react-native": {
+      "development": "./src/react-native.ts",
+      "types": "./dist/react-native.d.ts",
+      "default": "./dist/react-native.js"
+    },
+    "./opentui": {
+      "development": "./src/opentui.ts",
+      "types": "./dist/opentui.d.ts",
+      "default": "./dist/opentui.js"
+    },
+    "./presentation-cell-driver": {
+      "development": "./src/presentation-cell-driver.ts",
+      "types": "./dist/presentation-cell-driver.d.ts",
+      "default": "./dist/presentation-cell-driver.js"
+    },
+    "./testing": {
+      "development": "./src/testing.ts",
+      "types": "./dist/testing.d.ts",
+      "default": "./dist/testing.js"
+    }
+  },
+  "files": [
+    "LICENSE",
+    "NOTICE",
+    "dist"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "imports": {
+      "#*": {
+        "types": "./dist/*.d.ts",
+        "default": "./dist/*.js"
+      }
+    },
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "./react-dom": {
+        "types": "./dist/react-dom.d.ts",
+        "default": "./dist/react-dom.js"
+      },
+      "./react-native": {
+        "types": "./dist/react-native.d.ts",
+        "default": "./dist/react-native.js"
+      },
+      "./opentui": {
+        "types": "./dist/opentui.d.ts",
+        "default": "./dist/opentui.js"
+      },
+      "./presentation-cell-driver": {
+        "types": "./dist/presentation-cell-driver.d.ts",
+        "default": "./dist/presentation-cell-driver.js"
+      },
+      "./testing": {
+        "types": "./dist/testing.d.ts",
+        "default": "./dist/testing.js"
+      }
+    }
+  },
+  "dependencies": {
+    "@outer/authoring": "workspace:*",
+    "@outer/gate": "workspace:*",
+    "@outer/services": "workspace:*",
+    "@outer/utils": "workspace:*",
+    "dom-accessibility-api": "catalog:",
+    "effect": "catalog:",
+    "react": "catalog:"
+  },
+  "peerDependencies": {
+    "@opentui/core": "catalog:",
+    "@opentui/react": "catalog:",
+    "react-dom": "catalog:"
+  },
+  "peerDependenciesMeta": {
+    "@opentui/core": {
+      "optional": true
+    },
+    "@opentui/react": {
+      "optional": true
+    },
+    "react-dom": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@types/bun": "catalog:",
+    "@opentui/core": "catalog:",
+    "@opentui/react": "catalog:",
+    "@types/react": "catalog:",
+    "@types/react-dom": "catalog:",
+    "react-dom": "catalog:",
+    "typescript": "catalog:"
+  }
+}

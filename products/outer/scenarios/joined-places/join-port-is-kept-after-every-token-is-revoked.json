@@ -1,0 +1,130 @@
+{
+  "id": "join-port-is-kept-after-every-token-is-revoked",
+  "lane": "L1",
+  "budgetMs": 30000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment",
+    "The join-a-runner setup unit has made the token js-token for this computer's loopback address"
+  ],
+  "artifacts": {
+    "suite": "joined-places",
+    "shows": "This computer keeps the port machines join it at: once the token the runner joined with is revoked, a new token names the same address and port, and the token list shows that address among the places this computer listens at"
+  },
+  "requires": ["space", "js-token"],
+  "setup": "joined-places/join-a-runner",
+  "steps": [
+    {
+      "id": "jk-revoke",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.placeTokens.revoke",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios",
+            "tokenId": {
+              "$binding": "js-token",
+              "pointer": "/token/tokenId"
+            }
+          }
+        },
+        "select": "/data"
+      },
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "revoked"
+          }
+        }
+      ]
+    },
+    {
+      "id": "jk-token",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.placeTokens.create",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "address": "127.0.0.1"
+          }
+        },
+        "select": "/data/token"
+      },
+      "assert": [
+        {
+          "pointer": "/address",
+          "expect": {
+            "equals": {
+              "$binding": "js-token",
+              "pointer": "/token/address"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "jk-listeners",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "users.me.spaces.placeTokens.list",
+          "input": {
+            "path": {
+              "spaceSlug": "scenarios"
+            }
+          },
+          "select": "/data/listeners",
+          "filter": {
+            "pointer": "/address",
+            "equals": {
+              "$binding": "js-token",
+              "pointer": "/token/address"
+            }
+          }
+        },
+        "pointer": "/0/listening",
+        "expect": {
+          "equals": true
+        },
+        "timeoutMs": 10000
+      },
+      "assert": [
+        {
+          "pointer": "/0/problem",
+          "expect": {
+            "equals": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "jk-tidy",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.placeTokens.revoke",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios",
+            "tokenId": {
+              "$binding": "jk-token",
+              "pointer": "/tokenId"
+            }
+          }
+        },
+        "select": "/data"
+      },
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "revoked"
+          }
+        }
+      ]
+    }
+  ]
+}

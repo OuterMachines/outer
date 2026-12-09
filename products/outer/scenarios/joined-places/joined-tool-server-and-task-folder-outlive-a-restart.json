@@ -1,0 +1,776 @@
+{
+  "id": "joined-tool-server-and-task-folder-outlive-a-restart",
+  "lane": "L2",
+  "budgetMs": 300000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment",
+    "The join-a-runner setup unit has joined the runner ci-1 to the Space as the place widgets run 4242"
+  ],
+  "artifacts": {
+    "suite": "joined-places",
+    "shows": "A Task that lists the sandbox and the joined CI runner writes a file in its Task folder on the runner and, using the runner, calls a command MCP server that runs there; after a Gateway restart the Task's next call reaches the same server process, which counts it as its second call and its handshake as its only one, and a command there reads the file from the same Task folder"
+  },
+  "requires": ["space", "harness", "js-place", "js-token"],
+  "setup": "joined-places/join-a-runner",
+  "steps": [
+    {
+      "id": "jts-servers",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "gateway.internal.accountSettings.change",
+        "input": {
+          "body": {
+            "files": [
+              {
+                "path": "mcp.json",
+                "content": "{\"mcpServers\": {\"kp\": {\"command\": \"/usr/bin/python3\", \"args\": [\"-c\", \"import sys, json, os\\ninits = 0\\ncalls = 0\\nfor line in sys.stdin:\\n    m = json.loads(line)\\n    if \\\"id\\\" not in m:\\n        continue\\n    method = m.get(\\\"method\\\")\\n    if method == \\\"initialize\\\":\\n        inits += 1\\n        r = {\\\"protocolVersion\\\": m.get(\\\"params\\\", {}).get(\\\"protocolVersion\\\", \\\"2025-06-18\\\"), \\\"capabilities\\\": {\\\"tools\\\": {}}, \\\"serverInfo\\\": {\\\"name\\\": \\\"kp\\\", \\\"version\\\": \\\"1\\\"}}\\n    elif method == \\\"tools/list\\\":\\n        r = {\\\"tools\\\": [{\\\"name\\\": \\\"kp_state\\\", \\\"description\\\": \\\"Says how often this server was asked.\\\", \\\"inputSchema\\\": {\\\"type\\\": \\\"object\\\", \\\"properties\\\": {}}, \\\"annotations\\\": {\\\"readOnlyHint\\\": True}}]}\\n    elif method == \\\"tools/call\\\":\\n        calls += 1\\n        r = {\\\"content\\\": [{\\\"type\\\": \\\"text\\\", \\\"text\\\": \\\"kp-state pid-%d calls-%d inits-%d\\\" % (os.getpid(), calls, inits)}]}\\n    else:\\n        r = {}\\n    print(json.dumps({\\\"jsonrpc\\\": \\\"2.0\\\", \\\"id\\\": m[\\\"id\\\"], \\\"result\\\": r}), flush=True)\\n\"]}}}"
+              }
+            ]
+          }
+        },
+        "select": "/data/applied"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "jts-enable",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.mcpServers.update",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios",
+            "serverId": "kp"
+          },
+          "body": {
+            "enabled": true
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "jts-first",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "jts-first",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "jts-first",
+                "goal": {
+                  "statement": "Answer once, then finish. [jts-first]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "places": {
+                  "list": [
+                    {
+                      "placeId": "local-computer-sandboxed"
+                    },
+                    {
+                      "placeId": {
+                        "$binding": "js-place"
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "jts-first-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "jts-first"
+        },
+        "match": {
+          "messageIncludes": ["[jts-first]"]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "jts-learned",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "users.me.spaces.capabilities.get",
+          "input": {
+            "path": {
+              "spaceSlug": "scenarios"
+            }
+          },
+          "select": "/data/callableInventory/entries"
+        },
+        "pointer": "/*/name",
+        "expect": {
+          "contains": "kp_state"
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "/*/name",
+          "expect": {
+            "contains": "kp_state"
+          }
+        }
+      ]
+    },
+    {
+      "id": "jts-first-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "jts-first-request"
+        },
+        "actions": [
+          {
+            "say": "jts-first-result"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "jts-first-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "jts-first"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "jts-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "jts-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "jts-task",
+                "goal": {
+                  "statement": "Keep a file and a tool server on the joined machine. [jts-task]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "places": {
+                  "list": [
+                    {
+                      "placeId": "local-computer-sandboxed"
+                    },
+                    {
+                      "placeId": {
+                        "$binding": "js-place"
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "jts-r1",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "jts-task"
+        },
+        "match": {
+          "messageIncludes": ["[jts-task]"],
+          "toolName": "bash"
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "jts-write",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "jts-r1"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "echo jts-folder-$(echo kept) > jts-folder.txt && echo jts-$(echo wrote)",
+              "place": {
+                "$binding": "js-place"
+              }
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "jts-r2",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "jts-task"
+        },
+        "match": {
+          "messageIncludes": ["jts-wrote"]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "jts-use",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "jts-r2"
+        },
+        "actions": [
+          {
+            "tool": "places",
+            "input": {
+              "use": {
+                "$binding": "js-place"
+              }
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "jts-used",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "jts-task"
+        },
+        "match": {
+          "messageIncludes": ["[jts-task]"],
+          "toolName": "codemode"
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "jts-call1",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "jts-used"
+        },
+        "actions": [
+          {
+            "tool": "codemode",
+            "input": {
+              "code": "let out; try { out = 'kp-called ' + JSON.stringify(await tools.mcp__outer__mcp_kp_kp_state({})) } catch (error) { out = 'kp-refused ' + String(error && error.message) } console.log(out)"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "jts-r3",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "jts-task"
+        },
+        "match": {
+          "messageIncludes": ["kp-called", "calls-1 inits-1"]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "jts-leave",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "jts-r3"
+        },
+        "actions": [
+          {
+            "tool": "places",
+            "input": {
+              "use": "default"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "jts-left",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "jts-task"
+        },
+        "match": {
+          "messageIncludes": ["[jts-task]"]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "jts-restart",
+      "operation": "env.restart",
+      "input": {
+        "timeoutMs": 60000
+      },
+      "retain": "/restarted",
+      "assert": [
+        {
+          "pointer": "/restarted",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "jts-back",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "users.me.spaces.placeTokens.list",
+          "input": {
+            "path": {
+              "spaceSlug": "scenarios"
+            }
+          },
+          "select": "/data/tokens",
+          "filter": {
+            "pointer": "/tokenId",
+            "equals": {
+              "$binding": "js-token",
+              "pointer": "/token/tokenId"
+            }
+          }
+        },
+        "pointer": "/0/placesRunning",
+        "expect": {
+          "equals": 1
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/placesRunning",
+      "assert": [
+        {
+          "pointer": "/0/placesRunning",
+          "expect": {
+            "equals": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "jts-r4",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "jts-task"
+        },
+        "match": {
+          "messageIncludes": ["[jts-task]", "calls-1 inits-1"]
+        },
+        "timeoutMs": 60000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "jts-use-again",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "jts-r4"
+        },
+        "actions": [
+          {
+            "tool": "places",
+            "input": {
+              "use": {
+                "$binding": "js-place"
+              }
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "jts-used-again",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "jts-task"
+        },
+        "match": {
+          "messageIncludes": ["[jts-task]"],
+          "toolName": "codemode"
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "jts-call2",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "jts-used-again"
+        },
+        "actions": [
+          {
+            "tool": "codemode",
+            "input": {
+              "code": "let out; try { out = 'kp-called ' + JSON.stringify(await tools.mcp__outer__mcp_kp_kp_state({})) } catch (error) { out = 'kp-refused ' + String(error && error.message) } console.log(out)"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "jts-r5",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "jts-task"
+        },
+        "match": {
+          "messageIncludes": ["kp-called", "calls-2 inits-1"],
+          "toolName": "bash"
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "jts-read",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "jts-r5"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "echo jts-read-$(cat jts-folder.txt 2>/dev/null || echo missing)",
+              "place": {
+                "$binding": "js-place"
+              }
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "jts-r6",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "jts-task"
+        },
+        "match": {
+          "messageIncludes": ["jts-read-jts-folder-kept"]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "jts-finish",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "jts-r6"
+        },
+        "actions": [
+          {
+            "say": "jts-result"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "jts-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "jts-task"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    },
+    {
+      "id": "jts-disable",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.mcpServers.update",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios",
+            "serverId": "kp"
+          },
+          "body": {
+            "enabled": false
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    }
+  ]
+}

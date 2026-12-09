@@ -1,0 +1,130 @@
+import * as stylex from "@stylexjs/stylex"
+import { Tooltip } from "@astryxdesign/core/Tooltip"
+import { Icon } from "#components/icon/icon"
+import { RunningIcon } from "#icons/running/running"
+import { styles as s0 } from "#components/navigation-rail/navigation-rail.stylex"
+import type { UiIconName } from "#icons/types"
+import type { UiKeyboardShortcut } from "#internal/presentation/types"
+
+export type NavigationRailItem = {
+  readonly id: string
+  readonly label: string
+  readonly icon: UiIconName
+  readonly selected?: boolean
+  readonly expanded?: boolean
+  readonly shortcut?: UiKeyboardShortcut
+  readonly onPress?: () => void
+  readonly onPreview?: () => void
+}
+
+export type NavigationRailAction = {
+  readonly icon: UiIconName
+  readonly description: string
+  readonly busy?: boolean
+  readonly onPress: () => void
+}
+
+function NavigationRailButton({ item }: { readonly item: NavigationRailItem }) {
+  const button = (
+    <button
+      {...stylex.props(s0.button, item.selected && s0.selected)}
+      type="button"
+      aria-label={item.label}
+      aria-current={
+        item.selected && item.expanded === undefined ? "page" : undefined
+      }
+      aria-expanded={item.expanded}
+      aria-keyshortcuts={item.shortcut?.aria}
+      data-outer-sidebar-preview-trigger={
+        item.onPreview === undefined ? undefined : "true"
+      }
+      disabled={item.onPress === undefined}
+      onClick={item.onPress}
+      onPointerEnter={item.onPreview}
+      onFocus={(event) => {
+        if (event.currentTarget.matches(":focus-visible")) item.onPreview?.()
+      }}
+    >
+      <Icon name={item.icon} size={20} tone="inherit" />
+    </button>
+  )
+  return item.onPreview === undefined ? (
+    <Tooltip
+      placement="end"
+      alignment="center"
+      content={
+        <span {...stylex.props(s0.tooltipContent)}>
+          <span>{item.label}</span>
+          {item.shortcut !== undefined && (
+            <span {...stylex.props(s0.tooltipShortcut)}>
+              {item.shortcut.label}
+            </span>
+          )}
+        </span>
+      }
+    >
+      {button}
+    </Tooltip>
+  ) : (
+    button
+  )
+}
+
+function NavigationRailActionButton({
+  action,
+}: {
+  readonly action: NavigationRailAction
+}) {
+  return (
+    <Tooltip
+      placement="end"
+      alignment="center"
+      content={
+        <span {...stylex.props(s0.tooltipContent)}>{action.description}</span>
+      }
+    >
+      <button
+        {...stylex.props(s0.action, action.busy && s0.actionBusy)}
+        type="button"
+        aria-label={action.description}
+        aria-busy={action.busy || undefined}
+        disabled={action.busy}
+        onClick={action.onPress}
+      >
+        {action.busy ? (
+          <RunningIcon size={16} tone="inherit" />
+        ) : (
+          <Icon name={action.icon} size={18} tone="inherit" />
+        )}
+      </button>
+    </Tooltip>
+  )
+}
+
+export function NavigationRail({
+  items,
+  footer,
+  action,
+}: {
+  readonly items: ReadonlyArray<NavigationRailItem>
+  readonly footer: ReadonlyArray<NavigationRailItem>
+  readonly action?: NavigationRailAction
+}) {
+  return (
+    <nav {...stylex.props(s0.rail)} aria-label="Outer navigation">
+      <div {...stylex.props(s0.destinations)}>
+        {items.map((item) => (
+          <NavigationRailButton key={item.id} item={item} />
+        ))}
+      </div>
+      <div {...stylex.props(s0.footer)}>
+        {action === undefined ? null : (
+          <NavigationRailActionButton action={action} />
+        )}
+        {footer.map((item) => (
+          <NavigationRailButton key={item.id} item={item} />
+        ))}
+      </div>
+    </nav>
+  )
+}

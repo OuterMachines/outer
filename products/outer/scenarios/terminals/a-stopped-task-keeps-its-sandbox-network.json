@@ -1,0 +1,355 @@
+{
+  "id": "a-stopped-task-keeps-its-sandbox-network",
+  "lane": "L2",
+  "budgetMs": 260000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "terminals",
+    "shows": "After the person's Stop ends a sandbox terminal, the next turn's new terminal in the sandbox still reaches the network through the Task's held egress and runs outer: a stop never releases the forwarder, certificate authority or outer client configuration a Task's place server holds"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "r9s-web",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "configure_web_access",
+            "placeId": "local-computer-sandboxed",
+            "enabled": true,
+            "commandNetwork": true
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "r9s-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "r9s-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "r9s-task",
+                "goal": {
+                  "statement": "Run something, then go on after a stop. [r9s]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "places": {
+                  "list": [
+                    {
+                      "placeId": "local-computer-sandboxed"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "r9s-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "r9s-task"
+        },
+        "match": {
+          "messageIncludes": ["[r9s]"],
+          "toolName": "codemode"
+        },
+        "timeoutMs": 8000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "r9s-open",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "r9s-request"
+        },
+        "actions": [
+          {
+            "tool": "codemode",
+            "input": {
+              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; const id = (text) => (JSON.stringify(text).match(/t-[a-z0-9]{6}/) || [''])[0];  await call('opened', () => tools.mcp__outer__mcp_terminals_terminal_open({ label: 'r9s1', command: 'sleep 600' })); store('r9s1', id(out[0])); console.log(out.join(' | '))"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "r9s-opened",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "r9s-task"
+        },
+        "match": {
+          "messageIncludes": ["opened {", "(r9s1) in ", "running "]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "r9s-stop",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.stop",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "r9s-task"
+            }
+          },
+          "body": {
+            "reason": "The person stops it",
+            "key": "r9s-stop"
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "r9s-stopped",
+      "operation": "wait",
+      "input": {
+        "kind": "log",
+        "match": "A stop of a Task's run reached the place servers that hold things for it.",
+        "timeoutMs": 20000
+      },
+      "retain": "/cursor",
+      "assert": [
+        {
+          "pointer": "/lines/0",
+          "expect": {
+            "contains": "A stop of a Task's run reached the place servers that hold things for it."
+          }
+        }
+      ]
+    },
+    {
+      "id": "r9s-turn",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.turn",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "r9s-task"
+            }
+          },
+          "body": {
+            "text": "Go on. [r9s-again]"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "r9s-again",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "r9s-task"
+        },
+        "match": {
+          "messageIncludes": ["[r9s-again]"]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "r9s-net",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "r9s-again"
+        },
+        "actions": [
+          {
+            "tool": "codemode",
+            "input": {
+              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; const id = (text) => (JSON.stringify(text).match(/t-[a-z0-9]{6}/) || [''])[0];  await call('opened', () => tools.mcp__outer__mcp_terminals_terminal_open({ label: 'r9s2' })); store('r9s2', id(out[out.length - 1])); await call('net', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('r9s2'), text: \"curl -s https://site.test/; echo; echo r9s-net-$((6*7))\", keys: ['Enter'] })); await call('netted', () => tools.mcp__outer__mcp_terminals_terminal_wait({ terminal: load('r9s2'), for: 'text', text: 'r9s-net-42', seconds: 30 })); await call('cli', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('r9s2'), text: \"echo \\\"r9s-read=$(outer api invoke spaces.list --select /status)\\\"\", keys: ['Enter'] })); await call('client', () => tools.mcp__outer__mcp_terminals_terminal_wait({ terminal: load('r9s2'), for: 'text', text: 'r9s-read=2', seconds: 150 })); await call('screen', () => tools.mcp__outer__mcp_terminals_terminal_read({ terminal: load('r9s2'), lines: 20 })); console.log(out.join(' | '))"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "r9s-netted",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "r9s-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "screen {",
+            "site-reached",
+            "r9s-net-42",
+            "r9s-read=200"
+          ]
+        },
+        "timeoutMs": 200000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "r9s-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "r9s-netted"
+        },
+        "actions": [
+          {
+            "say": "r9s-done"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "r9s-cancel",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.cancel",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "r9s-task"
+            }
+          },
+          "body": {
+            "reason": "The person is done with it",
+            "key": "r9s-cancel"
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    }
+  ]
+}

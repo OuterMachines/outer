@@ -1,0 +1,5 @@
+{
+  "name": "@outer/oxlint-plugin-anti-slop",
+  "private": true,
+  "type": "module"
+}

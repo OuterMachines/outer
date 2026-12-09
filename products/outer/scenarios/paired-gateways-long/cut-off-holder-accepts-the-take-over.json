@@ -1,0 +1,944 @@
+{
+  "id": "cut-off-holder-accepts-the-take-over",
+  "lane": "L2",
+  "budgetMs": 780000,
+  "prerequisites": [
+    "The paired configure unit and the prepare-space setup have completed; both Gateways use isolated roots and the same scripted model server"
+  ],
+  "artifacts": {
+    "suite": "paired-gateways-long",
+    "shows": "Second leads. First is the Space's preferred manager and starts a Task. When the link breaks, first keeps working and second takes over on a person's request. When the link returns, first sees the exact turn that ran on second. Second answers the isolated message from first and continues the conversation when the person writes on first again.",
+    "guards": "On 2026-11-14 a computer took a standing Task over from a view fifteen hours old while its holder was still running it. The computers that had followed the holder kept the revisions the take-over set aside, numbered their own revisions from them, and each refused the others' streams for the Task with \"Standing revisions form one ordered sequence.\" for good: the Task's seat could no longer be handed over and it ran nowhere"
+  },
+  "requires": [
+    "paired-space-id",
+    "paired-second-computer",
+    "harness",
+    "paired-first-computer"
+  ],
+  "setup": "paired-gateways/prepare-space",
+  "steps": [
+    {
+      "id": "cut-choose-second",
+      "gateway": "first",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "computers.lead.order.set",
+        "input": {
+          "body": {
+            "order": [
+              {
+                "$binding": "paired-second-computer"
+              },
+              {
+                "$binding": "paired-first-computer"
+              }
+            ]
+          }
+        },
+        "select": "/data/lead/order"
+      },
+      "assert": [
+        {
+          "pointer": "/0",
+          "expect": {
+            "equals": {
+              "$binding": "paired-second-computer"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "cut-second-leads",
+      "gateway": "second",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "computers.pair.overview",
+          "select": "/data/leadConnection"
+        },
+        "pointer": "/state",
+        "expect": {
+          "equals": "leading"
+        },
+        "timeoutMs": 60000,
+        "retryStatuses": [404, 409, 503]
+      },
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "leading"
+          }
+        },
+        {
+          "pointer": "/lead",
+          "expect": {
+            "equals": {
+              "$binding": "paired-second-computer"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "cut-first-follows",
+      "gateway": "first",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "computers.pair.overview",
+          "select": "/data/leadConnection"
+        },
+        "pointer": "/state",
+        "expect": {
+          "equals": "following"
+        },
+        "timeoutMs": 60000,
+        "retryStatuses": [404, 409, 503]
+      },
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "following"
+          }
+        },
+        {
+          "pointer": "/lead",
+          "expect": {
+            "equals": {
+              "$binding": "paired-second-computer"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "cut-first-manages",
+      "gateway": "second",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "set_manager_computers",
+            "managerComputers": [
+              {
+                "kind": "computer",
+                "computer": {
+                  "$binding": "paired-first-computer"
+                }
+              },
+              {
+                "kind": "lead"
+              }
+            ]
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "cut-first-sees-order",
+      "gateway": "first",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "users.me.spaces.executionSettings.get",
+          "input": {
+            "path": {
+              "spaceSlug": "scenarios"
+            }
+          },
+          "select": "/data/managerComputers"
+        },
+        "pointer": "/0/computer/computerId",
+        "expect": {
+          "equals": {
+            "$binding": "paired-first-computer"
+          }
+        },
+        "timeoutMs": 60000,
+        "retryStatuses": [404, 409, 503],
+        "steadyForMs": 1000
+      },
+      "assert": [
+        {
+          "pointer": "/0/computer/computerId",
+          "expect": {
+            "equals": {
+              "$binding": "paired-first-computer"
+            }
+          }
+        },
+        {
+          "pointer": "/0/thinksHere",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cut-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "cut-task",
+            "space": {
+              "$binding": "paired-space-id"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "cut-task",
+                "goal": {
+                  "statement": "cut-goal: answer each message.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed",
+                "standing": true
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cut-first-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "cut-task"
+        },
+        "match": {
+          "messageIncludes": ["cut-goal: answer each message."],
+          "toolName": "write"
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/gateway",
+          "expect": {
+            "equals": "first"
+          }
+        }
+      ]
+    },
+    {
+      "id": "cut-first-answers",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "cut-first-request"
+        },
+        "actions": [
+          {
+            "say": "cut first answer before the cut."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cut-first-ended",
+      "gateway": "first",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "cut-task"
+              }
+            }
+          },
+          "select": "/data/task/attempts/0/status"
+        },
+        "pointer": "",
+        "expect": {
+          "equals": "completed"
+        },
+        "timeoutMs": 20000,
+        "retryStatuses": [400, 404, 409, 503]
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "completed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "cut-task-on-second",
+      "operation": "env.compare",
+      "input": {
+        "taskId": {
+          "$binding": "cut-task"
+        },
+        "target": "second",
+        "timeoutMs": 60000
+      },
+      "retain": "/status",
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "complete"
+          }
+        }
+      ]
+    },
+    {
+      "id": "cut-first-holds",
+      "gateway": "second",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.inspection.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "cut-task"
+              }
+            }
+          },
+          "select": "/data/holder"
+        },
+        "pointer": "/computer",
+        "expect": {
+          "equals": {
+            "$binding": "paired-first-computer"
+          }
+        },
+        "timeoutMs": 90000,
+        "retryStatuses": [404, 409, 503]
+      },
+      "assert": [
+        {
+          "pointer": "/computer",
+          "expect": {
+            "equals": {
+              "$binding": "paired-first-computer"
+            }
+          }
+        },
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "available"
+          }
+        }
+      ]
+    },
+    {
+      "id": "cut-link",
+      "operation": "env.link",
+      "input": {
+        "state": "cut"
+      },
+      "retain": "/state",
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "cut"
+          }
+        }
+      ]
+    },
+    {
+      "id": "cut-first-away",
+      "gateway": "first",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "computers.pair.overview",
+          "select": "/data/leadConnection"
+        },
+        "pointer": "/state",
+        "expect": {
+          "equals": "away"
+        },
+        "timeoutMs": 40000,
+        "retryStatuses": [404, 409, 503]
+      },
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "away"
+          }
+        }
+      ]
+    },
+    {
+      "id": "cut-turn-on-first",
+      "gateway": "first",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.turn",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "cut-task"
+            }
+          },
+          "body": {
+            "text": "cut message sent on first while cut off.",
+            "whenBusy": "followUp",
+            "key": "cut-turn-on-first"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "oneOf": [200, 202]
+          }
+        }
+      ]
+    },
+    {
+      "id": "cut-first-request-while-cut",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "cut-task"
+        },
+        "match": {
+          "messageIncludes": ["cut message sent on first while cut off."],
+          "toolName": "write"
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "cut-first-answers-while-cut",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "cut-first-request-while-cut"
+        },
+        "actions": [
+          {
+            "say": "cut first answer while cut off."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cut-first-ended-while-cut",
+      "gateway": "first",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "cut-task"
+              }
+            }
+          },
+          "select": "/data/task/attempts/1/status"
+        },
+        "pointer": "",
+        "expect": {
+          "equals": "completed"
+        },
+        "timeoutMs": 20000,
+        "retryStatuses": [400, 404, 409, 503]
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "completed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "cut-turn-on-second",
+      "gateway": "second",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.turn",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "cut-task"
+            }
+          },
+          "body": {
+            "text": "cut message sent on second while cut off.",
+            "whenBusy": "followUp",
+            "key": "cut-turn-on-second"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "oneOf": [200, 202]
+          }
+        }
+      ]
+    },
+    {
+      "id": "cut-second-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "cut-task"
+        },
+        "match": {
+          "messageIncludes": ["cut message sent on second while cut off."],
+          "toolName": "write"
+        },
+        "timeoutMs": 480000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ],
+      "gateway": "second"
+    },
+    {
+      "id": "cut-second-running",
+      "gateway": "second",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "cut-task"
+        }
+      },
+      "retain": "/attempt/attemptId",
+      "assert": [
+        {
+          "pointer": "/attempt/computerId",
+          "expect": {
+            "equals": {
+              "$binding": "paired-second-computer"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "cut-second-answers",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "cut-second-request"
+        },
+        "actions": [
+          {
+            "say": "cut second answer after the take-over."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cut-second-ended",
+      "gateway": "second",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "cut-task"
+        },
+        "attemptId": {
+          "$binding": "cut-second-running"
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "cut-link-restored",
+      "operation": "env.link",
+      "input": {
+        "state": "restored"
+      },
+      "retain": "/state",
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "restored"
+          }
+        }
+      ]
+    },
+    {
+      "id": "cut-first-follows-again",
+      "gateway": "first",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "computers.pair.overview",
+          "select": "/data/leadConnection"
+        },
+        "pointer": "/state",
+        "expect": {
+          "equals": "following"
+        },
+        "timeoutMs": 120000,
+        "retryStatuses": [404, 409, 503]
+      },
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "following"
+          }
+        },
+        {
+          "pointer": "/lead",
+          "expect": {
+            "equals": {
+              "$binding": "paired-second-computer"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "cut-first-shows-seconds-turn",
+      "gateway": "first",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "cut-task"
+              }
+            }
+          },
+          "select": "/data/task/attempts",
+          "filter": {
+            "pointer": "/attemptId",
+            "equals": {
+              "$binding": "cut-second-running"
+            }
+          }
+        },
+        "pointer": "/0/status",
+        "expect": {
+          "equals": "completed"
+        },
+        "timeoutMs": 120000,
+        "retryStatuses": [400, 404, 409, 503]
+      },
+      "assert": [
+        {
+          "pointer": "/0/status",
+          "expect": {
+            "equals": "completed"
+          }
+        },
+        {
+          "pointer": "/0/place/host/computerId",
+          "expect": {
+            "equals": {
+              "$binding": "paired-second-computer"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "cut-replayed-request",
+      "gateway": "second",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "cut-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "cut message sent on first while cut off.",
+            "cut second answer after the take-over."
+          ],
+          "toolName": "write"
+        },
+        "timeoutMs": 60000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "cut-replayed-answers",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "cut-replayed-request"
+        },
+        "actions": [
+          {
+            "say": "cut second answer to the message first took while cut off."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cut-turn-after",
+      "gateway": "first",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.turn",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "cut-task"
+            }
+          },
+          "body": {
+            "text": "cut message sent on first after the link returned.",
+            "whenBusy": "followUp",
+            "key": "cut-turn-after"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "oneOf": [200, 202]
+          }
+        }
+      ]
+    },
+    {
+      "id": "cut-request-after",
+      "gateway": "second",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "cut-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "cut message sent on first after the link returned.",
+            "cut second answer after the take-over."
+          ],
+          "toolName": "write"
+        },
+        "timeoutMs": 60000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "cut-running-after",
+      "gateway": "second",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "cut-task"
+        }
+      },
+      "retain": "/attempt/attemptId",
+      "assert": [
+        {
+          "pointer": "/attempt/computerId",
+          "expect": {
+            "equals": {
+              "$binding": "paired-second-computer"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "cut-answers-after",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "cut-request-after"
+        },
+        "actions": [
+          {
+            "say": "cut second answer after the link returned."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cut-first-follows-second",
+      "gateway": "first",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "cut-task"
+              }
+            }
+          },
+          "select": "/data/task/attempts",
+          "filter": {
+            "pointer": "/attemptId",
+            "equals": {
+              "$binding": "cut-running-after"
+            }
+          }
+        },
+        "pointer": "/0/status",
+        "expect": {
+          "equals": "completed"
+        },
+        "timeoutMs": 60000,
+        "retryStatuses": [400, 404, 409, 503]
+      },
+      "assert": [
+        {
+          "pointer": "/0/status",
+          "expect": {
+            "equals": "completed"
+          }
+        }
+      ]
+    }
+  ],
+  "freshEnvironment": true
+}

@@ -1,0 +1,819 @@
+{
+  "id": "stopped-holder-is-taken-over",
+  "lane": "L2",
+  "budgetMs": 1375000,
+  "prerequisites": [
+    "The paired configure unit has completed; both Gateways use isolated roots and the same scripted model server"
+  ],
+  "artifacts": {
+    "suite": "paired-gateways-long",
+    "shows": "A scheduled Task must keep listening even if its computer fails. First fails during a turn after its Journal reaches second. Second takes the lead and the Task, marks the interrupted Attempt crashed, and warns the model about work that may have happened while first was unreachable. The conversation continues there. When first returns, it records the crash and forwards the next turn without repeating the work.",
+    "reports": [
+      {
+        "step": "takeover-holder",
+        "pointer": "/computer",
+        "label": "Computer holding the interrupted Task"
+      },
+      {
+        "step": "takeover-cut-off",
+        "pointer": "",
+        "label": "Outcome of the interrupted Attempt"
+      }
+    ]
+  },
+  "requires": [
+    "paired-space-id",
+    "paired-first-computer",
+    "paired-second-computer",
+    "harness"
+  ],
+  "steps": [
+    {
+      "id": "takeover-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "takeover-task",
+            "space": {
+              "$binding": "paired-space-id"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "takeover-task",
+                "goal": {
+                  "statement": "Remember takeover-input-amber and answer this turn.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": {
+                  "$concat": [
+                    "local-computer-sandboxed@",
+                    {
+                      "$binding": "paired-second-computer"
+                    }
+                  ]
+                },
+                "standing": true,
+                "triggers": [
+                  {
+                    "key": "future-reminder",
+                    "source": {
+                      "kind": "schedule",
+                      "schedule": {
+                        "kind": "once",
+                        "at": "2099-01-01T00:00:00.000Z"
+                      },
+                      "timezone": "UTC"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "takeover-start",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.turn",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "takeover-task"
+            }
+          },
+          "body": {
+            "text": "Answer now, before the reminder is due.",
+            "whenBusy": "followUp",
+            "key": "takeover-start"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "oneOf": [200, 202]
+          }
+        }
+      ],
+      "gateway": "first"
+    },
+    {
+      "id": "takeover-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["takeover-input-amber"],
+          "toolName": "write"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ],
+      "retain": "/0/requestId"
+    },
+    {
+      "id": "takeover-running",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "takeover-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/computerId",
+          "expect": {
+            "equals": {
+              "$binding": "paired-first-computer"
+            }
+          }
+        },
+        {
+          "pointer": "/attempt/endedAt",
+          "expect": {
+            "present": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "takeover-inventory",
+      "operation": "env.compare",
+      "input": {
+        "taskId": {
+          "$binding": "takeover-task"
+        },
+        "target": "second",
+        "timeoutMs": 90000
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "complete"
+          }
+        },
+        {
+          "pointer": "/entries/missing",
+          "expect": {
+            "length": 0
+          }
+        },
+        {
+          "pointer": "/entries/different",
+          "expect": {
+            "length": 0
+          }
+        },
+        {
+          "pointer": "/content/missing",
+          "expect": {
+            "length": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "takeover-first-gateway",
+      "operation": "env.status",
+      "input": {},
+      "assert": [
+        {
+          "pointer": "/processes/0/state",
+          "expect": {
+            "equals": "running"
+          }
+        }
+      ],
+      "gateway": "first"
+    },
+    {
+      "id": "takeover-first-killed",
+      "operation": "process.interrupt",
+      "input": {
+        "processId": {
+          "$binding": "takeover-first-gateway",
+          "pointer": "/processes/0/processId"
+        },
+        "signal": "SIGKILL"
+      },
+      "assert": [
+        {
+          "pointer": "/delivered",
+          "expect": {
+            "equals": true
+          }
+        }
+      ],
+      "gateway": "first"
+    },
+    {
+      "id": "takeover-lead",
+      "gateway": "second",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "computers.pair.overview",
+          "select": "/data/leadConnection"
+        },
+        "pointer": "/state",
+        "expect": {
+          "equals": "leading"
+        },
+        "timeoutMs": 600000,
+        "retryStatuses": [404, 409, 503]
+      },
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "leading"
+          }
+        },
+        {
+          "pointer": "/lead",
+          "expect": {
+            "equals": {
+              "$binding": "paired-second-computer"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "takeover-holder",
+      "gateway": "second",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.inspection.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "takeover-task"
+              }
+            }
+          },
+          "select": "/data/holder"
+        },
+        "pointer": "/computer",
+        "expect": {
+          "equals": {
+            "$binding": "paired-second-computer"
+          }
+        },
+        "timeoutMs": 600000,
+        "retryStatuses": [404, 409, 503]
+      },
+      "assert": [
+        {
+          "pointer": "/computer",
+          "expect": {
+            "equals": {
+              "$binding": "paired-second-computer"
+            }
+          }
+        },
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "available"
+          }
+        }
+      ]
+    },
+    {
+      "id": "takeover-cut-off",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "takeover-task"
+              }
+            }
+          },
+          "select": "/data/task/attempts/0/condition"
+        },
+        "pointer": "",
+        "expect": {
+          "equals": "crashed"
+        },
+        "timeoutMs": 60000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "crashed"
+          }
+        }
+      ],
+      "gateway": "second"
+    },
+    {
+      "id": "takeover-woken-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": [
+            "takeover-input-amber",
+            "stopped answering while it ran this Attempt",
+            "is not known here"
+          ],
+          "toolName": "write"
+        },
+        "timeoutMs": 60000,
+        "taskId": {
+          "$binding": "takeover-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/gateway",
+          "expect": {
+            "equals": "second"
+          }
+        }
+      ],
+      "retain": "/0/requestId",
+      "gateway": "second"
+    },
+    {
+      "id": "takeover-woken-placement",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "takeover-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/computerId",
+          "expect": {
+            "equals": {
+              "$binding": "paired-second-computer"
+            }
+          }
+        },
+        {
+          "pointer": "/attempt/endedAt",
+          "expect": {
+            "present": false
+          }
+        }
+      ],
+      "gateway": "second"
+    },
+    {
+      "id": "takeover-woken-reply",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "takeover-woken-request"
+        },
+        "actions": [
+          {
+            "say": "takeover-woken-answer"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ],
+      "gateway": "second"
+    },
+    {
+      "id": "takeover-woken-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "takeover-task"
+        },
+        "attemptId": {
+          "$binding": "takeover-woken-placement",
+          "pointer": "/attempt/attemptId"
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ],
+      "gateway": "second"
+    },
+    {
+      "id": "takeover-peer-turn",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.turn",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "takeover-task"
+            }
+          },
+          "body": {
+            "text": "Continue on the second computer after the takeover.",
+            "whenBusy": "followUp",
+            "key": "takeover-peer-turn"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "oneOf": [200, 202]
+          }
+        }
+      ],
+      "gateway": "second"
+    },
+    {
+      "id": "takeover-peer-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": [
+            "Continue on the second computer after the takeover.",
+            "takeover-input-amber",
+            "takeover-woken-answer"
+          ],
+          "toolName": "write"
+        },
+        "timeoutMs": 60000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ],
+      "retain": "/0/requestId",
+      "gateway": "second"
+    },
+    {
+      "id": "takeover-peer-placement",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "takeover-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/computerId",
+          "expect": {
+            "equals": {
+              "$binding": "paired-second-computer"
+            }
+          }
+        },
+        {
+          "pointer": "/attempt/endedAt",
+          "expect": {
+            "present": false
+          }
+        },
+        {
+          "pointer": "/place/instances",
+          "expect": {
+            "length": 1
+          }
+        }
+      ],
+      "gateway": "second"
+    },
+    {
+      "id": "takeover-peer-reply",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "takeover-peer-request"
+        },
+        "actions": [
+          {
+            "say": "takeover-peer-answer"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ],
+      "gateway": "second"
+    },
+    {
+      "id": "takeover-peer-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "takeover-task"
+        },
+        "attemptId": {
+          "$binding": "takeover-peer-placement",
+          "pointer": "/attempt/attemptId"
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ],
+      "gateway": "second"
+    },
+    {
+      "id": "takeover-first-restarted",
+      "operation": "env.restart",
+      "input": {
+        "timeoutMs": 120000
+      },
+      "assert": [
+        {
+          "pointer": "/restarted",
+          "expect": {
+            "equals": true
+          }
+        }
+      ],
+      "gateway": "first"
+    },
+    {
+      "id": "takeover-first-ended-its-attempt",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "takeover-task"
+              }
+            }
+          },
+          "select": "/data/task/attempts/0/condition"
+        },
+        "pointer": "",
+        "expect": {
+          "equals": "crashed"
+        },
+        "timeoutMs": 120000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "crashed"
+          }
+        }
+      ],
+      "gateway": "first"
+    },
+    {
+      "id": "takeover-first-turn",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.turn",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "takeover-task"
+            }
+          },
+          "body": {
+            "text": "Answer once more, asked on the first computer.",
+            "whenBusy": "followUp",
+            "key": "takeover-first-turn"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "oneOf": [200, 202]
+          }
+        }
+      ],
+      "gateway": "first"
+    },
+    {
+      "id": "takeover-forwarded-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["Answer once more, asked on the first computer."],
+          "toolName": "write"
+        },
+        "timeoutMs": 60000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ],
+      "retain": "/0/requestId",
+      "gateway": "second"
+    },
+    {
+      "id": "takeover-forwarded-placement",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "takeover-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/computerId",
+          "expect": {
+            "equals": {
+              "$binding": "paired-second-computer"
+            }
+          }
+        },
+        {
+          "pointer": "/attempt/endedAt",
+          "expect": {
+            "present": false
+          }
+        }
+      ],
+      "gateway": "second"
+    },
+    {
+      "id": "takeover-first-runs-nothing",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "takeover-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/computerId",
+          "expect": {
+            "equals": {
+              "$binding": "paired-second-computer"
+            }
+          }
+        }
+      ],
+      "gateway": "first"
+    },
+    {
+      "id": "takeover-first-runs-no-process",
+      "operation": "process.list",
+      "input": {
+        "taskId": {
+          "$binding": "takeover-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/processes",
+          "expect": {
+            "length": 0
+          }
+        }
+      ],
+      "gateway": "first"
+    },
+    {
+      "id": "takeover-forwarded-reply",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "takeover-forwarded-request"
+        },
+        "actions": [
+          {
+            "say": "takeover-forwarded-answer"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ],
+      "gateway": "second"
+    },
+    {
+      "id": "takeover-forwarded-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "takeover-task"
+        },
+        "attemptId": {
+          "$binding": "takeover-forwarded-placement",
+          "pointer": "/attempt/attemptId"
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ],
+      "gateway": "second"
+    }
+  ],
+  "setup": "paired-gateways/prepare-space",
+  "freshEnvironment": true
+}

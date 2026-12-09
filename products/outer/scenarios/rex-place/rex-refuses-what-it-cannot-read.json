@@ -1,0 +1,392 @@
+{
+  "id": "rex-refuses-what-it-cannot-read",
+  "lane": "L1",
+  "budgetMs": 30000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment",
+    "The attach-rex setup unit has attached Rex on this computer to the Space and its Rex server runs"
+  ],
+  "artifacts": {
+    "suite": "rex-place",
+    "shows": "Under Ask first, rex refuses at once, before any card, every command Outer cannot read for sure or will not run: --help=false, grouped short flags, a flag before the command, rex do with Lua, and api call and block call of a method that types; each answer names why and the form to use, no card is shown, and the Tests terminal shows none of the text those commands would have typed"
+  },
+  "requires": ["space", "harness", "rx-attached"],
+  "setup": "rex-place/attach-rex",
+  "steps": [
+    {
+      "id": "rf-allow",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.plugins.settings.update",
+        "input": {
+          "path": {
+            "pluginId": "rex"
+          },
+          "body": {
+            "space": "scenarios",
+            "settings": {
+              "places": ["rex"],
+              "permission": "allow",
+              "readOnly": false
+            }
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "rf-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "rf-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "rf-task",
+                "goal": {
+                  "statement": "Try commands Outer cannot read for sure. [rf]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rf-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "rf-task"
+        },
+        "match": {
+          "messageIncludes": ["[rf]"],
+          "toolName": "codemode"
+        },
+        "timeoutMs": 8000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "rf-title",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "rf-task"
+            }
+          }
+        },
+        "select": "/data/task/title"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rf-short",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "rf-task"
+            }
+          }
+        },
+        "select": "/data/task/shortId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rf-open",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "rf-request"
+        },
+        "actions": [
+          {
+            "tool": "codemode",
+            "input": {
+              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; await call('opened', () => tools.mcp__outer__mcp_rex_rex({ args: [\"run\", \"--label\", \"Tests\", \"--focus=false\", \"--\", \"/bin/zsh\", \"-f\"] })); console.log(out.join('\\n'))"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rf-opened",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "rf-task"
+        },
+        "match": {
+          "messageIncludes": ["opened "]
+        },
+        "timeoutMs": 8000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "rf-ask",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.plugins.settings.update",
+        "input": {
+          "path": {
+            "pluginId": "rex"
+          },
+          "body": {
+            "space": "scenarios",
+            "settings": {
+              "places": ["rex"],
+              "permission": "ask",
+              "readOnly": false
+            }
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "rf-try",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "rf-opened"
+        },
+        "actions": [
+          {
+            "tool": "codemode",
+            "input": {
+              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; await call('help', () => tools.mcp__outer__mcp_rex_rex({ args: [\"send\", \"--help=false\", \"rex-place-help\"] })); await call('grouped', () => tools.mcp__outer__mcp_rex_rex({ args: [\"send\", \"-vb\", \"Tests\", \"rex-place-grouped\"] })); await call('before', () => tools.mcp__outer__mcp_rex_rex({ args: [\"-b\", \"Tests\", \"send\", \"rex-place-before\"] })); await call('lua', () => tools.mcp__outer__mcp_rex_rex({ args: [\"do\", \"-e\", \"print(1)\"] })); await call('api', () => tools.mcp__outer__mcp_rex_rex({ args: [\"api\", \"call\", \"com.superlogical.terminal.write\", \"{\\\"data\\\":\\\"rex-place-api\\\\r\\\"}\"] })); await call('block', () => tools.mcp__outer__mcp_rex_rex({ args: [\"block\", \"call\", \"-b\", \"Tests\", \"write\", \"{\\\"data\\\":\\\"rex-place-block\\\\r\\\"}\"] })); console.log(out.join('\\n'))"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rf-refused",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "rf-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "--help is given a value other than true",
+            "-vb joins flags",
+            "-b comes before the command",
+            "rex do runs an action or a Lua script",
+            "rex api call com.superlogical.terminal.write sends input",
+            "rex block call write sends input"
+          ]
+        },
+        "timeoutMs": 8000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "rf-no-card",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.authorizations",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "rf-task"
+            }
+          }
+        },
+        "select": "/data/pendingCount"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "rf-untyped",
+      "operation": "env.rex",
+      "input": {
+        "args": [
+          "capture",
+          "-s",
+          {
+            "$concat": [
+              "Outer: ",
+              {
+                "$binding": "rf-title"
+              },
+              " (",
+              {
+                "$binding": "rf-short"
+              },
+              ")"
+            ]
+          },
+          "-b",
+          "Tests"
+        ]
+      },
+      "retain": "/exitCode",
+      "assert": [
+        {
+          "pointer": "/exitCode",
+          "expect": {
+            "equals": 0
+          }
+        },
+        {
+          "pointer": "/stdout",
+          "expect": {
+            "matches": "^(?![\\s\\S]*rex-place-(help|grouped|before|api|block))"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rf-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "rf-refused"
+        },
+        "actions": [
+          {
+            "say": "rf-done"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rf-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "rf-task"
+        },
+        "timeoutMs": 6000
+      },
+      "retain": "/task/lifecycle",
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    }
+  ]
+}

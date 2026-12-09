@@ -1,0 +1,1192 @@
+{
+  "id": "vm-shared-by-two-tasks-is-gone-when-neither-holds-it",
+  "lane": "L2",
+  "budgetMs": 240000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment",
+    "The places setup unit has attached the Apple Linux VM beside the sandbox, which stays the default, and the VM's setup is ready"
+  ],
+  "artifacts": {
+    "suite": "places",
+    "shows": "Task A starts in apple-virtualization-linux, which holds the VM it lands on for its life, checks out the Space's folder there and writes shared.txt in its working copy; places lists the VM by its own name, held by A. Task B finds the VM in places, makes it its place in use by that name, checks the folder out there and writes its own shared.txt; places lists both holders, and each Task's command in the VM reads its own shared.txt, so neither's files changed. A lets go of the VM and B keeps it, held by B alone and still answering B's commands; when B lets go too, nobody holds it, and a call naming it is refused because it is gone"
+  },
+  "requires": ["space", "harness", "pv-warm-result"],
+  "setup": "places/attach-the-linux-vm",
+  "steps": [
+    {
+      "id": "vm-a",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "vm-a",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "vm-a",
+                "title": "vm-holder-a",
+                "goal": {
+                  "statement": "Work where you are told. [vm-a]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "apple-virtualization-linux"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "vm-a-first",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "vm-a"
+        },
+        "match": {
+          "messageIncludes": ["[vm-a]"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "vm-a-checkout",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "vm-a-first"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "checkout",
+              "folders": ["folder"]
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "vm-a-checkout-said",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "vm-a"
+        },
+        "match": {
+          "messageIncludes": [
+            "[vm-a]",
+            "Checked out folder/ in apple-virtualization-linux"
+          ]
+        },
+        "timeoutMs": 60000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "vm-a-write",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "vm-a-checkout-said"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "write",
+              "path": "folder/shared.txt",
+              "text": "written-by-a\n"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "vm-a-write-said",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "vm-a"
+        },
+        "match": {
+          "messageIncludes": [
+            "[vm-a]",
+            "folder/shared.txt in your own working copy of folder/"
+          ]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "vm-a-look",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "vm-a-write-said"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "echo a-sees-$(cat folder/shared.txt)-in-$(uname -s)"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "vm-a-look-said",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "vm-a"
+        },
+        "match": {
+          "messageIncludes": ["[vm-a]", "a-sees-written-by-a-in-Linux"]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "vm-a-places",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "vm-a-look-said"
+        },
+        "actions": [
+          {
+            "tool": "places",
+            "input": {}
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "vm-a-places-said",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "vm-a"
+        },
+        "match": {
+          "messageIncludes": [
+            "[vm-a]",
+            "VMs:",
+            "apple-virtualization-linux:vm-",
+            "held by vm-holder-a (",
+            ") (its life)"
+          ]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "vm-b",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "vm-b",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "vm-b",
+                "title": "vm-joiner-b",
+                "goal": {
+                  "statement": "Work where you are told. [vm-b]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "vm-b-first",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "vm-b"
+        },
+        "match": {
+          "messageIncludes": ["[vm-b]"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "vm-b-places",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "vm-b-first"
+        },
+        "actions": [
+          {
+            "tool": "places",
+            "input": {}
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "vm-b-places-said",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "vm-b"
+        },
+        "match": {
+          "messageIncludes": ["[vm-b]", "VMs:", "held by vm-holder-a ("]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "vm-b-use",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "vm-b-places-said"
+        },
+        "actions": [
+          {
+            "tool": "places",
+            "input": {
+              "use": {
+                "fromToolResult": "(apple-virtualization-linux:vm-[a-z0-9]+): running; held by vm-holder-a"
+              }
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "vm-b-use-said",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "vm-b"
+        },
+        "match": {
+          "messageIncludes": [
+            "[vm-b]",
+            "apple-virtualization-linux:vm-",
+            "is now the place in use"
+          ]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "vm-b-checkout",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "vm-b-use-said"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "checkout",
+              "folders": ["folder"]
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "vm-b-checkout-said",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "vm-b"
+        },
+        "match": {
+          "messageIncludes": [
+            "[vm-b]",
+            "Checked out folder/ in apple-virtualization-linux"
+          ]
+        },
+        "timeoutMs": 60000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "vm-b-write",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "vm-b-checkout-said"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "write",
+              "path": "folder/shared.txt",
+              "text": "written-by-b\n"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "vm-b-write-said",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "vm-b"
+        },
+        "match": {
+          "messageIncludes": [
+            "[vm-b]",
+            "folder/shared.txt in your own working copy of folder/"
+          ]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "vm-b-look",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "vm-b-write-said"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "echo b-sees-$(cat folder/shared.txt)-in-$(uname -s)"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "vm-b-look-said",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "vm-b"
+        },
+        "match": {
+          "messageIncludes": ["[vm-b]", "b-sees-written-by-b-in-Linux"]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "vm-b-both-hold",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "vm-b-look-said"
+        },
+        "actions": [
+          {
+            "tool": "places",
+            "input": {}
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "vm-b-both-hold-said",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "vm-b"
+        },
+        "match": {
+          "messageIncludes": [
+            "[vm-b]",
+            "held by vm-holder-a (",
+            ") (its life), vm-joiner-b (",
+            ") (its life)"
+          ]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "vm-a-look-again",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "vm-a-places-said"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "echo a-still-sees-$(cat folder/shared.txt)"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "vm-a-look-again-said",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "vm-a"
+        },
+        "match": {
+          "messageIncludes": ["[vm-a]", "a-still-sees-written-by-a"]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "vm-a-release",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "vm-a-look-again-said"
+        },
+        "actions": [
+          {
+            "tool": "places",
+            "input": {
+              "release": {
+                "fromToolResult": "(apple-virtualization-linux:vm-[a-z0-9]+): running; held by vm-holder-a"
+              }
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "vm-a-release-said",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "vm-a"
+        },
+        "match": {
+          "messageIncludes": [
+            "[vm-a]",
+            "This Task let go of apple-virtualization-linux:vm-"
+          ]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "vm-b-kept",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "vm-b-both-hold-said"
+        },
+        "actions": [
+          {
+            "tool": "places",
+            "input": {}
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "vm-b-kept-said",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "vm-b"
+        },
+        "match": {
+          "messageIncludes": [
+            "[vm-b]",
+            "running; held by vm-joiner-b (",
+            ") (its life)"
+          ]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "vm-b-look-again",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "vm-b-kept-said"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "echo b-still-sees-$(cat folder/shared.txt)"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "vm-b-look-again-said",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "vm-b"
+        },
+        "match": {
+          "messageIncludes": ["[vm-b]", "b-still-sees-written-by-b"]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "vm-a-restore",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "vm-a-release-said"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "restore",
+              "to": "base",
+              "paths": ["all"]
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "vm-a-restore-said",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "vm-a"
+        },
+        "match": {
+          "messageIncludes": [
+            "[vm-a]",
+            "took back folder/shared.txt to the base."
+          ]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "vm-a-end",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "vm-a-restore-said"
+        },
+        "actions": [
+          {
+            "say": "Released."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "vm-a-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "vm-a"
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    },
+    {
+      "id": "vm-b-restore",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "vm-b-look-again-said"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "restore",
+              "to": "base",
+              "paths": ["all"]
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "vm-b-restore-said",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "vm-b"
+        },
+        "match": {
+          "messageIncludes": [
+            "[vm-b]",
+            "took back folder/shared.txt to the base."
+          ]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "vm-b-release",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "vm-b-restore-said"
+        },
+        "actions": [
+          {
+            "tool": "places",
+            "input": {
+              "release": {
+                "fromToolResult": "(apple-virtualization-linux:vm-[a-z0-9]+): running; held by vm-joiner-b"
+              }
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "vm-b-release-said",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "vm-b"
+        },
+        "match": {
+          "messageIncludes": [
+            "[vm-b]",
+            "This Task let go of apple-virtualization-linux:vm-"
+          ]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "vm-b-wait",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "vm-b-release-said"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "sleep 25; echo b-waited-for-the-sweep",
+              "place": "local-computer-sandboxed"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "vm-b-wait-said",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "vm-b"
+        },
+        "match": {
+          "messageIncludes": ["[vm-b]", "b-waited-for-the-sweep"]
+        },
+        "timeoutMs": 60000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "vm-b-gone",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "vm-b-wait-said"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "echo should-not-run",
+              "place": {
+                "fromToolResult": "This Task let go of (apple-virtualization-linux:vm-[a-z0-9]+)"
+              }
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "vm-b-gone-said",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "vm-b"
+        },
+        "match": {
+          "messageIncludes": ["[vm-b]", "is gone: nobody held it any more"]
+        },
+        "timeoutMs": 60000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "vm-b-end",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "vm-b-gone-said"
+        },
+        "actions": [
+          {
+            "say": "Done."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "vm-b-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "vm-b"
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    }
+  ]
+}

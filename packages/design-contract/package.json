@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json.schemastore.org/package.json",
+  "name": "@outer/design-contract",
+  "version": "0.10.0",
+  "type": "module",
+  "description": "Renderer-free design and theme contracts for Outer.",
+  "license": "Apache-2.0",
+  "sideEffects": false,
+  "scripts": {
+    "typecheck": "effect-tsgo tsrs --noEmit",
+    "build": "effect-tsgo tsrs -p tsconfig.build.json --declaration"
+  },
+  "imports": {
+    "#*": {
+      "development": "./src/*.ts",
+      "types": "./dist/*.d.ts",
+      "default": "./dist/*.js"
+    }
+  },
+  "exports": {
+    ".": {
+      "development": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "LICENSE",
+    "NOTICE",
+    "dist"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      }
+    }
+  },
+  "dependencies": {
+    "@noble/hashes": "catalog:",
+    "effect": "catalog:",
+    "jsonc-parser": "catalog:"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "typescript": "catalog:"
+  }
+}

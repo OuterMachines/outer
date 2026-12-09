@@ -1,0 +1,33 @@
+diff --git a/dist/SchemaAST.d.ts b/dist/SchemaAST.d.ts
+index f66c3ebebda8f8bda1d88f8391ac4ce433c79f51..841ccf58f231130002012450af5f5065e3cd83dd 100644
+--- a/dist/SchemaAST.d.ts
++++ b/dist/SchemaAST.d.ts
+@@ -444,7 +444,7 @@ export interface ParseOptions {
+      *
+      * @default "ignore"
+      */
+-    readonly onExcessProperty?: "ignore" | "error" | undefined;
++    readonly onExcessProperty?: "ignore" | "error" | "preserve" | undefined;
+     /**
+      * Whether to disable checks while still applying defaults and
+      * transformations.
+diff --git a/dist/SchemaAST.js b/dist/SchemaAST.js
+index 5cf665d12af350e4143a8399db7f787bd3ccc882..0541819e54b3d31b2450fb9bcc5588b1adf374c3 100644
+--- a/dist/SchemaAST.js
++++ b/dist/SchemaAST.js
+@@ -1588,6 +1588,15 @@ export const Objects = class extends ASTNodeImpl {
+             }
+           }
+         }
++        if (!indexCount && options.onExcessProperty === "preserve") {
++          const inputKeys = Reflect.ownKeys(record);
++          for (let i = 0; i < inputKeys.length; i++) {
++            const key = inputKeys[i];
++            if (!expectedKeys.has(key)) {
++              InternalRecord.assignProperty(out, key, record[key]);
++            }
++          }
++        }
+         // ---------------------------------------------
+         // handle property signatures
+         // ---------------------------------------------

@@ -1,0 +1,191 @@
+{
+  "id": "native-read-recorded-once",
+  "lane": "L2",
+  "budgetMs": 100000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "conformance",
+    "shows": "A file the Task wrote is read back with the harness's own read tool, and the result recorded for that tool call on the Task's transcript holds the file's text once: its last line appears in one recorded result exactly once, and everything the transcript recorded from the read on stays under one and a half times the file's size, whatever the Task's checkout recorded before it"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "once-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "once-task",
+            "space": { "$binding": "space" },
+            "roots": true,
+            "trees": [
+              {
+                "key": "once-task",
+                "goal": {
+                  "statement": "Write one file, read it back, then finish.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [{ "pointer": "", "expect": { "present": true } }]
+    },
+    {
+      "id": "once-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "once-task" },
+        "match": { "$binding": "harness", "pointer": "/turn" },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "once-running",
+      "operation": "inspect",
+      "input": { "taskId": { "$binding": "once-task" } },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": { "equals": "local-computer-sandboxed" }
+        },
+        { "pointer": "/attempt/endedAt", "expect": { "present": false } },
+        { "pointer": "/task/outcome", "expect": { "present": false } }
+      ]
+    },
+    {
+      "id": "once-write-checkout",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "once-request" },
+        "actions": {
+          "$binding": "harness",
+          "pointer": "/outer/checkout/actions"
+        }
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "once-write-checked-out",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "once-task" },
+        "match": { "$binding": "harness", "pointer": "/turn" },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "once-write",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "once-write-checked-out" },
+        "actions": {
+          "$binding": "harness",
+          "pointer": "/native/writeC/actions"
+        }
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "once-after-write",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "once-task" },
+        "match": { "$binding": "harness", "pointer": "/turn" },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "once-before-read",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.transcript",
+        "input": { "path": { "taskId": { "$binding": "once-task" } } },
+        "select": "/data/cursor"
+      },
+      "assert": [{ "pointer": "", "expect": { "present": true } }]
+    },
+    {
+      "id": "once-read",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "once-after-write" },
+        "actions": { "$binding": "harness", "pointer": "/native/readC/actions" }
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "once-after-read",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "once-task" },
+        "match": { "$binding": "harness", "pointer": "/turn" },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "once-recorded",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.transcript",
+        "input": {
+          "path": { "taskId": { "$binding": "once-task" } },
+          "query": { "after": { "$binding": "once-before-read" } }
+        },
+        "select": "/data/items"
+      },
+      "retain": "/0/kind",
+      "capture": [
+        {
+          "as": "once-line-recorded",
+          "pointer": "/*/outputs/result",
+          "pattern": "^(?![\\s\\S]*scenario-c-line-20 of twenty[\\s\\S]*scenario-c-line-20 of twenty)[\\s\\S]*scenario-c-line-20 of twenty"
+        }
+      ],
+      "assert": [{ "pointer": "/*/outputs", "expect": { "maxBytes": 1860 } }]
+    },
+    {
+      "id": "once-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "once-after-read" },
+        "actions": [{ "say": "Read the file back." }]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "once-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": { "$binding": "once-task" },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        { "pointer": "/task/lifecycle", "expect": { "equals": "done" } }
+      ]
+    }
+  ]
+}

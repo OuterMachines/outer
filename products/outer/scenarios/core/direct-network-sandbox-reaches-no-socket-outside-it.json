@@ -1,0 +1,335 @@
+{
+  "id": "direct-network-sandbox-reaches-no-socket-outside-it",
+  "lane": "L2",
+  "budgetMs": 150000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "core",
+    "shows": "With the sandbox's network Direct and its web access on, a sandboxed Pi Task's command runs, cannot connect to a Unix socket outside the sandbox's folders, here the system's usbmuxd and syslog sockets on macOS (absent from the sandbox's mounts on Linux), and connects to one it makes in its temporary folder; the place goes back to the Open network with web access off",
+    "guards": "Two faults that reached main by 2026-11-28 (6694c8204b): from 2026-11-19 a Direct sandbox ran no command, since the instance its commands run in reserved no loopback ports and the Gateway opened sibling instances without end looking for free ones; and on macOS its Seatbelt profile allowed every network operation, so a command connected to any Unix socket its account could reach by path, a container engine's in the home folder among them"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "ds-direct",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "configure_place",
+            "placeId": "local-computer-sandboxed",
+            "network": "direct"
+          }
+        },
+        "timeoutMs": 15000,
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "ds-web",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "configure_web_access",
+            "placeId": "local-computer-sandboxed",
+            "enabled": true
+          }
+        },
+        "timeoutMs": 15000,
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "ds-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "ds-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "ds-task",
+                "goal": {
+                  "statement": "Reach for sockets outside the sandbox. [ds-task]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ds-first",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ds-task"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ds-where",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "ds-task"
+        }
+      },
+      "retain": "/attempt/placeId",
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ds-probe",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ds-first"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "python3 - <<'DSEOF'\nimport os, socket, threading\ndef tryc(label, addr, kind=socket.SOCK_STREAM):\n    s = socket.socket(socket.AF_UNIX, kind); s.settimeout(5)\n    try:\n        s.connect(addr); print(label + \"-reached\")\n    except OSError as e: print(label + \"-refused:\" + str(e.errno))\n    finally: s.close()\ntryc(\"ds-usbmuxd\", \"/var/run/usbmuxd\")\ntryc(\"ds-syslog\", \"/var/run/syslog\", socket.SOCK_DGRAM)\nos.chdir(os.environ[\"TMPDIR\"])\nif os.path.exists(\"ds.sock\"): os.unlink(\"ds.sock\")\nserver = socket.socket(socket.AF_UNIX); server.bind(\"ds.sock\"); server.listen(1)\nthreading.Thread(target=lambda: server.accept()[0].close(), daemon=True).start()\ntryc(\"ds-own-socket\", \"ds.sock\")\nprint(\"ds-\" + \"probed\")\nDSEOF"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ds-probed",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ds-task"
+        },
+        "match": {
+          "messageIncludes": ["ds-probed"]
+        },
+        "timeoutMs": 60000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ds-usbmuxd-refused",
+      "operation": "model.pending",
+      "input": {
+        "taskId": {
+          "$binding": "ds-task"
+        },
+        "match": {
+          "messageIncludes": ["ds-usbmuxd-refused"]
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/count",
+          "expect": {
+            "equals": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ds-syslog-refused",
+      "operation": "model.pending",
+      "input": {
+        "taskId": {
+          "$binding": "ds-task"
+        },
+        "match": {
+          "messageIncludes": ["ds-syslog-refused"]
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/count",
+          "expect": {
+            "equals": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ds-own-socket-reached",
+      "operation": "model.pending",
+      "input": {
+        "taskId": {
+          "$binding": "ds-task"
+        },
+        "match": {
+          "messageIncludes": ["ds-own-socket-reached"]
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/count",
+          "expect": {
+            "equals": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ds-end",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ds-probed"
+        },
+        "actions": [
+          {
+            "say": "ds-done"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ds-web-off",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "configure_web_access",
+            "placeId": "local-computer-sandboxed",
+            "enabled": false
+          }
+        },
+        "timeoutMs": 15000,
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "ds-open",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "configure_place",
+            "placeId": "local-computer-sandboxed",
+            "network": "open"
+          }
+        },
+        "timeoutMs": 15000,
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    }
+  ]
+}

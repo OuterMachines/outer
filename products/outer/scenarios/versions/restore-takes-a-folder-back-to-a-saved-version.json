@@ -1,0 +1,1070 @@
+{
+  "id": "restore-takes-a-folder-back-to-a-saved-version",
+  "lane": "L1",
+  "budgetMs": 30000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "versions",
+    "shows": "A Task writes a.txt in a Git Folder without a checkout and saves v1 with a note, then changes a.txt, adds b.txt and saves v2; versions lists v2 before v1 with the note, as the Task's own versions and not the Folder's. Restoring the whole Folder to v1 answers that what it replaced is kept as v3, after which the Task reads a.txt as at v1 and no b.txt, and versions lists v3 as what a restore replaced; restoring to v3 undoes it, the Task reads b.txt again, and its merge at the call lands a.txt and b.txt as they were before the first restore in the person's folder"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "vs-person",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "vs-person",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "vs-person",
+                "goal": {
+                  "statement": "Work on the Space's files as the messages say. [vs-person]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "vs-person-first",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "vs-person"
+        },
+        "match": {
+          "messageIncludes": ["[vs-person]"]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "vs-person-running",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "vs-person"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "vs-person-make",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "vs-person-first"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "exec 2>&1; mkdir -p temporary/vs-repo && cd temporary/vs-repo && echo one > a.txt && git init -q -b main . && git config user.name person && git config user.email person@example.invalid && git add -A && git commit -qm seed && echo made=$(pwd -P)=here"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "vs-person-made",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "vs-person"
+        },
+        "match": {
+          "messageIncludes": ["[vs-person]", "made=/"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ],
+      "capture": [
+        {
+          "as": "vs-folder",
+          "pointer": "/0/conversation/messages/*/parts/*/text",
+          "pattern": "made=(/[^=\\n]+)=here"
+        }
+      ]
+    },
+    {
+      "id": "vs-committer",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.plugins.accounts.change",
+        "input": {
+          "path": {
+            "pluginId": "git"
+          },
+          "body": {
+            "action": "add",
+            "kindId": "git-commits",
+            "secret": "person <person@example.invalid>",
+            "fields": {
+              "name": "person",
+              "email": "person@example.invalid"
+            }
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "vs-space",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.update",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "workingDirectory": {
+              "$binding": "vs-folder"
+            }
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "vs-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "vs-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "vs-task",
+                "goal": {
+                  "statement": "Work on the Space's files as the messages say. [vs-task]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "vs-task-first",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "vs-task"
+        },
+        "match": {
+          "messageIncludes": ["[vs-task]"]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "vs-task-write-one",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "vs-task-first"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "write",
+              "path": "vs-repo/a.txt",
+              "text": "a at the first cut\n"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "vs-task-write-one-said",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "vs-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "[vs-task]",
+            "vs-repo/a.txt on your own branch of vs-repo/"
+          ]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "vs-task-save-one",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "vs-task-write-one-said"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "save",
+              "folders": ["vs-repo"],
+              "note": "first cut"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "vs-task-save-one-said",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "vs-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "[vs-task]",
+            "Saved v1 of your branch of vs-repo, ",
+            "first cut",
+            "it is your branch's version, not the Folder's"
+          ]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "vs-task-write-two",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "vs-task-save-one-said"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "write",
+              "path": "vs-repo/a.txt",
+              "text": "a after the first cut\n"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "vs-task-write-two-said",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "vs-task"
+        },
+        "match": {
+          "messageIncludes": ["[vs-task]", "No file was copied"]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "vs-task-write-new",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "vs-task-write-two-said"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "write",
+              "path": "vs-repo/b.txt",
+              "text": "b after the first cut\n"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "vs-task-write-new-said",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "vs-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "[vs-task]",
+            "Made vs-repo/b.txt on your own branch of vs-repo/"
+          ]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "vs-task-save-two",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "vs-task-write-new-said"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "save",
+              "folders": ["vs-repo"]
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "vs-task-save-two-said",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "vs-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "[vs-task]",
+            "Saved v2 of your branch of vs-repo."
+          ]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "vs-task-versions",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "vs-task-save-two-said"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "versions"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "vs-task-versions-said",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "vs-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "[vs-task]",
+            "Your branch's versions, newest first; these are yours, not the Folder's own versions. v2 saved",
+            "; v1 saved in turn 1 ",
+            "first cut"
+          ]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "vs-task-restore",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "vs-task-versions-said"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "restore",
+              "to": "v1",
+              "paths": ["vs-repo"]
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "vs-task-restore-said",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "vs-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "[vs-task]",
+            "to v1 of your branch.",
+            "What it replaced is kept as v3 of your branch"
+          ]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "vs-task-read-a",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "vs-task-restore-said"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "read",
+              "path": "vs-repo/a.txt"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "vs-task-read-a-said",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "vs-task"
+        },
+        "match": {
+          "messageIncludes": ["[vs-task]", "a at the first cut"]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "vs-task-read-b",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "vs-task-read-a-said"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "read",
+              "path": "vs-repo/b.txt"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "vs-task-read-b-said",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "vs-task"
+        },
+        "match": {
+          "messageIncludes": ["[vs-task]", "vs-repo/b.txt does not exist"]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "vs-task-listed",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "vs-task-read-b-said"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "versions"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "vs-task-listed-said",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "vs-task"
+        },
+        "match": {
+          "messageIncludes": ["[vs-task]", "v3 what a restore replaced"]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "vs-task-undo",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "vs-task-listed-said"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "restore",
+              "to": "v3",
+              "paths": ["all"]
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "vs-task-undo-said",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "vs-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "[vs-task]",
+            "to v3 of your branch.",
+            "What it replaced is kept as v4 of your branch"
+          ]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "vs-task-read-back",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "vs-task-undo-said"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "read",
+              "path": "vs-repo/b.txt"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "vs-task-read-back-said",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "vs-task"
+        },
+        "match": {
+          "messageIncludes": ["[vs-task]", "b after the first cut"]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "vs-task-merge",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "vs-task-read-back-said"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "merge"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "vs-task-merged",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "vs-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "[vs-task]",
+            "Merged your changes into vs-repo as "
+          ]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "vs-task-end",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "vs-task-merged"
+        },
+        "actions": [
+          {
+            "say": "Merged."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "vs-task-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "vs-task"
+        },
+        "timeoutMs": 25000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    },
+    {
+      "id": "vs-person-look",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "vs-person-made"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "exec 2>&1; cd temporary/vs-repo; echo holds=$(cat a.txt)+$(cat b.txt); cd ../.."
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "vs-person-looked",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "vs-person"
+        },
+        "match": {
+          "messageIncludes": [
+            "[vs-person]",
+            "holds=a after the first cut+b after the first cut"
+          ]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "vs-person-end",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "vs-person-looked"
+        },
+        "actions": [
+          {
+            "say": "Done."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "vs-person-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "vs-person"
+        },
+        "timeoutMs": 25000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    }
+  ]
+}

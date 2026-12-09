@@ -1,0 +1,247 @@
+{
+  "id": "task-goes-quiet-before-its-place-session-idles",
+  "lane": "L2",
+  "budgetMs": 150000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "latency-paths",
+    "shows": "A standing Task answers a first message by writing a file with its harness's own tool, so its place session opens and the write runs there, then ends its turn and goes quiet. A minute later its place session is still open: the Gateway has not closed it as idle",
+    "reports": [],
+    "cannotAssert": "Only that the place session is not closed as idle within a minute of quiet; when it does close is place-session-idles-out's to see"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "ic-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "ic-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "ic-task",
+                "goal": {
+                  "statement": "Answer idle-close-one by writing one file, then briefly, and wait for the next turn.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed",
+                "standing": true
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId",
+        "correlationId": "ic-task"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ic-request-one",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ic-task"
+        },
+        "match": {
+          "messageIncludes": ["idle-close-one"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ic-first",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "ic-task"
+        }
+      },
+      "retain": "/attempt/attemptId",
+      "assert": [
+        {
+          "pointer": "/attempt/number",
+          "expect": {
+            "equals": 1
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ic-command",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ic-request-one"
+        },
+        "actions": {
+          "$binding": "harness",
+          "pointer": "/native/writeA/actions"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ic-request-after-command",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ic-task"
+        },
+        "match": {
+          "messageIncludes": ["idle-close-one"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ic-answer-one",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ic-request-after-command"
+        },
+        "actions": [
+          {
+            "say": "idle-close-reply-one"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ic-first-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "ic-task"
+        },
+        "attemptId": {
+          "$binding": "ic-first"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/attempt/outcome",
+      "assert": [
+        {
+          "pointer": "/attempt/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ic-quiet-mark",
+      "operation": "env.logs",
+      "input": {
+        "maxCharacters": 1
+      },
+      "retain": "/cursor",
+      "assert": [
+        {
+          "pointer": "/cursor",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ic-still-open",
+      "operation": "wait",
+      "input": {
+        "kind": "log",
+        "match": {
+          "$concat": [
+            "\"taskId\": \"",
+            {
+              "$binding": "ic-task"
+            },
+            "\",\n  \"placeId\": \"local-computer-sandboxed\",\n  \"why\": \"idle\""
+          ]
+        },
+        "after": {
+          "$binding": "ic-quiet-mark"
+        },
+        "timeoutMs": 60000
+      },
+      "expectError": "deadline_exceeded",
+      "assert": [
+        {
+          "pointer": "/error/code",
+          "expect": {
+            "equals": "deadline_exceeded"
+          }
+        }
+      ]
+    }
+  ]
+}

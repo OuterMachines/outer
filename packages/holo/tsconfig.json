@@ -1,0 +1,12 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "paths": {
+      "#holo/*": ["./src/*.ts"],
+      "#holo-manifest": ["./package.json"],
+      "#holo-scenarios/*": ["./scenarios/*.ts"]
+    },
+    "types": ["bun"]
+  },
+  "include": ["src/**/*.ts", "scenarios/**/*.ts", "vitest.config.ts"]
+}

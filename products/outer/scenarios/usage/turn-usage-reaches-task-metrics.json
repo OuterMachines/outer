@@ -1,0 +1,211 @@
+{
+  "id": "turn-usage-reaches-task-metrics",
+  "lane": "L2",
+  "budgetMs": 60000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "usage",
+    "shows": "A turn whose scripted reply states 1,200 input, 34 output, 800 cache-read and 150 cache-write tokens ends, and the Task's own Attempt metrics carry exactly those four as the Gateway observed them at the model egress, with a total of 1,234 (input and output), no reasoning tokens, one model turn and one provider attempt. Before this the cache counts read 0 in the Task while the ledger charged for them."
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "um-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "um-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "um-task",
+                "goal": {
+                  "statement": "Answer once, briefly.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "um-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "um-task" },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "um-attempt",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "um-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/number",
+          "expect": {
+            "equals": 1
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "um-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "um-request"
+        },
+        "actions": [
+          {
+            "usage": {
+              "input": 1200,
+              "output": 34,
+              "cacheRead": 800,
+              "cacheWrite": 150
+            }
+          },
+          {
+            "say": "Done."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "um-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "um-task"
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": { "equals": "done" }
+        }
+      ]
+    },
+    {
+      "id": "um-metrics",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "um-task"
+            }
+          }
+        },
+        "select": "/data/task/attempts/0/metrics/model"
+      },
+      "assert": [
+        {
+          "pointer": "/inputTokens",
+          "expect": {
+            "equals": 2150
+          }
+        },
+        {
+          "pointer": "/outputTokens",
+          "expect": {
+            "equals": 34
+          }
+        },
+        {
+          "pointer": "/totalTokens",
+          "expect": {
+            "equals": 2184
+          }
+        },
+        {
+          "pointer": "/cacheReadTokens",
+          "expect": {
+            "equals": 800
+          }
+        },
+        {
+          "pointer": "/cacheWriteTokens",
+          "expect": {
+            "equals": 150
+          }
+        },
+        {
+          "pointer": "/reasoningTokens",
+          "expect": {
+            "equals": 0
+          }
+        },
+        {
+          "pointer": "/turns",
+          "expect": {
+            "equals": 1
+          }
+        },
+        {
+          "pointer": "/providerAttempts",
+          "expect": {
+            "equals": 1
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,1143 @@
+{
+  "id": "attached-own-computer-is-a-fallback-until-detached",
+  "lane": "L2",
+  "budgetMs": 190000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "core",
+    "step": "execution-core 4A",
+    "shows": "A place attached to a Space is one its Tasks may run in. With the sandbox chosen as the default and the person's own computer still attached, the settings read shows the order for agents and for programs as the sandbox, chosen, then the own computer, there only because it is attached. The Space has no harness enabled while it is in that state, so nothing can start or be prewarmed there. Once the own computer is detached, and only then, the harness is enabled the order is the sandbox alone, and only then a Task edits a file and merges its change with task_files merge, and a dependent Task reads it, and a program Task runs: every Attempt of the three Tasks ran in the sandbox",
+    "cannotAssert": "The fallback itself, a failed sandbox start that then runs on the own computer, cannot be shown by a run on this Mac. That a placement elsewhere keeps the record of the refusal on the Attempt was read in the code and not run"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "kc-space",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.create",
+        "input": {
+          "body": {
+            "slug": "kept-confined",
+            "displayName": "Kept confined"
+          }
+        },
+        "select": "/data/space/id"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "kc-local-computer",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.enable",
+        "input": {
+          "path": {
+            "pluginId": "local-computer"
+          },
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "commandId": "kc-local-computer",
+            "reason": "isolated scripted model scenario",
+            "occurredAt": "2026-10-12T00:00:00.000Z",
+            "space": "kept-confined"
+          }
+        },
+        "select": "/data/action"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "kc-attach-sandbox",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "kept-confined"
+          },
+          "body": {
+            "kind": "attach_place",
+            "placeId": "local-computer-sandboxed"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "kc-sandbox-asks",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "kept-confined"
+          },
+          "body": {
+            "kind": "configure_place_permissions",
+            "placeId": "local-computer-sandboxed",
+            "choice": "ask_for_approval",
+            "commandRules": []
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "kc-sandbox-default",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "kept-confined"
+          },
+          "body": {
+            "kind": "set_default_place",
+            "placeId": "local-computer-sandboxed"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "kc-own-computer-attached",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.get",
+        "input": {
+          "path": {
+            "spaceSlug": "kept-confined"
+          }
+        },
+        "select": "/data/places"
+      },
+      "retain": "/*/placeId",
+      "assert": [
+        {
+          "pointer": "/*/placeId",
+          "expect": {
+            "equals": [
+              "local-computer-sandboxed",
+              "local-computer-unsafe",
+              "local-computer"
+            ]
+          }
+        },
+        {
+          "pointer": "/*/attached",
+          "expect": {
+            "equals": [true, false, true]
+          }
+        },
+        {
+          "pointer": "/*/isDefault",
+          "expect": {
+            "equals": [true, false, false]
+          }
+        }
+      ]
+    },
+    {
+      "id": "kc-order-own-computer-behind",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.get",
+        "input": {
+          "path": {
+            "spaceSlug": "kept-confined"
+          }
+        },
+        "select": "/data/placeOrder"
+      },
+      "assert": [
+        {
+          "pointer": "/agents/chosen",
+          "expect": {
+            "equals": true
+          }
+        },
+        {
+          "pointer": "/agents/places/*/placeId",
+          "expect": {
+            "equals": ["local-computer-sandboxed", "local-computer"]
+          }
+        },
+        {
+          "pointer": "/programs/chosen",
+          "expect": {
+            "equals": true
+          }
+        },
+        {
+          "pointer": "/programs/places/*/placeId",
+          "expect": {
+            "equals": ["local-computer-sandboxed", "local-computer"]
+          }
+        },
+        {
+          "pointer": "/agents/places/*/chosen",
+          "expect": {
+            "equals": [true, false]
+          }
+        },
+        {
+          "pointer": "/programs/places/*/chosen",
+          "expect": {
+            "equals": [true, false]
+          }
+        }
+      ]
+    },
+    {
+      "id": "kc-detach-own-computer",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "kept-confined"
+          },
+          "body": {
+            "kind": "detach_place",
+            "placeId": "local-computer"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "kc-attached",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.get",
+        "input": {
+          "path": {
+            "spaceSlug": "kept-confined"
+          }
+        },
+        "select": "/data/places"
+      },
+      "retain": "/*/placeId",
+      "assert": [
+        {
+          "pointer": "/*/placeId",
+          "expect": {
+            "equals": [
+              "local-computer-sandboxed",
+              "local-computer-unsafe",
+              "local-computer"
+            ]
+          }
+        },
+        {
+          "pointer": "/*/attached",
+          "expect": {
+            "equals": [true, false, false]
+          }
+        },
+        {
+          "pointer": "/*/isDefault",
+          "expect": {
+            "equals": [true, false, false]
+          }
+        }
+      ]
+    },
+    {
+      "id": "kc-anthropic",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.enable",
+        "input": {
+          "path": {
+            "pluginId": "anthropic"
+          },
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "commandId": "kc-anthropic",
+            "reason": "isolated scripted model scenario",
+            "occurredAt": "2026-10-12T00:00:00.000Z",
+            "space": "kept-confined"
+          }
+        },
+        "select": "/data/action"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "kc-pi",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.enable",
+        "input": {
+          "path": {
+            "pluginId": "pi"
+          },
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "commandId": "kc-pi",
+            "reason": "isolated scripted model scenario",
+            "occurredAt": "2026-10-12T00:00:00.000Z",
+            "space": "kept-confined"
+          }
+        },
+        "select": "/data/action"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "kc-execution",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "kept-confined"
+          },
+          "body": {
+            "kind": "select_execution",
+            "choiceId": "[\"pi\",\"pi-model\",\"anthropic:claude-haiku-4-5\"]"
+          }
+        },
+        "select": "/data/selectedChoiceId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "kc-order-sandbox-alone",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.get",
+        "input": {
+          "path": {
+            "spaceSlug": "kept-confined"
+          }
+        },
+        "select": "/data/placeOrder"
+      },
+      "assert": [
+        {
+          "pointer": "/agents/chosen",
+          "expect": {
+            "equals": true
+          }
+        },
+        {
+          "pointer": "/agents/places/*/placeId",
+          "expect": {
+            "equals": ["local-computer-sandboxed"]
+          }
+        },
+        {
+          "pointer": "/programs/chosen",
+          "expect": {
+            "equals": true
+          }
+        },
+        {
+          "pointer": "/programs/places/*/placeId",
+          "expect": {
+            "equals": ["local-computer-sandboxed"]
+          }
+        },
+        {
+          "pointer": "/agents/places/*/chosen",
+          "expect": {
+            "equals": [true]
+          }
+        },
+        {
+          "pointer": "/programs/places/*/chosen",
+          "expect": {
+            "equals": [true]
+          }
+        }
+      ]
+    },
+    {
+      "id": "kc-merge-tree",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "kc-merge-tree",
+            "space": {
+              "$binding": "kc-space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "kc-merge-producer",
+                "goal": {
+                  "statement": "Write one file with your own write tool, then finish.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                }
+              },
+              {
+                "key": "kc-merge-consumer",
+                "goal": {
+                  "statement": "Read the file the first Task wrote.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "dependsOn": [
+                  {
+                    "key": "kc-merge-producer"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "select": "/data/created"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 2
+          }
+        },
+        {
+          "pointer": "/0/key",
+          "expect": {
+            "equals": "kc-merge-producer"
+          }
+        },
+        {
+          "pointer": "/1/key",
+          "expect": {
+            "equals": "kc-merge-consumer"
+          }
+        }
+      ]
+    },
+    {
+      "id": "kc-merge-producer-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "kc-merge-tree", "pointer": "/0/taskId" },
+        "match": {
+          "messageIncludes": [
+            "Write one file with your own write tool, then finish."
+          ],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "kc-merge-producer-running",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "kc-merge-tree",
+          "pointer": "/0/taskId"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/endedAt",
+          "expect": {
+            "present": false
+          }
+        },
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "present": false
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "kc-merge-consumer-waits",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "kc-merge-tree",
+          "pointer": "/1/taskId"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt",
+          "expect": {
+            "present": false
+          }
+        },
+        {
+          "pointer": "/dependencies/taskIds",
+          "expect": {
+            "equals": [
+              {
+                "$binding": "kc-merge-tree",
+                "pointer": "/0/taskId"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "kc-merge-write-checkout",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "kc-merge-producer-request" },
+        "actions": {
+          "$binding": "harness",
+          "pointer": "/outer/checkout/actions"
+        }
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "kc-merge-write-checked-out",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "kc-merge-tree", "pointer": "/0/taskId" },
+        "match": {
+          "messageIncludes": [
+            "Write one file with your own write tool, then finish."
+          ],
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "kc-merge-write",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "kc-merge-write-checked-out" },
+        "actions": {
+          "$binding": "harness",
+          "pointer": "/native/writeB/actions"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "kc-merge-producer-after-write",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "kc-merge-tree", "pointer": "/0/taskId" },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "kc-merge-folder",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "kc-merge-tree",
+              "pointer": "/0/taskId"
+            }
+          }
+        },
+        "select": "/data/task/folderBindings/primaryFolderId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "kc-merge-edit-bytes",
+      "operation": "verify.effect",
+      "input": {
+        "kind": "file",
+        "taskId": { "$binding": "kc-merge-tree", "pointer": "/0/taskId" },
+        "path": {
+          "$concat": [
+            "folder",
+            "/",
+            {
+              "$binding": "harness",
+              "pointer": "/native/writeB/path"
+            }
+          ]
+        },
+        "equals": {
+          "$binding": "harness",
+          "pointer": "/native/writeB/content"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "passed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "kc-merge-consumer-still-waits",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "kc-merge-tree",
+          "pointer": "/1/taskId"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt",
+          "expect": {
+            "present": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "kc-merge-producer-merges",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "kc-merge-producer-after-write" },
+        "actions": { "$binding": "harness", "pointer": "/outer/merge/actions" }
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "kc-merge-producer-after-merge",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "kc-merge-tree", "pointer": "/0/taskId" },
+        "match": { "$binding": "harness", "pointer": "/turn" },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "kc-merge-producer-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "kc-merge-producer-after-merge"
+        },
+        "actions": [
+          {
+            "say": "Wrote the file."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "kc-merge-producer-settled",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "settled": true,
+        "taskId": {
+          "$binding": "kc-merge-tree",
+          "pointer": "/0/taskId"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "kc-merge-consumer-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "kc-merge-tree", "pointer": "/1/taskId" },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "kc-merge-consumer-running",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "kc-merge-tree",
+          "pointer": "/1/taskId"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/endedAt",
+          "expect": {
+            "present": false
+          }
+        },
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "present": false
+          }
+        },
+        {
+          "pointer": "/attempt/number",
+          "expect": {
+            "equals": 1
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "kc-merge-consumer-started-from",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "kc-merge-tree",
+              "pointer": "/1/taskId"
+            }
+          }
+        },
+        "select": "/data/task"
+      },
+      "retain": "/status",
+      "assert": [
+        {
+          "pointer": "/attempts",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/attempts/0/dependencyResults",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/attempts/0/dependencyResults/0/taskId",
+          "expect": {
+            "equals": {
+              "$binding": "kc-merge-tree",
+              "pointer": "/0/taskId"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "kc-merge-read-checkout",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "kc-merge-consumer-request" },
+        "actions": {
+          "$binding": "harness",
+          "pointer": "/outer/checkout/actions"
+        }
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "kc-merge-read-checked-out",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "kc-merge-tree", "pointer": "/1/taskId" },
+        "match": { "$binding": "harness", "pointer": "/turn" },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "kc-merge-read",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "kc-merge-read-checked-out" },
+        "actions": {
+          "$binding": "harness",
+          "pointer": "/native/readB/actions"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "kc-merge-consumer-read-result",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "kc-merge-tree", "pointer": "/1/taskId" },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "capture": [
+        {
+          "as": "kc-merge-bytes-read",
+          "pointer": "/0/conversation/messages/*/parts/*/text",
+          "pattern": "scenario-b-ok"
+        }
+      ],
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "kc-merge-consumer-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "kc-merge-consumer-read-result"
+        },
+        "actions": [
+          {
+            "say": "Read the merged file."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "kc-merge-consumer-settled",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "kc-merge-tree",
+          "pointer": "/1/taskId"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": { "equals": "done" }
+        }
+      ]
+    },
+    {
+      "id": "kc-producer-attempts-in-sandbox",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "kc-merge-tree",
+              "pointer": "/0/taskId"
+            }
+          }
+        },
+        "select": "/data/task/attempts"
+      },
+      "retain": "/*/place/placeId",
+      "assert": [
+        {
+          "pointer": "/*/place/placeId",
+          "expect": {
+            "everyEquals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/*/place/placeId",
+          "expect": {
+            "noneEquals": "local-computer"
+          }
+        }
+      ]
+    },
+    {
+      "id": "kc-consumer-attempts-in-sandbox",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "kc-merge-tree",
+              "pointer": "/1/taskId"
+            }
+          }
+        },
+        "select": "/data/task/attempts"
+      },
+      "retain": "/*/place/placeId",
+      "assert": [
+        {
+          "pointer": "/*/place/placeId",
+          "expect": {
+            "everyEquals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/*/place/placeId",
+          "expect": {
+            "noneEquals": "local-computer"
+          }
+        }
+      ]
+    },
+    {
+      "id": "kc-program",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "kc-program",
+            "space": { "$binding": "kc-space" },
+            "roots": true,
+            "trees": [
+              {
+                "key": "kc-program",
+                "goal": {
+                  "statement": "Report without a model. [kept-confined]",
+                  "details": null
+                },
+                "executor": {
+                  "kind": "program",
+                  "language": "shell",
+                  "source": "printf kept-confined-program-ran"
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [{ "pointer": "", "expect": { "present": true } }]
+    },
+    {
+      "id": "kc-program-settled",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "settled": true,
+        "taskId": { "$binding": "kc-program" },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        { "pointer": "/task/outcome", "expect": { "equals": "succeeded" } },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": { "equals": "local-computer-sandboxed" }
+        }
+      ]
+    },
+    {
+      "id": "kc-space-tasks",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.list",
+        "input": { "query": { "spaceSlug": "kept-confined" } },
+        "select": "/data/task"
+      },
+      "retain": "/*/taskId",
+      "assert": [
+        {
+          "pointer": "/*/attempts/0/place/placeId",
+          "expect": { "noneEquals": "local-computer" }
+        },
+        {
+          "pointer": "/*/attempts/0/place/placeId",
+          "expect": { "contains": "local-computer-sandboxed" }
+        }
+      ]
+    },
+    {
+      "id": "kc-program-attempt-in-sandbox",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": { "path": { "taskId": { "$binding": "kc-program" } } },
+        "select": "/data/task"
+      },
+      "retain": "/executor",
+      "assert": [
+        { "pointer": "/attempts", "expect": { "length": 1 } },
+        {
+          "pointer": "/attempts/0/place/placeId",
+          "expect": { "equals": "local-computer-sandboxed" }
+        },
+        { "pointer": "/executor/kind", "expect": { "equals": "program" } }
+      ]
+    }
+  ]
+}

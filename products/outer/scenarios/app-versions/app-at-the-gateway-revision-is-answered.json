@@ -1,0 +1,36 @@
+{
+  "id": "app-at-the-gateway-revision-is-answered",
+  "lane": "L1",
+  "budgetMs": 20000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "app-versions",
+    "shows": "The Gateway's health read names the contract revision it speaks, and an app that declares that revision is answered its Space list as it asked"
+  },
+  "requires": ["space"],
+  "steps": [
+    {
+      "id": "aa-revision",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "gateway.health",
+        "select": "/data/contractRevision"
+      },
+      "assert": [{ "pointer": "", "expect": { "atLeast": 0 } }]
+    },
+    {
+      "id": "aa-spaces",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "spaces.list",
+        "contractRevision": { "$binding": "aa-revision" },
+        "select": "/data/spaces/*/id"
+      },
+      "assert": [
+        { "pointer": "", "expect": { "contains": { "$binding": "space" } } }
+      ]
+    }
+  ]
+}

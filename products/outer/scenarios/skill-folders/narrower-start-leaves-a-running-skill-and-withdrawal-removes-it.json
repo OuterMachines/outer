@@ -1,0 +1,1234 @@
+{
+  "id": "narrower-start-leaves-a-running-skill-and-withdrawal-removes-it",
+  "lane": "L2",
+  "budgetMs": 300000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "skill-folders",
+    "shows": "A wide Task starts while the outer-docs plugin is on, so its first turn names the outer-docs skill's SKILL.md among the Task's own files, and it is left mid-turn. The plugin is then disabled for the Space, which withdraws the skill. A narrower Task starts in the same Space: it is not told of the skill, takes its turn and is done. The wide Task, still on its first turn, then gets the skill's own header both ways a Task reads a skill: task_files read of the path it was told, and, once task_files checkout has put its skills where its tools work, a read of that path there. A start beside it removed nothing it was using. The wide Task's turn ends and its place is closed by taking its harness away and bringing it back. Its next turn is told it can no longer use the skill, and task_files read of the path gives the copy its checkout put in its Task folder. A kept Task, told of the skill in its first turn and never checked out, is refused it once its place is closed, and its next turn is told it can no longer use the skill. A third Task then starts: it is not told of the skill, task_files read refuses the path, and after a checkout nothing is there"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "wide-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "wide-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "wide-task",
+                "goal": {
+                  "statement": "wide-skills-check: read the outer-docs skill when told to.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed",
+                "standing": true
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId",
+        "correlationId": "wide-task"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "wide-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["wide-skills-check"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ],
+      "capture": [
+        {
+          "as": "outer-docs-path",
+          "pointer": "/0/conversation/system",
+          "pattern": "(\\S+/outer-docs/SKILL\\.md)"
+        }
+      ]
+    },
+    {
+      "id": "wide-attempt",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "wide-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "kept-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "kept-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "kept-task",
+                "goal": {
+                  "statement": "kept-skills-check: say you are ready.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed",
+                "standing": true
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId",
+        "correlationId": "kept-task"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "kept-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["kept-skills-check"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/conversation/system",
+          "expect": {
+            "matches": "outer-docs/SKILL\\.md"
+          }
+        }
+      ]
+    },
+    {
+      "id": "kept-attempt",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "kept-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "kept-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "kept-request"
+        },
+        "actions": [
+          {
+            "say": "Kept done."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "kept-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "kept-task"
+        },
+        "attemptId": {
+          "$binding": "kept-attempt",
+          "pointer": "/attempt/attemptId"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "skill-withdrawn",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.disable",
+        "input": {
+          "path": {
+            "pluginId": "outer-docs"
+          },
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "commandId": "skill-withdrawn",
+            "reason": "skill folder scenario",
+            "occurredAt": "2026-10-13T00:00:00.000Z",
+            "space": "scenarios"
+          }
+        },
+        "select": "/data/action"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "disable"
+          }
+        }
+      ]
+    },
+    {
+      "id": "narrow-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "narrow-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "narrow-task",
+                "goal": {
+                  "statement": "narrow-skills-check: answer in one line.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId",
+        "correlationId": "narrow-task"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "narrow-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["narrow-skills-check"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/conversation/system",
+          "expect": {
+            "matches": "^(?![\\s\\S]*outer-docs/SKILL\\.md)[\\s\\S]*$"
+          }
+        }
+      ]
+    },
+    {
+      "id": "narrow-not-told",
+      "operation": "model.requests",
+      "input": {
+        "match": {
+          "messageIncludes": ["narrow-skills-check"]
+        },
+        "occurrencesOf": ["outer-docs/SKILL.md"]
+      },
+      "assert": [
+        {
+          "pointer": "/requests/0/occurrences/0/count",
+          "expect": {
+            "equals": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "narrow-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "narrow-request"
+        },
+        "actions": [
+          {
+            "say": "Narrow done."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "narrow-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "narrow-task"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    },
+    {
+      "id": "wide-read",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "wide-request"
+        },
+        "actions": [
+          {
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/outer/checkout/actions/0/tool"
+            },
+            "input": {
+              "action": "read",
+              "path": {
+                "$binding": "outer-docs-path"
+              }
+            }
+          },
+          {
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/outer/checkout/actions/0/tool"
+            },
+            "input": {
+              "action": "checkout",
+              "folders": "all"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "wide-after-read",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["wide-skills-check"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "wide-place-read",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "wide-after-read"
+        },
+        "actions": [
+          {
+            "tool": "read",
+            "input": {
+              "path": {
+                "$binding": "outer-docs-path"
+              },
+              "offset": 1,
+              "limit": 2000
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "wide-after-place-read",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["wide-skills-check"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "wide-still-reads",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.transcript",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "wide-task"
+            }
+          }
+        },
+        "select": "/data/items"
+      },
+      "retain": "/0/kind",
+      "capture": [
+        {
+          "as": "wide-own-header",
+          "pointer": "/*/outputs/result",
+          "pattern": "skills, as its harness session holds them[\\s\\S]*(name: outer-docs)"
+        },
+        {
+          "as": "wide-place-header",
+          "pointer": "/*/outputs/result",
+          "pattern": "^---\\n(name: outer-docs)"
+        }
+      ],
+      "assert": [
+        {
+          "pointer": "/*/kind",
+          "expect": {
+            "contains": "tool_call"
+          }
+        }
+      ]
+    },
+    {
+      "id": "wide-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "wide-after-place-read"
+        },
+        "actions": [
+          {
+            "say": "Wide done."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "wide-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "wide-task"
+        },
+        "attemptId": {
+          "$binding": "wide-attempt",
+          "pointer": "/attempt/attemptId"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "harness-off",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.disable",
+        "input": {
+          "path": {
+            "pluginId": {
+              "$binding": "harness",
+              "pointer": "/selection/processorId"
+            }
+          },
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "commandId": "skill-folders-harness-off",
+            "reason": "skill folder scenario",
+            "occurredAt": "2026-10-13T00:00:00.000Z",
+            "space": "scenarios"
+          }
+        },
+        "select": "/data/action"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "disable"
+          }
+        }
+      ]
+    },
+    {
+      "id": "places-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["never-present-places-ended"]
+        },
+        "timeoutMs": 3000
+      },
+      "expectError": "deadline_exceeded",
+      "assert": [
+        {
+          "pointer": "/error/code",
+          "expect": {
+            "equals": "deadline_exceeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "harness-back",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.enable",
+        "input": {
+          "path": {
+            "pluginId": {
+              "$binding": "harness",
+              "pointer": "/selection/processorId"
+            }
+          },
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "commandId": "skill-folders-harness-back",
+            "reason": "skill folder scenario",
+            "occurredAt": "2026-10-13T00:00:00.000Z",
+            "space": "scenarios"
+          }
+        },
+        "select": "/data/action"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "enable"
+          }
+        }
+      ]
+    },
+    {
+      "id": "wide-again",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.turn",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "wide-task"
+            }
+          },
+          "body": {
+            "text": "wide-again-check: read it once more.",
+            "key": "wide-again"
+          }
+        }
+      },
+      "retain": "/ok",
+      "assert": [
+        {
+          "pointer": "/ok",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "wide-again-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": [
+            "wide-again-check",
+            "Skills you can no longer use:\nouter-docs"
+          ]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "wide-again-read",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "wide-again-request"
+        },
+        "actions": [
+          {
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/outer/checkout/actions/0/tool"
+            },
+            "input": {
+              "action": "read",
+              "path": {
+                "$binding": "outer-docs-path"
+              }
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "wide-again-after-read",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["wide-again-check"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "wide-own-removed",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.transcript",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "wide-task"
+            }
+          }
+        },
+        "select": "/data/items"
+      },
+      "retain": "/0/kind",
+      "assert": [
+        {
+          "pointer": "/*/kind",
+          "expect": {
+            "contains": "tool_call"
+          }
+        }
+      ],
+      "capture": [
+        {
+          "as": "wide-checkout-copy",
+          "pointer": "/*/outputs/result",
+          "pattern": "(own files: its skills and the files sent to it, in \\.outer/files/\\.)[\\s\\S]*name: outer-docs"
+        }
+      ]
+    },
+    {
+      "id": "wide-again-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "wide-again-after-read"
+        },
+        "actions": [
+          {
+            "say": "Wide done again."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "kept-again",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.turn",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "kept-task"
+            }
+          },
+          "body": {
+            "text": "kept-again-check: read it once more.",
+            "key": "kept-again"
+          }
+        }
+      },
+      "retain": "/ok",
+      "assert": [
+        {
+          "pointer": "/ok",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "kept-again-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": [
+            "kept-again-check",
+            "Skills you can no longer use:\nouter-docs"
+          ]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "kept-again-read",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "kept-again-request"
+        },
+        "actions": [
+          {
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/outer/checkout/actions/0/tool"
+            },
+            "input": {
+              "action": "read",
+              "path": {
+                "$binding": "outer-docs-path"
+              }
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "kept-again-after-read",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["kept-again-check"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "kept-own-refused",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.transcript",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "kept-task"
+            }
+          }
+        },
+        "select": "/data/items"
+      },
+      "retain": "/0/kind",
+      "assert": [
+        {
+          "pointer": "/*/kind",
+          "expect": {
+            "contains": "tool_call"
+          }
+        }
+      ],
+      "capture": [
+        {
+          "as": "kept-own-refusal",
+          "pointer": "/*/outputs/result",
+          "pattern": "(outer-docs/SKILL\\.md is not among Task \\S+ own files)"
+        }
+      ]
+    },
+    {
+      "id": "kept-again-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "kept-again-after-read"
+        },
+        "actions": [
+          {
+            "say": "Kept done again."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "late-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "late-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "late-task",
+                "goal": {
+                  "statement": "late-skills-check: read the file you are told to.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId",
+        "correlationId": "late-task"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "late-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["late-skills-check"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/conversation/system",
+          "expect": {
+            "matches": "^(?![\\s\\S]*outer-docs/SKILL\\.md)[\\s\\S]*$"
+          }
+        }
+      ]
+    },
+    {
+      "id": "late-not-told",
+      "operation": "model.requests",
+      "input": {
+        "match": {
+          "messageIncludes": ["late-skills-check"]
+        },
+        "occurrencesOf": ["outer-docs/SKILL.md"]
+      },
+      "assert": [
+        {
+          "pointer": "/requests/0/occurrences/0/count",
+          "expect": {
+            "equals": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "late-read",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "late-request"
+        },
+        "actions": [
+          {
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/outer/checkout/actions/0/tool"
+            },
+            "input": {
+              "action": "read",
+              "path": {
+                "$binding": "outer-docs-path"
+              }
+            }
+          },
+          {
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/outer/checkout/actions/0/tool"
+            },
+            "input": {
+              "action": "checkout",
+              "folders": "all"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "late-after-read",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["late-skills-check"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "late-place-read",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "late-after-read"
+        },
+        "actions": [
+          {
+            "tool": "read",
+            "input": {
+              "path": {
+                "$binding": "outer-docs-path"
+              },
+              "offset": 1,
+              "limit": 2000
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "late-after-place-read",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["late-skills-check"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "late-cannot-read",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.transcript",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "late-task"
+            }
+          }
+        },
+        "select": "/data/items"
+      },
+      "assert": [
+        {
+          "pointer": "/*/kind",
+          "expect": {
+            "contains": "tool_call"
+          }
+        }
+      ],
+      "capture": [
+        {
+          "as": "late-own-refusal",
+          "pointer": "/*/outputs/result",
+          "pattern": "(outer-docs/SKILL\\.md is not among Task \\S+ own files)"
+        },
+        {
+          "as": "late-read-refusal",
+          "pointer": "/*/outputs/result",
+          "pattern": "(ENOENT)"
+        }
+      ],
+      "retain": "/0/kind"
+    },
+    {
+      "id": "late-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "late-after-place-read"
+        },
+        "actions": [
+          {
+            "say": "Late done."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "late-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "late-task"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    }
+  ]
+}

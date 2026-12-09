@@ -1,0 +1,2074 @@
+import { installedDesktopShellBridge } from "#internal/desktop-shell-bridge"
+import { OuterClientSpaceNavigation } from "#internal/space-navigation"
+import {
+  type OuterClientSessionCatalogStore,
+  sessionSpaceCatalog,
+} from "#internal/session-catalog"
+import {
+  FoldersChangedFactSchema,
+  foldersChanged,
+  foldersChangedFacts,
+} from "#internal/folder-facts"
+import {
+  Action,
+  Resource,
+  type ResourceObserverPublisher,
+} from "@outer/constellation"
+import { FolderKindRegistrationFieldSchema } from "@outer/gate/contracts/folder-kind-provider"
+import {
+  FOLDER_UPLOAD_SCHEMA_VERSION,
+  type FolderUploadAnswer,
+  FolderUploadAnswerSchema,
+  FolderUploadStepSchema,
+  folderMentionHandle,
+} from "@outer/gate/contracts/folder-upload"
+import {
+  folderNameKey,
+  AccountFolderDefinitionSchema,
+  AccountFoldersSchema,
+} from "@outer/gate/contracts/account-folders"
+import {
+  AccountSettingsViewSchema,
+  AccountSettingsChangeResultSchema,
+  AccountComputersSchema,
+  type AccountSettingsView,
+} from "@outer/gate/contracts/account-settings"
+import {
+  SpaceExecutionSetupResponseSchema,
+  SpaceExecutionSetupSchema,
+} from "@outer/gate/contracts/space-messages"
+import {
+  SpaceExecutionDefaultsSchema,
+  SPACE_EXECUTION_DEFAULTS_SCHEMA_VERSION,
+} from "@outer/gate/contracts/execution-selection"
+import {
+  SpaceCapabilitiesResultSchema,
+  SpaceCreateInputSchema,
+} from "@outer/gate/contracts/spaces"
+import { ComputerPairingOverviewSchema } from "@outer/gate/contracts/computer-pairing"
+import {
+  RetentionJobSchema,
+  SpaceRetentionPreviewSchema,
+  SpaceRetentionStatusSchema,
+} from "@outer/gate/contracts/retention"
+import {
+  SpaceFolderKindListResultSchema,
+  SpaceFolderListResultSchema,
+  SpaceFolderSpaceIdSchema,
+  FolderCaptureSourceSchema,
+} from "@outer/gate/contracts/space-folders"
+import {
+  Context,
+  Effect,
+  Layer,
+  Option,
+  Queue,
+  Result,
+  Schema,
+  Semaphore,
+  Scope,
+  type Types,
+} from "effect"
+import { sendUploadInChunks } from "@outer/sdk/gate/client"
+import {
+  dataUrlBase64,
+  reportFolderUpload,
+  folderUploadProgressOf,
+  watchFolderUploads,
+  whenFolderUploadStopped,
+} from "#internal/folder-upload"
+import { RECORDS_CHANGED_ACCOUNT_FOLDERS_SUBJECT } from "@outer/gate/contracts/runtime-rpc"
+import {
+  personRecordsChanged,
+  watchLiveChanges,
+  type SocketReadsSource,
+} from "#internal/records-changed"
+import * as Hex from "effect/encoding/Hex"
+
+const Text = Schema.Trim.check(Schema.isMinLength(1))
+const CreationSpaceSchema = Schema.Struct({
+  id: Text,
+  slug: Text,
+  displayName: Schema.String,
+  description: Schema.optional(Schema.NullOr(Schema.String)),
+  spaceAvatar: Schema.optional(Schema.NullOr(Schema.String)),
+  spaceColor: Schema.optional(Schema.NullOr(Schema.String)),
+})
+export const CreationCatalogSchema = Schema.Struct({
+  spaces: Schema.Array(CreationSpaceSchema),
+  computers: Schema.Array(
+    Schema.Struct({
+      computerId: Text,
+      name: Schema.String,
+      thisComputer: Schema.Boolean,
+    }),
+  ),
+  folderPicker: Schema.Boolean,
+  execution: Schema.optional(SpaceExecutionSetupSchema),
+  kinds: Schema.Array(
+    Schema.Struct({
+      id: Text,
+      label: Text,
+      description: Schema.String,
+      credentialPolicy: Schema.Literals(["required", "optional", "forbidden"]),
+      fields: Schema.Array(FolderKindRegistrationFieldSchema),
+      supportsFolder: Schema.Boolean,
+    }),
+  ),
+})
+export type CreationCatalog = typeof CreationCatalogSchema.Type
+
+export const CreationInputSchema = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("space"),
+    displayName: Text,
+    description: Schema.String,
+    spaceAvatar: Schema.optional(Schema.String),
+    spaceColor: Schema.optional(Schema.String),
+    executionDefaults: Schema.optional(SpaceExecutionDefaultsSchema),
+    agentId: Schema.optional(Text),
+    folderIds: Schema.optional(Schema.Array(Text)),
+    spacePlugins: Schema.optional(Schema.Array(Text)),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("folder"),
+    spaceIds: Schema.Array(Text),
+    source: Schema.optional(FolderCaptureSourceSchema),
+    kindId: Text,
+    displayName: Text,
+    fields: Schema.Record(
+      Schema.String,
+      Schema.Union([Schema.String, Schema.Boolean]),
+    ),
+    connectionType: Schema.optional(
+      Schema.Literals(["secret_binding", "app_connection", "external_session"]),
+    ),
+    connectionId: Schema.optional(Schema.String),
+  }),
+])
+export type CreationInput = typeof CreationInputSchema.Type
+
+export const makeFolderMentionHandle = folderMentionHandle
+export const AccountFolderPreparationSchema = Schema.Struct({
+  state: Schema.Literals(["preparing", "failed"]),
+  message: Schema.optional(Schema.String),
+})
+export type AccountFolderPreparation =
+  typeof AccountFolderPreparationSchema.Type
+
+export const AccountFolderEntrySchema = Schema.Struct({
+  folderId: Text,
+  displayName: Text,
+  kind: Schema.String,
+  family: Schema.String,
+  owned: Schema.Boolean,
+  generation: Schema.Int,
+  spaceIds: Schema.Array(Text),
+  preparation: Schema.optional(AccountFolderPreparationSchema),
+  localFolder: Schema.optional(Schema.NonEmptyString),
+  folder: Schema.optional(Schema.Boolean),
+  addedAt: Schema.optional(Schema.NonEmptyString),
+})
+export type AccountFolderEntry = typeof AccountFolderEntrySchema.Type
+
+export const AccountFolderListSchema = Schema.Struct({
+  folders: Schema.Array(AccountFolderEntrySchema),
+  spaces: Schema.Array(CreationSpaceSchema),
+})
+export type AccountFolderList = typeof AccountFolderListSchema.Type
+
+export const FolderAttachInputSchema = Schema.Struct({
+  folderId: Text,
+  attach: Schema.Array(Text),
+  detach: Schema.Array(Text),
+})
+export type FolderAttachInput = typeof FolderAttachInputSchema.Type
+
+export const FolderRemoveInputSchema = Schema.Struct({
+  folderId: Text,
+  generation: Schema.Int,
+})
+export type FolderRemoveInput = typeof FolderRemoveInputSchema.Type
+
+export const FolderRenameInputSchema = Schema.Struct({
+  folderId: Text,
+  displayName: Text,
+})
+export type FolderRenameInput = typeof FolderRenameInputSchema.Type
+
+export const SpaceDeleteInputSchema = Schema.Struct({ slug: Text })
+export type SpaceDeleteInput = typeof SpaceDeleteInputSchema.Type
+
+const SpaceFolderInputSchema = Schema.Struct({ slug: Text })
+
+export const CreationCommandSchema = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("catalog") }),
+  Schema.Struct({ kind: Schema.Literal("choose-folder") }),
+  Schema.Struct({ kind: Schema.Literal("account-folders") }),
+  Schema.Struct({ kind: Schema.Literal("spaces") }),
+  Schema.Struct({
+    kind: Schema.Literal("attach-folder"),
+    ...FolderAttachInputSchema.fields,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("remove-folder"),
+    ...FolderRemoveInputSchema.fields,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("rename-folder"),
+    ...FolderRenameInputSchema.fields,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("delete-space"),
+    ...SpaceDeleteInputSchema.fields,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("space-folder"),
+    ...SpaceFolderInputSchema.fields,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("folder-upload-step"),
+    uploadId: Text,
+    computer: Text,
+    step: FolderUploadStepSchema,
+  }),
+  CreationInputSchema,
+])
+export type CreationCommand = typeof CreationCommandSchema.Type
+
+export const CreationFailureSchema = Schema.TaggedStruct("CreationFailure", {
+  message: Schema.String,
+})
+export type CreationFailure = typeof CreationFailureSchema.Type
+export const creationFailure = (
+  message = "Unable to connect. Please try again.",
+): CreationFailure => ({ _tag: "CreationFailure", message })
+
+export const CreationSuccessSchema = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("space"), space: CreationSpaceSchema }),
+  Schema.Struct({
+    kind: Schema.Literal("folder"),
+    folderId: Text,
+    displayName: Text,
+  }),
+])
+export type CreationSuccess = typeof CreationSuccessSchema.Type
+export const PickedCreationFolderSchema = Schema.Struct({
+  kind: Schema.Literal("picked_folder"),
+  path: Schema.NullOr(Text),
+})
+
+export const CreationResultSchema = Schema.Union([
+  PickedCreationFolderSchema,
+  Schema.Struct({
+    kind: Schema.Literal("catalog"),
+    catalog: CreationCatalogSchema,
+  }),
+  CreationSuccessSchema,
+  Schema.Struct({
+    kind: Schema.Literal("account-folders"),
+    list: AccountFolderListSchema,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("spaces"),
+    spaces: Schema.Array(CreationSpaceSchema),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("folder-changed"),
+    folderId: Text,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("space-deleted"),
+    slug: Text,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("space-folder"),
+    path: Schema.NullOr(Text),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("folder-upload"),
+    answer: FolderUploadAnswerSchema,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("failed"),
+    failure: CreationFailureSchema,
+  }),
+])
+export type CreationResult = typeof CreationResultSchema.Type
+export const FolderChangedSchema = Schema.Struct({
+  kind: Schema.Literal("folder-changed"),
+  folderId: Text,
+})
+export const SpaceDeletedSchema = Schema.Struct({
+  kind: Schema.Literal("space-deleted"),
+  slug: Text,
+})
+
+export class OuterClientCreation extends Context.Service<
+  OuterClientCreation,
+  {
+    readonly observe: (
+      publish: ResourceObserverPublisher<typeof CreationCatalogSchema.Encoded>,
+    ) => Effect.Effect<void, CreationFailure, Scope.Scope>
+    readonly chooseFolder: () => Effect.Effect<
+      typeof PickedCreationFolderSchema.Type,
+      CreationFailure
+    >
+    readonly create: (
+      input: CreationInput,
+    ) => Effect.Effect<CreationSuccess, CreationFailure>
+    readonly accountFolders: () => Effect.Effect<
+      AccountFolderList,
+      CreationFailure
+    >
+    readonly preparationChanges?: Effect.Effect<
+      Effect.Effect<void>,
+      never,
+      Scope.Scope
+    >
+    readonly spaces: () => Effect.Effect<
+      AccountFolderList["spaces"],
+      CreationFailure
+    >
+    readonly attachFolder: (
+      input: FolderAttachInput,
+    ) => Effect.Effect<typeof FolderChangedSchema.Type, CreationFailure>
+    readonly removeFolder: (
+      input: FolderRemoveInput,
+    ) => Effect.Effect<typeof FolderChangedSchema.Type, CreationFailure>
+    readonly renameFolder: (
+      input: FolderRenameInput,
+    ) => Effect.Effect<typeof FolderChangedSchema.Type, CreationFailure>
+    readonly deleteSpace: (
+      input: SpaceDeleteInput,
+    ) => Effect.Effect<typeof SpaceDeletedSchema.Type, CreationFailure>
+    readonly spaceFolder: (
+      input: typeof SpaceFolderInputSchema.Type,
+    ) => Effect.Effect<string | null, CreationFailure>
+    readonly uploadStep: (input: {
+      readonly uploadId: string
+      readonly computer: string
+      readonly step: typeof FolderUploadStepSchema.Type
+    }) => Effect.Effect<FolderUploadAnswer>
+  }
+>()("@outer/client/OuterClientCreation") {}
+
+const CreationCatalogInputSchema = Schema.Struct({ refreshKey: Schema.String })
+
+export const CreationCatalogResource = Resource.define({
+  id: "outer.creation.catalog",
+  input: CreationCatalogInputSchema,
+  value: CreationCatalogSchema,
+  failure: CreationFailureSchema,
+  requires: [OuterClientCreation] as const,
+  key: {
+    codec: Schema.String,
+    select: (input) => `creation:${input.refreshKey}`,
+  },
+  mode: "observer",
+  refreshOn: "none",
+  acquire: ({
+    publish,
+  }: {
+    readonly input: typeof CreationCatalogInputSchema.Type
+    readonly key: string
+    readonly publish: ResourceObserverPublisher<
+      typeof CreationCatalogSchema.Encoded
+    >
+  }): Effect.Effect<void, CreationFailure, OuterClientCreation | Scope.Scope> =>
+    Effect.flatMap(OuterClientCreation, (creation) =>
+      creation.observe(publish),
+    ),
+})
+
+export const CreateAction = Action.define({
+  id: "workspace.create",
+  input: CreationInputSchema,
+  success: CreationSuccessSchema,
+  failure: CreationFailureSchema,
+  requires: [OuterClientCreation, OuterClientSpaceNavigation],
+  concurrency: { policy: "serialize" },
+  outcomeFacts: {
+    codec: FoldersChangedFactSchema,
+    map: (result) => (result.kind === "folder" ? foldersChanged : []),
+  },
+  diagnostics: {
+    codec: Schema.Struct({ redacted: Schema.Literal(true) }),
+    map: () => ({ redacted: true }),
+  },
+  failurePresentation: {
+    codec: Schema.Struct({ label: Schema.String }),
+    map: (failure) => ({ label: failure.message }),
+  },
+  run: ({ input }) =>
+    Effect.gen(function* () {
+      const result = yield* (yield* OuterClientCreation).create(input)
+      if (result.kind === "space")
+        yield* (yield* OuterClientSpaceNavigation).openSpace(result.space.slug)
+      return result
+    }),
+})
+
+export const ChooseCreationFolderAction = Action.define({
+  id: "workspace.choose-folder",
+  input: Schema.Struct({}),
+  success: PickedCreationFolderSchema,
+  failure: CreationFailureSchema,
+  requires: [OuterClientCreation],
+  concurrency: { policy: "serialize" },
+  diagnostics: {
+    codec: Schema.Struct({ redacted: Schema.Literal(true) }),
+    map: () => ({ redacted: true }),
+  },
+  failurePresentation: {
+    codec: Schema.Struct({ label: Schema.String }),
+    map: (failure) => ({ label: failure.message }),
+  },
+  run: () =>
+    Effect.flatMap(OuterClientCreation, (creation) => creation.chooseFolder()),
+})
+
+const UploadFolderInputSchema = Schema.Struct({
+  uploadId: Text,
+  computer: Text,
+  displayName: Text,
+  spaceIds: Schema.Array(Text),
+  pack: Schema.instanceOf(Blob),
+})
+export type UploadFolderInput = typeof UploadFolderInputSchema.Type
+
+export const UploadFolderSuccessSchema = Schema.Struct({
+  folderId: Text,
+  displayName: Text,
+  preparing: Schema.Boolean,
+})
+export type UploadFolderSuccess = typeof UploadFolderSuccessSchema.Type
+
+const RECONNECT_TRIES = 24
+const RECONNECT_SPACING = "5 seconds"
+
+type UploadRefusal = Extract<FolderUploadAnswer, { kind: "refused" }>
+
+const reconnectable = (refusal: UploadRefusal) =>
+  refusal.code === "unreachable" ||
+  refusal.code === "chunk_conflict" ||
+  refusal.code === "storage_failure"
+
+export const uploadFolder = (input: UploadFolderInput) =>
+  Effect.gen(function* () {
+    const creation = yield* OuterClientCreation
+    const sizeBytes = input.pack.size
+    const step = (next: typeof FolderUploadStepSchema.Type) =>
+      creation.uploadStep({
+        uploadId: input.uploadId,
+        computer: input.computer,
+        step: next,
+      })
+    const outOfTurn: UploadRefusal = {
+      kind: "refused",
+      code: "unreachable",
+      message: "The computer answered a step of the upload out of turn.",
+    }
+    const status = (answer: FolderUploadAnswer) =>
+      answer.kind === "status"
+        ? Effect.succeed(answer.status)
+        : Effect.fail(answer.kind === "refused" ? answer : outOfTurn)
+    const subtle = globalThis.crypto?.subtle
+    let lastSent = 0
+    const report = (sentBytes: number, reconnecting: boolean) => {
+      lastSent = sentBytes
+      reportFolderUpload(input.uploadId, {
+        phase: "sending",
+        sentBytes,
+        sizeBytes,
+        reconnecting,
+      })
+    }
+    const send = sendUploadInChunks({
+      transport: {
+        start: step({ step: "start", sizeBytes }).pipe(Effect.flatMap(status)),
+        status: step({ step: "status" }).pipe(Effect.flatMap(status)),
+        append: (chunk) =>
+          step({ step: "append", chunk }).pipe(Effect.flatMap(status)),
+        complete: (completion) =>
+          step({
+            step: "complete",
+            ...(completion.expectedContentSha256 === undefined
+              ? {}
+              : { expectedContentSha256: completion.expectedContentSha256 }),
+          }).pipe(Effect.flatMap(status)),
+        retryable: reconnectable,
+      },
+      source: {
+        sizeBytes,
+        read: (offset, length) =>
+          Effect.tryPromise({
+            try: () =>
+              input.pack
+                .slice(offset, offset + length)
+                .arrayBuffer()
+                .then((bytes) => new Uint8Array(bytes)),
+            catch: (): UploadRefusal => ({
+              kind: "refused",
+              code: "content_changed",
+              message:
+                "A file changed or went away while it was being sent. Choose the files again.",
+            }),
+          }),
+      },
+      encodeChunk: dataUrlBase64,
+      ...(subtle === undefined
+        ? {}
+        : {
+            chunkDigest: (bytes: Uint8Array) =>
+              Effect.tryPromise(() =>
+                subtle.digest("SHA-256", new Uint8Array(bytes)),
+              ).pipe(
+                Effect.map(
+                  (digest) => `sha256:${Hex.encode(new Uint8Array(digest))}`,
+                ),
+                Effect.orElseSucceed(() => null),
+              ),
+          }),
+      onProgress: (sentBytes) => report(sentBytes, false),
+    })
+    const patient = Effect.gen(function* () {
+      for (let tries = 0; ; tries += 1) {
+        const sent = yield* Effect.result(send)
+        if (Result.isSuccess(sent)) return sent.success
+        const failure = sent.failure
+        if (!("kind" in failure))
+          return yield* Effect.fail(creationFailure(failure.message))
+        if (!reconnectable(failure) || tries >= RECONNECT_TRIES)
+          return yield* Effect.fail(
+            creationFailure(
+              reconnectable(failure)
+                ? `${failure.message} Try again to pick up where it stopped.`
+                : failure.message,
+            ),
+          )
+        report(
+          (yield* Effect.option(
+            step({ step: "status" }).pipe(Effect.flatMap(status)),
+          )).pipe(
+            Option.map((current) => current.receivedBytes),
+            Option.getOrElse(() => lastSent),
+          ),
+          true,
+        )
+        yield* Effect.sleep(RECONNECT_SPACING)
+      }
+    })
+    const stopped = Effect.callback<void>((resume) =>
+      Effect.sync(
+        whenFolderUploadStopped(input.uploadId, () => resume(Effect.void)),
+      ),
+    )
+    report(0, false)
+    const reference = yield* Effect.raceFirst(
+      patient.pipe(Effect.map(Option.some)),
+      stopped.pipe(Effect.as(Option.none())),
+    )
+    if (Option.isNone(reference)) {
+      yield* step({ step: "cancel" })
+      return yield* Effect.fail(
+        creationFailure("You stopped sending the files. Nothing was kept."),
+      )
+    }
+    reportFolderUpload(input.uploadId, {
+      phase: "creating",
+      sentBytes: sizeBytes,
+      sizeBytes,
+      reconnecting: false,
+    })
+    const created = yield* step({
+      step: "create",
+      contentSha256: reference.value.contentSha256,
+      displayName: input.displayName,
+      attachTo: yield* Schema.decodeUnknownEffect(
+        Schema.Array(SpaceFolderSpaceIdSchema),
+      )(input.spaceIds).pipe(
+        Effect.mapError(() =>
+          creationFailure("One of the chosen Spaces could not be used."),
+        ),
+      ),
+    })
+    if (created.kind === "created")
+      return {
+        folderId: created.folderId,
+        displayName: created.displayName,
+        preparing: created.preparing,
+      } satisfies UploadFolderSuccess
+    return yield* Effect.fail(
+      creationFailure(
+        created.kind === "refused"
+          ? created.message
+          : "The files arrived, but the folder was not created.",
+      ),
+    )
+  }).pipe(
+    Effect.ensuring(
+      Effect.sync(() => reportFolderUpload(input.uploadId, undefined)),
+    ),
+  )
+
+const FolderUploadProgressInputSchema = Schema.Struct({
+  uploadId: Schema.String,
+})
+
+const FolderUploadProgressSchema = Schema.NullOr(
+  Schema.Struct({
+    phase: Schema.Literals(["sending", "creating"]),
+    sentBytes: Schema.Number,
+    sizeBytes: Schema.Number,
+    reconnecting: Schema.Boolean,
+  }),
+)
+
+export const FolderUploadProgressResource = Resource.define({
+  id: "outer.folder-upload.progress",
+  input: FolderUploadProgressInputSchema,
+  value: FolderUploadProgressSchema,
+  failure: CreationFailureSchema,
+  requires: [] as const,
+  key: {
+    codec: Schema.String,
+    select: (input: typeof FolderUploadProgressInputSchema.Type) =>
+      input.uploadId,
+  },
+  mode: "observer",
+  refreshOn: "none",
+  acquire: (input: {
+    readonly input: typeof FolderUploadProgressInputSchema.Type
+    readonly key: string
+    readonly publish: ResourceObserverPublisher<
+      typeof FolderUploadProgressSchema.Encoded
+    >
+  }): Effect.Effect<void, CreationFailure, Scope.Scope> =>
+    Effect.gen(function* () {
+      const changes = yield* Queue.sliding<void>(1)
+      const release = watchFolderUploads(() =>
+        Queue.offerUnsafe(changes, undefined),
+      )
+      yield* Effect.addFinalizer(() => Effect.sync(release))
+      yield* input.publish.initial(folderUploadProgressOf(input.key) ?? null)
+      yield* input.publish.drain
+      return yield* Queue.take(changes).pipe(
+        Effect.andThen(
+          Effect.suspend(() =>
+            input.publish.live(folderUploadProgressOf(input.key) ?? null),
+          ),
+        ),
+        Effect.forever,
+      )
+    }),
+})
+
+export const UploadFolderAction = Action.define({
+  id: "workspace.upload-folder",
+  input: UploadFolderInputSchema,
+  success: UploadFolderSuccessSchema,
+  failure: CreationFailureSchema,
+  requires: [OuterClientCreation],
+  concurrency: { policy: "parallel" },
+  outcomeFacts: {
+    codec: FoldersChangedFactSchema,
+    map: () => foldersChanged,
+  },
+  diagnostics: {
+    codec: Schema.Struct({ redacted: Schema.Literal(true) }),
+    map: () => ({ redacted: true }),
+  },
+  failurePresentation: {
+    codec: Schema.Struct({ label: Schema.String }),
+    map: (failure) => ({ label: failure.message }),
+  },
+  run: ({ input }) => uploadFolder(input),
+})
+
+const RevealPathInputSchema = Schema.Struct({
+  path: Schema.NonEmptyString,
+})
+
+export const RevealPathAction = Action.define({
+  id: "workspace.reveal-path",
+  input: RevealPathInputSchema,
+  success: Schema.Void,
+  failure: CreationFailureSchema,
+  requires: [],
+  concurrency: { policy: "serialize" },
+  diagnostics: {
+    codec: Schema.Struct({ redacted: Schema.Literal(true) }),
+    map: () => ({ redacted: true }),
+  },
+  failurePresentation: {
+    codec: Schema.Struct({ label: Schema.String }),
+    map: (failure) => ({ label: failure.message }),
+  },
+  run: ({ input }) =>
+    Effect.suspend(() => {
+      const reveal = installedDesktopShellBridge()?.pathReveal?.reveal
+      const failed = creationFailure("That could not be shown.")
+      return reveal === undefined
+        ? Effect.fail(failed)
+        : Effect.tryPromise({
+            try: () => reveal(input.path),
+            catch: () => failed,
+          }).pipe(
+            Effect.flatMap((result) =>
+              result.kind === "failed"
+                ? Effect.fail(creationFailure(result.message))
+                : Effect.void,
+            ),
+          )
+    }),
+})
+
+const LocalPathInputSchema = Schema.Struct({ path: Schema.NonEmptyString })
+
+export const LocalPathResource = Resource.define({
+  id: "outer.local-path",
+  input: LocalPathInputSchema,
+  value: Schema.Boolean,
+  failure: CreationFailureSchema,
+  requires: [],
+  key: {
+    codec: Schema.String,
+    select: (input: typeof LocalPathInputSchema.Type) => input.path,
+  },
+  mode: "request",
+  refreshOn: "none",
+  acquire: ({
+    input,
+  }: {
+    readonly input: typeof LocalPathInputSchema.Type
+    readonly key: string
+  }): Effect.Effect<boolean, CreationFailure, Scope.Scope> =>
+    Effect.gen(function* () {
+      yield* Scope.Scope
+      const exists = installedDesktopShellBridge()?.pathReveal?.exists
+      return exists === undefined
+        ? false
+        : yield* Effect.tryPromise({
+            try: () => exists(input.path),
+            catch: () => creationFailure("The file could not be checked."),
+          })
+    }),
+})
+
+export const SpaceFolderResource = Resource.define({
+  id: "outer.space-folder",
+  input: SpaceFolderInputSchema,
+  value: Schema.NullOr(Text),
+  failure: CreationFailureSchema,
+  requires: [OuterClientCreation] as const,
+  key: {
+    codec: Schema.String,
+    select: (input: typeof SpaceFolderInputSchema.Type) => input.slug,
+  },
+  mode: "request",
+  refreshOn: "none",
+  acquire: ({
+    input,
+  }: {
+    readonly input: typeof SpaceFolderInputSchema.Type
+    readonly key: string
+  }): Effect.Effect<
+    string | null,
+    CreationFailure,
+    OuterClientCreation | Scope.Scope
+  > =>
+    Effect.gen(function* () {
+      yield* Scope.Scope
+      const creation = yield* OuterClientCreation
+      return yield* creation.spaceFolder(input)
+    }),
+})
+
+const AccountFoldersInputSchema = Schema.Struct({
+  version: Schema.Literal(1),
+})
+
+const ACCOUNT_FOLDERS_KEY = "account-folders" as const
+
+const encodeAccountFolders = Schema.encodeSync(AccountFolderListSchema)
+const sameAccountFolders = Schema.toEquivalence(AccountFolderListSchema)
+
+export const AccountFoldersResource = Resource.define({
+  id: "outer.account.folders",
+  input: AccountFoldersInputSchema,
+  value: AccountFolderListSchema,
+  failure: CreationFailureSchema,
+  requires: [OuterClientCreation] as const,
+  key: {
+    codec: Schema.Literal(ACCOUNT_FOLDERS_KEY),
+    select: () => ACCOUNT_FOLDERS_KEY,
+  },
+  mode: "observer",
+  refreshOn: "none",
+  acquire: (input: {
+    readonly input: typeof AccountFoldersInputSchema.Type
+    readonly key: typeof ACCOUNT_FOLDERS_KEY
+    readonly publish: ResourceObserverPublisher<
+      typeof AccountFolderListSchema.Encoded
+    >
+  }): Effect.Effect<void, CreationFailure, OuterClientCreation | Scope.Scope> =>
+    Effect.gen(function* () {
+      const creation = yield* OuterClientCreation
+      const changed =
+        creation.preparationChanges === undefined
+          ? undefined
+          : yield* creation.preparationChanges
+      let shown = yield* creation.accountFolders()
+      yield* input.publish.initial(encodeAccountFolders(shown))
+      yield* input.publish.drain
+      if (changed === undefined) return yield* Effect.never
+      return yield* Effect.forever(
+        Effect.gen(function* () {
+          yield* changed
+          const next = yield* creation.accountFolders().pipe(Effect.option)
+          if (Option.isNone(next) || sameAccountFolders(shown, next.value))
+            return
+          shown = next.value
+          yield* input.publish.live(encodeAccountFolders(shown))
+        }),
+      )
+    }),
+})
+
+export const AccountFolderProgressSchema = Schema.Struct({
+  state: Schema.Literals(["preparing", "failed", "ready"]),
+  message: Schema.optional(Schema.String),
+})
+export type AccountFolderProgress = typeof AccountFolderProgressSchema.Type
+
+const AccountFolderPreparationInputSchema = Schema.Struct({
+  folderId: Text,
+})
+
+const PREPARATION_CHECK_INTERVAL_WITHOUT_EVENTS = "3 seconds"
+
+export const AccountFolderPreparationResource = Resource.define({
+  id: "outer.account.folder-preparation",
+  input: AccountFolderPreparationInputSchema,
+  value: AccountFolderProgressSchema,
+  failure: CreationFailureSchema,
+  requires: [OuterClientCreation] as const,
+  key: {
+    codec: Schema.String,
+    select: (input: typeof AccountFolderPreparationInputSchema.Type) =>
+      input.folderId,
+  },
+  mode: "observer",
+  refreshOn: "none",
+  acquire: (input: {
+    readonly input: typeof AccountFolderPreparationInputSchema.Type
+    readonly key: string
+    readonly publish: ResourceObserverPublisher<
+      typeof AccountFolderProgressSchema.Encoded
+    >
+  }): Effect.Effect<void, CreationFailure, OuterClientCreation | Scope.Scope> =>
+    Effect.gen(function* () {
+      const creation = yield* OuterClientCreation
+      const progressOf = creation
+        .accountFolders()
+        .pipe(
+          Effect.map(
+            (list): AccountFolderProgress =>
+              list.folders.find((folder) => folder.folderId === input.key)
+                ?.preparation ?? { state: "ready" },
+          ),
+        )
+      const changed =
+        creation.preparationChanges === undefined
+          ? Effect.sleep(PREPARATION_CHECK_INTERVAL_WITHOUT_EVENTS)
+          : yield* creation.preparationChanges
+      let progress = yield* progressOf
+      yield* input.publish.initial(progress)
+      yield* input.publish.drain
+      while (progress.state === "preparing") {
+        yield* changed
+        progress = yield* progressOf
+        yield* input.publish.live(progress)
+      }
+      return yield* Effect.never
+    }),
+})
+
+export const FolderAttachAction = Action.define({
+  id: "workspace.folder.attach",
+  input: FolderAttachInputSchema,
+  success: FolderChangedSchema,
+  failure: CreationFailureSchema,
+  requires: [OuterClientCreation],
+  concurrency: { policy: "serialize" },
+  outcomeFacts: foldersChangedFacts,
+  diagnostics: {
+    codec: Schema.Struct({ redacted: Schema.Literal(true) }),
+    map: () => ({ redacted: true }),
+  },
+  failurePresentation: {
+    codec: Schema.Struct({ label: Schema.String }),
+    map: (failure) => ({ label: failure.message }),
+  },
+  run: ({ input }) =>
+    Effect.flatMap(OuterClientCreation, (creation) =>
+      creation.attachFolder(input),
+    ),
+})
+
+export const FolderRemoveAction = Action.define({
+  id: "workspace.folder.remove",
+  input: FolderRemoveInputSchema,
+  success: FolderChangedSchema,
+  failure: CreationFailureSchema,
+  requires: [OuterClientCreation],
+  concurrency: { policy: "serialize" },
+  outcomeFacts: foldersChangedFacts,
+  diagnostics: {
+    codec: Schema.Struct({ redacted: Schema.Literal(true) }),
+    map: () => ({ redacted: true }),
+  },
+  failurePresentation: {
+    codec: Schema.Struct({ label: Schema.String }),
+    map: (failure) => ({ label: failure.message }),
+  },
+  run: ({ input }) =>
+    Effect.flatMap(OuterClientCreation, (creation) =>
+      creation.removeFolder(input),
+    ),
+})
+
+export const FolderRenameAction = Action.define({
+  id: "workspace.folder.rename",
+  input: FolderRenameInputSchema,
+  success: FolderChangedSchema,
+  failure: CreationFailureSchema,
+  requires: [OuterClientCreation],
+  concurrency: { policy: "serialize" },
+  outcomeFacts: foldersChangedFacts,
+  diagnostics: {
+    codec: Schema.Struct({ redacted: Schema.Literal(true) }),
+    map: () => ({ redacted: true }),
+  },
+  failurePresentation: {
+    codec: Schema.Struct({ label: Schema.String }),
+    map: (failure) => ({ label: failure.message }),
+  },
+  run: ({ input }) =>
+    Effect.flatMap(OuterClientCreation, (creation) =>
+      creation.renameFolder(input),
+    ),
+})
+
+export interface CreationLiveSource extends SocketReadsSource {
+  readonly subscribe: (
+    listener: (event: {
+      readonly type: string
+      readonly properties?: unknown
+    }) => void,
+  ) => () => void
+  readonly subscribeResumed?: (listener: () => void) => () => void
+}
+
+const UserConfigurationUpdatedSchema = Schema.Struct({
+  scope: Schema.Literal("user"),
+  areas: Schema.Array(Schema.String),
+})
+
+const spaceListChanged = (event: {
+  readonly type: string
+  readonly properties?: unknown
+}) =>
+  event.type === "runtime.configuration.updated" &&
+  Option.exists(
+    Schema.decodeUnknownOption(UserConfigurationUpdatedSchema)(
+      event.properties,
+    ),
+    (properties) => properties.areas.includes("spaces"),
+  )
+
+export const makeCreationLayer = (
+  invoke: (command: CreationCommand) => Promise<CreationResult>,
+  live?: CreationLiveSource,
+  sessionCatalog?: OuterClientSessionCatalogStore,
+) =>
+  Layer.effect(
+    OuterClientCreation,
+    Effect.gen(function* () {
+      const semaphore = yield* Semaphore.make(1)
+      const subscribers = new Set<
+        ResourceObserverPublisher<typeof CreationCatalogSchema.Encoded>
+      >()
+      let catalog: CreationCatalog | undefined
+      const keepCatalog = (next: CreationCatalog) => {
+        catalog = next
+        if (sessionCatalog !== undefined)
+          sessionCatalog.set({
+            ...sessionCatalog.get(),
+            spaceCatalog: sessionSpaceCatalog(next.spaces),
+          })
+      }
+      const publishCatalog = (next: CreationCatalog) =>
+        Effect.gen(function* () {
+          keepCatalog(next)
+          yield* Effect.forEach(subscribers, (publish) => publish.live(next), {
+            discard: true,
+          })
+        })
+      const request = (command: CreationCommand) =>
+        Effect.tryPromise(() => invoke(command)).pipe(
+          Effect.timeout("60 seconds"),
+          Effect.flatMap(Schema.decodeUnknownEffect(CreationResultSchema)),
+          Effect.mapError(() => creationFailure()),
+          Effect.flatMap((result) =>
+            result.kind === "failed"
+              ? Effect.fail(result.failure)
+              : Effect.succeed(result),
+          ),
+        )
+      const rereadSpaces = semaphore.withPermit(
+        Effect.gen(function* () {
+          if (catalog === undefined || subscribers.size === 0) return
+          const result = yield* request({ kind: "spaces" })
+          if (result.kind === "spaces" && catalog !== undefined)
+            yield* publishCatalog({ ...catalog, spaces: result.spaces })
+        }),
+      )
+      if (live !== undefined) {
+        const spaceChanges = yield* Queue.dropping<void>(1)
+        const release = live.subscribe((event) => {
+          if (spaceListChanged(event))
+            Queue.offerUnsafe(spaceChanges, undefined)
+        })
+        yield* Effect.addFinalizer(() => Effect.sync(release))
+        yield* Effect.forkScoped(
+          Effect.forever(
+            Queue.take(spaceChanges).pipe(
+              Effect.andThen(rereadSpaces),
+              Effect.ignore,
+            ),
+          ),
+        )
+      }
+      return {
+        preparationChanges:
+          live === undefined
+            ? undefined
+            : watchLiveChanges(live, (event) =>
+                personRecordsChanged(
+                  event,
+                  RECORDS_CHANGED_ACCOUNT_FOLDERS_SUBJECT,
+                ),
+              ),
+        chooseFolder: () =>
+          request({ kind: "choose-folder" }).pipe(
+            Effect.flatMap((result) =>
+              result.kind === "picked_folder"
+                ? Effect.succeed(result)
+                : Effect.fail(
+                    creationFailure("The folder could not be selected."),
+                  ),
+            ),
+          ),
+        observe: (publish) =>
+          Effect.gen(function* () {
+            yield* semaphore.withPermit(
+              Effect.gen(function* () {
+                const result = yield* request({ kind: "catalog" })
+                if (result.kind !== "catalog")
+                  return yield* Effect.fail(
+                    creationFailure(
+                      "The creation options could not be loaded.",
+                    ),
+                  )
+                keepCatalog(result.catalog)
+                yield* publish.initial(result.catalog)
+                yield* publish.drain
+                subscribers.add(publish)
+                return yield* Effect.addFinalizer(() =>
+                  Effect.sync(() => {
+                    subscribers.delete(publish)
+                  }),
+                )
+              }),
+            )
+            yield* Effect.never
+          }),
+        create: (input) =>
+          semaphore.withPermit(
+            Effect.gen(function* () {
+              const result = yield* request(input)
+              if (result.kind !== "space" && result.kind !== "folder")
+                return yield* Effect.fail(
+                  creationFailure("The creation response was invalid."),
+                )
+              if (result.kind === "space" && catalog)
+                yield* publishCatalog({
+                  ...catalog,
+                  spaces: [
+                    ...catalog.spaces.filter(
+                      (space) => space.id !== result.space.id,
+                    ),
+                    result.space,
+                  ],
+                })
+              return result
+            }),
+          ),
+        accountFolders: () =>
+          request({ kind: "account-folders" }).pipe(
+            Effect.flatMap((result) =>
+              result.kind === "account-folders"
+                ? Effect.succeed(result.list)
+                : Effect.fail(
+                    creationFailure("Your folders could not be loaded."),
+                  ),
+            ),
+          ),
+        spaces: () =>
+          request({ kind: "spaces" }).pipe(
+            Effect.flatMap((result) =>
+              result.kind === "spaces"
+                ? Effect.succeed(result.spaces)
+                : Effect.fail(
+                    creationFailure("Your Spaces could not be loaded."),
+                  ),
+            ),
+          ),
+        attachFolder: (input) =>
+          request({ kind: "attach-folder", ...input }).pipe(
+            Effect.flatMap((result) =>
+              result.kind === "folder-changed"
+                ? Effect.succeed(result)
+                : Effect.fail(
+                    creationFailure("The attachments could not be saved."),
+                  ),
+            ),
+          ),
+        removeFolder: (input) =>
+          request({ kind: "remove-folder", ...input }).pipe(
+            Effect.flatMap((result) =>
+              result.kind === "folder-changed"
+                ? Effect.succeed(result)
+                : Effect.fail(
+                    creationFailure("The folder could not be removed."),
+                  ),
+            ),
+          ),
+        renameFolder: (input) =>
+          request({ kind: "rename-folder", ...input }).pipe(
+            Effect.flatMap((result) =>
+              result.kind === "folder-changed"
+                ? Effect.succeed(result)
+                : Effect.fail(
+                    creationFailure("The folder could not be renamed."),
+                  ),
+            ),
+          ),
+        deleteSpace: (input) =>
+          semaphore.withPermit(
+            Effect.gen(function* () {
+              const result = yield* request({ kind: "delete-space", ...input })
+              if (result.kind !== "space-deleted")
+                return yield* Effect.fail(
+                  creationFailure("The Space could not be deleted."),
+                )
+              if (catalog)
+                yield* publishCatalog({
+                  ...catalog,
+                  spaces: catalog.spaces.filter(
+                    (space) => space.slug !== result.slug,
+                  ),
+                })
+              return result
+            }),
+          ),
+        uploadStep: (input) =>
+          Effect.tryPromise(() =>
+            invoke({ kind: "folder-upload-step", ...input }),
+          ).pipe(
+            Effect.timeout(
+              input.step.step === "create" ? "31 minutes" : "150 seconds",
+            ),
+            Effect.flatMap(Schema.decodeUnknownEffect(CreationResultSchema)),
+            Effect.map(
+              (result): FolderUploadAnswer =>
+                result.kind === "folder-upload"
+                  ? result.answer
+                  : {
+                      kind: "refused",
+                      code: "unreachable",
+                      message:
+                        result.kind === "failed"
+                          ? result.failure.message
+                          : "The upload could not reach the computer serving this page.",
+                    },
+            ),
+            Effect.orElseSucceed(
+              (): FolderUploadAnswer => ({
+                kind: "refused",
+                code: "unreachable",
+                message:
+                  "The upload could not reach the computer serving this page.",
+              }),
+            ),
+          ),
+        spaceFolder: (input) =>
+          request({ kind: "space-folder", ...input }).pipe(
+            Effect.flatMap((result) =>
+              result.kind === "space-folder"
+                ? Effect.succeed(result.path)
+                : Effect.fail(
+                    creationFailure("The Space folder could not be found."),
+                  ),
+            ),
+          ),
+      }
+    }),
+  )
+
+export type CreationGatewayRequest = (input: {
+  readonly method: "GET" | "POST" | "PUT"
+  readonly path: string
+  readonly body?: unknown
+}) => Promise<{ readonly status: number; readonly body: unknown }>
+
+interface Descriptor {
+  readonly [field: string]: string | boolean | Descriptor
+}
+
+const descriptorFromFields = (
+  fields: ReadonlyArray<readonly [string, string | boolean]>,
+): Descriptor => {
+  const roots = [...new Set(fields.map(([path]) => path.split(".")[0]!))]
+  return Object.fromEntries(
+    roots.map((root) => {
+      const exact = fields.find(([path]) => path === root)
+      return [
+        root,
+        exact
+          ? exact[1]
+          : descriptorFromFields(
+              fields
+                .filter(([path]) => path.startsWith(`${root}.`))
+                .map(([path, value]) => [path.slice(root.length + 1), value]),
+            ),
+      ]
+    }),
+  )
+}
+
+const registrableByForm = (
+  kind: (typeof SpaceFolderKindListResultSchema.Type)["kinds"][number],
+) =>
+  kind.availability.kind === "available" &&
+  kind.metadata.registration !== "connection"
+
+const RefusalSchema = Schema.Struct({
+  data: Schema.Struct({ message: Schema.String }),
+})
+
+const FolderUploadRefusalSchema = Schema.Struct({
+  code: FolderUploadAnswerSchema.members[3].fields.code,
+  data: Schema.Struct({ message: Schema.NonEmptyString }),
+})
+
+const folderUploadAnswerOf = (response: {
+  readonly status: number
+  readonly body: unknown
+}): FolderUploadAnswer => {
+  if (response.status >= 200 && response.status < 300)
+    return Option.getOrElse(
+      Schema.decodeUnknownOption(
+        Schema.Struct({
+          ok: Schema.Literal(true),
+          data: FolderUploadAnswerSchema,
+        }),
+      )(response.body).pipe(Option.map((envelope) => envelope.data)),
+      (): FolderUploadAnswer => ({
+        kind: "refused",
+        code: "unreachable",
+        message:
+          "The computer serving this page answered in a way this app cannot read.",
+      }),
+    )
+  const refused = Schema.decodeUnknownOption(FolderUploadRefusalSchema)(
+    response.body,
+  )
+  return Option.isSome(refused)
+    ? {
+        kind: "refused",
+        code: refused.value.code,
+        message: refused.value.data.message,
+      }
+    : {
+        kind: "refused",
+        code: response.status >= 500 ? "unreachable" : "not_created",
+        message:
+          response.status >= 500
+            ? "The computer serving this page could not take this part of the upload."
+            : "The upload was refused.",
+      }
+}
+
+export const makeCreationGatewayCommand = ({
+  request,
+  readExecutionSettings,
+}: {
+  readonly request: CreationGatewayRequest
+  readonly readExecutionSettings?: (
+    space: string,
+    models?: "all",
+  ) => Promise<typeof SpaceExecutionSetupSchema.Type>
+}) => {
+  const call = <A, I>(
+    method: "GET" | "POST" | "PUT",
+    path: string,
+    schema: Schema.Codec<A, I>,
+    body?: unknown,
+  ) =>
+    Effect.gen(function* () {
+      const response = yield* Effect.tryPromise(() =>
+        request({ method, path, ...(body === undefined ? {} : { body }) }),
+      ).pipe(
+        Effect.timeout("45 seconds"),
+        Effect.mapError(() => creationFailure()),
+      )
+      if (response.status < 200 || response.status >= 300) {
+        const refusal = Schema.decodeUnknownOption(RefusalSchema)(response.body)
+        return yield* Effect.fail(
+          creationFailure(
+            Option.isSome(refusal)
+              ? refusal.value.data.message
+              : "This request could not be completed. Please try again.",
+          ),
+        )
+      }
+      return yield* Schema.decodeUnknownEffect(
+        Schema.Struct({ ok: Schema.Literal(true), data: schema }),
+      )(response.body).pipe(
+        Effect.map((envelope) => envelope.data),
+        Effect.mapError(() =>
+          creationFailure("The server returned an invalid response."),
+        ),
+      )
+    })
+  const kinds = () =>
+    call(
+      "GET",
+      "/gateway/v1/internal/space-folders/kinds",
+      SpaceFolderKindListResultSchema,
+    )
+  const accountPath = "/gateway/v1/internal/users/me/account-settings"
+  const inventory = (view: AccountSettingsView) =>
+    Schema.decodeUnknownEffect(Schema.fromJsonString(AccountFoldersSchema))(
+      view.files.find((file) => file.path === "folders.json")?.content ??
+        '{"folders":[]}',
+    ).pipe(
+      Effect.mapError(() =>
+        creationFailure("Your folder inventory could not be read."),
+      ),
+    )
+  const createdSpaces = new Map<string, typeof CreationSpaceSchema.Type>()
+  const run = (
+    command: CreationCommand,
+  ): Effect.Effect<
+    Exclude<CreationResult, { kind: "failed" }>,
+    CreationFailure
+  > =>
+    Effect.gen(function* () {
+      if (command.kind === "folder-upload-step")
+        return {
+          kind: "folder-upload",
+          answer: yield* Effect.tryPromise(() =>
+            request({
+              method: "POST",
+              path: `/gateway/v1/internal/folder-uploads/${encodeURIComponent(command.uploadId)}`,
+              body: {
+                schemaVersion: FOLDER_UPLOAD_SCHEMA_VERSION,
+                computer: command.computer,
+                step: command.step,
+              },
+            }),
+          ).pipe(
+            Effect.map(folderUploadAnswerOf),
+            Effect.orElseSucceed(
+              (): FolderUploadAnswer => ({
+                kind: "refused",
+                code: "unreachable",
+                message:
+                  "The upload could not reach the computer serving this page.",
+              }),
+            ),
+          ),
+        }
+      if (command.kind === "choose-folder")
+        return yield* Effect.fail(
+          creationFailure(
+            "Enter a folder path on a paired computer, or choose a folder in the desktop app.",
+          ),
+        )
+      if (command.kind === "catalog") {
+        const [spaces, folders, account, pairing] = yield* Effect.all(
+          [
+            call(
+              "GET",
+              "/gateway/v1/internal/spaces",
+              Schema.Struct({ spaces: Schema.Array(CreationSpaceSchema) }),
+            ),
+            kinds(),
+            call("GET", accountPath, AccountSettingsViewSchema),
+            call(
+              "GET",
+              "/gateway/v1/computers/pair",
+              ComputerPairingOverviewSchema,
+            ).pipe(Effect.option),
+          ],
+          { concurrency: "unbounded" },
+        )
+        const paired = yield* Schema.decodeUnknownEffect(
+          Schema.fromJsonString(AccountComputersSchema),
+        )(
+          account.files.find((file) => file.path === "computers.json")
+            ?.content ?? '{"computers":[]}',
+        ).pipe(
+          Effect.mapError(() =>
+            creationFailure("Your paired computers could not be loaded."),
+          ),
+        )
+        const self = Option.getOrUndefined(pairing)?.computer.identity
+        const computers =
+          self === undefined ||
+          paired.computers.some(
+            (computer) => computer.computerId === self.computerId,
+          )
+            ? paired.computers
+            : [
+                {
+                  computerId: self.computerId,
+                  name: self.displayName,
+                  thisComputer: true,
+                },
+                ...paired.computers,
+              ]
+        const baseSpace = spaces.spaces[0]
+        const execution =
+          baseSpace === undefined
+            ? Option.none()
+            : readExecutionSettings === undefined
+              ? yield* call(
+                  "GET",
+                  `/gateway/v1/internal/users/me/spaces/${encodeURIComponent(baseSpace.slug)}/execution-settings`,
+                  SpaceExecutionSetupResponseSchema,
+                ).pipe(Effect.option)
+              : yield* Effect.tryPromise(() =>
+                  readExecutionSettings(baseSpace.slug),
+                ).pipe(Effect.timeout("45 seconds"), Effect.option)
+        return {
+          kind: "catalog",
+          catalog: {
+            ...(Option.isSome(execution)
+              ? {
+                  execution: {
+                    ...execution.value,
+                    defaults: {
+                      schemaVersion: SPACE_EXECUTION_DEFAULTS_SCHEMA_VERSION,
+                      processorSelection: { mode: "all" as const },
+                    },
+                  },
+                }
+              : {}),
+            computers,
+            folderPicker: false,
+            spaces: spaces.spaces,
+            kinds: folders.kinds
+              .filter(registrableByForm)
+              .map(({ metadata }) => ({
+                supportsFolder: metadata.ownerFolder !== undefined,
+                id: metadata.kindId,
+                label: metadata.displayName,
+                description: metadata.description,
+                credentialPolicy: metadata.credentialPolicy,
+                fields: metadata.registrationFields,
+              })),
+          },
+        }
+      }
+      if (command.kind === "spaces")
+        return {
+          kind: "spaces",
+          spaces: (yield* call(
+            "GET",
+            "/gateway/v1/internal/spaces",
+            Schema.Struct({ spaces: Schema.Array(CreationSpaceSchema) }),
+          )).spaces,
+        }
+      if (command.kind === "account-folders") {
+        const [spaces, account, available, pairing] = yield* Effect.all(
+          [
+            call(
+              "GET",
+              "/gateway/v1/internal/spaces",
+              Schema.Struct({ spaces: Schema.Array(CreationSpaceSchema) }),
+            ),
+            call("GET", accountPath, AccountSettingsViewSchema),
+            kinds().pipe(
+              Effect.map((result) => result.kinds),
+              Effect.orElseSucceed(
+                (): (typeof SpaceFolderKindListResultSchema.Type)["kinds"] => [],
+              ),
+            ),
+            call(
+              "GET",
+              "/gateway/v1/computers/pair",
+              ComputerPairingOverviewSchema,
+            ).pipe(Effect.option),
+          ],
+          { concurrency: "unbounded" },
+        )
+        const gatewayComputer =
+          Option.getOrUndefined(pairing)?.computer.identity.computerId
+        const lines = (yield* inventory(account)).folders.filter(
+          (line) => !line.mentionHandle.startsWith("plugin-"),
+        )
+        const folders = yield* Effect.forEach(
+          lines,
+          (line) =>
+            Effect.gen(function* () {
+              if (line.folderId === undefined) return []
+              const kind =
+                available.find((entry) => entry.metadata.kindId === line.kindId)
+                  ?.metadata.displayName ??
+                (line.kindId === "outer.native.managed-file-tree"
+                  ? "Managed folder"
+                  : line.kindId)
+              const preparation = line.preparation
+              if (
+                preparation !== undefined &&
+                preparation.state !== "cancelled"
+              )
+                return [
+                  {
+                    folderId: line.folderId,
+                    displayName: line.displayName,
+                    kind,
+                    family: line.family,
+                    owned: line.owned ?? false,
+                    generation: 0,
+                    spaceIds: line.attachTo ?? [],
+                    preparation:
+                      preparation.message === undefined
+                        ? { state: preparation.state }
+                        : {
+                            state: preparation.state,
+                            message: preparation.message,
+                          },
+                  },
+                ]
+              const folderId = encodeURIComponent(line.folderId)
+              const [folder, sharing] = yield* Effect.all(
+                [
+                  call(
+                    "GET",
+                    `/gateway/v1/internal/space-folders/get?folderId=${folderId}`,
+                    Schema.Struct({
+                      status: Schema.String,
+                      generation: Schema.Int,
+                      registeredAt: Schema.optional(Schema.NonEmptyString),
+                    }),
+                  ),
+                  call(
+                    "GET",
+                    `/gateway/v1/internal/space-folders/sharing?folderId=${folderId}`,
+                    Schema.Struct({
+                      attachments: Schema.Array(
+                        Schema.Struct({ spaceId: Text }),
+                      ),
+                    }),
+                  ).pipe(Effect.option),
+                ],
+                { concurrency: 2 },
+              )
+              if (folder.status !== "active") return []
+              const entry: Types.Mutable<AccountFolderEntry> = {
+                folderId: line.folderId,
+                displayName: line.displayName,
+                kind,
+                family: line.family,
+                owned: line.owned ?? false,
+                generation: folder.generation,
+                folder: line.source !== undefined,
+                spaceIds: Option.match(sharing, {
+                  onNone: () => [],
+                  onSome: (value) =>
+                    value.attachments.map((attachment) => attachment.spaceId),
+                }),
+              }
+              if (folder.registeredAt !== undefined)
+                entry.addedAt = folder.registeredAt
+              if (
+                line.owned === true &&
+                line.source !== undefined &&
+                line.source.computerId === gatewayComputer
+              )
+                entry.localFolder = line.source.path
+              return [entry]
+            }),
+          { concurrency: 4 },
+        )
+        return {
+          kind: "account-folders",
+          list: { folders: folders.flat(), spaces: spaces.spaces },
+        }
+      }
+      if (command.kind === "attach-folder") {
+        yield* Effect.forEach(
+          [
+            ...command.attach.map((spaceId) => ["attach", spaceId] as const),
+            ...command.detach.map((spaceId) => ["detach", spaceId] as const),
+          ],
+          ([change, spaceId]) =>
+            call(
+              "POST",
+              `/gateway/v1/internal/space-folders/${change}`,
+              Schema.Unknown,
+              { spaceId, folderId: command.folderId },
+            ),
+          { discard: true },
+        )
+        return { kind: "folder-changed", folderId: command.folderId }
+      }
+      if (command.kind === "remove-folder") {
+        yield* call(
+          "POST",
+          "/gateway/v1/internal/space-folders/revoke",
+          Schema.Unknown,
+          {
+            folderId: command.folderId,
+            expectedGeneration: command.generation,
+            reason: "Removed from the account's folders.",
+          },
+        )
+        return { kind: "folder-changed", folderId: command.folderId }
+      }
+      if (command.kind === "rename-folder") {
+        const displayName = command.displayName.trim()
+        const account = yield* call(
+          "GET",
+          accountPath,
+          AccountSettingsViewSchema,
+        )
+        const existing = yield* inventory(account)
+        const line = existing.folders.find(
+          (entry) => entry.folderId === command.folderId,
+        )
+        if (line === undefined || line.owned !== true)
+          return yield* Effect.fail(
+            creationFailure("Only a folder you own can be renamed."),
+          )
+        if (line.preparation !== undefined)
+          return yield* Effect.fail(
+            creationFailure(
+              `${line.displayName} is still being made. Rename it once it is ready.`,
+            ),
+          )
+        if (line.displayName === displayName)
+          return { kind: "folder-changed", folderId: command.folderId }
+        const taken = existing.folders.find(
+          (entry) =>
+            entry.folderId !== line.folderId &&
+            entry.owned === true &&
+            entry.preparation?.state !== "failed" &&
+            folderNameKey(entry.displayName) === folderNameKey(displayName),
+        )
+        if (taken !== undefined)
+          return yield* Effect.fail(
+            creationFailure(
+              `You already have a folder named ${taken.displayName}. Choose another name.`,
+            ),
+          )
+        const mentionHandle =
+          folderNameKey(line.displayName) === folderNameKey(displayName)
+            ? line.mentionHandle
+            : makeFolderMentionHandle(
+                displayName,
+                existing.folders
+                  .filter((entry) => entry.folderId !== line.folderId)
+                  .map((entry) => entry.mentionHandle),
+              )
+        const result = yield* call(
+          "PUT",
+          accountPath,
+          AccountSettingsChangeResultSchema,
+          {
+            ...(account.versionId ? { baseVersionId: account.versionId } : {}),
+            files: [
+              {
+                path: "folders.json",
+                content: JSON.stringify({
+                  folders: existing.folders.map((entry) =>
+                    entry.folderId === line.folderId
+                      ? { ...entry, displayName, mentionHandle }
+                      : entry,
+                  ),
+                }),
+              },
+            ],
+          },
+        )
+        if (!result.applied || result.refused.length > 0)
+          return yield* Effect.fail(
+            creationFailure(
+              result.refused.map((entry) => entry.message).join(" ") ||
+                "The new name was not saved.",
+            ),
+          )
+        return { kind: "folder-changed", folderId: command.folderId }
+      }
+      if (command.kind === "space-folder") {
+        const capabilities = yield* call(
+          "GET",
+          `/gateway/v1/internal/users/me/spaces/${encodeURIComponent(command.slug)}/capabilities`,
+          Schema.Struct({
+            effectiveAccessRoots:
+              SpaceCapabilitiesResultSchema.fields.effectiveAccessRoots,
+          }),
+        )
+        return {
+          kind: "space-folder",
+          path:
+            capabilities.effectiveAccessRoots.find(
+              (root) => root.kind === "working_directory" && root.readonly,
+            )?.hostPath ?? null,
+        }
+      }
+      if (command.kind === "delete-space") {
+        const retention = `/gateway/v1/internal/users/me/spaces/${encodeURIComponent(command.slug)}/retention`
+        const { spaceId } = yield* call(
+          "GET",
+          retention,
+          SpaceRetentionStatusSchema,
+        )
+        const attached = yield* call(
+          "GET",
+          `/gateway/v1/internal/space-folders?spaceId=${encodeURIComponent(spaceId)}`,
+          SpaceFolderListResultSchema,
+        )
+        yield* Effect.forEach(
+          attached.folders.filter((folder) => folder.spaceId !== spaceId),
+          (folder) =>
+            call(
+              "POST",
+              "/gateway/v1/internal/space-folders/detach",
+              Schema.Unknown,
+              { folderId: folder.folderId, spaceId },
+            ),
+          { discard: true },
+        )
+        const status = yield* call("GET", retention, SpaceRetentionStatusSchema)
+        const preview = yield* call(
+          "POST",
+          `${retention}/deletion-preview`,
+          SpaceRetentionPreviewSchema,
+          { expectedDeclarationHash: status.declarationHash },
+        )
+        const job = yield* call(
+          "POST",
+          `${retention}/delete-space`,
+          RetentionJobSchema,
+          { previewToken: preview.previewToken, confirmation: command.slug },
+        )
+        if (job.status === "completed")
+          return { kind: "space-deleted", slug: command.slug }
+        return yield* Effect.fail(
+          creationFailure(
+            job.status === "failed_terminal"
+              ? job.blockers.map((blocker) => blocker.message).join(" ") ||
+                  "The Space could not be deleted."
+              : "Outer started deleting the Space but has not finished; it keeps trying.",
+          ),
+        )
+      }
+      if (command.kind === "space") {
+        const key = JSON.stringify([
+          command.displayName,
+          command.description,
+          command.spaceAvatar,
+          command.spaceColor,
+        ])
+        let space = createdSpaces.get(key)
+        if (!space) {
+          const body = yield* Schema.decodeUnknownEffect(
+            SpaceCreateInputSchema,
+          )({
+            displayName: command.displayName,
+            description: command.description || null,
+            spaceAvatar: command.spaceAvatar || undefined,
+            spaceColor: command.spaceColor || undefined,
+            spacePlugins: command.spacePlugins,
+            agentId: command.agentId,
+          }).pipe(
+            Effect.mapError(() =>
+              creationFailure("Check the Space fields and try again."),
+            ),
+          )
+          const created = yield* call(
+            "POST",
+            "/gateway/v1/internal/users/me/spaces",
+            Schema.Struct({ space: Schema.NullOr(CreationSpaceSchema) }),
+            body,
+          )
+          if (!created.space)
+            return yield* Effect.fail(
+              creationFailure("The Space could not be created."),
+            )
+          space = created.space
+          createdSpaces.set(key, space)
+        }
+        if (command.executionDefaults && command.agentId === undefined) {
+          const result = yield* call(
+            "POST",
+            `/gateway/v1/internal/users/me/spaces/${encodeURIComponent(space.slug)}/execution-settings`,
+            SpaceExecutionSetupResponseSchema,
+            { kind: "set_defaults", defaults: command.executionDefaults },
+          ).pipe(
+            Effect.mapError((failure) =>
+              creationFailure(
+                `The Space was created, but its agent settings could not be saved. ${failure.message} Submit again to retry saving them.`,
+              ),
+            ),
+          )
+          if (!result.configured)
+            return yield* Effect.fail(
+              creationFailure(
+                "The Space was created, but its agent settings were not applied. Submit again to retry saving them.",
+              ),
+            )
+        }
+        const spaceId = space.id
+        yield* Effect.forEach(
+          command.folderIds ?? [],
+          (folderId) =>
+            call(
+              "POST",
+              "/gateway/v1/internal/space-folders/attach",
+              Schema.Unknown,
+              { spaceId, folderId },
+            ),
+          { discard: true },
+        ).pipe(
+          Effect.mapError((failure) =>
+            creationFailure(
+              `The Space was created, but not every folder could be attached. ${failure.message} Submit again to retry attaching them.`,
+            ),
+          ),
+        )
+        createdSpaces.delete(key)
+        return { kind: "space", space }
+      }
+      const available = yield* kinds()
+      const kind = available.kinds
+        .filter(registrableByForm)
+        .find((item) => item.metadata.kindId === command.kindId)?.metadata
+      if (!kind)
+        return yield* Effect.fail(
+          creationFailure(
+            "This folder type is no longer available. Reload the folder options.",
+          ),
+        )
+      if (command.source && kind.ownerFolder === undefined)
+        return yield* Effect.fail(
+          creationFailure(`${kind.displayName} cannot hold a local folder.`),
+        )
+      const detailsFields =
+        command.source === undefined ? kind.registrationFields : []
+      const fields = yield* Effect.forEach(detailsFields, (field) =>
+        Effect.gen(function* () {
+          const value = command.fields[field.field] ?? field.defaultValue
+          const path = field.field.split(".")
+          if (
+            path.some(
+              (part) =>
+                !part ||
+                ["__proto__", "prototype", "constructor"].includes(part),
+            )
+          )
+            return yield* Effect.fail(
+              creationFailure(
+                "This folder type has an invalid field definition.",
+              ),
+            )
+          if (field.control === "boolean") {
+            if (typeof value !== "boolean")
+              return yield* Effect.fail(
+                creationFailure(`Choose a value for ${field.label}.`),
+              )
+            return [[field.field, value] as const]
+          }
+          if (typeof value !== "string" || value.trim() === "") {
+            if (field.required)
+              return yield* Effect.fail(
+                creationFailure(`${field.label} is required.`),
+              )
+            return []
+          }
+          if (
+            field.control === "select" &&
+            !field.options.some((option) => option.value === value)
+          )
+            return yield* Effect.fail(
+              creationFailure(`Choose a valid ${field.label}.`),
+            )
+          return [[field.field, value.trim()] as const]
+        }),
+      )
+      const bindingId = command.connectionId?.trim() ?? ""
+      if (kind.credentialPolicy === "required" && !bindingId)
+        return yield* Effect.fail(
+          creationFailure("A connection is required for this folder type."),
+        )
+      const origin =
+        command.source === undefined
+          ? { descriptor: descriptorFromFields(fields.flat()) }
+          : { source: command.source }
+      const body = yield* Schema.decodeUnknownEffect(
+        AccountFolderDefinitionSchema,
+      )({
+        displayName: command.displayName,
+        mentionHandle: makeFolderMentionHandle(command.displayName, []),
+        family: kind.family,
+        kindId: kind.kindId,
+        descriptorSchemaVersion: kind.descriptorSchemaVersion,
+        ...origin,
+        boundaryRequirement: null,
+        credentialBinding:
+          kind.credentialPolicy === "forbidden" ||
+          !bindingId ||
+          command.connectionType === undefined
+            ? null
+            : {
+                kind: command.connectionType,
+                bindingId,
+                ...(command.connectionType === "external_session"
+                  ? { custody: "external_application" }
+                  : {}),
+              },
+      }).pipe(
+        Effect.mapError(() =>
+          creationFailure("Check the folder fields and try again."),
+        ),
+      )
+      const account = yield* call("GET", accountPath, AccountSettingsViewSchema)
+      const existing = yield* inventory(account)
+      const named = existing.folders.find(
+        (entry) =>
+          entry.owned === true &&
+          entry.preparation?.state !== "failed" &&
+          folderNameKey(entry.displayName) ===
+            folderNameKey(command.displayName),
+      )
+      if (named !== undefined) {
+        const sameKind =
+          named.kindId === body.kindId &&
+          JSON.stringify(named.source ?? null) ===
+            JSON.stringify(body.source ?? null)
+        if (!sameKind || named.folderId === undefined)
+          return yield* Effect.fail(
+            creationFailure(
+              `You already have a folder named ${named.displayName}. Choose another name.`,
+            ),
+          )
+        const folderId = named.folderId
+        if (named.preparation === undefined)
+          yield* Effect.forEach(
+            [...new Set(command.spaceIds)],
+            (spaceId) =>
+              call(
+                "POST",
+                "/gateway/v1/internal/space-folders/attach",
+                Schema.Unknown,
+                { spaceId, folderId },
+              ),
+            { discard: true },
+          ).pipe(
+            Effect.mapError((failure) =>
+              creationFailure(
+                `${named.displayName} is made, but it could not be added to every Space you chose. ${failure.message}`,
+              ),
+            ),
+          )
+        return {
+          kind: "folder",
+          folderId,
+          displayName: named.displayName,
+        }
+      }
+      const mentionHandle = makeFolderMentionHandle(
+        command.displayName,
+        existing.folders.map((entry) => entry.mentionHandle),
+      )
+      const result = yield* call(
+        "PUT",
+        accountPath,
+        AccountSettingsChangeResultSchema,
+        {
+          ...(account.versionId ? { baseVersionId: account.versionId } : {}),
+          files: [
+            {
+              path: "folders.json",
+              content: JSON.stringify({
+                folders: [
+                  ...existing.folders,
+                  {
+                    ...body,
+                    mentionHandle,
+                    attachTo: [...new Set(command.spaceIds)],
+                  },
+                ],
+              }),
+            },
+          ],
+        },
+      )
+      if (!result.applied || result.refused.length > 0)
+        return yield* Effect.fail(
+          creationFailure(
+            result.refused.map((entry) => entry.message).join(" ") ||
+              "Resource registration was not applied.",
+          ),
+        )
+      const updated = yield* inventory(result.view)
+      const line = updated.folders.find(
+        (entry) => entry.owned && entry.mentionHandle === mentionHandle,
+      )
+      if (!line?.folderId)
+        return yield* Effect.fail(
+          creationFailure(
+            "Resource registration could not be confirmed. Reload and try again.",
+          ),
+        )
+      if (line.preparation?.state === "failed")
+        return yield* Effect.fail(
+          creationFailure(
+            line.preparation.message ??
+              "Resource registration failed. Submit again to retry.",
+          ),
+        )
+      return {
+        kind: "folder",
+        folderId: line.folderId,
+        displayName: line.displayName,
+      }
+    })
+  return (value: CreationCommand): Effect.Effect<CreationResult> =>
+    Schema.decodeUnknownEffect(CreationCommandSchema, {
+      onExcessProperty: "error",
+    })(value).pipe(
+      Effect.mapError(() => creationFailure("Check the fields and try again.")),
+      Effect.flatMap(run),
+      Effect.catch((failure) =>
+        Effect.succeed({ kind: "failed" as const, failure }),
+      ),
+    )
+}

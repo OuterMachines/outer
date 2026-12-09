@@ -1,0 +1,284 @@
+{
+  "id": "each-computers-place-has-its-own-name",
+  "lane": "L1",
+  "budgetMs": 30000,
+  "prerequisites": [
+    "The paired configure unit has completed; both Gateways use isolated roots and the same scripted model server",
+    "The paired setup unit has made the shared Space with each computer's own sandbox attached and Pi chosen"
+  ],
+  "artifacts": {
+    "suite": "places-paired",
+    "shows": "The Space's places, as outer places and the app read them, give first's and second's sandbox each the one name a Task's places tool calls it by, local-computer-sandboxed@<computer>; on 2026-12-02 outer places on a person's Mac printed two identical local-computer rows, one per computer, since the CLI showed only the bare place id"
+  },
+  "requires": [
+    "paired-space-id",
+    "paired-first-computer",
+    "paired-second-computer",
+    "harness"
+  ],
+  "setup": "paired-gateways/prepare-space",
+  "steps": [
+    {
+      "id": "en-first-place",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.get",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          }
+        },
+        "select": "/data/places",
+        "filter": {
+          "pointer": "/computer/computerId",
+          "equals": {
+            "$binding": "paired-first-computer"
+          }
+        }
+      },
+      "retain": "/0/name",
+      "capture": [
+        {
+          "as": "en-first-name",
+          "pointer": "/0/name",
+          "pattern": "^(local-computer-sandboxed@.+)$"
+        }
+      ],
+      "assert": [
+        {
+          "pointer": "/0/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/0/attached",
+          "expect": {
+            "equals": true
+          }
+        },
+        {
+          "pointer": "/0/name",
+          "expect": {
+            "matches": "^local-computer-sandboxed@"
+          }
+        }
+      ]
+    },
+    {
+      "id": "en-second-place",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.get",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          }
+        },
+        "select": "/data/places",
+        "filter": {
+          "pointer": "/computer/computerId",
+          "equals": {
+            "$binding": "paired-second-computer"
+          }
+        }
+      },
+      "retain": "/0/name",
+      "capture": [
+        {
+          "as": "en-second-name",
+          "pointer": "/0/name",
+          "pattern": "^(local-computer-sandboxed@.+)$"
+        }
+      ],
+      "assert": [
+        {
+          "pointer": "/0/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/0/attached",
+          "expect": {
+            "equals": true
+          }
+        },
+        {
+          "pointer": "/0/name",
+          "expect": {
+            "matches": "^local-computer-sandboxed@"
+          }
+        }
+      ]
+    },
+    {
+      "id": "en-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "en-task",
+            "space": {
+              "$binding": "paired-space-id"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "en-task",
+                "goal": {
+                  "statement": "List your places. [en]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "en-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "en-task"
+        },
+        "match": {
+          "messageIncludes": ["[en]"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "en-list",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "en-request"
+        },
+        "actions": [
+          {
+            "tool": "places",
+            "input": {}
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "en-listed",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "en-task"
+        },
+        "match": {
+          "messageIncludes": [
+            {
+              "$concat": [
+                "\"placeId\":\"",
+                {
+                  "$binding": "en-first-name"
+                },
+                "\""
+              ]
+            },
+            {
+              "$concat": [
+                "\"placeId\":\"",
+                {
+                  "$binding": "en-second-name"
+                },
+                "\""
+              ]
+            }
+          ]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "en-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "en-listed"
+        },
+        "actions": [
+          {
+            "say": "en-done"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "en-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "en-task"
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/task/lifecycle",
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    }
+  ]
+}

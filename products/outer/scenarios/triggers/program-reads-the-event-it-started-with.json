@@ -1,0 +1,504 @@
+{
+  "id": "program-reads-the-event-it-started-with",
+  "lane": "L2",
+  "budgetMs": 240000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "triggers",
+    "shows": "A standing program Task with two task_settled triggers runs once for each helper that settles itself with update_task settle, each run reading the event it started with, and a Gateway restart that repeats the deliveries runs nothing more"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "tp-full-access",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "configure_place_permissions",
+            "placeId": "local-computer-sandboxed",
+            "choice": "full_access",
+            "commandRules": []
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "tp-alpha",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "tp-alpha",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "tp-alpha",
+                "goal": {
+                  "statement": "Program helper alpha settles when told.",
+                  "details": null
+                },
+                "place": "local-computer-sandboxed",
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "tp-alpha-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["Program helper alpha settles when told."]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "tp-beta",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "tp-beta",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "tp-beta",
+                "goal": {
+                  "statement": "Program helper beta settles when told.",
+                  "details": null
+                },
+                "place": "local-computer-sandboxed",
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "tp-beta-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["Program helper beta settles when told."]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "tp-listener",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "tp-listener",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "tp-listener",
+                "goal": {
+                  "statement": "Program listener hears each helper.",
+                  "details": null
+                },
+                "place": "local-computer-sandboxed",
+                "standing": true,
+                "executor": {
+                  "kind": "program",
+                  "language": "code_mode",
+                  "source": "return \"heard \" + input.trigger.key + \" from \" + input.trigger.event.taskId"
+                },
+                "triggers": [
+                  {
+                    "key": "alpha",
+                    "source": {
+                      "kind": "task_settled",
+                      "taskId": {
+                        "$binding": "tp-alpha"
+                      }
+                    }
+                  },
+                  {
+                    "key": "beta",
+                    "source": {
+                      "kind": "task_settled",
+                      "taskId": {
+                        "$binding": "tp-beta"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "tp-listener-idle",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "tp-listener"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt",
+          "expect": {
+            "present": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "tp-alpha-asks-to-settle",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "tp-alpha-request" },
+        "actions": { "$binding": "harness", "pointer": "/outer/settle/actions" }
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "tp-alpha-after-settle",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "tp-alpha" },
+        "match": { "$binding": "harness", "pointer": "/turn" },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "tp-alpha-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "tp-alpha-after-settle"
+        },
+        "actions": [
+          {
+            "say": "Alpha done."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "tp-beta-asks-to-settle",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "tp-beta-request" },
+        "actions": { "$binding": "harness", "pointer": "/outer/settle/actions" }
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "tp-beta-after-settle",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "tp-beta" },
+        "match": { "$binding": "harness", "pointer": "/turn" },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "tp-beta-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "tp-beta-after-settle"
+        },
+        "actions": [
+          {
+            "say": "Beta done."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "tp-alpha-settled",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "settled": true,
+        "taskId": {
+          "$binding": "tp-alpha"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "tp-beta-settled",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "settled": true,
+        "taskId": {
+          "$binding": "tp-beta"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "tp-two-runs",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "tp-listener"
+              }
+            }
+          },
+          "select": "/data/task/attempts"
+        },
+        "pointer": "/1/settlement/terminalOutcome/summary",
+        "expect": {
+          "present": true
+        },
+        "timeoutMs": 40000
+      },
+      "retain": "/*/attemptId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 2
+          }
+        }
+      ]
+    },
+    {
+      "id": "tp-summaries",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "tp-listener"
+            }
+          }
+        },
+        "select": "/data/task/attempts/*/settlement/terminalOutcome/summary"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 2
+          }
+        },
+        {
+          "pointer": "",
+          "expect": {
+            "contains": {
+              "$concat": [
+                "heard alpha from ",
+                {
+                  "$binding": "tp-alpha"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "pointer": "",
+          "expect": {
+            "contains": {
+              "$concat": [
+                "heard beta from ",
+                {
+                  "$binding": "tp-beta"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "tp-restart",
+      "operation": "env.restart",
+      "input": {
+        "timeoutMs": 60000
+      },
+      "assert": [
+        {
+          "pointer": "/restarted",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "tp-settle-after",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["Program listener hears"]
+        },
+        "timeoutMs": 10000
+      },
+      "expectError": "deadline_exceeded",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "tp-still-two",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "tp-listener"
+            }
+          }
+        },
+        "select": "/data/task/attempts"
+      },
+      "retain": "/*/attemptId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 2
+          }
+        }
+      ]
+    }
+  ]
+}

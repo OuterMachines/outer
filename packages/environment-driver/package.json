@@ -1,0 +1,63 @@
+{
+  "name": "@outer/environment-driver",
+  "version": "0.10.0",
+  "type": "module",
+  "private": true,
+  "description": "Explicit CLI control and observation of isolated Outer environments.",
+  "license": "Apache-2.0",
+  "imports": {
+    "#environment-driver/*": {
+      "types": "./src/*.ts",
+      "development": "./src/*.ts",
+      "default": "./dist/*.js"
+    }
+  },
+  "exports": {
+    ".": {
+      "types": "./src/cli.ts",
+      "development": "./src/cli.ts",
+      "default": "./dist/cli.js"
+    },
+    "./transport": {
+      "types": "./src/transport.ts",
+      "development": "./src/transport.ts",
+      "default": "./dist/transport.js"
+    },
+    "./processes": {
+      "types": "./src/processes.ts",
+      "development": "./src/processes.ts",
+      "default": "./dist/processes.js"
+    },
+    "./extensions": {
+      "types": "./src/extensions.ts",
+      "development": "./src/extensions.ts",
+      "default": "./dist/extensions.js"
+    },
+    "./tailnet-helper": {
+      "types": "./src/tailnet-helper.ts",
+      "development": "./src/tailnet-helper.ts",
+      "default": "./dist/tailnet-helper.js"
+    }
+  },
+  "scripts": {
+    "build": "effect-tsgo tsrs -p tsconfig.build.json --declaration",
+    "typecheck": "effect-tsgo tsrs --noEmit"
+  },
+  "dependencies": {
+    "@outer/api-client": "workspace:*",
+    "@outer/gate": "workspace:*",
+    "@outer/process-environment": "workspace:*",
+    "@outer/sdk": "workspace:*",
+    "@outer/services": "workspace:*",
+    "@outer/utils": "workspace:*",
+    "@outermachines/flauxde": "workspace:*",
+    "@effect/platform-bun": "catalog:",
+    "drizzle-orm": "catalog:",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@types/bun": "catalog:",
+    "@types/node": "catalog:",
+    "@effect/tsgo": "catalog:"
+  }
+}

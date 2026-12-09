@@ -1,0 +1,180 @@
+{
+  "$schema": "https://json.schemastore.org/package.json",
+  "name": "@outer/utils",
+  "version": "0.10.0",
+  "type": "module",
+  "description": "Shared utilities and constants for Outer workspace packages.",
+  "license": "Apache-2.0",
+  "scripts": {
+    "typecheck": "effect-tsgo tsrs --noEmit",
+    "build": "bun -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && effect-tsgo tsrs --declaration"
+  },
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "development": "./src/index.ts",
+      "default": "./dist/index.js"
+    },
+    "./module-cache-key": {
+      "types": "./src/module-cache-key.ts",
+      "development": "./src/module-cache-key.ts",
+      "default": "./dist/module-cache-key.js"
+    },
+    "./constants": {
+      "types": "./src/constants.ts",
+      "development": "./src/constants.ts",
+      "default": "./dist/constants.js"
+    },
+    "./media": {
+      "types": "./src/media.ts",
+      "development": "./src/media.ts",
+      "default": "./dist/media.js"
+    },
+    "./schema-version": {
+      "types": "./src/schema-version.ts",
+      "development": "./src/schema-version.ts",
+      "default": "./dist/schema-version.js"
+    },
+    "./bounded-archive": {
+      "types": "./src/bounded-archive.ts",
+      "development": "./src/bounded-archive.ts",
+      "default": "./dist/bounded-archive.js"
+    },
+    "./web-crypto": {
+      "types": "./src/web-crypto.ts",
+      "development": "./src/web-crypto.ts",
+      "default": "./dist/web-crypto.js"
+    },
+    "./crypto": {
+      "types": "./src/crypto.ts",
+      "development": "./src/crypto.ts",
+      "default": "./dist/crypto.js"
+    },
+    "./node-crypto": {
+      "types": "./src/node-crypto.ts",
+      "development": "./src/node-crypto.ts",
+      "default": "./dist/node-crypto.js"
+    },
+    "./socket": {
+      "types": "./src/socket.ts",
+      "development": "./src/socket.ts",
+      "default": "./dist/socket.js"
+    },
+    "./bun-services": {
+      "types": "./src/bun-services.ts",
+      "development": "./src/bun-services.ts",
+      "default": "./dist/bun-services.js"
+    },
+    "./node-services": {
+      "types": "./src/node-services.ts",
+      "development": "./src/node-services.ts",
+      "default": "./dist/node-services.js"
+    },
+    "./canonical-json": {
+      "types": "./src/canonical-json.ts",
+      "development": "./src/canonical-json.ts",
+      "default": "./dist/canonical-json.js"
+    },
+    "./well-formed-text": {
+      "types": "./src/well-formed-text.ts",
+      "development": "./src/well-formed-text.ts",
+      "default": "./dist/well-formed-text.js"
+    },
+    "./tool-result-text": {
+      "types": "./src/tool-result-text.ts",
+      "development": "./src/tool-result-text.ts",
+      "default": "./dist/tool-result-text.js"
+    },
+    "./permits-in-turn": {
+      "types": "./src/permits-in-turn.ts",
+      "development": "./src/permits-in-turn.ts",
+      "default": "./dist/permits-in-turn.js"
+    },
+    "./credential-text": {
+      "types": "./src/credential-text.ts",
+      "development": "./src/credential-text.ts",
+      "default": "./dist/credential-text.js"
+    }
+  },
+  "files": [
+    "LICENSE",
+    "NOTICE",
+    "dist"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "./module-cache-key": {
+        "types": "./dist/module-cache-key.d.ts",
+        "default": "./dist/module-cache-key.js"
+      },
+      "./constants": {
+        "types": "./dist/constants.d.ts",
+        "default": "./dist/constants.js"
+      },
+      "./media": {
+        "types": "./dist/media.d.ts",
+        "default": "./dist/media.js"
+      },
+      "./schema-version": {
+        "types": "./dist/schema-version.d.ts",
+        "default": "./dist/schema-version.js"
+      },
+      "./bounded-archive": {
+        "types": "./dist/bounded-archive.d.ts",
+        "default": "./dist/bounded-archive.js"
+      },
+      "./web-crypto": {
+        "types": "./dist/web-crypto.d.ts",
+        "default": "./dist/web-crypto.js"
+      },
+      "./crypto": {
+        "types": "./dist/crypto.d.ts",
+        "default": "./dist/crypto.js"
+      },
+      "./node-crypto": {
+        "types": "./dist/node-crypto.d.ts",
+        "default": "./dist/node-crypto.js"
+      },
+      "./socket": {
+        "types": "./dist/socket.d.ts",
+        "default": "./dist/socket.js"
+      },
+      "./bun-services": {
+        "types": "./dist/bun-services.d.ts",
+        "default": "./dist/bun-services.js"
+      },
+      "./node-services": {
+        "types": "./dist/node-services.d.ts",
+        "default": "./dist/node-services.js"
+      },
+      "./canonical-json": {
+        "types": "./dist/canonical-json.d.ts",
+        "default": "./dist/canonical-json.js"
+      },
+      "./well-formed-text": {
+        "types": "./dist/well-formed-text.d.ts",
+        "default": "./dist/well-formed-text.js"
+      },
+      "./permits-in-turn": {
+        "types": "./dist/permits-in-turn.d.ts",
+        "default": "./dist/permits-in-turn.js"
+      }
+    }
+  },
+  "dependencies": {
+    "@effect/platform-bun": "catalog:",
+    "@effect/platform-node": "catalog:",
+    "@noble/curves": "catalog:",
+    "@noble/hashes": "catalog:",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "typescript": "catalog:"
+  }
+}

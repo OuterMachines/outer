@@ -1,0 +1,240 @@
+{
+  "id": "created-root-cannot-delegate",
+  "lane": "L2",
+  "budgetMs": 60000,
+  "prerequisites": [
+    "The harness's configure unit has run: the Space scenarios, the harness, its provider and local-computer, the sandboxed local place, the model hold"
+  ],
+  "artifacts": {
+    "suite": "delegation",
+    "shows": "A root made through task.create that no person has typed on cannot create a Task in another Space: its first Attempt is refused not_space_conversation",
+    "step": "execution-core 4A",
+    "staysRefused": true
+  },
+  "requires": ["space", "harness", "ds-harbour"],
+  "steps": [
+    {
+      "id": "cr-root",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "cr-root",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "cr-root",
+                "goal": {
+                  "statement": "Answer each turn briefly and wait for the next one.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed",
+                "standing": true
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cr-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "cr-root" },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "cr-attempt",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "cr-root"
+        }
+      },
+      "retain": "/attempt/attemptId",
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/attemptId",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cr-create",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "cr-request"
+        },
+        "actions": [
+          {
+            "tool": "create_task",
+            "input": {
+              "key": "cr-create",
+              "space": {
+                "$binding": "ds-harbour"
+              },
+              "roots": true,
+              "nodes": [
+                {
+                  "key": "cr-never",
+                  "goal": {
+                    "statement": "Never created.",
+                    "details": null
+                  },
+                  "place": "local-computer-sandboxed"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cr-refused",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "cr-root" },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages",
+          "expect": {
+            "length": 3
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "equals": "not_space_conversation: Subtree commands are offered only to a Space conversation turn or to a turn typed inside a root Task."
+          }
+        }
+      ]
+    },
+    {
+      "id": "cr-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "cr-refused"
+        },
+        "actions": [
+          {
+            "say": "Refused."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cr-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "cr-root"
+        },
+        "attemptId": {
+          "$binding": "cr-attempt"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/attempt/outcome",
+      "assert": [
+        {
+          "pointer": "/attempt/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "cr-quiet",
+      "operation": "model.pending",
+      "input": {
+        "taskId": { "$binding": "cr-root" },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/count",
+          "expect": {
+            "equals": 0
+          }
+        }
+      ]
+    }
+  ]
+}

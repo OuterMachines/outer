@@ -1,0 +1,321 @@
+{
+  "id": "plugin-updates-from-the-marketplace",
+  "lane": "L2",
+  "budgetMs": 180000,
+  "prerequisites": [
+    "plugin-installs-from-the-marketplace has completed in this environment",
+    "A newer build of tailscale-for-agents, with %{marker} appended to its skill, is published to the marketplace at %{marketplace}"
+  ],
+  "artifacts": {
+    "suite": "plugin-marketplace",
+    "shows": "Plugins from a hosted marketplace, update-without-restart: once the marketplace is read again, the installed plugin offers Update; Update moves the Space to the newer build, which offers no update after, and the next Task reads the newer build's skill with the marker, with the Gateway never restarted"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "mu-not-yet",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.list",
+        "select": "/data/plugins",
+        "filter": {
+          "pointer": "/pluginId",
+          "equals": "tailscale-for-agents"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/update",
+          "expect": {
+            "present": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "mu-refresh",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.marketplaces.refresh",
+        "select": "/data/marketplaces/0/reachable"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mu-offered",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.list",
+        "select": "/data/plugins",
+        "filter": {
+          "pointer": "/pluginId",
+          "equals": "tailscale-for-agents"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/update/checksum",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mu-update",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.updates",
+        "input": {
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "occurredAt": "2026-10-27T00:00:00.000Z",
+            "pluginIds": ["tailscale-for-agents"]
+          }
+        },
+        "select": "/data/plugins",
+        "filter": {
+          "pointer": "/pluginId",
+          "equals": "tailscale-for-agents"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/update",
+          "expect": {
+            "present": false
+          }
+        },
+        {
+          "pointer": "/0/download",
+          "expect": {
+            "equals": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "mu-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "mu-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "mu-task",
+                "goal": {
+                  "statement": "Read the skill named tailscale-for-agents before you answer. This Task runs after Update.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mu-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "mu-task"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "capture": [
+        {
+          "as": "mu-skill-path",
+          "pointer": "/0/conversation/system",
+          "pattern": "(\\S+/tailscale-for-agents/SKILL\\.md)"
+        }
+      ],
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "mu-read",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "mu-request"
+        },
+        "actions": [
+          {
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/outer/checkout/actions/0/tool"
+            },
+            "input": {
+              "action": "read",
+              "path": {
+                "$binding": "mu-skill-path"
+              }
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mu-after-read",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "mu-task"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "mu-skill-text",
+      "operation": "model.requests",
+      "input": {
+        "match": {
+          "messageIncludes": [
+            "Read the skill named tailscale-for-agents before you answer. This Task runs after Update.",
+            "name: tailscale-for-agents"
+          ],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "occurrencesOf": ["%{marker}"]
+      },
+      "retain": "/count",
+      "assert": [
+        {
+          "pointer": "/count",
+          "expect": {
+            "equals": 1
+          }
+        },
+        {
+          "pointer": "/requests/0/occurrences/0/count",
+          "expect": {
+            "equals": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "mu-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "mu-after-read"
+        },
+        "actions": [
+          {
+            "say": "Read the skill."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mu-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "mu-task"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,220 @@
+{
+  "id": "single-use-token-joins-once",
+  "lane": "L2",
+  "budgetMs": 60000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment",
+    "The join-a-runner setup unit has joined the runner ci-1 to the Space as the place widgets run 4242"
+  ],
+  "artifacts": {
+    "suite": "joined-places",
+    "shows": "A join token made for one use lets one runner join; a second runner with it is refused because its one use is spent and exits 1, and the token lists as used up"
+  },
+  "requires": ["space", "js-place"],
+  "setup": "joined-places/join-a-runner",
+  "steps": [
+    {
+      "id": "ju-token",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.placeTokens.create",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "address": "127.0.0.1",
+            "uses": 1
+          }
+        },
+        "select": "/data"
+      },
+      "assert": [
+        {
+          "pointer": "/token/state",
+          "expect": {
+            "equals": "live"
+          }
+        },
+        {
+          "pointer": "/secret",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ju-first",
+      "operation": "env.place-runner",
+      "input": {
+        "runner": "ci-once-1",
+        "start": {
+          "token": {
+            "$binding": "ju-token",
+            "pointer": "/secret"
+          },
+          "variables": {
+            "GITHUB_REPOSITORY": "acme/widgets",
+            "GITHUB_RUN_ID": "4303",
+            "GITHUB_REF": "refs/heads/main",
+            "GITHUB_SHA": "abc123"
+          },
+          "timeout": "30m"
+        }
+      },
+      "retain": "/joinedAs",
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "running"
+          }
+        },
+        {
+          "pointer": "/joinedAs",
+          "expect": {
+            "equals": "widgets run 4303"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ju-second",
+      "operation": "env.place-runner",
+      "input": {
+        "runner": "ci-once-2",
+        "start": {
+          "token": {
+            "$binding": "ju-token",
+            "pointer": "/secret"
+          },
+          "variables": {
+            "GITHUB_REPOSITORY": "acme/widgets",
+            "GITHUB_RUN_ID": "4304",
+            "GITHUB_REF": "refs/heads/main",
+            "GITHUB_SHA": "abc123"
+          },
+          "timeout": "30m"
+        }
+      },
+      "retain": "/refused",
+      "assert": [
+        {
+          "pointer": "/refused",
+          "expect": {
+            "equals": "The token was made for 1 use, and all have been used."
+          }
+        },
+        {
+          "pointer": "/joinedAs",
+          "expect": {
+            "equals": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "ju-second-exited",
+      "operation": "env.place-runner",
+      "input": {
+        "runner": "ci-once-2",
+        "waitForExitMs": 10000
+      },
+      "retain": "/exitCode",
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "exited"
+          }
+        },
+        {
+          "pointer": "/exitCode",
+          "expect": {
+            "equals": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ju-listed",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.placeTokens.list",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          }
+        },
+        "select": "/data/tokens",
+        "filter": {
+          "pointer": "/tokenId",
+          "equals": {
+            "$binding": "ju-token",
+            "pointer": "/token/tokenId"
+          }
+        }
+      },
+      "retain": "/0/state",
+      "assert": [
+        {
+          "pointer": "/0/state",
+          "expect": {
+            "equals": "used_up"
+          }
+        },
+        {
+          "pointer": "/0/usesSpent",
+          "expect": {
+            "equals": 1
+          }
+        },
+        {
+          "pointer": "/0/usesAllowed",
+          "expect": {
+            "equals": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ju-not-joined",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.joinedPlaces.list",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          }
+        },
+        "select": "/data/places/*/labels/GITHUB_RUN_ID"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "noneEquals": "4304"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ju-end",
+      "operation": "env.place-runner",
+      "input": {
+        "runner": "ci-once-1",
+        "stop": "job_ends"
+      },
+      "retain": "/state",
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "exited"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,848 @@
+{
+  "id": "asleep-place-moves-a-task-with-nothing-there",
+  "lane": "L2",
+  "budgetMs": 300000,
+  "prerequisites": [
+    "The paired configure unit and the prepare-space setup have completed; both Gateways use isolated roots and the same scripted model server"
+  ],
+  "artifacts": {
+    "suite": "paired-gateways",
+    "shows": "First leads and the Space uses second's sandbox. When second sleeps, a Task with nothing there is told its calls moved to first. Bash runs there at once and task.get shows the fallback without an explicit place change. When second wakes, the next turn runs there again.",
+    "guards": "On 2026-12-05 a Task handed to second while first slept kept first's sandbox as its place in use, and its call with no place named failed about 13.5 seconds later with could not be reached at any of its addresses"
+  },
+  "requires": [
+    "paired-space-id",
+    "paired-first-computer",
+    "paired-second-computer",
+    "harness"
+  ],
+  "setup": "paired-gateways/prepare-space",
+  "freshEnvironment": true,
+  "steps": [
+    {
+      "id": "second-default",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "set_default_place",
+            "placeId": "local-computer-sandboxed",
+            "computer": {
+              "$binding": "paired-second-computer"
+            }
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "apm",
+      "gateway": "first",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "apm",
+            "space": {
+              "$binding": "paired-space-id"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "apm",
+                "goal": {
+                  "statement": "Work where the messages say. [apm]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "apm-first",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "apm"
+        },
+        "match": {
+          "messageIncludes": ["[apm]"]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/gateway",
+          "expect": {
+            "equals": "first"
+          }
+        }
+      ]
+    },
+    {
+      "id": "apm-bash",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "apm-first"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "echo apm-pre-at-$((6*7))-in-$(pwd -P | grep -q /gateways/second/ && echo second || echo first)"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "apm-ran",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "apm"
+        },
+        "match": {
+          "messageIncludes": ["apm-pre-at-42-in-second"]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "apm-say",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "apm-ran"
+        },
+        "actions": [
+          {
+            "say": "apm-pre-done"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "apm-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "apm"
+              }
+            }
+          },
+          "select": "/data/task/attempts/0/status"
+        },
+        "pointer": "",
+        "expect": {
+          "equals": "completed"
+        },
+        "timeoutMs": 30000,
+        "retryStatuses": [400, 404, 409, 503]
+      },
+      "retain": "",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "completed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "apm-first-leads",
+      "gateway": "first",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "computers.pair.overview",
+          "select": "/data/leadConnection"
+        },
+        "pointer": "/state",
+        "expect": {
+          "equals": "leading"
+        },
+        "timeoutMs": 60000,
+        "retryStatuses": [404, 409, 503]
+      },
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "leading"
+          }
+        },
+        {
+          "pointer": "/lead",
+          "expect": {
+            "equals": {
+              "$binding": "paired-first-computer"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "apm-second-releases",
+      "gateway": "second",
+      "operation": "env.desktop",
+      "input": {
+        "call": "claims-release"
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": 200
+          }
+        },
+        {
+          "pointer": "/answer/data/leads",
+          "expect": {
+            "equals": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "apm-second-sleeps",
+      "gateway": "second",
+      "operation": "env.freeze",
+      "input": {
+        "state": "frozen"
+      },
+      "assert": [
+        {
+          "pointer": "/frozen",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "apm-still-leads",
+      "gateway": "first",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "computers.pair.overview",
+          "select": "/data/leadConnection"
+        },
+        "pointer": "/state",
+        "expect": {
+          "equals": "leading"
+        },
+        "timeoutMs": 60000,
+        "retryStatuses": [404, 409, 503]
+      },
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "leading"
+          }
+        },
+        {
+          "pointer": "/lead",
+          "expect": {
+            "equals": {
+              "$binding": "paired-first-computer"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "apm-second-stays-away",
+      "gateway": "first",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "computers.pair.overview",
+          "select": "/data/computers/0"
+        },
+        "pointer": "/readiness/state",
+        "expect": {
+          "equals": "unreachable"
+        },
+        "steadyForMs": 16000,
+        "timeoutMs": 45000,
+        "retryStatuses": [404, 409, 503]
+      },
+      "assert": [
+        {
+          "pointer": "/readiness/state",
+          "expect": {
+            "equals": "unreachable"
+          }
+        }
+      ]
+    },
+    {
+      "id": "apm-turn",
+      "gateway": "first",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.turn",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "apm"
+            }
+          },
+          "body": {
+            "text": "apm-turn-while-second-sleeps",
+            "whenBusy": "followUp",
+            "key": "apm-turn"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "oneOf": [200, 202]
+          }
+        }
+      ]
+    },
+    {
+      "id": "apm-turn-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "apm"
+        },
+        "match": {
+          "messageIncludes": ["apm-turn-while-second-sleeps"]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/gateway",
+          "expect": {
+            "equals": "first"
+          }
+        }
+      ]
+    },
+    {
+      "id": "apm-turn-told",
+      "operation": "model.requests",
+      "input": {
+        "taskId": {
+          "$binding": "apm"
+        },
+        "match": {
+          "messageIncludes": [
+            "apm-turn-while-second-sleeps",
+            "which is asleep or cannot be reached, and this Task has nothing there"
+          ]
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/count",
+          "expect": {
+            "atLeast": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "apm-turn-bash",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "apm-turn-request"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "echo apm-turn-at-$((6*7))-in-$(pwd -P | grep -q /gateways/second/ && echo second || echo first)"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "apm-turn-ran",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "apm"
+        },
+        "match": {
+          "messageIncludes": ["apm-turn-at-42-in-first"]
+        },
+        "timeoutMs": 8000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "apm-place-in-use",
+      "gateway": "first",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "apm"
+            }
+          }
+        },
+        "select": "/data/task"
+      },
+      "assert": [
+        {
+          "pointer": "/place/list",
+          "expect": {
+            "present": false
+          }
+        },
+        {
+          "pointer": "/attempts/1/place/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempts/1/placeHost",
+          "expect": {
+            "present": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "apm-turn-say",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "apm-turn-ran"
+        },
+        "actions": [
+          {
+            "say": "apm-turn-done"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "apm-turn-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "apm"
+              }
+            }
+          },
+          "select": "/data/task/attempts/1/status"
+        },
+        "pointer": "",
+        "expect": {
+          "equals": "completed"
+        },
+        "timeoutMs": 30000,
+        "retryStatuses": [400, 404, 409, 503]
+      },
+      "retain": "",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "completed"
+          }
+        }
+      ],
+      "gateway": "first"
+    },
+    {
+      "id": "apm-second-wakes",
+      "gateway": "second",
+      "operation": "env.freeze",
+      "input": {
+        "state": "thawed"
+      },
+      "assert": [
+        {
+          "pointer": "/frozen",
+          "expect": {
+            "equals": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "apm-second-is-back",
+      "gateway": "second",
+      "operation": "env.desktop",
+      "input": {
+        "call": "claims-back"
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": 200
+          }
+        },
+        {
+          "pointer": "/answer/data/resumed",
+          "expect": {
+            "atLeast": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "apm-second-rejoined",
+      "gateway": "second",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "computers.pair.overview",
+          "select": "/data/leadConnection"
+        },
+        "pointer": "/state",
+        "expect": {
+          "equals": "following"
+        },
+        "timeoutMs": 60000,
+        "retryStatuses": [404, 409, 503]
+      },
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "following"
+          }
+        },
+        {
+          "pointer": "/lead",
+          "expect": {
+            "equals": {
+              "$binding": "paired-first-computer"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "apm-connected",
+      "gateway": "first",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "computers.pair.overview",
+          "select": "/data/leadConnection/connected"
+        },
+        "pointer": "",
+        "expect": {
+          "contains": {
+            "$binding": "paired-second-computer"
+          }
+        },
+        "timeoutMs": 60000,
+        "retryStatuses": [404, 409, 503],
+        "steadyForMs": 5000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "contains": {
+              "$binding": "paired-second-computer"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "apm-after",
+      "gateway": "first",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.turn",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "apm"
+            }
+          },
+          "body": {
+            "text": "apm-turn-after-second-woke",
+            "whenBusy": "followUp",
+            "key": "apm-after"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "oneOf": [200, 202]
+          }
+        }
+      ]
+    },
+    {
+      "id": "apm-after-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "apm"
+        },
+        "match": {
+          "messageIncludes": ["apm-turn-after-second-woke"]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "apm-after-bash",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "apm-after-request"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "echo apm-after-at-$((6*7))-in-$(pwd -P | grep -q /gateways/second/ && echo second || echo first)"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "apm-after-ran",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "apm"
+        },
+        "match": {
+          "messageIncludes": ["apm-after-at-42-in-second"]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "apm-after-say",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "apm-after-ran"
+        },
+        "actions": [
+          {
+            "say": "apm-after-done"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "apm-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "apm"
+        },
+        "timeoutMs": 60000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    },
+    {
+      "id": "asleep-place-moves-a-task-with-nothing-there-second-default-again",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "set_default_place",
+            "placeId": "local-computer-sandboxed",
+            "computer": {
+              "$binding": "paired-second-computer"
+            }
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+{$OUTER_GATEWAY_DNS_NAME} {
+  encode zstd gzip
+
+  handle /gateway/v1/webhooks/* {
+    reverse_proxy unix//run/outer-front/gateway.sock {
+      header_up Outer-Front-Token {$OUTER_GATEWAY_FRONT_TOKEN}
+      header_up Outer-Front-Caller {remote_host}
+      header_up Outer-Front-Scheme https
+    }
+  }
+
+  handle {
+    header X-Outer-Exposure-Mode "webhooks-only"
+    respond "Forbidden by Outer webhooks-only exposure mode" 403
+  }
+}

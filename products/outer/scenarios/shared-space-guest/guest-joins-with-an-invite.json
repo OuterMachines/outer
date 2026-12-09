@@ -1,0 +1,615 @@
+{
+  "id": "guest-joins-with-an-invite",
+  "lane": "L2",
+  "budgetMs": 240000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment: the Space scenarios runs Pi in the sandbox"
+  ],
+  "artifacts": {
+    "suite": "shared-space-guest",
+    "shows": "The owner makes scenarios their Main, makes the Space guest-room with the sandbox its only place, read back before its provider and harness are on, and makes a contributor invite, which the room's sharing lists as pending. A second person sets up their own Outer, a Gateway paired with none of the owner's, says their name, and joins with the invite link: the join answers the room as a contributor's, connected, and the owner's sharing then lists that person by name as an active contributor and no invite pending."
+  },
+  "requires": ["harness"],
+  "steps": [
+    {
+      "id": "gj-owner-main",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "gateway.internal.bots.designate",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "main": true,
+            "look": {
+              "agentName": "Scenarios",
+              "avatar": null,
+              "color": null
+            }
+          }
+        },
+        "select": "/data"
+      },
+      "assert": [
+        {
+          "pointer": "/setupFinished",
+          "expect": {
+            "equals": true
+          }
+        },
+        {
+          "pointer": "/bots/0/main",
+          "expect": {
+            "equals": true
+          }
+        },
+        {
+          "pointer": "/bots/0/spaceSlug",
+          "expect": {
+            "equals": "scenarios"
+          }
+        }
+      ]
+    },
+    {
+      "id": "gj-room",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.create",
+        "input": {
+          "body": {
+            "slug": "guest-room",
+            "displayName": "Guest room"
+          }
+        },
+        "timeoutMs": 45000,
+        "select": "/data/space/id"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "gj-room-local-computer",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.enable",
+        "input": {
+          "path": {
+            "pluginId": "local-computer"
+          },
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "commandId": "gj-room-local-computer",
+            "reason": "isolated scripted model scenario",
+            "occurredAt": "2026-10-12T00:00:00.000Z",
+            "space": "guest-room"
+          }
+        },
+        "select": "/data/action"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "enable"
+          }
+        }
+      ]
+    },
+    {
+      "id": "gj-room-sandbox",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "guest-room"
+          },
+          "body": {
+            "kind": "attach_place",
+            "placeId": "local-computer-sandboxed"
+          }
+        },
+        "timeoutMs": 30000,
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "gj-room-asks",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "guest-room"
+          },
+          "body": {
+            "kind": "configure_place_permissions",
+            "placeId": "local-computer-sandboxed",
+            "choice": "ask_for_approval",
+            "commandRules": []
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "gj-room-default",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "guest-room"
+          },
+          "body": {
+            "kind": "set_default_place",
+            "placeId": "local-computer-sandboxed"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "gj-room-detach",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "guest-room"
+          },
+          "body": {
+            "kind": "detach_place",
+            "placeId": "local-computer"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "gj-room-only-sandbox",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.get",
+        "input": {
+          "path": {
+            "spaceSlug": "guest-room"
+          }
+        },
+        "select": "/data/places"
+      },
+      "retain": "/*/placeId",
+      "assert": [
+        {
+          "pointer": "/*/placeId",
+          "expect": {
+            "equals": [
+              "local-computer-sandboxed",
+              "local-computer-unsafe",
+              "local-computer"
+            ]
+          }
+        },
+        {
+          "pointer": "/*/attached",
+          "expect": {
+            "equals": [true, false, false]
+          }
+        },
+        {
+          "pointer": "/*/isDefault",
+          "expect": {
+            "equals": [true, false, false]
+          }
+        }
+      ]
+    },
+    {
+      "id": "gj-room-anthropic",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.enable",
+        "input": {
+          "path": {
+            "pluginId": "anthropic"
+          },
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "commandId": "gj-room-anthropic",
+            "reason": "isolated scripted model scenario",
+            "occurredAt": "2026-10-12T00:00:00.000Z",
+            "space": "guest-room"
+          }
+        },
+        "select": "/data/action"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "enable"
+          }
+        }
+      ]
+    },
+    {
+      "id": "gj-room-pi",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.enable",
+        "input": {
+          "path": {
+            "pluginId": "pi"
+          },
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "commandId": "gj-room-pi",
+            "reason": "isolated scripted model scenario",
+            "occurredAt": "2026-10-12T00:00:00.000Z",
+            "space": "guest-room"
+          }
+        },
+        "select": "/data/action"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "enable"
+          }
+        }
+      ]
+    },
+    {
+      "id": "gj-room-choice",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "guest-room"
+          },
+          "body": {
+            "kind": "select_execution",
+            "choiceId": "[\"pi\",\"pi-model\",\"anthropic:claude-haiku-4-5\"]"
+          }
+        },
+        "select": "/data/selectedChoiceId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "[\"pi\",\"pi-model\",\"anthropic:claude-haiku-4-5\"]"
+          }
+        }
+      ]
+    },
+    {
+      "id": "gj-invite",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.invites.create",
+        "input": {
+          "path": {
+            "spaceSlug": "guest-room"
+          },
+          "body": {
+            "role": "contributor"
+          }
+        },
+        "select": "/data"
+      },
+      "assert": [
+        {
+          "pointer": "/spaceId",
+          "expect": {
+            "equals": {
+              "$binding": "gj-room"
+            }
+          }
+        },
+        {
+          "pointer": "/role",
+          "expect": {
+            "equals": "contributor"
+          }
+        },
+        {
+          "pointer": "/inviteLink",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "gj-invite-pending",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.sharing.get",
+        "input": {
+          "path": {
+            "spaceSlug": "guest-room"
+          }
+        },
+        "select": "/data"
+      },
+      "retain": "/pendingInvites/*/inviteId",
+      "assert": [
+        {
+          "pointer": "/pendingInvites/*/inviteId",
+          "expect": {
+            "equals": [
+              {
+                "$binding": "gj-invite",
+                "pointer": "/inviteId"
+              }
+            ]
+          }
+        },
+        {
+          "pointer": "/members",
+          "expect": {
+            "length": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "gj-guest",
+      "operation": "env.add-gateway",
+      "input": {
+        "name": "guest",
+        "personName": "Robin",
+        "timeoutMs": 60000
+      },
+      "assert": [
+        {
+          "pointer": "/added",
+          "expect": {
+            "equals": true
+          }
+        },
+        {
+          "pointer": "/gateway",
+          "expect": {
+            "equals": "guest"
+          }
+        },
+        {
+          "pointer": "/contextIdentity/contextIdentityId",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "gj-guest-home",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.create",
+        "input": {
+          "body": {
+            "slug": "guest-home",
+            "displayName": "Home"
+          }
+        },
+        "timeoutMs": 45000,
+        "select": "/data/space/id"
+      },
+      "gateway": "guest",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "gj-guest-main",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "gateway.internal.bots.designate",
+        "input": {
+          "path": {
+            "spaceSlug": "guest-home"
+          },
+          "body": {
+            "main": true,
+            "look": {
+              "agentName": "Home",
+              "avatar": null,
+              "color": null
+            }
+          }
+        },
+        "select": "/data"
+      },
+      "gateway": "guest",
+      "assert": [
+        {
+          "pointer": "/setupFinished",
+          "expect": {
+            "equals": true
+          }
+        },
+        {
+          "pointer": "/bots/0/main",
+          "expect": {
+            "equals": true
+          }
+        },
+        {
+          "pointer": "/bots/0/spaceSlug",
+          "expect": {
+            "equals": "guest-home"
+          }
+        }
+      ]
+    },
+    {
+      "id": "gj-guest-name",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.name.update",
+        "input": {
+          "body": {
+            "name": "Robin"
+          }
+        },
+        "select": "/data/name"
+      },
+      "gateway": "guest",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "Robin"
+          }
+        }
+      ]
+    },
+    {
+      "id": "gj-joined",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.sharedSpaces.join",
+        "input": {
+          "body": {
+            "inviteLink": {
+              "$binding": "gj-invite",
+              "pointer": "/inviteLink"
+            }
+          }
+        },
+        "timeoutMs": 30000,
+        "select": "/data/space"
+      },
+      "gateway": "guest",
+      "retain": "/spaceId",
+      "assert": [
+        {
+          "pointer": "/spaceId",
+          "expect": {
+            "equals": {
+              "$binding": "gj-room"
+            }
+          }
+        },
+        {
+          "pointer": "/role",
+          "expect": {
+            "equals": "contributor"
+          }
+        },
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "connected"
+          }
+        },
+        {
+          "pointer": "/localSlug",
+          "expect": {
+            "equals": "guest-room"
+          }
+        }
+      ]
+    },
+    {
+      "id": "gj-member",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.sharing.get",
+        "input": {
+          "path": {
+            "spaceSlug": "guest-room"
+          }
+        },
+        "select": "/data"
+      },
+      "retain": "/members/*/personId",
+      "assert": [
+        {
+          "pointer": "/members/*/personId",
+          "expect": {
+            "equals": [
+              {
+                "$binding": "gj-guest",
+                "pointer": "/contextIdentity/contextIdentityId"
+              }
+            ]
+          }
+        },
+        {
+          "pointer": "/members/0/status",
+          "expect": {
+            "equals": "active"
+          }
+        },
+        {
+          "pointer": "/members/0/role",
+          "expect": {
+            "equals": "contributor"
+          }
+        },
+        {
+          "pointer": "/members/0/displayName",
+          "expect": {
+            "equals": "Robin"
+          }
+        },
+        {
+          "pointer": "/pendingInvites",
+          "expect": {
+            "length": 0
+          }
+        }
+      ]
+    }
+  ]
+}

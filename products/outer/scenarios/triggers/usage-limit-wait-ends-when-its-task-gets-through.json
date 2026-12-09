@@ -1,0 +1,323 @@
+{
+  "id": "usage-limit-wait-ends-when-its-task-gets-through",
+  "lane": "L1",
+  "budgetMs": 30000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "requires": ["space", "harness"],
+  "artifacts": {
+    "suite": "triggers",
+    "shows": "A Task waiting an hour for its plan's usage limit to reset that a person messages, and whose model call then gets through, no longer holds the usage-limit wait: its trigger is gone, its run ends completed instead of waiting again, and no reset turn follows"
+  },
+  "steps": [
+    {
+      "id": "uo-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "uo-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "uo-task",
+                "goal": {
+                  "statement": "Work until the limit. [uo-task]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "uo-first",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "uo-task"
+        },
+        "match": {
+          "messageIncludes": ["[uo-task]"]
+        },
+        "timeoutMs": 40000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "uo-limit",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "uo-first"
+        },
+        "actions": [
+          {
+            "usageLimitResetsInSeconds": 3600
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "uo-waiting",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "uo-task"
+              }
+            }
+          },
+          "select": "/data/task"
+        },
+        "pointer": "/triggers/0/key",
+        "expect": {
+          "equals": "usage-limit"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "uo-again",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.turn",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "uo-task"
+            }
+          },
+          "body": {
+            "text": "The plan is back, try again. [uo-again]",
+            "key": "uo-again"
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "uo-second",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "uo-task"
+        },
+        "match": {
+          "messageIncludes": ["[uo-again]"]
+        },
+        "timeoutMs": 40000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "uo-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "uo-second"
+        },
+        "actions": [
+          {
+            "say": "Back at it."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "uo-lifted",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "uo-task"
+              }
+            }
+          },
+          "select": "/data/task"
+        },
+        "pointer": "/triggers",
+        "expect": {
+          "present": false
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "uo-done",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "uo-task"
+              }
+            }
+          },
+          "select": "/data/task"
+        },
+        "pointer": "/attempts/1/status",
+        "expect": {
+          "equals": "completed"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "uo-after",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "uo-task"
+            }
+          }
+        },
+        "select": "/data/task"
+      },
+      "retain": "/attempts",
+      "assert": [
+        {
+          "pointer": "/triggers",
+          "expect": {
+            "present": false
+          }
+        },
+        {
+          "pointer": "/attempts",
+          "expect": {
+            "length": 2
+          }
+        },
+        {
+          "pointer": "/attempts/1/status",
+          "expect": {
+            "equals": "completed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "uo-no-reset",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "uo-task"
+        },
+        "match": {
+          "messageIncludes": ["usage limit was reached"]
+        },
+        "timeoutMs": 5000
+      },
+      "expectError": "deadline_exceeded",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    }
+  ]
+}

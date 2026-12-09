@@ -1,0 +1,918 @@
+{
+  "id": "lone-computer-keeps-its-schedule",
+  "lane": "L2",
+  "budgetMs": 300000,
+  "prerequisites": [
+    "The paired configure unit and the prepare-space setup have completed; both Gateways use isolated roots and the same scripted model server"
+  ],
+  "artifacts": {
+    "suite": "paired-gateways",
+    "shows": "While first, the person's lead computer and the Space's manager computer, sleeps after handing the lead over, second, alone and reaching neither first nor any release feed, keeps running at each due time the scheduled Task first handed it, which ran on first before, and answers a person's message to a Task it was handed",
+    "guards": "On 2026-11-17 the person's hosted computer, alone while their Mac slept, could not reach the release feed and counted itself cut off from its lead; it stopped its Linq texts receiver and its schedules, and a text never reached the agent"
+  },
+  "requires": [
+    "paired-space-id",
+    "paired-first-computer",
+    "paired-second-computer",
+    "harness"
+  ],
+  "setup": "paired-gateways/prepare-space",
+  "steps": [
+    {
+      "id": "lone-creator",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "lone-creator",
+            "space": {
+              "$binding": "paired-space-id"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "lone-creator",
+                "goal": {
+                  "statement": "Set up a schedule that ticks. [lone-setup]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": {
+                  "$concat": [
+                    "local-computer-sandboxed@",
+                    {
+                      "$binding": "paired-second-computer"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ],
+      "gateway": "second"
+    },
+    {
+      "id": "lone-creator-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "lone-creator"
+        },
+        "match": {
+          "messageIncludes": ["Set up a schedule that ticks. [lone-setup]"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 40000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "lone-create",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "lone-creator-request"
+        },
+        "actions": [
+          {
+            "tool": "create_task",
+            "input": {
+              "nodes": [
+                {
+                  "key": "lone-listener",
+                  "goal": {
+                    "statement": "Answer each tick of the schedule. [lone-listener]",
+                    "details": null
+                  },
+                  "executionSelection": {
+                    "$binding": "harness",
+                    "pointer": "/selection"
+                  },
+                  "place": {
+                    "$concat": [
+                      "local-computer-sandboxed@",
+                      {
+                        "$binding": "paired-second-computer"
+                      }
+                    ]
+                  },
+                  "standing": true,
+                  "triggers": [
+                    {
+                      "key": "lone-tick",
+                      "source": {
+                        "kind": "schedule",
+                        "schedule": {
+                          "kind": "interval",
+                          "anchorAt": "2026-01-01T00:00:00.000Z",
+                          "everyMs": 10000
+                        },
+                        "timezone": "UTC"
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "lone-creator-told",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "lone-creator"
+        },
+        "match": {
+          "messageIncludes": ["Set up a schedule that ticks. [lone-setup]"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 25000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "lone-creator-asks",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "lone-creator-told"
+        },
+        "actions": [
+          {
+            "say": "Asked the person to allow the schedule."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "lone-asked",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.authorizations",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "lone-creator"
+              }
+            }
+          },
+          "select": "/data"
+        },
+        "pointer": "/pendingCount",
+        "expect": {
+          "equals": 1
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/items/0/requestId",
+      "assert": [
+        {
+          "pointer": "/items/0/kind",
+          "expect": {
+            "equals": "pending_approval"
+          }
+        }
+      ],
+      "gateway": "second"
+    },
+    {
+      "id": "lone-allow",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "internal.spaceThread.answerAsk",
+        "input": {
+          "body": {
+            "scope": {
+              "kind": "root",
+              "rootRef": {
+                "kind": "task",
+                "taskId": {
+                  "$binding": "lone-creator"
+                }
+              }
+            },
+            "interactionRequestId": {
+              "$binding": "lone-asked"
+            },
+            "response": {
+              "optionId": "approve"
+            }
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ],
+      "gateway": "second"
+    },
+    {
+      "id": "lone-creator-woken",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "lone-creator"
+        },
+        "match": {
+          "messageIncludes": ["Set up a schedule that ticks. [lone-setup]"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 25000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "lone-creator-done",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "lone-creator-woken"
+        },
+        "actions": [
+          {
+            "say": "The schedule is set."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "lone-listener",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.list",
+          "input": {
+            "query": {
+              "spaceSlug": "scenarios"
+            }
+          },
+          "select": "/data/task",
+          "filter": {
+            "pointer": "/triggers/0/key",
+            "equals": "lone-tick"
+          }
+        },
+        "pointer": "/0/taskId",
+        "expect": {
+          "present": true
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/taskId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ],
+      "gateway": "second"
+    },
+    {
+      "id": "lone-first-tick",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "lone-listener"
+        },
+        "match": {
+          "messageIncludes": [
+            "Your trigger \"lone-tick\" fired (Every 10 seconds)."
+          ]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/gateway",
+          "expect": {
+            "equals": "first"
+          }
+        }
+      ],
+      "gateway": "second"
+    },
+    {
+      "id": "lone-first-tick-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "lone-first-tick"
+        },
+        "actions": [
+          {
+            "say": "Handled the tick."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "lone-held",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "lone-held",
+            "space": {
+              "$binding": "paired-space-id"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "lone-held",
+                "goal": {
+                  "statement": "Answer each message. [lone-held]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": {
+                  "$concat": [
+                    "local-computer-sandboxed@",
+                    {
+                      "$binding": "paired-second-computer"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ],
+      "gateway": "second"
+    },
+    {
+      "id": "lone-held-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "lone-held"
+        },
+        "match": {
+          "messageIncludes": ["Answer each message. [lone-held]"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/gateway",
+          "expect": {
+            "equals": "first"
+          }
+        }
+      ]
+    },
+    {
+      "id": "lone-held-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "lone-held-request"
+        },
+        "actions": [
+          {
+            "say": "Ready."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "lone-held-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "lone-held"
+              }
+            }
+          },
+          "select": "/data/task/attempts/0/status"
+        },
+        "pointer": "",
+        "expect": {
+          "equals": "completed"
+        },
+        "timeoutMs": 20000,
+        "retryStatuses": [404, 409, 503]
+      },
+      "retain": "",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "completed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "lone-hand-over",
+      "gateway": "first",
+      "operation": "env.desktop",
+      "input": {
+        "call": "claims-release"
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": 200
+          }
+        },
+        {
+          "pointer": "/answer/data/leads/0/outcome",
+          "expect": {
+            "equals": "moved"
+          }
+        },
+        {
+          "pointer": "/answer/data/leads/0/to",
+          "expect": {
+            "equals": {
+              "$binding": "paired-second-computer"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "lone-first-sleeps",
+      "operation": "env.freeze",
+      "input": {
+        "state": "frozen"
+      },
+      "assert": [
+        {
+          "pointer": "/frozen",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "lone-second-leads",
+      "gateway": "second",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "computers.pair.overview",
+          "select": "/data/leadConnection"
+        },
+        "pointer": "/state",
+        "expect": {
+          "equals": "leading"
+        },
+        "timeoutMs": 15000,
+        "retryStatuses": [404, 409, 503]
+      },
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "leading"
+          }
+        },
+        {
+          "pointer": "/lead",
+          "expect": {
+            "equals": {
+              "$binding": "paired-second-computer"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "lone-tick-2",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "lone-listener"
+        },
+        "match": {
+          "messageIncludes": [
+            "Your trigger \"lone-tick\" fired (Every 10 seconds)."
+          ]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/gateway",
+          "expect": {
+            "equals": "second"
+          }
+        }
+      ],
+      "gateway": "second"
+    },
+    {
+      "id": "lone-tick-2-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "lone-tick-2"
+        },
+        "actions": [
+          {
+            "say": "Handled the tick."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "lone-tick-3",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "lone-listener"
+        },
+        "match": {
+          "messageIncludes": [
+            "Your trigger \"lone-tick\" fired (Every 10 seconds)."
+          ]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/gateway",
+          "expect": {
+            "equals": "second"
+          }
+        }
+      ],
+      "gateway": "second"
+    },
+    {
+      "id": "lone-tick-3-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "lone-tick-3"
+        },
+        "actions": [
+          {
+            "say": "Handled the tick."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "lone-message",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.turn",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "lone-held"
+            }
+          },
+          "body": {
+            "text": "lone-message-while-first-sleeps",
+            "whenBusy": "followUp",
+            "key": "lone-message"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "oneOf": [200, 202]
+          }
+        }
+      ],
+      "gateway": "second"
+    },
+    {
+      "id": "lone-message-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "lone-held"
+        },
+        "match": {
+          "messageIncludes": ["lone-message-while-first-sleeps"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/gateway",
+          "expect": {
+            "equals": "second"
+          }
+        }
+      ],
+      "gateway": "second"
+    },
+    {
+      "id": "lone-message-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "lone-message-request"
+        },
+        "actions": [
+          {
+            "say": "lone-answer-while-first-sleeps"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "lone-settle",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.settle",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "lone-listener"
+            }
+          },
+          "body": {
+            "reason": "The schedule was shown."
+          }
+        },
+        "select": "/data/task/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "settled"
+          }
+        }
+      ],
+      "gateway": "second"
+    },
+    {
+      "id": "lone-first-wakes",
+      "operation": "env.freeze",
+      "input": {
+        "state": "thawed"
+      },
+      "assert": [
+        {
+          "pointer": "/frozen",
+          "expect": {
+            "equals": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "lone-first-is-back",
+      "gateway": "first",
+      "operation": "env.desktop",
+      "input": {
+        "call": "claims-back"
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": 200
+          }
+        },
+        {
+          "pointer": "/answer/data/resumed",
+          "expect": {
+            "atLeast": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "lone-first-back-on-second",
+      "gateway": "second",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "computers.pair.overview",
+          "select": "/data/leadConnection"
+        },
+        "pointer": "/state",
+        "expect": {
+          "equals": "following"
+        },
+        "timeoutMs": 60000,
+        "retryStatuses": [404, 409, 503]
+      },
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "following"
+          }
+        },
+        {
+          "pointer": "/lead",
+          "expect": {
+            "equals": {
+              "$binding": "paired-first-computer"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "freshEnvironment": true
+}

@@ -1,0 +1,3676 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Outer Space rules",
+  "description": "The rules of one Outer Space, kept at .outer/space.json in the Space's folder. The Space's instructions are .outer/instructions.md beside it.",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "name": {
+      "type": "string"
+    },
+    "description": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "person": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "additionalProperties": true,
+          "description": "In the person's account Space only: what Outer calls them."
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "avatar": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "color": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "places": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "attached": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "placeId": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$"
+                  },
+                  "computer": {
+                    "type": "string"
+                  },
+                  "network": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "open",
+                          "locked",
+                          "direct"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "vmSize": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "memoryBytes": {
+                            "type": "integer",
+                            "maximum": 9007199254740991,
+                            "exclusiveMinimum": 0
+                          },
+                          "cpuCount": {
+                            "type": "integer",
+                            "maximum": 9007199254740991,
+                            "exclusiveMinimum": 0
+                          }
+                        },
+                        "required": [
+                          "memoryBytes",
+                          "cpuCount"
+                        ],
+                        "additionalProperties": true
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "vmDiskBytes": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "maximum": 9007199254740991,
+                        "exclusiveMinimum": 0
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "vmCount": {
+                    "anyOf": [
+                      {
+                        "type": "number",
+                        "enum": [
+                          1,
+                          2
+                        ],
+                        "description": "How many VMs of a place that keeps its VMs running for a Space run for this Space at once: 1 or 2. Absent is 1."
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "setupScript": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "folders": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/PlaceFolderMode"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "toolServersOff": {
+                    "anyOf": [
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        },
+                        "maxItems": 256
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "placeId",
+                  "computer"
+                ],
+                "additionalProperties": true
+              }
+            },
+            "agents": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "placeId": {
+                        "type": "string",
+                        "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$"
+                      },
+                      "computer": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "namedAt": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "description": "When a person made this entry the default by naming its computer. A conversation whose default place was chosen before then takes this one as its default place at its next Attempt; it goes on thinking on the Space's manager computer."
+                      }
+                    },
+                    "required": [
+                      "placeId"
+                    ],
+                    "additionalProperties": true
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "programs": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "placeId": {
+                        "type": "string",
+                        "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$"
+                      },
+                      "computer": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "namedAt": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "description": "When a person made this entry the default by naming its computer. A conversation whose default place was chosen before then takes this one as its default place at its next Attempt; it goes on thinking on the Space's manager computer."
+                      }
+                    },
+                    "required": [
+                      "placeId"
+                    ],
+                    "additionalProperties": true
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "attached"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "managerComputers": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ManagerComputers"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "folders": {
+      "anyOf": [
+        {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "folderId": {
+                "type": "string"
+              },
+              "skills": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "directory": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "enum": [
+                              "."
+                            ]
+                          },
+                          {
+                            "type": "string"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "directory"
+                    ],
+                    "additionalProperties": true,
+                    "description": "Serve skill packages from this directory in the attached file-tree Folder. Use . for its root. Each immediate child containing SKILL.md is a skill; an Attempt reads its admitted Folder version."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "folderId"
+            ],
+            "additionalProperties": true
+          }
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "folderPrewarm": {
+      "anyOf": [
+        {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "folderId": {
+                "type": "string"
+              },
+              "prewarm": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "folderId",
+              "prewarm"
+            ],
+            "additionalProperties": true
+          }
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "law": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "inboundDelegation": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "auto_accept",
+                    "member_approval_required",
+                    "refuse"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "membershipRequired": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "visibilityCeiling": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "private",
+                    "task",
+                    "space",
+                    "shared",
+                    "administrator"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "additionalProperties": true
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "settings": {
+      "anyOf": [
+        {
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "intents": {
+      "anyOf": [
+        {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "displayName": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "description": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "effects": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "read_only",
+                      "mutating"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "consequence": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "inconsequential",
+                      "consequential"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "inputSchema": {
+                "type": "object"
+              },
+              "outputSchema": {
+                "anyOf": [
+                  {
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "chrome": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "icon": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "title": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "subtitle": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "additionalProperties": true
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "target": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "thread"
+                        ]
+                      },
+                      "promptTemplate": {
+                        "type": "string"
+                      },
+                      "titleTemplate": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "threadPolicy": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "promptTemplate"
+                    ],
+                    "additionalProperties": true
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "workflow"
+                        ]
+                      },
+                      "workflowId": {
+                        "type": "string"
+                      },
+                      "inputTemplate": {
+                        "anyOf": [
+                          {
+                            "type": "object"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "workflowId"
+                    ],
+                    "additionalProperties": true
+                  }
+                ]
+              },
+              "metadata": {
+                "anyOf": [
+                  {
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "name",
+              "inputSchema",
+              "target"
+            ],
+            "additionalProperties": true
+          }
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "mcpServers": {
+      "anyOf": [
+        {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "serverId": {
+                "type": "string"
+              },
+              "enabled": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "settings": {
+                "anyOf": [
+                  {
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "server": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/McpServerDefinition"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "serverId"
+            ],
+            "additionalProperties": true,
+            "description": "An MCP server in this Space. A line naming one of the person's own servers, from mcp.json in their account Space, turns it on here; it is off in every Space without a line. A line with server defines the Space's own server, whose secrets the Space's custody holds. enabled: false turns a server off here, a plugin's included."
+          }
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "plugins": {
+      "anyOf": [
+        {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "edited": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "folder": {
+                        "type": "string"
+                      },
+                      "version": {
+                        "type": "string"
+                      },
+                      "checksum": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "folder",
+                      "version",
+                      "checksum"
+                    ],
+                    "additionalProperties": true,
+                    "description": "The Task-edited copy of a plugin this Space runs in place of the build installed on its computers: the copy's Folder, the approved version and that version's checksum. Updates leave it alone."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "folder": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Written by older versions of Outer, which named a build here, and read only to carry a Task-edited copy forward. Nothing writes it now."
+              },
+              "version": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Written by older versions of Outer, read only to carry a Task-edited copy forward. Nothing writes it now."
+              },
+              "checksum": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Written by older versions of Outer, read only to carry a Task-edited copy forward. Nothing writes it now."
+              },
+              "computers": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "computer": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "computer"
+                          ],
+                          "additionalProperties": true
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "mac",
+                                "linux"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "kind"
+                          ],
+                          "additionalProperties": true
+                        }
+                      ],
+                      "description": "A computer a plugin line is for: one computer by its id, or every computer of a kind the person has."
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "setupComputers": {
+                "anyOf": [
+                  {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "every"
+                        ]
+                      },
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    ],
+                    "description": "Written by older versions of Outer on an account's line. A person's setup choice is now in settings.json."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "grants": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "passwords": {
+                        "anyOf": [
+                          {
+                            "type": "boolean",
+                            "enum": [
+                              true
+                            ]
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "accounts": {
+                        "anyOf": [
+                          {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "pattern": "^[a-z0-9][a-z0-9_.-]{0,63}$"
+                            },
+                            "maxItems": 8
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "description": "The families of accounts another plugin owns that the person let this plugin use when they turned it on, such as google for Gmail. Without its family here, the plugin is given no account of it."
+                      }
+                    },
+                    "additionalProperties": true,
+                    "description": "Capabilities the person granted this plugin when they turned it on. passwords lets the plugin's tool servers use saved passwords; accounts lets it use the person's accounts of those families."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "options": {
+                "anyOf": [
+                  {
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "account": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "providers": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "boolean"
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "id"
+            ],
+            "additionalProperties": true,
+            "description": "One plugin this Space uses, by its id. Each computer runs the build it has installed for that id, unless edited names a Task-edited copy. A line that names computers loads only on those computers. options are the plugin's settings for this Space and account the account its Tasks use; only the Space's owner sets either. providers turns single providers of the plugin on or off over their own defaults."
+          }
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "declarations": {
+      "anyOf": [
+        {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "key": {
+                "type": "string"
+              },
+              "title": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "goal": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/GoalContent"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "executor": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "agent"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "kind"
+                    ],
+                    "additionalProperties": true
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "program"
+                        ]
+                      },
+                      "language": {
+                        "type": "string",
+                        "enum": [
+                          "shell",
+                          "code_mode"
+                        ]
+                      },
+                      "source": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "saved": {
+                        "anyOf": [
+                          {
+                            "$ref": "#/$defs/SavedProgramName"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "plugin": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "language",
+                      "source"
+                    ],
+                    "additionalProperties": true
+                  },
+                  {
+                    "$ref": "#/$defs/TaskSavedProgram"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "instructions": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/TaskInstructions"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "wake": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/TaskWake"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "place": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "placeId": {
+                        "type": "string",
+                        "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$"
+                      },
+                      "computer": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "fallbacks": {
+                        "anyOf": [
+                          {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "placeId": {
+                                  "type": "string",
+                                  "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$"
+                                },
+                                "computer": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "placeId"
+                              ],
+                              "additionalProperties": true
+                            },
+                            "minItems": 1,
+                            "description": "The places after the first, in the order they were listed: when the ones before cannot run an Attempt, the next one takes it."
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "placeId"
+                    ],
+                    "additionalProperties": true
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "tools": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "standing": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "warm": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "always"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "triggers": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/$defs/DeclarableTaskTriggerInput"
+                    },
+                    "minItems": 1
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "perMember": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "default": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "catches": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/DeclarationCatches"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "options": {
+                "anyOf": [
+                  {
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "receives": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The channel this standing root receives for. It is always on: some computer of the person always holds it, and each of its Attempts runs the declaring plugin's receive loop for that channel on the computer running it, and nowhere else."
+              }
+            },
+            "required": [
+              "key"
+            ],
+            "additionalProperties": true
+          }
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "defaultRoot": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/SpaceDeclarationRef"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "off": {
+      "anyOf": [
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SpaceDeclarationRef_1"
+          }
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "runtime": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "accessRoots": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "hostPath": {
+                        "type": "string"
+                      },
+                      "targetPath": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "readonly": {
+                        "anyOf": [
+                          {
+                            "type": "boolean"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "permissionPattern": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "hostPath"
+                    ],
+                    "additionalProperties": true
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "model": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "providerID": {
+                      "type": "string"
+                    },
+                    "modelID": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "providerID",
+                    "modelID"
+                  ],
+                  "additionalProperties": true
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "modelBindings": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "providerID": {
+                        "type": "string"
+                      },
+                      "modelID": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "providerID",
+                      "modelID"
+                    ],
+                    "additionalProperties": true
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "processorId": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "processors": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "evidenceSearchProviderId": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "evidenceSearchProviders": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "workspaceProviderId": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "workspaceProviders": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "executionSurfaces": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "workingDirectory": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "additionalProperties": true
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "policies": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "callableAdmission": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "schemaVersion": {
+                      "type": "string",
+                      "enum": [
+                        "space-callable-admission.v1"
+                      ]
+                    },
+                    "revision": {
+                      "type": "string"
+                    },
+                    "seededSources": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "group": {
+                            "type": "string",
+                            "enum": [
+                              "package",
+                              "mcp",
+                              "api",
+                              "app",
+                              "processor_authored",
+                              "processor_native",
+                              "program_runtime"
+                            ]
+                          },
+                          "sourceId": {
+                            "type": "string"
+                          },
+                          "revision": {
+                            "type": "string"
+                          },
+                          "seededAt": {
+                            "type": "string"
+                          },
+                          "metadata": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "displayName": {
+                                    "type": "string"
+                                  },
+                                  "version": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "packageId": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "processorId": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "nativeManifestDigest": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "displayName",
+                                  "version",
+                                  "packageId",
+                                  "processorId",
+                                  "nativeManifestDigest"
+                                ],
+                                "additionalProperties": true
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "group",
+                          "sourceId",
+                          "revision",
+                          "seededAt"
+                        ],
+                        "additionalProperties": true
+                      }
+                    },
+                    "entries": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "address": {
+                            "type": "string"
+                          },
+                          "displayName": {
+                            "type": "string"
+                          },
+                          "source": {
+                            "type": "object",
+                            "properties": {
+                              "group": {
+                                "type": "string",
+                                "enum": [
+                                  "package",
+                                  "mcp",
+                                  "api",
+                                  "app",
+                                  "processor_authored",
+                                  "processor_native",
+                                  "program_runtime"
+                                ]
+                              },
+                              "sourceId": {
+                                "type": "string"
+                              },
+                              "revision": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "group",
+                              "sourceId",
+                              "revision"
+                            ],
+                            "additionalProperties": true
+                          },
+                          "fingerprint": {
+                            "type": "string"
+                          },
+                          "required": {
+                            "type": "boolean"
+                          },
+                          "web": {
+                            "anyOf": [
+                              {
+                                "type": "boolean",
+                                "enum": [
+                                  true
+                                ]
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "transcription": {
+                            "anyOf": [
+                              {
+                                "type": "boolean",
+                                "enum": [
+                                  true
+                                ]
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "image": {
+                            "anyOf": [
+                              {
+                                "type": "boolean",
+                                "enum": [
+                                  true
+                                ]
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "exposure": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "off",
+                                  "direct",
+                                  "code_mode",
+                                  "search"
+                                ]
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "stale": {
+                            "anyOf": [
+                              {
+                                "type": "boolean",
+                                "enum": [
+                                  true
+                                ]
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "address",
+                          "displayName",
+                          "source",
+                          "fingerprint",
+                          "required"
+                        ],
+                        "additionalProperties": true
+                      }
+                    }
+                  },
+                  "required": [
+                    "schemaVersion",
+                    "revision",
+                    "seededSources",
+                    "entries"
+                  ],
+                  "additionalProperties": true
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "executionDefaults": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/SpaceExecutionDefaults"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "skills": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "enabled": {
+                      "anyOf": [
+                        {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "disabled": {
+                      "anyOf": [
+                        {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "additionalProperties": true
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "defaultEvidencePolicy": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "indexable": {
+                      "type": "boolean"
+                    },
+                    "durableReceipts": {
+                      "type": "boolean"
+                    },
+                    "visibility": {
+                      "type": "string",
+                      "enum": [
+                        "private",
+                        "task",
+                        "space",
+                        "shared",
+                        "administrator"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "indexable",
+                    "durableReceipts",
+                    "visibility"
+                  ],
+                  "additionalProperties": true
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "additionalProperties": true
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "retention": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "schemaVersion": {
+              "type": "string",
+              "enum": [
+                "space-retention-policy.v1"
+              ]
+            },
+            "terminalTask": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "keep_forever"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "kind"
+                  ],
+                  "additionalProperties": true
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "delete_after"
+                      ]
+                    },
+                    "days": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 3650
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "days"
+                  ],
+                  "additionalProperties": true
+                }
+              ]
+            },
+            "telemetry": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "delete_after"
+                  ]
+                },
+                "days": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 3650
+                }
+              },
+              "required": [
+                "kind",
+                "days"
+              ],
+              "additionalProperties": true
+            }
+          },
+          "required": [
+            "schemaVersion",
+            "terminalTask",
+            "telemetry"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "dictation": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "model": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "words": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "additionalProperties": true,
+          "description": "Dictation in this Space: the transcription model and the names and jargon passed to the transcription model as a hint, each overriding the speaker's account default."
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "calls": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "record": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "additionalProperties": true,
+          "description": "Voice calls in this Space. With record on, the device keeps a call's audio and uploads it as a file into the call's root Task; otherwise no audio is kept."
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "folderInstructions": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "maxBytes": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 262144
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "additionalProperties": true,
+          "description": "What this Space's Tasks are given of a Folder's AGENTS.md files. maxBytes is how many bytes of them a Task is given at a time, from 0 to 262144; absent is 32768, and 0 gives it none. What does not fit is left out, and the Task is told which bytes and headings those are."
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "idleCompaction": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "additionalProperties": true,
+          "description": "How the Space's standing conversation is compacted between turns, and no other Task: when its last request carried more than 200000 input tokens, or 60% of its model's context window when that is less, its own harness compacts its session in the background shortly before that request's prompt cache runs out, so a person writing in it never waits for it. enabled false leaves it to its harness, which compacts it when its context fills; absent is on. Every other Task compacts when its next turn arrives after its cache has run out, unless its own idle compaction mode says otherwise."
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "permissions": {
+      "anyOf": [
+        {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "placeId": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$"
+              },
+              "computer": {
+                "type": "string"
+              },
+              "choice": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "ask_for_approval",
+                      "approve_for_me",
+                      "full_access"
+                    ],
+                    "description": "Ask for approval asks the person for anything outside the Task's own copy and for the internet; Approve for me lets the harness's own reviewer, or Outer's request reviewer for a harness without one, answer and asks the person only about what it rates risky; Full access asks no one inside that place."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "commandRules": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "prefix": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          },
+                          "minItems": 1
+                        },
+                        "decision": {
+                          "type": "string",
+                          "enum": [
+                            "allow",
+                            "ask",
+                            "forbidden"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "prefix",
+                        "decision"
+                      ],
+                      "additionalProperties": true,
+                      "description": "A command rule: a plain command whose words start with prefix runs without asking (allow), always asks (ask) or is refused (forbidden)."
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "webAccess": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "enabled": {
+                        "type": "boolean"
+                      },
+                      "commandNetwork": {
+                        "anyOf": [
+                          {
+                            "type": "boolean"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "enabled"
+                    ],
+                    "additionalProperties": true,
+                    "description": "Web access for the Tasks one place runs. enabled offers each harness's own web tools, such as web search and fetching a page, and every other web tool, and gives the place's commands the network: those the harness sandboxes, and those that reach out through the Gateway's egress broker, which, while they are without it, refuses them every destination but the Outer API and those the Space grants them, such as a repository route, a saved password's site or the Space's private network. commandNetwork false keeps the web tools but leaves the commands without the network, as Codex does by default; it only narrows, so with enabled false neither is given. Turning either on widens the place's permissions."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "whoMayRun": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "owner",
+                      "space"
+                    ],
+                    "description": "Who may run work in one place: owner runs only the work of the person the place belongs to; space also runs the work of everyone in this Space. Every place starts with owner, and only its owner may turn space on."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "placeId",
+              "computer"
+            ],
+            "additionalProperties": true,
+            "description": "The permission choice, command rules, web access and who may run work for one place of this Space's list, on the computer named by computer. Anyone who may edit the Space may narrow them; only the place's owner may widen them, and letting everyone in the Space run work there is a widening. What an entry leaves out, or a place with no entry, its plugin declares: a place that declares no choice asks for approval, one that declares no web access has it on, with command network, and every place runs only its owner's work."
+          }
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "privateNetwork": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "computers": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "computer": {
+                    "type": "string"
+                  },
+                  "ports": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 65535
+                    },
+                    "minItems": 1,
+                    "maxItems": 64
+                  },
+                  "names": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "additionalProperties": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 65535
+                        },
+                        "description": "Names for listed ports, such as db for 5432. A Task on any of the people's computers reaches a named service at <name>.outer:<port>. A name only names a listed port; it lists nothing."
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "computer",
+                  "ports"
+                ],
+                "additionalProperties": true
+              },
+              "maxItems": 32
+            }
+          },
+          "required": [
+            "computers"
+          ],
+          "additionalProperties": true,
+          "description": "What this Space's places may reach on the people's own computers, beside web access and who may run work there. Nothing is reachable until a computer's owner lists its ports."
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "name"
+  ],
+  "additionalProperties": true,
+  "$defs": {
+    "PlaceFolderMode": {
+      "type": "string",
+      "enum": [
+        "copied_in",
+        "on_disk"
+      ],
+      "description": "How a place reaches Folders: on_disk reads each where it already is and edits a copy made at the first edit; copied_in works only on copies inside the place."
+    },
+    "ManagerComputerEntry": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "lead"
+              ]
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": true,
+          "description": "The computer that leads the Space owner's computers at the time, wherever that is."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "computer"
+              ]
+            },
+            "computer": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "computer"
+          ],
+          "additionalProperties": true,
+          "description": "One of the Space owner's computers, by its id."
+        }
+      ]
+    },
+    "ManagerComputers": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ManagerComputerEntry"
+      },
+      "minItems": 1
+    },
+    "SecretRef": {
+      "type": "object",
+      "properties": {
+        "secret": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "secret"
+      ],
+      "additionalProperties": true,
+      "description": "A token a settings file names, saved under that name in the Passwords vault of the Space or of the person's keychain. The file never holds the token itself."
+    },
+    "McpServerDefinition": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "stdio"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "name": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "command": {
+              "type": "string"
+            },
+            "args": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "env": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "patternProperties": {
+                    "^[A-Za-z_][A-Za-z0-9_]*$": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "$ref": "#/$defs/SecretRef"
+                        }
+                      ]
+                    }
+                  },
+                  "additionalProperties": true
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "apiHosts": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "maxLength": 253,
+                    "pattern": "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$"
+                  },
+                  "maxItems": 32
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The hosts the server's secrets are sent to. The server sees each secret in env only as a placeholder, which the place's proxy swaps for the secret in a request header to one of these hosts over https, and refuses on any other."
+            }
+          },
+          "required": [
+            "command"
+          ],
+          "additionalProperties": true,
+          "description": "A local MCP server started as a process in the Task's place. A variable whose value is secret names a secret in custody and reaches the server as a placeholder, swapped only on its way to the server's apiHosts."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "http"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "name": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "url": {
+              "type": "string"
+            },
+            "headers": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "additionalProperties": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "$ref": "#/$defs/SecretRef"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "auth": {
+              "anyOf": [
+                {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "secret": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "secret"
+                      ],
+                      "additionalProperties": true
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "oauth": {
+                          "type": "boolean",
+                          "enum": [
+                            true
+                          ]
+                        }
+                      },
+                      "required": [
+                        "oauth"
+                      ],
+                      "additionalProperties": true
+                    }
+                  ],
+                  "description": "How a remote MCP server signs the person in: a bearer token saved in the Passwords vault under a name, for the server's own site, or an OAuth sign-in."
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "url"
+          ],
+          "additionalProperties": true,
+          "description": "A remote MCP server reached over streamable HTTP. A header whose value is secret names a token saved in the Passwords vault for the server's own site."
+        }
+      ],
+      "description": "One MCP server in the shared mcpServers shape: a process (command, args, env) or a remote server (url, headers, auth)."
+    },
+    "GoalContent": {
+      "type": "object",
+      "properties": {
+        "statement": {
+          "type": "string"
+        },
+        "details": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "statement",
+        "details"
+      ],
+      "additionalProperties": true
+    },
+    "SavedProgramName": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$",
+      "description": "A saved workflow program's name: the file .outer/workflows/<name>.js in the Space folder, or in a plugin's Folder."
+    },
+    "TaskSavedProgram": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "program"
+          ]
+        },
+        "saved": {
+          "$ref": "#/$defs/SavedProgramName"
+        },
+        "plugin": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "kind",
+        "saved"
+      ],
+      "additionalProperties": true,
+      "description": "A saved workflow: the Code Mode program in .outer/workflows/<saved>.js, read from the head of the Space folder when the Task is created, or from the version of the named plugin the Space pins. The Task runs the program it read."
+    },
+    "TaskInstructions": {
+      "type": "string",
+      "pattern": "\\S",
+      "description": "The role and the job beyond the goal, such as \"You are a security reviewer; look for…\". Given as harness instructions after the shared Space instructions, separately from the Task's goal and conversation messages. A change refreshes the Task's session. They grant nothing, and a child does not inherit them."
+    },
+    "TaskWake": {
+      "type": "string",
+      "enum": [
+        "each",
+        "all"
+      ],
+      "description": "How the Task wakes on the Tasks it waits on: \"each\" for a new Attempt as each one settles, or \"all\" (the default) once all have settled or one has failed."
+    },
+    "TaskWatchedStates": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "done",
+          "stopped",
+          "settled",
+          "canceled"
+        ]
+      },
+      "minItems": 1
+    },
+    "TaskMcpEventSubscription": {
+      "type": "object",
+      "properties": {
+        "server": {
+          "type": "string"
+        },
+        "event": {
+          "type": "string"
+        },
+        "arguments": {
+          "type": "object",
+          "description": "The subscription's arguments, valid against the event's inputSchema."
+        },
+        "from": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The server's cursor the subscription started from, recorded by Outer at its first poll or stream; never set by hand."
+        }
+      },
+      "required": [
+        "server",
+        "event",
+        "arguments"
+      ],
+      "additionalProperties": true,
+      "description": "An MCP event subscription for outer/mcp.event: an event a remote MCP server of the Space offers by poll or push, with its arguments."
+    },
+    "DeclarableTaskTriggerSource": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "schedule"
+              ]
+            },
+            "schedule": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "once"
+                      ]
+                    },
+                    "at": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "at"
+                  ],
+                  "additionalProperties": true
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "interval"
+                      ]
+                    },
+                    "anchorAt": {
+                      "type": "string"
+                    },
+                    "everyMs": {
+                      "type": "integer",
+                      "minimum": 1000,
+                      "maximum": 31622400000
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "anchorAt",
+                    "everyMs"
+                  ],
+                  "additionalProperties": true
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "cron"
+                      ]
+                    },
+                    "expression": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "expression"
+                  ],
+                  "additionalProperties": true
+                }
+              ]
+            },
+            "timezone": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          "required": [
+            "kind",
+            "schedule",
+            "timezone"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "task_settled"
+              ]
+            },
+            "taskId": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "on": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/TaskWatchedStates"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": true,
+          "description": "A Task reaching one of the states in on: the named Task, or any of your Tasks in this Task's Space when taskId is omitted. on defaults to [\"settled\", \"canceled\"]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "folder_changed"
+              ]
+            },
+            "folderId": {
+              "type": "string"
+            },
+            "pathPrefix": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "folderId"
+          ],
+          "additionalProperties": true,
+          "description": "Each head advance of a Folder this Task may read, optionally only when a changed path starts with pathPrefix."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "source"
+              ]
+            },
+            "bundle": {
+              "type": "string"
+            },
+            "event": {
+              "type": "string"
+            },
+            "webhook": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "computer": {
+                      "type": "string"
+                    },
+                    "route": {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "public",
+                            "tailnet",
+                            "local_network"
+                          ]
+                        },
+                        "url": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "url"
+                      ],
+                      "additionalProperties": true
+                    },
+                    "enabled": {
+                      "anyOf": [
+                        {
+                          "type": "boolean"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "authentication": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "bearer"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "kind"
+                          ],
+                          "additionalProperties": true
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "hmac_sha256"
+                              ]
+                            },
+                            "header": {
+                              "type": "string",
+                              "pattern": "^[a-z0-9][a-z0-9-]{0,127}$"
+                            },
+                            "prefix": {
+                              "type": "string",
+                              "maxLength": 64,
+                              "pattern": "^[\\x20-\\x7e]*$"
+                            },
+                            "encoding": {
+                              "type": "string",
+                              "enum": [
+                                "hex",
+                                "base64"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "header",
+                            "prefix",
+                            "encoding"
+                          ],
+                          "additionalProperties": true
+                        }
+                      ]
+                    },
+                    "eventId": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "header"
+                              ]
+                            },
+                            "name": {
+                              "type": "string",
+                              "pattern": "^[a-z0-9][a-z0-9-]{0,127}$"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "name"
+                          ],
+                          "additionalProperties": true
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "body"
+                              ]
+                            },
+                            "path": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "path"
+                          ],
+                          "additionalProperties": true
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "A stable sender delivery ID for deduplication. When configured it is required on every event; when omitted each request is a new event."
+                    },
+                    "subject": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "header"
+                              ]
+                            },
+                            "name": {
+                              "type": "string",
+                              "pattern": "^[a-z0-9][a-z0-9-]{0,127}$"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "name"
+                          ],
+                          "additionalProperties": true
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "body"
+                              ]
+                            },
+                            "path": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "path"
+                          ],
+                          "additionalProperties": true
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "headers": {
+                      "anyOf": [
+                        {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "pattern": "^[a-z0-9][a-z0-9-]{0,127}$"
+                          },
+                          "maxItems": 32
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "computer",
+                    "route",
+                    "authentication"
+                  ],
+                  "additionalProperties": true
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "mcp": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/TaskMcpEventSubscription"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "prefilter": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "additionalProperties": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        },
+                        "minItems": 1
+                      }
+                    ]
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "bundle",
+            "event"
+          ],
+          "additionalProperties": true,
+          "description": "A source event: a plugin, app or webhook event. prefilter keeps only events whose payload path equals the value, or one of the values. Each event starts one run; the Task's program decides whether a sender's next message goes to a run it started."
+        }
+      ]
+    },
+    "DeclarableTaskTriggerInput": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9._-]*$",
+          "maxLength": 128,
+          "description": "The trigger's name on its Task: lowercase letters, digits, dots, dashes and underscores."
+        },
+        "source": {
+          "$ref": "#/$defs/DeclarableTaskTriggerSource"
+        },
+        "instructions": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "expiresAt": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "When the trigger stops listening, as a canonical UTC time. Required on each trigger of a Task that is not standing, other than a schedule: the wait then wakes its Task once at the earliest expiry, as expired. On a standing Task it removes the trigger when it passes."
+        }
+      },
+      "required": [
+        "key",
+        "source"
+      ],
+      "additionalProperties": true
+    },
+    "DeclarationCatches": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "problem"
+        ]
+      },
+      "minItems": 1,
+      "maxItems": 1,
+      "description": "The raised kinds this root catches: problems no Task above the raiser handled reach it before a person. Approvals and questions are never caught this way."
+    },
+    "SpaceDeclarationKeyEncoded": {
+      "type": "string"
+    },
+    "SpaceDeclarationRef": {
+      "type": "object",
+      "properties": {
+        "plugin": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "key": {
+          "$ref": "#/$defs/SpaceDeclarationKeyEncoded"
+        }
+      },
+      "required": [
+        "key"
+      ],
+      "additionalProperties": true,
+      "description": "One declaration by its plugin and key; a reference without a plugin names one of the Space's own declarations."
+    },
+    "SpaceDeclarationRef_1": {
+      "type": "object",
+      "properties": {
+        "plugin": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "key": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "key"
+      ],
+      "additionalProperties": true,
+      "description": "One declaration by its plugin and key; a reference without a plugin names one of the Space's own declarations."
+    },
+    "SpaceExecutionDefaults": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "type": "string",
+          "enum": [
+            "space-execution-defaults.v1"
+          ]
+        },
+        "processorSelection": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "mode": {
+                  "type": "string",
+                  "enum": [
+                    "all"
+                  ]
+                }
+              },
+              "required": [
+                "mode"
+              ],
+              "additionalProperties": true
+            },
+            {
+              "type": "object",
+              "properties": {
+                "mode": {
+                  "type": "string",
+                  "enum": [
+                    "selected"
+                  ]
+                },
+                "processorIds": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "minItems": 1
+                }
+              },
+              "required": [
+                "mode",
+                "processorIds"
+              ],
+              "additionalProperties": true
+            }
+          ]
+        },
+        "modelSelection": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "mode": {
+                  "type": "string",
+                  "enum": [
+                    "all"
+                  ]
+                }
+              },
+              "required": [
+                "mode"
+              ],
+              "additionalProperties": true
+            },
+            {
+              "type": "object",
+              "properties": {
+                "mode": {
+                  "type": "string",
+                  "enum": [
+                    "selected"
+                  ]
+                },
+                "modelRouteRefs": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "model_route"
+                        ]
+                      },
+                      "accessProviderId": {
+                        "type": "string"
+                      },
+                      "routeId": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "accessProviderId",
+                      "routeId"
+                    ],
+                    "additionalProperties": true
+                  },
+                  "minItems": 1
+                }
+              },
+              "required": [
+                "mode",
+                "modelRouteRefs"
+              ],
+              "additionalProperties": true
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "agentId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The person's agent this Space uses. Its harnesses, models, default, approval and voice models are written here from the agent, and follow it when the agent changes."
+        },
+        "default": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "processorId": {
+                  "type": "string"
+                },
+                "modelRouteRef": {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "model_route"
+                      ]
+                    },
+                    "accessProviderId": {
+                      "type": "string"
+                    },
+                    "routeId": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "accessProviderId",
+                    "routeId"
+                  ],
+                  "additionalProperties": true
+                },
+                "reasoning": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "omit"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "kind"
+                      ],
+                      "additionalProperties": true
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "set"
+                          ]
+                        },
+                        "value": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "value"
+                      ],
+                      "additionalProperties": true
+                    }
+                  ]
+                },
+                "speed": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "standard"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "kind"
+                      ],
+                      "additionalProperties": true
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "service_tier"
+                          ]
+                        },
+                        "serviceTierId": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "serviceTierId"
+                      ],
+                      "additionalProperties": true
+                    }
+                  ]
+                },
+                "agentId": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "The person's agent this execution runs as: its harness signs in with that agent's accounts. Without one, the harness uses the account chosen for it, or the newest signed-in one."
+                }
+              },
+              "required": [
+                "processorId",
+                "modelRouteRef",
+                "reasoning",
+                "speed"
+              ],
+              "additionalProperties": true
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "permission": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "processorId": {
+                  "type": "string"
+                },
+                "modelRouteRef": {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "model_route"
+                      ]
+                    },
+                    "accessProviderId": {
+                      "type": "string"
+                    },
+                    "routeId": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "accessProviderId",
+                    "routeId"
+                  ],
+                  "additionalProperties": true
+                },
+                "reasoning": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "omit"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "kind"
+                      ],
+                      "additionalProperties": true
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "set"
+                          ]
+                        },
+                        "value": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "value"
+                      ],
+                      "additionalProperties": true
+                    }
+                  ]
+                },
+                "speed": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "standard"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "kind"
+                      ],
+                      "additionalProperties": true
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "service_tier"
+                          ]
+                        },
+                        "serviceTierId": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "serviceTierId"
+                      ],
+                      "additionalProperties": true
+                    }
+                  ]
+                },
+                "agentId": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "The person's agent this execution runs as: its harness signs in with that agent's accounts. Without one, the harness uses the account chosen for it, or the newest signed-in one."
+                }
+              },
+              "required": [
+                "processorId",
+                "modelRouteRef",
+                "reasoning",
+                "speed"
+              ],
+              "additionalProperties": true
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "permissionReviewer": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "voice": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "processorId": {
+                  "type": "string"
+                },
+                "modelRouteRef": {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "model_route"
+                      ]
+                    },
+                    "accessProviderId": {
+                      "type": "string"
+                    },
+                    "routeId": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "accessProviderId",
+                    "routeId"
+                  ],
+                  "additionalProperties": true
+                },
+                "reasoning": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "omit"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "kind"
+                      ],
+                      "additionalProperties": true
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "set"
+                          ]
+                        },
+                        "value": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "value"
+                      ],
+                      "additionalProperties": true
+                    }
+                  ]
+                },
+                "speed": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "standard"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "kind"
+                      ],
+                      "additionalProperties": true
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "service_tier"
+                          ]
+                        },
+                        "serviceTierId": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "serviceTierId"
+                      ],
+                      "additionalProperties": true
+                    }
+                  ]
+                },
+                "agentId": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "The person's agent this execution runs as: its harness signs in with that agent's accounts. Without one, the harness uses the account chosen for it, or the newest signed-in one."
+                }
+              },
+              "required": [
+                "processorId",
+                "modelRouteRef",
+                "reasoning",
+                "speed"
+              ],
+              "additionalProperties": true
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "processorSelection"
+      ],
+      "additionalProperties": true,
+      "description": "The harnesses and models this Space allows, its one default harness, model, thinking level and speed, the plugin whose reviewer answers approvals for the person when a permission model is chosen, and its default voice model. A Task that names no execution runs on the default; one that names a harness or model outside the allowed lists is refused. Choosing a voice model turns voice calls on; without one, a live-call harness is refused."
+    }
+  }
+}

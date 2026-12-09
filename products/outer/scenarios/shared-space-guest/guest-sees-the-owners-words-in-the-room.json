@@ -1,0 +1,274 @@
+{
+  "id": "guest-sees-the-owners-words-in-the-room",
+  "lane": "L2",
+  "budgetMs": 90000,
+  "prerequisites": [
+    "guest-joins-with-an-invite has had the guest join guest-room from their own Gateway, which made the room one conversation for both people"
+  ],
+  "artifacts": {
+    "suite": "shared-space-guest",
+    "shows": "The owner speaks in the room on their own computer and its agent answers there. On the guest's own Gateway the room's thread is that one conversation, with the owner and the guest in it, and its transcript shows the owner's words and the agent's answer."
+  },
+  "requires": ["harness", "gj-room", "gj-guest"],
+  "setup": "shared-space-guest/guest-joins-with-an-invite",
+  "steps": [
+    {
+      "id": "gs-owner",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.get",
+        "select": "/data/user/contextIdentity/contextIdentityId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "gs-owner-says",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "turns.submit",
+        "input": {
+          "body": {
+            "idempotencyKey": "gs-owner-says",
+            "to": {
+              "kind": "space",
+              "spaceId": {
+                "$binding": "gj-room"
+              }
+            },
+            "submission": {
+              "kind": "prompt",
+              "parts": [
+                {
+                  "kind": "text",
+                  "text": "Welcome to the room. [gs-owner]"
+                }
+              ]
+            },
+            "requestedAt": "2026-11-09T00:00:00.000Z"
+          }
+        },
+        "select": "/data/outcome"
+      },
+      "assert": [
+        {
+          "pointer": "/kind",
+          "expect": {
+            "equals": "task_steered"
+          }
+        },
+        {
+          "pointer": "/spaceId",
+          "expect": {
+            "equals": {
+              "$binding": "gj-room"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "gs-owner-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["[gs-owner]"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/gateway",
+          "expect": {
+            "equals": "first"
+          }
+        },
+        {
+          "pointer": "/0/taskId",
+          "expect": {
+            "equals": {
+              "$binding": "gs-owner-says",
+              "pointer": "/taskId"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "gs-agent-answers",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "gs-owner-request",
+          "pointer": "/requestId"
+        },
+        "actions": [
+          {
+            "tool": "send_message",
+            "input": {
+              "text": "Glad you are both here. [gs-agent]"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "gs-turn-ends",
+      "operation": "model.respond",
+      "input": {
+        "taskId": {
+          "$binding": "gs-owner-says",
+          "pointer": "/taskId"
+        },
+        "actions": [
+          {
+            "say": "Answered the owner."
+          }
+        ],
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "gs-tree",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "spaces.personalTree.get",
+        "select": "/data/root/children",
+        "filter": {
+          "pointer": "/spaceRef/spaceId",
+          "equals": {
+            "$binding": "gj-room"
+          }
+        }
+      },
+      "gateway": "guest",
+      "retain": "/0/mountRef",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "gs-thread",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "internal.spaceThread.snapshot",
+        "input": {
+          "body": {
+            "scope": {
+              "kind": "space",
+              "treeOwner": {
+                "$binding": "gs-tree",
+                "pointer": "/treeOwner"
+              },
+              "mountRef": {
+                "$binding": "gs-tree"
+              },
+              "includeDescendants": true
+            }
+          }
+        },
+        "select": "/data/groupConversation"
+      },
+      "gateway": "guest",
+      "assert": [
+        {
+          "pointer": "/rootRef/taskId",
+          "expect": {
+            "equals": {
+              "$binding": "gs-owner-says",
+              "pointer": "/taskId"
+            }
+          }
+        },
+        {
+          "pointer": "/people/*/person/contextIdentityId",
+          "expect": {
+            "contains": {
+              "$binding": "gs-owner"
+            }
+          }
+        },
+        {
+          "pointer": "/people/*/person/contextIdentityId",
+          "expect": {
+            "contains": {
+              "$binding": "gj-guest",
+              "pointer": "/contextIdentity/contextIdentityId"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "gs-transcript",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.transcript",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "gs-owner-says",
+              "pointer": "/taskId"
+            }
+          }
+        },
+        "select": "/data/items/*/summary"
+      },
+      "gateway": "guest",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "contains": "Said: Welcome to the room. [gs-owner]"
+          }
+        },
+        {
+          "pointer": "",
+          "expect": {
+            "contains": "Sent: Glad you are both here. [gs-agent]"
+          }
+        }
+      ],
+      "retain": "/0"
+    }
+  ]
+}

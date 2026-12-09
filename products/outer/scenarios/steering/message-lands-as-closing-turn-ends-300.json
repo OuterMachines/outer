@@ -1,0 +1,317 @@
+{
+  "id": "message-lands-as-closing-turn-ends-300-{trial}",
+  "lane": "L2",
+  "budgetMs": 70000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "steering",
+    "shows": "The closing reply of a root that asked with update_task settle to settle when that Attempt succeeds is ordered with a 300 ms delay and a person's message is sent 300 ms after the order, aimed to land as that turn ends. The message is answered by exactly one model request, on that root or on the root that continues it; it is never left unanswered in a settled Task. The Task that answers it finishes its turn: the root settles as it asked, or the root that continues it ends done",
+    "step": "execution-core 4A"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "mc300t{trial}-root",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "mc300t{trial}-root",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "mc300t{trial}-root",
+                "goal": {
+                  "statement": "Answer each message briefly. [mc300t{trial}]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mc300t{trial}-first",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["Answer each message briefly. [mc300t{trial}]"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "mc300t{trial}-running",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "mc300t{trial}-root"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/number",
+          "expect": {
+            "equals": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "mc300t{trial}-asks-to-settle",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "mc300t{trial}-first" },
+        "actions": { "$binding": "harness", "pointer": "/outer/settle/actions" }
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "mc300t{trial}-after-settle",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "mc300t{trial}-root" },
+        "match": { "$binding": "harness", "pointer": "/turn" },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "mc300t{trial}-closing",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "mc300t{trial}-after-settle"
+        },
+        "actions": [
+          {
+            "delayMs": 300
+          },
+          {
+            "say": "First answer."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mc300t{trial}-pause",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["never-present-mc300t{trial}"]
+        },
+        "timeoutMs": 300
+      },
+      "expectError": "deadline_exceeded",
+      "assert": [
+        {
+          "pointer": "/error/code",
+          "expect": {
+            "equals": "deadline_exceeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mc300t{trial}-message",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "turns.submit",
+        "input": {
+          "body": {
+            "idempotencyKey": "mc300t{trial}-message",
+            "to": {
+              "kind": "task",
+              "taskId": {
+                "$binding": "mc300t{trial}-root"
+              }
+            },
+            "submission": {
+              "kind": "prompt",
+              "parts": [
+                {
+                  "kind": "text",
+                  "text": "second-message-mc300t{trial}"
+                }
+              ]
+            },
+            "requestedAt": "2026-10-13T00:00:00.000Z"
+          }
+        },
+        "select": "/data/outcome"
+      },
+      "assert": [
+        {
+          "pointer": "/kind",
+          "expect": {
+            "oneOf": ["task_steered", "task_created"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "mc300t{trial}-answered",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["second-message-mc300t{trial}"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "mc300t{trial}-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "mc300t{trial}-answered"
+        },
+        "actions": [
+          {
+            "say": "Second answer."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mc300t{trial}-answered-task-finished",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "mc300t{trial}-message",
+          "pointer": "/taskId"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/task/lifecycle",
+      "assert": [
+        { "pointer": "/attempt/outcome", "expect": { "equals": "succeeded" } },
+        {
+          "pointer": "/task/lifecycle",
+          "expect": { "oneOf": ["terminal", "done"] }
+        }
+      ]
+    },
+    {
+      "id": "mc300t{trial}-no-second-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["second-message-mc300t{trial}"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 3000
+      },
+      "expectError": "deadline_exceeded",
+      "assert": [
+        {
+          "pointer": "/error/code",
+          "expect": {
+            "equals": "deadline_exceeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mc300t{trial}-asked-once",
+      "operation": "model.requests",
+      "input": {
+        "match": {
+          "messageIncludes": ["second-message-mc300t{trial}"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        }
+      },
+      "retain": "/count",
+      "assert": [
+        {
+          "pointer": "/count",
+          "expect": {
+            "equals": 1
+          }
+        }
+      ]
+    }
+  ]
+}

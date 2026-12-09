@@ -1,0 +1,300 @@
+{
+  "id": "program-llm-call-is-metered",
+  "lane": "L2",
+  "budgetMs": 90000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "programs",
+    "shows": "A program calls llm('program-llm-ping'). The call reaches the scripted model through the Space's harness, the reply states its usage, and the program returns what the model said. The call is metered and priced like an Attempt's own model call: the Task's usage holds one debit, priced, with its provider, the model that served it, the route's model, metered billing, the cost the stated usage gives, and rates that come from the imported price table"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "pl-full-access",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "configure_place_permissions",
+            "placeId": "local-computer-sandboxed",
+            "choice": "full_access",
+            "commandRules": []
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "pl-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "pl-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "pl-task",
+                "goal": {
+                  "statement": "Ask the model one thing and report it.",
+                  "details": null
+                },
+                "executor": {
+                  "kind": "program",
+                  "language": "code_mode",
+                  "source": "let said;\ntry {\n  const answer = await llm('program-llm-ping');\n  said = typeof answer === 'string' ? answer : JSON.stringify(answer);\n} catch (error) {\n  said = 'refused: ' + String(error && error.message);\n}\nreturn 'llm said: ' + said;"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pl-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["program-llm-ping"]
+        },
+        "timeoutMs": 40000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pl-attempt",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "pl-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/number",
+          "expect": {
+            "equals": 1
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pl-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pl-request"
+        },
+        "actions": [
+          {
+            "usage": {
+              "input": 900,
+              "output": 21,
+              "cacheRead": 600,
+              "cacheWrite": 100
+            }
+          },
+          {
+            "say": "pong-from-the-model"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pl-settled",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "settled": true,
+        "taskId": {
+          "$binding": "pl-task"
+        },
+        "timeoutMs": 40000
+      },
+      "assert": [
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pl-result",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "pl-task"
+            }
+          }
+        },
+        "select": "/data/task/settlement/terminalOutcome/summary"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "contains": "llm said: pong-from-the-model"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pl-usage",
+      "operation": "api.get",
+      "input": {
+        "path": {
+          "$concat": [
+            "/gateway/v1/internal/users/me/usage?taskId=",
+            {
+              "$binding": "pl-task",
+              "encode": "uri"
+            }
+          ]
+        },
+        "select": "/data/data"
+      },
+      "retain": "/totals/debits",
+      "assert": [
+        {
+          "pointer": "/totals/debits",
+          "expect": {
+            "equals": 1
+          }
+        },
+        {
+          "pointer": "/totals/reusedTokens",
+          "expect": {
+            "equals": 600
+          }
+        },
+        {
+          "pointer": "/totals/cacheWriteTokens",
+          "expect": {
+            "equals": 100
+          }
+        },
+        {
+          "pointer": "/cost/unpricedDebits",
+          "expect": {
+            "length": 0
+          }
+        },
+        {
+          "pointer": "/cost/pricedDebits",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/cost/pricedDebits/0/providerId",
+          "expect": {
+            "equals": "anthropic"
+          }
+        },
+        {
+          "pointer": "/cost/pricedDebits/0/servedModelId",
+          "expect": {
+            "equals": "claude-haiku-4-5"
+          }
+        },
+        {
+          "pointer": "/cost/pricedDebits/0/routeModelId",
+          "expect": {
+            "equals": {
+              "$binding": "harness",
+              "pointer": "/pricing/routeModelId"
+            }
+          }
+        },
+        {
+          "pointer": "/cost/pricedDebits/0/billing",
+          "expect": {
+            "equals": "metered"
+          }
+        },
+        {
+          "pointer": "/cost/pricedDebits/0/usdMicros",
+          "expect": {
+            "equals": 1190
+          }
+        },
+        {
+          "pointer": "/cost/pricedDebits/0/rates/*/source",
+          "expect": {
+            "everyEquals": "provider_import"
+          }
+        },
+        {
+          "pointer": "/cost/pricedDebits/0/rates/0/sourceRef",
+          "expect": {
+            "matches": "^price-table:model-prices@[0-9a-f]{64}:models-dev$"
+          }
+        },
+        {
+          "pointer": "/attribution/debits/0/taskId",
+          "expect": {
+            "equals": {
+              "$binding": "pl-task"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

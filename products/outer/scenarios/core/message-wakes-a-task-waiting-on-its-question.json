@@ -1,0 +1,643 @@
+{
+  "id": "message-wakes-a-task-waiting-on-its-question",
+  "lane": "L2",
+  "budgetMs": 240000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "core",
+    "shows": "A Task that asked a question and ended its turn waiting is woken by a message typed into its thread: a new Attempt reaches the model with the message while the question stays pending, the turn is recorded as the person's, and the later answer still reaches a further Attempt, whose end leaves the Task done",
+    "redOnBase": "On bc80648c15 a turn on a Task waiting on its own question is queued until the question is answered, so a message typed into its thread starts nothing: the unit fails at ww-woken"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "ww-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "ww-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "ww-task",
+                "goal": {
+                  "statement": "Ask the person one question, then use the answer.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ww-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ww-task"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ww-running",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "ww-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/endedAt",
+          "expect": {
+            "present": false
+          }
+        },
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "present": false
+          }
+        },
+        {
+          "pointer": "/attempt/number",
+          "expect": {
+            "equals": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ww-call",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ww-request"
+        },
+        "actions": [
+          {
+            "tool": "send_message",
+            "input": {
+              "question": {
+                "prompt": "Choose the proof color.",
+                "fields": [
+                  {
+                    "kind": "choice",
+                    "id": "color",
+                    "label": "Color",
+                    "options": [
+                      {
+                        "id": "blue",
+                        "label": "Baby blue"
+                      },
+                      {
+                        "id": "green",
+                        "label": "Green"
+                      }
+                    ]
+                  }
+                ]
+              },
+              "text": "Please choose the proof color."
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ww-pending",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.authorizations",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "ww-task"
+              }
+            }
+          },
+          "select": "/data"
+        },
+        "pointer": "/pendingCount",
+        "expect": {
+          "equals": 1
+        },
+        "timeoutMs": 15000
+      },
+      "retain": "/items/0/requestId",
+      "assert": [
+        {
+          "pointer": "/items/0/kind",
+          "expect": {
+            "equals": "pending_question"
+          }
+        },
+        {
+          "pointer": "/items/0/requestId",
+          "expect": {
+            "present": true
+          }
+        },
+        {
+          "pointer": "/items/0/taskId",
+          "expect": {
+            "equals": {
+              "$binding": "ww-task"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "ww-after-call",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ww-task"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ww-end-turn",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ww-after-call"
+        },
+        "actions": [
+          {
+            "say": "The question is waiting for your answer."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ww-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "ww-task"
+        },
+        "attemptId": {
+          "$binding": "ww-running",
+          "pointer": "/attempt/attemptId"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/outcome",
+          "expect": {
+            "equals": "waiting"
+          }
+        },
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "present": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "ww-message",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "turns.submit",
+        "input": {
+          "body": {
+            "idempotencyKey": "ww-message",
+            "to": {
+              "kind": "task",
+              "taskId": {
+                "$binding": "ww-task"
+              }
+            },
+            "submission": {
+              "kind": "prompt",
+              "parts": [
+                {
+                  "kind": "text",
+                  "text": "waiting-wake-hello from the thread"
+                }
+              ]
+            },
+            "requestedAt": "2026-10-22T00:00:00.000Z"
+          }
+        },
+        "select": "/data/outcome"
+      },
+      "assert": [
+        {
+          "pointer": "/kind",
+          "expect": {
+            "equals": "task_steered"
+          }
+        },
+        {
+          "pointer": "/taskId",
+          "expect": {
+            "equals": {
+              "$binding": "ww-task"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "ww-woken",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ww-task"
+        },
+        "match": {
+          "messageIncludes": ["waiting-wake-hello"],
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ww-second",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "ww-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/number",
+          "expect": {
+            "equals": 2
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ww-still-asked",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.authorizations",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "ww-task"
+            }
+          }
+        },
+        "select": "/data/pendingCount"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ww-typed",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.transcript",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "ww-task"
+            }
+          }
+        },
+        "select": "/data/items",
+        "filter": {
+          "pointer": "/turn/submission/parts/0/text",
+          "equals": "waiting-wake-hello from the thread"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/kind",
+          "expect": {
+            "equals": "turn"
+          }
+        },
+        {
+          "pointer": "/0/person/contextIdentityId",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ww-reply",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ww-woken"
+        },
+        "actions": [
+          {
+            "say": "Heard you; the color question is still open."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ww-second-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "ww-task"
+        },
+        "attemptId": {
+          "$binding": "ww-second",
+          "pointer": "/attempt/attemptId"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "present": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "ww-answer",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "internal.spaceThread.answerAsk",
+        "input": {
+          "body": {
+            "scope": {
+              "kind": "root",
+              "rootRef": {
+                "kind": "task",
+                "taskId": {
+                  "$binding": "ww-task"
+                }
+              }
+            },
+            "interactionRequestId": {
+              "$binding": "ww-pending"
+            },
+            "response": {
+              "values": {
+                "color": ["blue"]
+              }
+            }
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ww-cleared",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.authorizations",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "ww-task"
+              }
+            }
+          },
+          "select": "/data"
+        },
+        "pointer": "/pendingCount",
+        "expect": {
+          "equals": 0
+        },
+        "timeoutMs": 15000
+      },
+      "retain": "/pendingCount",
+      "assert": [
+        {
+          "pointer": "/items",
+          "expect": {
+            "length": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "ww-request-three",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ww-task"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "capture": [
+        {
+          "as": "ww-answer-heard",
+          "pointer": "/0/conversation/messages/*/parts/*/text",
+          "pattern": "\"color\":\\[\"blue\"\\]"
+        }
+      ],
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ww-third",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "ww-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/number",
+          "expect": {
+            "equals": 3
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ww-answer-three",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ww-request-three"
+        },
+        "actions": [
+          {
+            "say": "Baby blue was chosen."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ww-settled",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "ww-task"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    }
+  ]
+}

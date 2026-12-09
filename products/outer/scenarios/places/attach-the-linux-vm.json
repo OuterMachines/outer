@@ -1,0 +1,289 @@
+{
+  "id": "attach-the-linux-vm",
+  "lane": "L2",
+  "budgetMs": 480000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment",
+    "The environment was started with a home holding the Apple Linux VM's installed release and a Gateway release that carries a Linux runtime"
+  ],
+  "artifacts": {
+    "suite": "places",
+    "shows": "The person installs the Apple Linux VM plugin, turns it on in the Space and attaches the Linux VM beside the sandbox, which stays the default; the Space reads both back, the VM's setup becomes ready, and a program's first run naming the VM prints Linux"
+  },
+  "requires": ["space"],
+  "steps": [
+    {
+      "id": "pv-install",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.install",
+        "input": {
+          "path": {
+            "pluginId": "place-apple-virtualization"
+          },
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "commandId": "pv-install",
+            "reason": "places journey",
+            "occurredAt": "2026-11-18T00:00:00.000Z"
+          }
+        },
+        "timeoutMs": 30000,
+        "select": "/data/action"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "install"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pv-enable",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.enable",
+        "input": {
+          "path": {
+            "pluginId": "place-apple-virtualization"
+          },
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "commandId": "pv-enable",
+            "reason": "places journey",
+            "occurredAt": "2026-11-18T00:00:00.000Z",
+            "space": "scenarios"
+          }
+        },
+        "timeoutMs": 30000,
+        "select": "/data/action"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "enable"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pv-offered",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "users.me.spaces.executionSettings.get",
+          "input": {
+            "path": {
+              "spaceSlug": "scenarios"
+            }
+          },
+          "select": "/data/places/*/placeId"
+        },
+        "pointer": "",
+        "expect": {
+          "contains": "apple-virtualization-linux"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "contains": "apple-virtualization-linux"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pv-attach",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "attach_place",
+            "placeId": "apple-virtualization-linux"
+          }
+        },
+        "timeoutMs": 20000,
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "pv-vm-asks",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "configure_place_permissions",
+            "placeId": "apple-virtualization-linux",
+            "choice": "ask_for_approval",
+            "commandRules": []
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "pv-both-attached",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.get",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          }
+        },
+        "select": "/data/placeOrder/agents/places/*/placeId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": ["local-computer-sandboxed", "apple-virtualization-linux"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "pv-setup-ready",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "users.me.spaces.executionSettings.get",
+          "input": {
+            "path": {
+              "spaceSlug": "scenarios"
+            }
+          },
+          "select": "/data/places/*/setup/state"
+        },
+        "pointer": "",
+        "expect": {
+          "contains": "ready"
+        },
+        "timeoutMs": 300000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "contains": "ready"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pv-warm",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "pv-warm",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "pv-warm",
+                "goal": {
+                  "statement": "Run one command in the Linux VM. [pv-warm]",
+                  "details": null
+                },
+                "executor": {
+                  "kind": "program",
+                  "language": "code_mode",
+                  "source": "const ran = await run('uname -s', { place: 'apple-virtualization-linux' }); return 'places-warm-' + ran.stdout.trim()"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pv-warm-settled",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "settled": true,
+        "taskId": {
+          "$binding": "pv-warm"
+        },
+        "timeoutMs": 45000
+      },
+      "retain": "/task/outcome",
+      "assert": [
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pv-warm-result",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "pv-warm"
+            }
+          }
+        },
+        "select": "/data/task/settlement/terminalOutcome/summary"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "places-warm-Linux"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,254 @@
+{
+  "id": "sandbox-terminal-holds-the-settle-until-stopped",
+  "lane": "L2",
+  "budgetMs": 60000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "terminals",
+    "shows": "In the sandbox a terminal running a program is the Task's process: the agent's settle is refused with processes_running, naming the terminal like a background job, and the person's Stop ends the Task and everything the terminal started, a background job the shell does not hang up among them"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "ts-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "ts-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "ts-task",
+                "goal": {
+                  "statement": "Run something long in a terminal. [ts]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "places": {
+                  "list": [
+                    {
+                      "placeId": "local-computer-sandboxed"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ts-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ts-task"
+        },
+        "match": {
+          "messageIncludes": ["[ts]"],
+          "toolName": "codemode"
+        },
+        "timeoutMs": 8000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ts-open",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ts-request"
+        },
+        "actions": [
+          {
+            "tool": "codemode",
+            "input": {
+              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; await call('opened', () => tools.mcp__outer__mcp_terminals_terminal_open({ label: 'long', command: '(trap \"printf ts-ended > temporary/ts-ended.txt; exit\" HUP TERM; sleep 600 & wait) & wait' })); console.log(out.join(' | '))"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ts-opened",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ts-task"
+        },
+        "match": {
+          "messageIncludes": ["opened {", "(long) in ", "running "]
+        },
+        "timeoutMs": 8000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ts-settle",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ts-opened"
+        },
+        "actions": {
+          "$binding": "harness",
+          "pointer": "/outer/settle/actions"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ts-refused",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ts-task"
+        },
+        "match": {
+          "messageIncludes": ["processes_running", "(long), running "]
+        },
+        "timeoutMs": 8000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ts-stop",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.stop",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "ts-task"
+            }
+          },
+          "body": {
+            "reason": "The person stops it",
+            "key": "ts-stop"
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ts-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "effect",
+        "check": {
+          "kind": "file",
+          "taskId": {
+            "$binding": "ts-task"
+          },
+          "path": "temporary/ts-ended.txt",
+          "equals": "ts-ended"
+        },
+        "timeoutMs": 10000
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "passed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ts-cancel",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.cancel",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "ts-task"
+            }
+          },
+          "body": {
+            "reason": "The person is done with it",
+            "key": "ts-cancel"
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    }
+  ]
+}

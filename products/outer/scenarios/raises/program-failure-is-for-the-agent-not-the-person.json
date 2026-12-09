@@ -1,0 +1,191 @@
+{
+  "id": "program-failure-is-for-the-agent-not-the-person",
+  "lane": "L1",
+  "budgetMs": 30000,
+  "prerequisites": ["raises-conversation has run"],
+  "artifacts": {
+    "suite": "raises",
+    "shows": "A program whose run goes over its calls reads to a person as a script that stopped with an error, in its Attempt and nowhere naming the limit, while the agent it is raised to is told the limit in full"
+  },
+  "requires": ["space", "harness", "rcv-message"],
+  "steps": [
+    {
+      "id": "pf-root",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "pf-root",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "pf-root",
+                "title": "Program words root",
+                "goal": {
+                  "statement": "Make more calls than one run may make.",
+                  "details": null
+                },
+                "standing": true,
+                "executor": {
+                  "kind": "program",
+                  "language": "code_mode",
+                  "source": "await Promise.all(Array.from({ length: 140 }, () => tools.tool.tool.places({})));\nreturn 'done';\n"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-raised",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": [
+            "\"Program words root\" raised a problem: A run of",
+            "exceeded its tool-call limit of 128."
+          ]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-person",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "pf-root"
+            }
+          }
+        },
+        "select": "/data/task"
+      },
+      "retain": "/status",
+      "assert": [
+        {
+          "pointer": "/attempts/0/place/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempts/0/settlement/terminalOutcome",
+          "expect": {
+            "present": true
+          }
+        },
+        {
+          "pointer": "/attempts/0/settlement/terminalOutcome/summary",
+          "expect": {
+            "equals": "This script stopped with an error."
+          }
+        },
+        {
+          "pointer": "/currentRevision/settlement/terminalOutcome/summary",
+          "expect": {
+            "equals": "This script stopped with an error."
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-handled",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pf-raised"
+        },
+        "actions": [
+          {
+            "tool": "raise",
+            "input": {
+              "handled": true,
+              "note": "The script makes fewer calls now."
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-recorded",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": [
+            "Recorded that you handled it",
+            "\"Program words root\" raised a problem"
+          ]
+        },
+        "timeoutMs": 8000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-done",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pf-recorded"
+        },
+        "actions": [
+          {
+            "say": "Handled."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    }
+  ]
+}

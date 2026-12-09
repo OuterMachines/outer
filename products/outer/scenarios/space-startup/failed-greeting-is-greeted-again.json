@@ -1,0 +1,508 @@
+{
+  "id": "failed-greeting-is-greeted-again",
+  "lane": "L2",
+  "budgetMs": 240000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "space-startup",
+    "shows": "A Space's first greeting whose turn fails is not used up: no greeting is asked again while that Gateway runs, the next start after a restart asks for the greeting again, and once a greeting has been answered a later start brings none"
+  },
+  "requires": ["setup-completed", "harness"],
+  "steps": [
+    {
+      "id": "retry-space",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.create",
+        "input": {
+          "body": {
+            "slug": "greeting-retry",
+            "displayName": "Greeting retry"
+          }
+        },
+        "select": "/data/space/id"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "retry-local-computer",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.enable",
+        "input": {
+          "path": {
+            "pluginId": "local-computer"
+          },
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "commandId": "retry-local-computer",
+            "reason": "isolated scripted model scenario",
+            "occurredAt": "2026-10-12T00:00:00.000Z",
+            "space": "greeting-retry"
+          }
+        },
+        "select": "/data/action"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "enable"
+          }
+        }
+      ]
+    },
+    {
+      "id": "retry-attach-sandbox",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "greeting-retry"
+          },
+          "body": {
+            "kind": "attach_place",
+            "placeId": "local-computer-sandboxed"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "retry-sandbox-asks",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "greeting-retry"
+          },
+          "body": {
+            "kind": "configure_place_permissions",
+            "placeId": "local-computer-sandboxed",
+            "choice": "ask_for_approval",
+            "commandRules": []
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "retry-sandbox-default",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "greeting-retry"
+          },
+          "body": {
+            "kind": "set_default_place",
+            "placeId": "local-computer-sandboxed"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "retry-detach-own-computer",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "greeting-retry"
+          },
+          "body": {
+            "kind": "detach_place",
+            "placeId": "local-computer"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "retry-only-sandbox-attached",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.get",
+        "input": {
+          "path": {
+            "spaceSlug": "greeting-retry"
+          }
+        },
+        "select": "/data/places"
+      },
+      "retain": "/*/placeId",
+      "assert": [
+        {
+          "pointer": "/*/placeId",
+          "expect": {
+            "equals": [
+              "local-computer-sandboxed",
+              "local-computer-unsafe",
+              "local-computer"
+            ]
+          }
+        },
+        {
+          "pointer": "/*/attached",
+          "expect": {
+            "equals": [true, false, false]
+          }
+        }
+      ]
+    },
+    {
+      "id": "retry-anthropic",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.enable",
+        "input": {
+          "path": {
+            "pluginId": "anthropic"
+          },
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "commandId": "retry-anthropic",
+            "reason": "isolated scripted model scenario",
+            "occurredAt": "2026-10-12T00:00:00.000Z",
+            "space": "greeting-retry"
+          }
+        },
+        "select": "/data/action"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "enable"
+          }
+        }
+      ]
+    },
+    {
+      "id": "retry-pi",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.enable",
+        "input": {
+          "path": {
+            "pluginId": "pi"
+          },
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "commandId": "retry-pi",
+            "reason": "isolated scripted model scenario",
+            "occurredAt": "2026-10-12T00:00:00.000Z",
+            "space": "greeting-retry"
+          }
+        },
+        "select": "/data/action"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "enable"
+          }
+        }
+      ]
+    },
+    {
+      "id": "retry-first-visit",
+      "operation": "socket.open",
+      "input": {
+        "spaceSlug": "greeting-retry"
+      },
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "open"
+          }
+        }
+      ]
+    },
+    {
+      "id": "retry-greeting",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["space-first-started"]
+        },
+        "timeoutMs": 60000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "retry-greeting-fails",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "retry-greeting"
+        },
+        "actions": [
+          {
+            "fail": "The provider is unavailable."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "retry-no-greeting-before-restart",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["space-first-started"]
+        },
+        "timeoutMs": 20000
+      },
+      "expectError": "deadline_exceeded",
+      "assert": [
+        {
+          "pointer": "/error/code",
+          "expect": {
+            "equals": "deadline_exceeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "retry-restarted",
+      "operation": "env.restart",
+      "input": {},
+      "assert": [
+        {
+          "pointer": "/restarted",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "retry-visit-after-restart",
+      "operation": "socket.open",
+      "input": {
+        "spaceSlug": "greeting-retry"
+      },
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "open"
+          }
+        }
+      ]
+    },
+    {
+      "id": "retry-greeted-again",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["space-first-started"]
+        },
+        "timeoutMs": 60000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "retry-greeting-answered",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "retry-greeted-again"
+        },
+        "actions": [
+          {
+            "say": "Hello."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "retry-conversation",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "spaces.list",
+        "select": "/data/spaces",
+        "filter": {
+          "pointer": "/slug",
+          "equals": "greeting-retry"
+        }
+      },
+      "retain": "/0/activeThreadId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/activeThreadId",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "retry-greeting-turn-ends",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "retry-conversation"
+              }
+            }
+          },
+          "select": "/data/task/status"
+        },
+        "pointer": "",
+        "expect": {
+          "equals": "up_to_date"
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "up_to_date"
+          }
+        }
+      ]
+    },
+    {
+      "id": "retry-restarted-again",
+      "operation": "env.restart",
+      "input": {},
+      "assert": [
+        {
+          "pointer": "/restarted",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "retry-visit-after-greeting",
+      "operation": "socket.open",
+      "input": {
+        "spaceSlug": "greeting-retry"
+      },
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "open"
+          }
+        }
+      ]
+    },
+    {
+      "id": "retry-no-third-greeting",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["space-first-started"]
+        },
+        "timeoutMs": 25000
+      },
+      "expectError": "deadline_exceeded",
+      "assert": [
+        {
+          "pointer": "/error/code",
+          "expect": {
+            "equals": "deadline_exceeded"
+          }
+        }
+      ]
+    }
+  ]
+}

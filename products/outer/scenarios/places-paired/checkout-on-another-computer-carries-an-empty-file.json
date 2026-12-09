@@ -1,0 +1,217 @@
+{
+  "id": "checkout-on-another-computer-carries-an-empty-file",
+  "lane": "L1",
+  "budgetMs": 30000,
+  "prerequisites": [
+    "The paired configure unit has completed; both Gateways use isolated roots and the same scripted model server",
+    "The paired setup unit has made the shared Space with each computer's own sandbox attached and Pi chosen"
+  ],
+  "artifacts": {
+    "suite": "places-paired",
+    "shows": "A Pi Task on first that wrote an empty file without a checkout checks its files out in second's sandbox: the checkout answers that second holds a copy of its own, and a command there finds the empty file in it"
+  },
+  "requires": [
+    "paired-space-id",
+    "paired-first-computer",
+    "paired-second-computer",
+    "harness"
+  ],
+  "setup": "paired-gateways/prepare-space",
+  "steps": [
+    {
+      "id": "pe-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "pe-task",
+            "space": { "$binding": "paired-space-id" },
+            "roots": true,
+            "trees": [
+              {
+                "key": "pe-task",
+                "goal": {
+                  "statement": "Check out a folder with an empty file on the other computer. [pe]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": {
+                  "$concat": [
+                    "local-computer-sandboxed@",
+                    { "$binding": "paired-first-computer" }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [{ "pointer": "", "expect": { "present": true } }]
+    },
+    {
+      "id": "pe-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "pe-task" },
+        "match": { "messageIncludes": ["[pe]"], "toolName": "bash" },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "pe-write",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "pe-request" },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "write",
+              "path": "folder/kept/.keep",
+              "text": ""
+            }
+          }
+        ]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "pe-written",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "pe-task" },
+        "match": {
+          "messageIncludes": ["folder/kept/.keep on your own branch"]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "pe-checkout",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "pe-written" },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "checkout",
+              "folders": "all",
+              "place": {
+                "$concat": [
+                  "local-computer-sandboxed@",
+                  { "$binding": "paired-second-computer" }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "pe-checked-out",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "pe-task" },
+        "match": {
+          "messageIncludes": ["is not on the disk your working copy is kept on"]
+        },
+        "timeoutMs": 15000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "pe-look",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "pe-checked-out" },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "test -f folder/kept/.keep && test ! -s folder/kept/.keep && echo empty-file-on-second",
+              "place": {
+                "$concat": [
+                  "local-computer-sandboxed@",
+                  { "$binding": "paired-second-computer" }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "pe-seen",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "pe-task" },
+        "match": { "messageIncludes": ["empty-file-on-second"] },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "pe-merge",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "pe-seen" },
+        "actions": [{ "tool": "task_files", "input": { "action": "merge" } }]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "pe-merged",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "pe-task" },
+        "match": {
+          "messageIncludes": ["Merged your changes into folder"]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "pe-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "pe-merged" },
+        "actions": [{ "say": "pe-done" }]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "pe-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": { "$binding": "pe-task" },
+        "timeoutMs": 10000
+      },
+      "retain": "/task/lifecycle",
+      "assert": [
+        { "pointer": "/task/lifecycle", "expect": { "equals": "done" } }
+      ]
+    }
+  ]
+}

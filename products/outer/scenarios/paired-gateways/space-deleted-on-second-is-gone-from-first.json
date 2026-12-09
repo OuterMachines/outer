@@ -1,0 +1,758 @@
+{
+  "id": "space-deleted-on-second-is-gone-from-first",
+  "lane": "L2",
+  "budgetMs": 300000,
+  "prerequisites": [
+    "The paired configure unit and the prepare-space setup have completed; both Gateways use isolated roots and the same scripted model server"
+  ],
+  "artifacts": {
+    "suite": "paired-gateways",
+    "shows": "While disconnected, second deletes a Space as its lead and first queues a message for a Task in that Space. When they reconnect, first no longer lists the Space or its Tasks, and the Task answers 404 there.",
+    "guards": "On 2026-11-15 a Space deleted on one computer stayed on its paired computer: the paired computer only folded the deletion's mount removals as an archive, kept the Space's Tasks readable, and a message to one of them read sending for good; before that, on 2026-11-14, a command the other computer could not take waited about 5 hours over 16 tries"
+  },
+  "requires": ["harness", "paired-second-computer", "paired-first-computer"],
+  "setup": "paired-gateways/prepare-space",
+  "steps": [
+    {
+      "id": "sdr-choose-second",
+      "gateway": "first",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "computers.lead.order.set",
+        "input": {
+          "body": {
+            "order": [
+              {
+                "$binding": "paired-second-computer"
+              },
+              {
+                "$binding": "paired-first-computer"
+              }
+            ]
+          }
+        },
+        "select": "/data/lead/order"
+      },
+      "assert": [
+        {
+          "pointer": "/0",
+          "expect": {
+            "equals": {
+              "$binding": "paired-second-computer"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "sdr-second-leads",
+      "gateway": "second",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "computers.pair.overview",
+          "select": "/data/leadConnection"
+        },
+        "pointer": "/state",
+        "expect": {
+          "equals": "leading"
+        },
+        "timeoutMs": 60000,
+        "retryStatuses": [404, 409, 503]
+      },
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "leading"
+          }
+        },
+        {
+          "pointer": "/lead",
+          "expect": {
+            "equals": {
+              "$binding": "paired-second-computer"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "sdr-first-follows",
+      "gateway": "first",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "computers.pair.overview",
+          "select": "/data/leadConnection"
+        },
+        "pointer": "/state",
+        "expect": {
+          "equals": "following"
+        },
+        "timeoutMs": 60000,
+        "retryStatuses": [404, 409, 503]
+      },
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "following"
+          }
+        },
+        {
+          "pointer": "/lead",
+          "expect": {
+            "equals": {
+              "$binding": "paired-second-computer"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "sdr-space",
+      "gateway": "second",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.create",
+        "input": {
+          "body": {
+            "slug": "refusal-guard",
+            "displayName": "Refusal guard"
+          }
+        },
+        "select": "/data/space/id"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sdr-first-lists-space",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "spaces.list",
+          "select": "/data/spaces/*/slug"
+        },
+        "pointer": "",
+        "expect": {
+          "contains": "refusal-guard"
+        },
+        "timeoutMs": 30000,
+        "retryStatuses": [400, 404, 409, 503]
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "contains": "refusal-guard"
+          }
+        }
+      ]
+    },
+    {
+      "id": "sdr-space-has-place",
+      "gateway": "second",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "users.me.spaces.executionSettings.get",
+          "input": {
+            "path": {
+              "spaceSlug": "refusal-guard"
+            }
+          },
+          "select": "/data/places",
+          "filter": {
+            "pointer": "/attached",
+            "equals": true
+          }
+        },
+        "pointer": "/0/placeId",
+        "expect": {
+          "present": true
+        },
+        "timeoutMs": 30000,
+        "retryStatuses": [400, 404, 409, 503]
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sdr-thinks-on-second",
+      "gateway": "second",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "refusal-guard"
+          },
+          "body": {
+            "kind": "set_manager_computers",
+            "managerComputers": [
+              {
+                "kind": "computer",
+                "computer": {
+                  "$binding": "paired-second-computer"
+                }
+              }
+            ]
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "sdr-second-is-manager-computer",
+      "gateway": "second",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "users.me.spaces.executionSettings.get",
+          "input": {
+            "path": {
+              "spaceSlug": "refusal-guard"
+            }
+          },
+          "select": "/data/managerComputers/0"
+        },
+        "pointer": "/thinksHere",
+        "expect": {
+          "equals": true
+        },
+        "timeoutMs": 30000,
+        "retryStatuses": [400, 404, 409, 503]
+      },
+      "assert": [
+        {
+          "pointer": "/computer/computerId",
+          "expect": {
+            "equals": {
+              "$binding": "paired-second-computer"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "sdr-task",
+      "gateway": "second",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "sdr-task",
+            "space": {
+              "$binding": "sdr-space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "sdr-task",
+                "goal": {
+                  "statement": "sdr waits in a Space second deletes.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sdr-first-reads-task",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "sdr-task"
+              }
+            }
+          },
+          "select": "/data/task/taskId"
+        },
+        "pointer": "",
+        "expect": {
+          "equals": {
+            "$binding": "sdr-task"
+          }
+        },
+        "timeoutMs": 60000,
+        "retryStatuses": [400, 404, 409, 503]
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": {
+              "$binding": "sdr-task"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "sdr-cut",
+      "operation": "env.link",
+      "input": {
+        "state": "cut"
+      },
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "cut"
+          }
+        }
+      ]
+    },
+    {
+      "id": "sdr-declaration-settles",
+      "gateway": "second",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "spaces.retention.status",
+          "input": {
+            "path": {
+              "spaceSlug": "refusal-guard"
+            }
+          },
+          "select": "/data/declarationHash"
+        },
+        "pointer": "",
+        "expect": {
+          "present": true
+        },
+        "steadyForMs": 1000,
+        "timeoutMs": 30000,
+        "retryStatuses": [409, 503]
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sdr-declaration",
+      "gateway": "second",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "spaces.retention.status",
+        "input": {
+          "path": {
+            "spaceSlug": "refusal-guard"
+          }
+        },
+        "select": "/data/declarationHash"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sdr-preview",
+      "gateway": "second",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "spaces.retention.deletionPreview",
+        "input": {
+          "path": {
+            "spaceSlug": "refusal-guard"
+          },
+          "body": {
+            "expectedDeclarationHash": {
+              "$binding": "sdr-declaration"
+            }
+          }
+        },
+        "select": "/data/previewToken"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sdr-deleted",
+      "gateway": "second",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "spaces.retention.deleteSpace",
+        "input": {
+          "path": {
+            "spaceSlug": "refusal-guard"
+          },
+          "body": {
+            "previewToken": {
+              "$binding": "sdr-preview"
+            },
+            "confirmation": "refusal-guard"
+          }
+        },
+        "select": "/data/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "completed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "sdr-turn",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.turn",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "sdr-task"
+            }
+          },
+          "body": {
+            "text": "sdr message after its Space was deleted.",
+            "key": "sdr-turn"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 202
+          }
+        }
+      ]
+    },
+    {
+      "id": "sdr-provisional",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "computers.pair.overview",
+        "select": "/data/leadConnection"
+      },
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "leading"
+          }
+        },
+        {
+          "pointer": "/lead",
+          "expect": {
+            "equals": {
+              "$binding": "paired-first-computer"
+            }
+          }
+        },
+        {
+          "pointer": "/provisionalUntil",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sdr-waiting-for-holder",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.transcript",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "sdr-task"
+            }
+          }
+        },
+        "select": "/data/items",
+        "filter": {
+          "pointer": "/turn/submission/parts/0/text",
+          "equals": "sdr message after its Space was deleted."
+        }
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/summary",
+          "expect": {
+            "equals": "Sent; waiting for the computer that holds this Task to take it."
+          }
+        },
+        {
+          "pointer": "/0/seen",
+          "expect": {
+            "equals": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "sdr-restored",
+      "operation": "env.link",
+      "input": {
+        "state": "restored"
+      },
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "restored"
+          }
+        }
+      ]
+    },
+    {
+      "id": "sdr-space-gone-from-first",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "spaces.list",
+          "select": "/data/spaces",
+          "filter": {
+            "pointer": "/slug",
+            "equals": "refusal-guard"
+          }
+        },
+        "pointer": "",
+        "expect": {
+          "equals": []
+        },
+        "timeoutMs": 30000,
+        "retryStatuses": [400, 404, 409, 503]
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "sdr-tasks-gone-from-first",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.listSummaries",
+          "input": {
+            "query": {
+              "spaceSlug": "refusal-guard"
+            }
+          },
+          "select": "/data/task"
+        },
+        "pointer": "",
+        "expect": {
+          "equals": []
+        },
+        "timeoutMs": 30000,
+        "retryStatuses": [409, 503]
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "sdr-task-404-on-first",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "sdr-task"
+            }
+          }
+        },
+        "select": "/data/task/taskId"
+      },
+      "expectError": "operation_failed",
+      "assert": [
+        {
+          "pointer": "/error/message",
+          "expect": {
+            "contains": "HTTP 404"
+          }
+        }
+      ]
+    },
+    {
+      "id": "sdr-restore-order",
+      "gateway": "second",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "computers.lead.order.set",
+        "input": {
+          "body": {
+            "order": [
+              {
+                "$binding": "paired-first-computer"
+              },
+              {
+                "$binding": "paired-second-computer"
+              }
+            ]
+          }
+        },
+        "select": "/data/lead/order"
+      },
+      "assert": [
+        {
+          "pointer": "/0",
+          "expect": {
+            "equals": {
+              "$binding": "paired-first-computer"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "sdr-first-leads",
+      "gateway": "first",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "computers.pair.overview",
+          "select": "/data/leadConnection"
+        },
+        "pointer": "/state",
+        "expect": {
+          "equals": "leading"
+        },
+        "timeoutMs": 60000,
+        "retryStatuses": [404, 409, 503]
+      },
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "leading"
+          }
+        },
+        {
+          "pointer": "/lead",
+          "expect": {
+            "equals": {
+              "$binding": "paired-first-computer"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "sdr-second-follows",
+      "gateway": "second",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "computers.pair.overview",
+          "select": "/data/leadConnection"
+        },
+        "pointer": "/state",
+        "expect": {
+          "equals": "following"
+        },
+        "timeoutMs": 60000,
+        "retryStatuses": [404, 409, 503]
+      },
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "following"
+          }
+        },
+        {
+          "pointer": "/lead",
+          "expect": {
+            "equals": {
+              "$binding": "paired-first-computer"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "freshEnvironment": true
+}

@@ -1,0 +1,1298 @@
+{
+  "id": "message-while-scheduled-runs-start",
+  "lane": "L2",
+  "budgetMs": 300000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "latency-paths",
+    "shows": "With the app's socket open, a standing Task answers a first message and a second one sent while nothing else runs. Three scheduled Tasks of the Space then come due at the same moment; as the app hears them start, the person sends the Task a third message, which is answered: its request carries the second reply, as the Task's third Attempt in the sandbox, and it ends completed. Each scheduled Task's run reaches the model with its trigger's own message and is answered. When the three come due again, a fourth message is sent and answered the same way, carrying the third reply, and so is each second run, which carries its first answer",
+    "reports": [
+      {
+        "step": "sb-quiet-latency",
+        "pointer": "/elapsedMs",
+        "label": "Message to model in ms, session kept, nothing else starting"
+      },
+      {
+        "step": "sb-busy-latency",
+        "pointer": "/elapsedMs",
+        "label": "Message to model in ms, session kept, three new scheduled Tasks starting"
+      },
+      {
+        "step": "sb-again-latency",
+        "pointer": "/elapsedMs",
+        "label": "Message to model in ms, session kept, the same three scheduled Tasks starting again"
+      }
+    ],
+    "cannotAssert": "How long each message takes to reach the model; each is reported and not asserted. The scheduled runs start on the clock, within 20 seconds of the Tasks being made; the message goes as the app hears the first of them change after the three Tasks's own creation has reached it (the app is sent one task.changed for each new Task, the third last)"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "sb-app",
+      "operation": "socket.open",
+      "input": {
+        "spaceSlug": "scenarios"
+      },
+      "retain": "/connectionId",
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "open"
+          }
+        }
+      ]
+    },
+    {
+      "id": "sb-person",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "sb-person",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "sb-person",
+                "goal": {
+                  "statement": "Answer burst-person-one briefly and wait for the next turn.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed",
+                "standing": true
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId",
+        "correlationId": "sb-person"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sb-request-one",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "sb-person"
+        },
+        "match": {
+          "messageIncludes": ["burst-person-one"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "sb-first",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "sb-person"
+        }
+      },
+      "retain": "/attempt/attemptId",
+      "assert": [
+        {
+          "pointer": "/attempt/number",
+          "expect": {
+            "equals": 1
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "sb-answer-one",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "sb-request-one"
+        },
+        "actions": [
+          {
+            "say": "burst-person-reply-one"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sb-first-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "sb-person"
+        },
+        "attemptId": {
+          "$binding": "sb-first"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/attempt/outcome",
+      "assert": [
+        {
+          "pointer": "/attempt/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "sb-quiet-turn",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.turn",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "sb-person"
+            }
+          },
+          "body": {
+            "text": "Now answer burst-person-quiet.",
+            "key": "sb-quiet-turn"
+          }
+        },
+        "correlationId": "sb-quiet-turn"
+      },
+      "retain": "/ok",
+      "assert": [
+        {
+          "pointer": "/ok",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sb-quiet-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "sb-person"
+        },
+        "match": {
+          "messageIncludes": ["burst-person-quiet", "burst-person-reply-one"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "sb-quiet",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "sb-person"
+        }
+      },
+      "retain": "/attempt/attemptId",
+      "assert": [
+        {
+          "pointer": "/attempt/number",
+          "expect": {
+            "equals": 2
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "sb-quiet-latency",
+      "operation": "env.latency",
+      "input": {
+        "correlationId": "sb-quiet-turn",
+        "requestId": {
+          "$binding": "sb-quiet-request"
+        },
+        "taskId": {
+          "$binding": "sb-person"
+        },
+        "series": "kept-session-quiet"
+      },
+      "retain": "/elapsedMs",
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "observed"
+          }
+        },
+        {
+          "pointer": "/elapsedMs",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sb-quiet-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "sb-quiet-request"
+        },
+        "actions": [
+          {
+            "say": "burst-person-reply-quiet"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sb-quiet-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "sb-person"
+        },
+        "attemptId": {
+          "$binding": "sb-quiet"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/attempt/outcome",
+      "assert": [
+        {
+          "pointer": "/attempt/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "sb-before-listeners",
+      "operation": "socket.status",
+      "input": {
+        "connectionId": {
+          "$binding": "sb-app"
+        }
+      },
+      "retain": "/0/received",
+      "assert": [
+        {
+          "pointer": "/0/state",
+          "expect": {
+            "equals": "open"
+          }
+        }
+      ]
+    },
+    {
+      "id": "sb-listeners",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "sb-listeners",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "sb-listener-1",
+                "goal": {
+                  "statement": "Answer each burst-tick-1 briefly.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed",
+                "standing": true,
+                "triggers": [
+                  {
+                    "key": "sb-tick",
+                    "source": {
+                      "kind": "schedule",
+                      "schedule": {
+                        "kind": "interval",
+                        "anchorAt": "2026-01-01T00:00:00.000Z",
+                        "everyMs": 20000
+                      },
+                      "timezone": "UTC"
+                    }
+                  }
+                ]
+              },
+              {
+                "key": "sb-listener-2",
+                "goal": {
+                  "statement": "Answer each burst-tick-2 briefly.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed",
+                "standing": true,
+                "triggers": [
+                  {
+                    "key": "sb-tick",
+                    "source": {
+                      "kind": "schedule",
+                      "schedule": {
+                        "kind": "interval",
+                        "anchorAt": "2026-01-01T00:00:00.000Z",
+                        "everyMs": 20000
+                      },
+                      "timezone": "UTC"
+                    }
+                  }
+                ]
+              },
+              {
+                "key": "sb-listener-3",
+                "goal": {
+                  "statement": "Answer each burst-tick-3 briefly.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed",
+                "standing": true,
+                "triggers": [
+                  {
+                    "key": "sb-tick",
+                    "source": {
+                      "kind": "schedule",
+                      "schedule": {
+                        "kind": "interval",
+                        "anchorAt": "2026-01-01T00:00:00.000Z",
+                        "everyMs": 20000
+                      },
+                      "timezone": "UTC"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "select": "/data/created"
+      },
+      "retain": "/*/taskId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 3
+          }
+        }
+      ]
+    },
+    {
+      "id": "sb-made",
+      "operation": "wait",
+      "input": {
+        "kind": "socket",
+        "connectionId": {
+          "$binding": "sb-app"
+        },
+        "type": "task.changed",
+        "after": {
+          "$binding": "sb-before-listeners"
+        },
+        "match": {
+          "properties": {
+            "taskId": {
+              "$binding": "sb-listeners",
+              "pointer": "/2"
+            }
+          }
+        },
+        "timeoutMs": 10000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sb-mark",
+      "operation": "socket.status",
+      "input": {
+        "connectionId": {
+          "$binding": "sb-app"
+        }
+      },
+      "retain": "/0/received",
+      "assert": [
+        {
+          "pointer": "/0/state",
+          "expect": {
+            "equals": "open"
+          }
+        }
+      ]
+    },
+    {
+      "id": "sb-runs-start",
+      "operation": "wait",
+      "input": {
+        "kind": "socket",
+        "connectionId": {
+          "$binding": "sb-app"
+        },
+        "type": "task.changed",
+        "after": {
+          "$binding": "sb-mark"
+        },
+        "timeoutMs": 25000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sb-busy-turn",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.turn",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "sb-person"
+            }
+          },
+          "body": {
+            "text": "Now answer burst-person-busy.",
+            "key": "sb-busy-turn"
+          }
+        },
+        "correlationId": "sb-busy-turn"
+      },
+      "retain": "/ok",
+      "assert": [
+        {
+          "pointer": "/ok",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sb-busy-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "sb-person"
+        },
+        "match": {
+          "messageIncludes": ["burst-person-busy", "burst-person-reply-quiet"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "sb-busy",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "sb-person"
+        }
+      },
+      "retain": "/attempt/attemptId",
+      "assert": [
+        {
+          "pointer": "/attempt/number",
+          "expect": {
+            "equals": 3
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "sb-busy-latency",
+      "operation": "env.latency",
+      "input": {
+        "correlationId": "sb-busy-turn",
+        "requestId": {
+          "$binding": "sb-busy-request"
+        },
+        "taskId": {
+          "$binding": "sb-person"
+        },
+        "series": "kept-session-during-scheduled-starts"
+      },
+      "retain": "/elapsedMs",
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "observed"
+          }
+        },
+        {
+          "pointer": "/elapsedMs",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sb-busy-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "sb-busy-request"
+        },
+        "actions": [
+          {
+            "say": "burst-person-reply-busy"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sb-busy-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "sb-person"
+        },
+        "attemptId": {
+          "$binding": "sb-busy"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/attempt/outcome",
+      "assert": [
+        {
+          "pointer": "/attempt/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "sb-tick-1",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "sb-listeners",
+          "pointer": "/0"
+        },
+        "match": {
+          "messageIncludes": ["burst-tick-1", "Your trigger \"sb-tick\" fired"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "sb-tick-answer-1",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "sb-tick-1"
+        },
+        "actions": [
+          {
+            "say": "burst-tick-1-handled"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sb-tick-2",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "sb-listeners",
+          "pointer": "/1"
+        },
+        "match": {
+          "messageIncludes": ["burst-tick-2", "Your trigger \"sb-tick\" fired"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "sb-tick-answer-2",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "sb-tick-2"
+        },
+        "actions": [
+          {
+            "say": "burst-tick-2-handled"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sb-tick-3",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "sb-listeners",
+          "pointer": "/2"
+        },
+        "match": {
+          "messageIncludes": ["burst-tick-3", "Your trigger \"sb-tick\" fired"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "sb-tick-answer-3",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "sb-tick-3"
+        },
+        "actions": [
+          {
+            "say": "burst-tick-3-handled"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sb-mark-two",
+      "operation": "socket.status",
+      "input": {
+        "connectionId": {
+          "$binding": "sb-app"
+        }
+      },
+      "retain": "/0/received",
+      "assert": [
+        {
+          "pointer": "/0/state",
+          "expect": {
+            "equals": "open"
+          }
+        }
+      ]
+    },
+    {
+      "id": "sb-runs-start-again",
+      "operation": "wait",
+      "input": {
+        "kind": "socket",
+        "connectionId": {
+          "$binding": "sb-app"
+        },
+        "type": "task.changed",
+        "after": {
+          "$binding": "sb-mark-two"
+        },
+        "timeoutMs": 25000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sb-again-turn",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.turn",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "sb-person"
+            }
+          },
+          "body": {
+            "text": "Now answer burst-person-again.",
+            "key": "sb-again-turn"
+          }
+        },
+        "correlationId": "sb-again-turn"
+      },
+      "retain": "/ok",
+      "assert": [
+        {
+          "pointer": "/ok",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sb-again-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "sb-person"
+        },
+        "match": {
+          "messageIncludes": ["burst-person-again", "burst-person-reply-busy"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "sb-again",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "sb-person"
+        }
+      },
+      "retain": "/attempt/attemptId",
+      "assert": [
+        {
+          "pointer": "/attempt/number",
+          "expect": {
+            "equals": 4
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "sb-again-latency",
+      "operation": "env.latency",
+      "input": {
+        "correlationId": "sb-again-turn",
+        "requestId": {
+          "$binding": "sb-again-request"
+        },
+        "taskId": {
+          "$binding": "sb-person"
+        },
+        "series": "kept-session-during-later-scheduled-starts"
+      },
+      "retain": "/elapsedMs",
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "observed"
+          }
+        },
+        {
+          "pointer": "/elapsedMs",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sb-again-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "sb-again-request"
+        },
+        "actions": [
+          {
+            "say": "burst-person-reply-again"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sb-again-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "sb-person"
+        },
+        "attemptId": {
+          "$binding": "sb-again"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/attempt/outcome",
+      "assert": [
+        {
+          "pointer": "/attempt/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "sb-tick-again-1",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "sb-listeners",
+          "pointer": "/0"
+        },
+        "match": {
+          "messageIncludes": [
+            "burst-tick-1-handled",
+            "Your trigger \"sb-tick\" fired"
+          ]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "sb-tick-again-answer-1",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "sb-tick-again-1"
+        },
+        "actions": [
+          {
+            "say": "burst-tick-1-handled-again"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sb-tick-again-2",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "sb-listeners",
+          "pointer": "/1"
+        },
+        "match": {
+          "messageIncludes": [
+            "burst-tick-2-handled",
+            "Your trigger \"sb-tick\" fired"
+          ]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "sb-tick-again-answer-2",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "sb-tick-again-2"
+        },
+        "actions": [
+          {
+            "say": "burst-tick-2-handled-again"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sb-tick-again-3",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "sb-listeners",
+          "pointer": "/2"
+        },
+        "match": {
+          "messageIncludes": [
+            "burst-tick-3-handled",
+            "Your trigger \"sb-tick\" fired"
+          ]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "sb-tick-again-answer-3",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "sb-tick-again-3"
+        },
+        "actions": [
+          {
+            "say": "burst-tick-3-handled-again"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sb-stop-1",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.cancel",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "sb-listeners",
+              "pointer": "/0"
+            }
+          },
+          "body": {
+            "reason": "The unit is over",
+            "key": "sb-stop-1"
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sb-stop-2",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.cancel",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "sb-listeners",
+              "pointer": "/1"
+            }
+          },
+          "body": {
+            "reason": "The unit is over",
+            "key": "sb-stop-2"
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sb-stop-3",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.cancel",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "sb-listeners",
+              "pointer": "/2"
+            }
+          },
+          "body": {
+            "reason": "The unit is over",
+            "key": "sb-stop-3"
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sb-cancel",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.cancel",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "sb-person"
+            }
+          },
+          "body": {
+            "reason": "The unit is over",
+            "key": "sb-cancel"
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sb-closed",
+      "operation": "socket.close",
+      "input": {
+        "connectionId": {
+          "$binding": "sb-app"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    }
+  ]
+}

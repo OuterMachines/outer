@@ -1,0 +1,285 @@
+{
+  "id": "paired-app-reaches-its-runtime-alone",
+  "lane": "L1",
+  "budgetMs": 30000,
+  "prerequisites": [
+    "The suite's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "app-pairing",
+    "shows": "An app paired for a Space of the person's, after the Gateway restarted and with no other client of the person open, reads runtime ready until the runtime it asked for answers ready, then opens its runtime socket and is told it is connected"
+  },
+  "steps": [
+    {
+      "id": "pr-space",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.create",
+        "input": {
+          "body": {
+            "slug": "phone-alone",
+            "displayName": "Phone alone"
+          }
+        },
+        "select": "/data/space/id"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pr-local-computer",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.enable",
+        "input": {
+          "path": {
+            "pluginId": "local-computer"
+          },
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "commandId": "pr-local-computer",
+            "reason": "a Space for a paired app with no other client open",
+            "occurredAt": "2026-10-12T00:00:00.000Z",
+            "space": "phone-alone"
+          }
+        },
+        "select": "/data/action"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "enable"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pr-attach-sandbox",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "phone-alone"
+          },
+          "body": {
+            "kind": "attach_place",
+            "placeId": "local-computer-sandboxed"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "pr-sandbox-default",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "phone-alone"
+          },
+          "body": {
+            "kind": "set_default_place",
+            "placeId": "local-computer-sandboxed"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "pr-detach-own-computer",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "phone-alone"
+          },
+          "body": {
+            "kind": "detach_place",
+            "placeId": "local-computer"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "pr-only-sandbox",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.get",
+        "input": {
+          "path": {
+            "spaceSlug": "phone-alone"
+          }
+        },
+        "select": "/data/places"
+      },
+      "assert": [
+        {
+          "pointer": "/*/placeId",
+          "expect": {
+            "equals": [
+              "local-computer-sandboxed",
+              "local-computer-unsafe",
+              "local-computer"
+            ]
+          }
+        },
+        {
+          "pointer": "/*/attached",
+          "expect": {
+            "equals": [true, false, false]
+          }
+        },
+        {
+          "pointer": "/*/isDefault",
+          "expect": {
+            "equals": [true, false, false]
+          }
+        }
+      ]
+    },
+    {
+      "id": "pr-pair",
+      "operation": "env.pair-app",
+      "input": {
+        "name": "phone-alone"
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "paired"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pr-restart",
+      "operation": "env.restart",
+      "input": {
+        "timeoutMs": 12000
+      },
+      "assert": [
+        {
+          "pointer": "/restarted",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pr-ready",
+      "operation": "wait",
+      "app": "phone-alone",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "apps.runtime.ready",
+          "select": "/data/runtime/ready"
+        },
+        "pointer": "",
+        "expect": {
+          "equals": true
+        },
+        "retryStatuses": [503],
+        "timeoutMs": 10000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pr-socket",
+      "operation": "socket.open",
+      "app": "phone-alone",
+      "input": {
+        "spaceSlug": "phone-alone"
+      },
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "open"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pr-connected",
+      "operation": "wait",
+      "app": "phone-alone",
+      "input": {
+        "kind": "socket",
+        "connectionId": {
+          "$binding": "pr-socket",
+          "pointer": "/connectionId"
+        },
+        "type": "server.connected",
+        "timeoutMs": 8000
+      },
+      "assert": [
+        {
+          "pointer": "/frame/event/type",
+          "expect": {
+            "equals": "server.connected"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pr-unpair",
+      "operation": "env.unpair-app",
+      "input": {
+        "name": "phone-alone"
+      },
+      "assert": [
+        {
+          "pointer": "/unpaired",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    }
+  ]
+}

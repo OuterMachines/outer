@@ -1,0 +1,243 @@
+{
+  "id": "places-tool-lists-every-place",
+  "lane": "L1",
+  "budgetMs": 30000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment",
+    "The places setup unit has attached the Apple Linux VM beside the sandbox, which stays the default, and the VM's setup is ready"
+  ],
+  "artifacts": {
+    "suite": "places",
+    "shows": "A Pi Task whose Space has the sandbox and the Linux VM attached calls the places tool, and the call the Task's transcript shows answers both places with their names, systems and states, the sandbox first and marked the default"
+  },
+  "requires": ["space", "harness", "pv-warm-result"],
+  "setup": "places/attach-the-linux-vm",
+  "steps": [
+    {
+      "id": "el-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "el-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "el-task",
+                "goal": {
+                  "statement": "List the places this Task can act in. [el]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "el-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "el-task"
+        },
+        "match": {
+          "messageIncludes": ["[el]"],
+          "toolName": "bash"
+        },
+        "timeoutMs": 15000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "el-list",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "el-request"
+        },
+        "actions": [
+          {
+            "tool": "places",
+            "input": {}
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "el-listed",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "el-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "\"placeId\":\"apple-virtualization-linux\"",
+            "\"placeId\":\"local-computer-sandboxed\""
+          ]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "el-shown",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.transcript",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "el-task"
+              }
+            }
+          },
+          "select": "/data/items",
+          "filter": {
+            "pointer": "/name",
+            "equals": "places"
+          }
+        },
+        "pointer": "/0/outputs/result",
+        "expect": {
+          "present": true
+        },
+        "timeoutMs": 8000
+      },
+      "retain": "/0/status",
+      "assert": [
+        {
+          "pointer": "/0/status",
+          "expect": {
+            "equals": "completed"
+          }
+        },
+        {
+          "pointer": "/0/outputs/result",
+          "expect": {
+            "matches": "local-computer-sandboxed \\(in use\\) \\(the Space's default\\): (?:macOS(?=[\\s\\S]*\"placeId\":\"local-computer-sandboxed\",[^}]*\"os\":\"darwin\")|Linux(?=[\\s\\S]*\"placeId\":\"local-computer-sandboxed\",[^}]*\"os\":\"linux\")), running"
+          }
+        },
+        {
+          "pointer": "/0/outputs/result",
+          "expect": {
+            "matches": "\"placeId\":\"local-computer-sandboxed\",[^}]*\"os\":\"(?:darwin|linux)\",[^}]*\"default\":true"
+          }
+        },
+        {
+          "pointer": "/0/outputs/result",
+          "expect": {
+            "matches": "\"placeId\":\"apple-virtualization-linux\",[^}]*\"name\":\"Linux VM on this Mac\",[^}]*\"os\":\"linux\",[^}]*\"state\":\"(running|idle|asleep)\",[^}]*\"default\":false"
+          }
+        }
+      ]
+    },
+    {
+      "id": "el-in-sandbox",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "el-task"
+        }
+      },
+      "retain": "/attempt/placeId",
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "el-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "el-listed"
+        },
+        "actions": [
+          {
+            "say": "el-done"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "el-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "el-task"
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/task/lifecycle",
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    }
+  ]
+}

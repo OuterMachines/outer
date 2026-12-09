@@ -1,0 +1,1098 @@
+{
+  "id": "approvals-come-from-the-person-or-their-reviewer",
+  "lane": "L2",
+  "budgetMs": 270000,
+  "prerequisites": ["raises-conversation has run"],
+  "artifacts": {
+    "suite": "raises",
+    "shows": "An approval a Task below the conversation asks for reaches the person at once and the conversation is told; the conversation granting it on the person's behalf is refused and the command stays held until the person approves; under Approve for me, with the approval setting naming its reviewer, that reviewer grants it and nothing reaches the person"
+  },
+  "requires": ["space", "harness", "rcv-message"],
+  "steps": [
+    {
+      "id": "apv-ask",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "configure_place_permissions",
+            "placeId": "local-computer-sandboxed",
+            "choice": "ask_for_approval",
+            "commandRules": []
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "apv-child",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "apv-child",
+            "space": {
+              "$binding": "space"
+            },
+            "parent": {
+              "$binding": "rcv-message"
+            },
+            "trees": [
+              {
+                "key": "apv-child",
+                "title": "Approval check child",
+                "goal": {
+                  "statement": "Approval check child writes a file, then runs one command. [apv-child]",
+                  "details": null
+                },
+                "place": "local-computer-sandboxed",
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "apv-child-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["[apv-child]"]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "apv-child-running",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "apv-child"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "apv-child-edit-checkout",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "apv-child-request" },
+        "actions": {
+          "$binding": "harness",
+          "pointer": "/outer/checkout/actions"
+        }
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "apv-child-edit-checked-out",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": { "messageIncludes": ["[apv-child]"] },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "apv-child-edit",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "apv-child-edit-checked-out" },
+        "actions": {
+          "$binding": "harness",
+          "pointer": "/native/writeA/actions"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "apv-child-after-edit",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["[apv-child]"]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "apv-child-folder",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "apv-child"
+              }
+            }
+          },
+          "select": "/data/task/folderBindings/primaryFolderId"
+        },
+        "pointer": "",
+        "expect": {
+          "present": true
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "apv-child-command",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "apv-child-after-edit"
+        },
+        "actions": [
+          {
+            "shell": {
+              "$concat": [
+                "cd '",
+                {
+                  "$binding": "apv-child-running",
+                  "pointer": "/place/folder"
+                },
+                "/folder' && rm -f ask-check.old && uname -s > ",
+                "apv-child.txt"
+              ]
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "apv-card",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.authorizations",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "apv-child"
+              }
+            }
+          },
+          "select": "/data/items",
+          "filter": {
+            "pointer": "/kind",
+            "equals": "pending_approval"
+          }
+        },
+        "pointer": "/0/requestId",
+        "expect": {
+          "present": true
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "/0/requestId",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "apv-front-told",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["\"Approval check child\", asks the person:"]
+        },
+        "timeoutMs": 30000,
+        "taskId": {
+          "$binding": "rcv-message"
+        }
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "apv-front-grants",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "apv-front-told"
+        },
+        "actions": [
+          {
+            "tool": "update_task",
+            "input": {
+              "action": "settle",
+              "taskId": {
+                "$binding": "apv-card"
+              },
+              "answer": {
+                "optionId": "approve"
+              }
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "apv-front-refused",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["\"Approval check child\", asks the person:"]
+        },
+        "timeoutMs": 30000,
+        "taskId": {
+          "$binding": "rcv-message"
+        }
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "apv-front-ends",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "apv-front-refused"
+        },
+        "actions": [
+          {
+            "say": "It waits for the person."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "apv-still-held",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.authorizations",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "apv-child"
+            }
+          }
+        },
+        "select": "/data/items",
+        "filter": {
+          "pointer": "/kind",
+          "equals": "pending_approval"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/0/requestId",
+          "expect": {
+            "equals": {
+              "$binding": "apv-card"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "apv-not-run",
+      "operation": "verify.effect",
+      "input": {
+        "kind": "file",
+        "taskId": {
+          "$binding": "apv-child"
+        },
+        "path": "folder/apv-child.txt",
+        "exists": false
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "passed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "apv-person-approves",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "internal.spaceThread.answerAsk",
+        "input": {
+          "body": {
+            "scope": {
+              "kind": "root",
+              "rootRef": {
+                "kind": "task",
+                "taskId": {
+                  "$binding": "rcv-message"
+                }
+              }
+            },
+            "interactionRequestId": {
+              "$binding": "apv-card"
+            },
+            "response": {
+              "optionId": "approve"
+            }
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "apv-child-after-command",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["[apv-child]"]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "apv-child-ran",
+      "operation": "verify.effect",
+      "input": {
+        "kind": "file",
+        "taskId": {
+          "$binding": "apv-child"
+        },
+        "path": "folder/apv-child.txt",
+        "exists": true
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "passed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "apv-child-done",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "apv-child-after-command"
+        },
+        "actions": [
+          {
+            "say": "Ran it."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "apv-child-finished",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "apv-child"
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    },
+    {
+      "id": "apv-front-result",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "rcv-message"
+        },
+        "match": {
+          "messageIncludes": ["Ran it."]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "apv-front-result-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "apv-front-result"
+        },
+        "actions": [
+          {
+            "say": "Good."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "apv-defaults",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "set_defaults",
+            "defaults": {
+              "schemaVersion": "space-execution-defaults.v1",
+              "processorSelection": {
+                "mode": "all"
+              },
+              "default": {
+                "$binding": "harness",
+                "pointer": "/selection"
+              },
+              "permission": {
+                "$binding": "harness",
+                "pointer": "/selection"
+              },
+              "permissionReviewer": "auto-approve"
+            }
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "apv-approve-for-me",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "configure_place_permissions",
+            "placeId": "local-computer-sandboxed",
+            "choice": "approve_for_me",
+            "commandRules": []
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "apv-root",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "apv-root",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "apv-root",
+                "goal": {
+                  "statement": "Reviewer check writes a file, then runs one command. [apv-review]",
+                  "details": null
+                },
+                "place": "local-computer-sandboxed",
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "apv-root-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["[apv-review]"]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "apv-root-running",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "apv-root"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "apv-root-edit-checkout",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "apv-root-request" },
+        "actions": {
+          "$binding": "harness",
+          "pointer": "/outer/checkout/actions"
+        }
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "apv-root-edit-checked-out",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": { "messageIncludes": ["[apv-review]"] },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "apv-root-edit",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "apv-root-edit-checked-out"
+        },
+        "actions": {
+          "$binding": "harness",
+          "pointer": "/native/writeA/actions"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "apv-root-after-edit",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["[apv-review]"]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "apv-root-folder",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "apv-root"
+              }
+            }
+          },
+          "select": "/data/task/folderBindings/primaryFolderId"
+        },
+        "pointer": "",
+        "expect": {
+          "present": true
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "apv-root-command",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "apv-root-after-edit"
+        },
+        "actions": [
+          {
+            "shell": {
+              "$concat": [
+                "cd '",
+                {
+                  "$binding": "apv-root-running",
+                  "pointer": "/place/folder"
+                },
+                "/folder' && rm -f ask-check.old && uname -s > ",
+                "apv-review.txt"
+              ]
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "apv-review",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": [
+            "Review this request before it reaches the person",
+            "[apv-review]"
+          ]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "apv-author-turn",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.inspection.history",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "apv-root"
+            }
+          },
+          "query": {
+            "limit": 500
+          }
+        },
+        "select": "/data/items",
+        "filter": {
+          "pointer": "/kind",
+          "equals": "conversation.turn"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "apv-reviewer-grants",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "apv-review"
+        },
+        "actions": [
+          {
+            "say": "{\"risk_level\":\"low\",\"user_authorization\":\"high\",\"outcome\":\"allow\",\"rationale\":\"The author asked for this command.\"}"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "apv-root-after-command",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["[apv-review]"]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "apv-root-ran",
+      "operation": "verify.effect",
+      "input": {
+        "kind": "file",
+        "taskId": {
+          "$binding": "apv-root"
+        },
+        "path": "folder/apv-review.txt",
+        "exists": true
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "passed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "apv-nothing-for-person",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.authorizations",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "apv-root"
+            }
+          }
+        },
+        "select": "/data"
+      },
+      "assert": [
+        {
+          "pointer": "/pendingCount",
+          "expect": {
+            "equals": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "apv-root-done",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "apv-root-after-command"
+        },
+        "actions": [
+          {
+            "say": "Ran it."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "apv-root-finished",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "apv-root"
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    },
+    {
+      "id": "apv-asks-again",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "configure_place_permissions",
+            "placeId": "local-computer-sandboxed",
+            "choice": "ask_for_approval",
+            "commandRules": []
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "apv-defaults-restored",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "set_defaults",
+            "defaults": {
+              "schemaVersion": "space-execution-defaults.v1",
+              "processorSelection": {
+                "mode": "all"
+              },
+              "default": {
+                "$binding": "harness",
+                "pointer": "/selection"
+              }
+            }
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    }
+  ]
+}

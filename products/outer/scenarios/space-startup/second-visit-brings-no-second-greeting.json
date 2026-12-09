@@ -1,0 +1,86 @@
+{
+  "id": "second-visit-brings-no-second-greeting",
+  "lane": "L2",
+  "budgetMs": 60000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "space-startup",
+    "shows": "The Space is ready, so a second subscription is answered ready, and after that ready event no second greeting is pending"
+  },
+  "requires": ["greeting-answered"],
+  "steps": [
+    {
+      "id": "second-visit",
+      "operation": "socket.open",
+      "input": {
+        "spaceSlug": "scenarios"
+      },
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "open"
+          }
+        },
+        {
+          "pointer": "/spaceSlug",
+          "expect": {
+            "equals": "scenarios"
+          }
+        }
+      ]
+    },
+    {
+      "id": "second-visit-ready",
+      "operation": "wait",
+      "input": {
+        "kind": "socket",
+        "connectionId": {
+          "$binding": "second-visit",
+          "pointer": "/connectionId"
+        },
+        "type": "space.startup",
+        "timeoutMs": 10000
+      },
+      "assert": [
+        {
+          "pointer": "/frame/event/properties/state",
+          "expect": {
+            "equals": "ready"
+          }
+        },
+        {
+          "pointer": "/frame/event/properties/spaceId",
+          "expect": {
+            "present": true
+          }
+        },
+        {
+          "pointer": "/frame/event/properties/reason",
+          "expect": {
+            "present": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "no-second-greeting",
+      "operation": "model.pending",
+      "input": {
+        "match": {
+          "messageIncludes": ["space-first-started"]
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/count",
+          "expect": {
+            "equals": 0
+          }
+        }
+      ]
+    }
+  ]
+}

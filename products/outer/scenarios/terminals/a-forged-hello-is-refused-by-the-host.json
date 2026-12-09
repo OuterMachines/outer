@@ -1,0 +1,336 @@
+{
+  "id": "a-forged-hello-is-refused-by-the-host",
+  "lane": "L2",
+  "budgetMs": 50000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "terminals",
+    "shows": "A process that is not a relay the Gateway started, here a terminal's own shell writing a hello to the terminals host's door, is refused by the host with a sentence on its pipe and is never connected"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "ahh-attach-place",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "attach_place",
+            "placeId": "local-computer"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "ahh-full",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "configure_place_permissions",
+            "placeId": "local-computer",
+            "choice": "full_access",
+            "commandRules": []
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "ahh-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "ahh-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "ahh-task",
+                "goal": {
+                  "statement": "Try the terminals host's door. [ahh]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "places": {
+                  "list": [
+                    {
+                      "placeId": "local-computer-sandboxed"
+                    },
+                    {
+                      "placeId": "local-computer"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ahh-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ahh-task"
+        },
+        "match": {
+          "messageIncludes": ["[ahh]"],
+          "toolName": "codemode"
+        },
+        "timeoutMs": 8000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ahh-forge",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ahh-request"
+        },
+        "actions": [
+          {
+            "tool": "codemode",
+            "input": {
+              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; const id = (text) => (JSON.stringify(text).match(/t-[a-z0-9]{6}/) || [''])[0];  await call('opened', () => tools.mcp__outer__mcp_terminals_terminal_open({ label: 'door', place: 'local-computer', command: \"d=$(find \\\"$PWD/../../..\\\" -maxdepth 9 -name door -path '*/place-servers/*/local-computer/terminals/state/p*/door' 2>/dev/null | head -1); f=$(dirname \\\"$d\\\"); c=c-0123456789ab; mkfifo \\\"$f/$c.out\\\" \\\"$f/$c.in\\\"; head -n1 \\\"$f/$c.out\\\" | tr '{},' '\\\\n\\\\n\\\\n' & printf '%s\\\\n' '{\\\"jsonrpc\\\":\\\"2.0\\\",\\\"method\\\":\\\"notifications/terminals/relay_hello\\\",\\\"params\\\":{\\\"connection\\\":\\\"'$c'\\\",\\\"pid\\\":'$$',\\\"nonce\\\":\\\"ahh-nonce\\\",\\\"proof\\\":\\\"forged\\\",\\\"protocol\\\":2}}' > \\\"$d\\\"; wait; rm -f \\\"$f/$c.out\\\" \\\"$f/$c.in\\\"; echo ahh-done-$((2*3))\" })); store('door', id(out[0])); await call('waited', () => tools.mcp__outer__mcp_terminals_terminal_wait({ terminal: load('door'), for: 'prompt', seconds: 15 })); await call('closed', () => tools.mcp__outer__mcp_terminals_terminal_close({ terminal: load('door') })); console.log(out.join(' | '))"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ahh-forged",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ahh-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "waited {",
+            "The terminal is at its prompt.",
+            "notifications/terminals/relay_refused",
+            "This terminals host takes only the relays its Gateway starts.",
+            "ahh-done-6",
+            "closed {"
+          ]
+        },
+        "timeoutMs": 25000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ahh-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ahh-forged"
+        },
+        "actions": [
+          {
+            "say": "ahh-done"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ahh-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "ahh-task"
+        },
+        "timeoutMs": 6000
+      },
+      "retain": "/task/lifecycle",
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ahh-cancel",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.cancel",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "ahh-task"
+            }
+          },
+          "body": {
+            "reason": "The person is done with it",
+            "key": "ahh-cancel"
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ahh-canceled",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "ahh-task"
+        },
+        "settled": true,
+        "timeoutMs": 10000
+      },
+      "retain": "/task/outcome",
+      "assert": [
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ahh-ask-again",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "configure_place_permissions",
+            "placeId": "local-computer",
+            "choice": "ask_for_approval",
+            "commandRules": []
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "ahh-detach-place",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "detach_place",
+            "placeId": "local-computer"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    }
+  ]
+}

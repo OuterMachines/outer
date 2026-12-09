@@ -1,0 +1,425 @@
+{
+  "id": "space-with-only-an-app-offers-no-shell",
+  "lane": "L1",
+  "budgetMs": 30000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment",
+    "The browse plugin is listed in the product's marketplace, as a prepared product lists it"
+  ],
+  "artifacts": {
+    "suite": "place-hosted-tools",
+    "shows": "In a Space whose only place is a browser app, an agent Task is not offered bash or Pi's other file tools, and its turn says the Space has no place; once the sandbox is attached again a new Task is offered bash"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "phn-browse",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.downloads",
+        "input": {
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "occurredAt": "2026-11-25T00:00:00.000Z",
+            "space": "scenarios",
+            "pluginIds": ["browse"]
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "phn-browse-installed",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "productPlugins.list",
+          "select": "/data/plugins",
+          "filter": {
+            "pointer": "/pluginId",
+            "equals": "browse"
+          }
+        },
+        "pointer": "/0/installed",
+        "expect": {
+          "equals": true
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/0/installed",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "phn-app-place",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.plugins.settings.update",
+        "input": {
+          "path": {
+            "pluginId": "browse"
+          },
+          "body": {
+            "space": "scenarios",
+            "settings": {
+              "places": ["browse-chrome"]
+            }
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "phn-detach",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "detach_place",
+            "placeId": "local-computer-sandboxed"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "phn",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "phn",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "phn",
+                "goal": {
+                  "statement": "No place hosts the tools. [pht-none]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "phn-first",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "phn"
+        },
+        "match": {
+          "messageIncludes": ["[pht-none]", "This Space has no place"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/conversation/tools/*/name",
+          "expect": {
+            "noneEquals": "bash"
+          }
+        },
+        {
+          "pointer": "/0/conversation/tools/*/name",
+          "expect": {
+            "noneEquals": "read"
+          }
+        },
+        {
+          "pointer": "/0/conversation/tools/*/name",
+          "expect": {
+            "contains": "mcp__outer__task_files"
+          }
+        }
+      ]
+    },
+    {
+      "id": "phn-done",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "phn-first"
+        },
+        "actions": [
+          {
+            "say": "Done."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "phn-settled",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "phn"
+              }
+            }
+          },
+          "select": "/data/task/attempts/0/status"
+        },
+        "pointer": "",
+        "expect": {
+          "equals": "completed"
+        },
+        "timeoutMs": 20000,
+        "retryStatuses": [404, 409, 503]
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "completed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "phn-attach",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "attach_place",
+            "placeId": "local-computer-sandboxed"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "phn-default",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "set_default_place",
+            "placeId": "local-computer-sandboxed"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "phn-again",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "phn-again",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "phn-again",
+                "goal": {
+                  "statement": "Run a command. [pht-again]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "phn-again-first",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "phn-again"
+        },
+        "match": {
+          "messageIncludes": ["[pht-again]"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/conversation/tools/*/name",
+          "expect": {
+            "contains": "bash"
+          }
+        }
+      ]
+    },
+    {
+      "id": "phn-again-done",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "phn-again-first"
+        },
+        "actions": [
+          {
+            "say": "Done."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "phn-again-settled",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "phn-again"
+              }
+            }
+          },
+          "select": "/data/task/attempts/0/status"
+        },
+        "pointer": "",
+        "expect": {
+          "equals": "completed"
+        },
+        "timeoutMs": 20000,
+        "retryStatuses": [404, 409, 503]
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "completed"
+          }
+        }
+      ]
+    }
+  ]
+}

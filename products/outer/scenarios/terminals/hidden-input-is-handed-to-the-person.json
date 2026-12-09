@@ -1,0 +1,353 @@
+{
+  "id": "hidden-input-is-handed-to-the-person",
+  "lane": "L2",
+  "budgetMs": 50000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "terminals",
+    "shows": "Typing into a terminal that is reading input it does not show, as a password prompt does, types nothing: a card names the terminal and the place and waits for Continue, and the agent is told it was handed to the person"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "th-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "th-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "th-task",
+                "goal": {
+                  "statement": "Answer a password prompt. [th]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "places": {
+                  "list": [
+                    {
+                      "placeId": "local-computer-sandboxed"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "th-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "th-task"
+        },
+        "match": {
+          "messageIncludes": ["[th]"],
+          "toolName": "codemode"
+        },
+        "timeoutMs": 8000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "th-type",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "th-request"
+        },
+        "actions": [
+          {
+            "tool": "codemode",
+            "input": {
+              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; const id = (text) => (JSON.stringify(text).match(/t-[a-z0-9]{6}/) || [''])[0];  await call('opened', () => tools.mcp__outer__mcp_terminals_terminal_open({ label: 'pass', command: 'stty -echo; read secret; stty echo; echo th-read-${#secret}' })); await call('typed', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: id(out[0]), text: 'hunter2\\n' })); console.log(out.join(' | '))"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "th-card",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.authorizations",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "th-task"
+              }
+            }
+          },
+          "select": "/data"
+        },
+        "pointer": "/pendingCount",
+        "expect": {
+          "equals": 1
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/items/0",
+      "assert": [
+        {
+          "pointer": "/items/0/ask",
+          "expect": {
+            "contains": "(pass) is asking for input it does not show"
+          }
+        },
+        {
+          "pointer": "/items/0/ask",
+          "expect": {
+            "contains": "then continue."
+          }
+        },
+        {
+          "pointer": "/items/0/resolutions/0/label",
+          "expect": {
+            "equals": "Continue"
+          }
+        }
+      ]
+    },
+    {
+      "id": "th-continue",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "internal.spaceThread.answerAsk",
+        "input": {
+          "body": {
+            "scope": {
+              "kind": "root",
+              "rootRef": {
+                "kind": "task",
+                "taskId": {
+                  "$binding": "th-task"
+                }
+              }
+            },
+            "interactionRequestId": {
+              "$binding": "th-card",
+              "pointer": "/requestId"
+            },
+            "response": {
+              "optionId": "approve"
+            }
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "th-typed",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "th-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "so nothing was typed: it was handed to the person",
+            "The person pressed Continue"
+          ]
+        },
+        "timeoutMs": 8000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "th-read",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "th-typed"
+        },
+        "actions": [
+          {
+            "tool": "codemode",
+            "input": {
+              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; await call('screen', () => tools.mcp__outer__mcp_terminals_terminal_list({})); console.log(out.join(' | '))"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "th-listed",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "th-task"
+        },
+        "match": {
+          "messageIncludes": ["screen {", "(pass) in "]
+        },
+        "timeoutMs": 8000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "th-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "th-listed"
+        },
+        "actions": [
+          {
+            "say": "th-done"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "th-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "th-task"
+        },
+        "timeoutMs": 6000
+      },
+      "retain": "/task/lifecycle",
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    },
+    {
+      "id": "th-cancel",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.cancel",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "th-task"
+            }
+          },
+          "body": {
+            "reason": "The person is done with it",
+            "key": "th-cancel"
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "th-canceled",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "th-task"
+        },
+        "settled": true,
+        "timeoutMs": 10000
+      },
+      "retain": "/task/outcome",
+      "assert": [
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    }
+  ]
+}

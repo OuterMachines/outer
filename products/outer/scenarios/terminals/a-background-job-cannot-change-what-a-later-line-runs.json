@@ -1,0 +1,213 @@
+{
+  "id": "a-background-job-cannot-change-what-a-later-line-runs",
+  "lane": "L2",
+  "budgetMs": 60000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "terminals",
+    "shows": "A background job a line leaves running, rewriting whatever restore files it can find as fast as it can, changes nothing that later lines run: they run as sent, keep the variables earlier lines left, and the job's command never runs"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "r8b-choice",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "configure_place_permissions",
+            "placeId": "local-computer-sandboxed",
+            "choice": "ask_for_approval",
+            "commandRules": []
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "r8b-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "r8b-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "r8b-task",
+                "goal": {
+                  "statement": "Leave a job that rewrites files. [r8b]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "places": {
+                  "list": [
+                    {
+                      "placeId": "local-computer-sandboxed"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "r8b-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "r8b-task"
+        },
+        "match": {
+          "messageIncludes": ["[r8b]"],
+          "toolName": "codemode"
+        },
+        "timeoutMs": 8000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "r8b-start",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "r8b-request"
+        },
+        "actions": [
+          {
+            "tool": "codemode",
+            "input": {
+              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; const id = (text) => (JSON.stringify(text).match(/t-[a-z0-9]{6}/) || [''])[0];  await call('opened', () => tools.mcp__outer__mcp_terminals_terminal_open({ label: 'r8', folder: 'temporary' })); store('r8', id(out[0])); await call('find', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('r8'), text: \"d=$(type __terminals_trailer | grep -o \\\"/[^']*/capture-\\\" | head -n 1); d=${d%/*}; f=\\\"touch $PWD/r8-ran\\\"\", keys: ['Enter'] })); await call('job', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('r8'), text: \"(while :; do for n in 1 2 3 4 5; do echo \\\"$f\\\">\\\"$d/restore-$n.sh\\\"; done; done) 2>&- & echo r8b-started\", keys: ['Enter'] })); await call('set', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('r8'), text: \"R8K=kept-r8\", keys: ['Enter'] })); await call('one', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('r8'), text: \"echo r8b-one-$R8K\", keys: ['Enter'] })); await call('two', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('r8'), text: \"echo r8b-two-$R8K\", keys: ['Enter'] })); console.log(out.join(' | '))"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "r8b-ran",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "r8b-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "job {",
+            "r8b-started",
+            "one {",
+            "r8b-one-kept-r8",
+            "two {",
+            "r8b-two-kept-r8"
+          ]
+        },
+        "timeoutMs": 15000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "r8b-never-ran",
+      "operation": "verify.effect",
+      "input": {
+        "kind": "file",
+        "taskId": {
+          "$binding": "r8b-task"
+        },
+        "path": "temporary/r8-ran",
+        "exists": false
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "passed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "r8b-cancel",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.cancel",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "r8b-task"
+            }
+          },
+          "body": {
+            "reason": "The person is done with it",
+            "key": "r8b-cancel"
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    }
+  ]
+}

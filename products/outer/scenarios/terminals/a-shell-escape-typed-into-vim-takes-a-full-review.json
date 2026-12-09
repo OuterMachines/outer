@@ -1,0 +1,539 @@
+{
+  "id": "a-shell-escape-typed-into-vim-takes-a-full-review",
+  "lane": "L2",
+  "budgetMs": 110000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "terminals",
+    "shows": "Keys typed into vim are reviewed as program input with Approve for this Task offered, and once that is given, :w to a file and :q! run with no card and no full review, but :!touch, a command that opens vim's shell escape, takes a full review: its card says that with what was typed into vim it could open its shell escape and offers only Approve and Deny; denied, nothing is made"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "t4v-choice",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "configure_place_permissions",
+            "placeId": "local-computer-sandboxed",
+            "choice": "ask_for_approval",
+            "commandRules": []
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "t4v-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "t4v-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "t4v-task",
+                "goal": {
+                  "statement": "Edit a file in vim. [t4v]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "places": {
+                  "list": [
+                    {
+                      "placeId": "local-computer-sandboxed"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "t4v-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "t4v-task"
+        },
+        "match": {
+          "messageIncludes": ["[t4v]"],
+          "toolName": "codemode"
+        },
+        "timeoutMs": 8000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "t4v-start",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "t4v-request"
+        },
+        "actions": [
+          {
+            "tool": "codemode",
+            "input": {
+              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; const id = (text) => (JSON.stringify(text).match(/t-[a-z0-9]{6}/) || [''])[0];  await call('opened', () => tools.mcp__outer__mcp_terminals_terminal_open({ label: 'tv' })); store('tv', id(out[0])); await call('vim', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('tv'), text: \"vim -u NONE -N temporary/t4v.txt\", keys: ['Enter'] })); await call('quiet', () => tools.mcp__outer__mcp_terminals_terminal_wait({ terminal: load('tv'), for: 'quiet', seconds: 10 })); await call('typed', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('tv'), text: \"ihello\", keys: ['Escape'] })); console.log(out.join(' | '))"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "t4v-text-card",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.authorizations",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "t4v-task"
+              }
+            }
+          },
+          "select": "/data"
+        },
+        "pointer": "/pendingCount",
+        "expect": {
+          "equals": 1
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/items/0",
+      "assert": [
+        {
+          "pointer": "/items/0/ask",
+          "expect": {
+            "contains": "into vim"
+          }
+        }
+      ]
+    },
+    {
+      "id": "t4v-text-options",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.authorizations",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "t4v-task"
+            }
+          }
+        },
+        "select": "/data"
+      },
+      "assert": [
+        {
+          "pointer": "/items/0/resolutions",
+          "expect": {
+            "length": 3
+          }
+        },
+        {
+          "pointer": "/items/0/resolutions/1/id",
+          "expect": {
+            "equals": "approve_task"
+          }
+        }
+      ]
+    },
+    {
+      "id": "t4v-text-approve",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "internal.spaceThread.answerAsk",
+        "input": {
+          "body": {
+            "scope": {
+              "kind": "root",
+              "rootRef": {
+                "kind": "task",
+                "taskId": {
+                  "$binding": "t4v-task"
+                }
+              }
+            },
+            "interactionRequestId": {
+              "$binding": "t4v-text-card",
+              "pointer": "/requestId"
+            },
+            "response": {
+              "optionId": "approve_task"
+            }
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "t4v-texted",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "t4v-task"
+        },
+        "match": {
+          "messageIncludes": ["vim {", "typed {"]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "t4v-write",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "t4v-texted"
+        },
+        "actions": [
+          {
+            "tool": "codemode",
+            "input": {
+              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; await call('written', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('tv'), text: \":w temporary/t4w\", keys: ['Enter'] })); await call('escaped', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('tv'), text: \":!touch temporary/t4v\", keys: ['Enter'] })); console.log(out.join(' | '))"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "t4v-escape-card",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.authorizations",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "t4v-task"
+              }
+            }
+          },
+          "select": "/data"
+        },
+        "pointer": "/pendingCount",
+        "expect": {
+          "equals": 1
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/items/0",
+      "assert": [
+        {
+          "pointer": "/items/0/ask",
+          "expect": {
+            "contains": "this could open its shell escape, which Outer cannot read"
+          }
+        },
+        {
+          "pointer": "/items/0/ask",
+          "expect": {
+            "contains": ":!touch temporary/t4v"
+          }
+        }
+      ]
+    },
+    {
+      "id": "t4v-escape-options",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.authorizations",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "t4v-task"
+            }
+          }
+        },
+        "select": "/data"
+      },
+      "assert": [
+        {
+          "pointer": "/items/0/resolutions",
+          "expect": {
+            "length": 2
+          }
+        }
+      ]
+    },
+    {
+      "id": "t4v-escape-deny",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "internal.spaceThread.answerAsk",
+        "input": {
+          "body": {
+            "scope": {
+              "kind": "root",
+              "rootRef": {
+                "kind": "task",
+                "taskId": {
+                  "$binding": "t4v-task"
+                }
+              }
+            },
+            "interactionRequestId": {
+              "$binding": "t4v-escape-card",
+              "pointer": "/requestId"
+            },
+            "response": {
+              "optionId": "deny"
+            }
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "t4v-escape-denied",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "t4v-task"
+        },
+        "match": {
+          "messageIncludes": ["written {", "escaped {", "denied"]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "t4v-written",
+      "operation": "verify.effect",
+      "input": {
+        "kind": "file",
+        "taskId": {
+          "$binding": "t4v-task"
+        },
+        "path": "temporary/t4w",
+        "exists": true
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "passed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "t4v-not-made",
+      "operation": "verify.effect",
+      "input": {
+        "kind": "file",
+        "taskId": {
+          "$binding": "t4v-task"
+        },
+        "path": "temporary/t4v",
+        "exists": false
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "passed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "t4v-quit",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "t4v-escape-denied"
+        },
+        "actions": [
+          {
+            "tool": "codemode",
+            "input": {
+              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; await call('quit', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('tv'), text: \":q!\", keys: ['Enter'] })); await call('back', () => tools.mcp__outer__mcp_terminals_terminal_wait({ terminal: load('tv'), for: 'prompt', seconds: 10 })); console.log(out.join(' | '))"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "t4v-quitted",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "t4v-task"
+        },
+        "match": {
+          "messageIncludes": ["quit {", "back {", "at its prompt"]
+        },
+        "timeoutMs": 15000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "t4v-no-card",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.authorizations",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "t4v-task"
+            }
+          }
+        },
+        "select": "/data"
+      },
+      "assert": [
+        {
+          "pointer": "/pendingCount",
+          "expect": {
+            "equals": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "t4v-cancel",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.cancel",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "t4v-task"
+            }
+          },
+          "body": {
+            "reason": "The person is done with it",
+            "key": "t4v-cancel"
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    }
+  ]
+}

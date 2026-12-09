@@ -1,0 +1,412 @@
+{
+  "id": "idle-tasks-cost-no-renewal",
+  "lane": "L2",
+  "budgetMs": 120000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment",
+    "Ten standing Tasks from this suite's warm-turns trials are alive and idle",
+    "The Space scenarios is the configured Space, and its description is free to change"
+  ],
+  "artifacts": {
+    "suite": "quiet-gateway",
+    "shows": "Ten standing Tasks sit idle for 75 seconds, longer than one offer lifetime after the last of them was placed. The unit then makes one known write, a change to the scenarios Space's description through the app API sent with its own correlation id, and waits 20 seconds, so the change's spans have reached the driver and its own statements fall more than 15 seconds before the statement read. The span export for the 90 seconds before the read, from about 5 seconds into the pause to 20 seconds after the change, holds that change's gateway.http.request span, found by its correlation id, so the export carried this Gateway's spans through the window, and holds no refresh of its execution-surface offers before that change and at most one after it, the one the Space change's warm makes, since only a placement refreshes them; a refresh while the Tasks sit idle fails it. The last 15 seconds before the read hold at most 600 statements, and the export is first shown to name this run's statements, so a small count is a quiet Gateway and not a name the export no longer uses. An idle Gateway runs nothing on a timer that reads or writes the store, so these seconds usually hold none. A Task's holder is an object written when the Task is claimed, so nothing renews it while the Task is idle. Before, the window had to hold a statement as the sign that the export was live, and it failed once the last once-a-minute store reads were gone. An eleventh Task then starts: its placement observes this computer and publishes its law frontier's offers itself, in one refresh, and in the 10 seconds after its turn ends no refresh follows, because nothing reads an offer between placements. Before, every placement kept its frontier's offers renewing every 5 seconds for 30 seconds, about 55 statements a round",
+    "reports": [
+      {
+        "step": "quiet-statements",
+        "pointer": "/matched",
+        "label": "Statements in the last 15 s before the read"
+      }
+    ]
+  },
+  "requires": ["space", "harness", "shared-idle-window"],
+  "steps": [
+    {
+      "id": "export-change",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.update",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "description": "quiet-gateway-export-change"
+          }
+        },
+        "select": "/data/space/id",
+        "correlationId": "quiet-export-change"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": {
+              "$binding": "space"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "export-change-settles",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["never-present-request-after-the-export-change"]
+        },
+        "timeoutMs": 20000
+      },
+      "expectError": "deadline_exceeded",
+      "assert": [
+        {
+          "pointer": "/error/code",
+          "expect": {
+            "equals": "deadline_exceeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "export-change-seen",
+      "operation": "env.spans",
+      "input": {
+        "correlationId": "quiet-export-change",
+        "names": ["gateway.http.request"],
+        "lastMs": 90000,
+        "limit": 1
+      },
+      "retain": "/spans/0/startMs",
+      "assert": [
+        {
+          "pointer": "/matched",
+          "expect": {
+            "atLeast": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "quiet-rounds",
+      "operation": "env.spans",
+      "input": {
+        "lastMs": 90000,
+        "limit": 1
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "on"
+          }
+        },
+        {
+          "pointer": "/names/*/name",
+          "expect": {
+            "contains": "gateway.http.request"
+          }
+        }
+      ]
+    },
+    {
+      "id": "quiet-refreshes-before-the-change",
+      "operation": "env.spans",
+      "input": {
+        "names": ["execution-surface.offers.refresh"],
+        "lastMs": 90000,
+        "untilMs": {
+          "$binding": "export-change-seen"
+        },
+        "limit": 4
+      },
+      "assert": [
+        {
+          "pointer": "/matched",
+          "expect": {
+            "equals": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "quiet-refreshes",
+      "operation": "env.spans",
+      "input": {
+        "names": ["execution-surface.offers.refresh"],
+        "sinceMs": {
+          "$binding": "export-change-seen"
+        },
+        "limit": 4
+      },
+      "assert": [
+        {
+          "pointer": "/matched",
+          "expect": {
+            "atMost": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "quiet-statements-are-seen",
+      "operation": "env.spans",
+      "input": {
+        "names": ["sqlite"],
+        "limit": 1
+      },
+      "assert": [
+        {
+          "pointer": "/statements/count",
+          "expect": {
+            "atLeast": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "quiet-statements",
+      "operation": "env.spans",
+      "input": {
+        "names": ["sqlite"],
+        "lastMs": 15000,
+        "limit": 1
+      },
+      "assert": [
+        {
+          "pointer": "/matched",
+          "expect": {
+            "atMost": 600
+          }
+        }
+      ]
+    },
+    {
+      "id": "quiet-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "quiet-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "quiet-task",
+                "goal": {
+                  "statement": "Answer each turn briefly and wait for the next one.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed",
+                "standing": true
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId",
+        "correlationId": "quiet-task"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "quiet-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "quiet-task"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "quiet-attempt",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "quiet-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/endedAt",
+          "expect": {
+            "present": false
+          }
+        },
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "present": false
+          }
+        },
+        {
+          "pointer": "/attempt/number",
+          "expect": {
+            "equals": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "quiet-worker",
+      "operation": "env.latency",
+      "input": {
+        "correlationId": "quiet-task",
+        "requestId": {
+          "$binding": "quiet-request"
+        },
+        "taskId": {
+          "$binding": "quiet-task"
+        },
+        "series": "quiet-start"
+      },
+      "retain": "/worker/identities/0/processId",
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "observed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "quiet-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "quiet-request"
+        },
+        "actions": [
+          {
+            "say": "Turn 1 done."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "quiet-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "quiet-task"
+        },
+        "attemptId": {
+          "$binding": "quiet-attempt",
+          "pointer": "/attempt/attemptId"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "quiet-after-start",
+      "operation": "wait",
+      "input": {
+        "kind": "process",
+        "processId": {
+          "$binding": "quiet-worker"
+        },
+        "timeoutMs": 12000
+      },
+      "expectError": "deadline_exceeded",
+      "assert": [
+        {
+          "pointer": "/error/code",
+          "expect": {
+            "equals": "deadline_exceeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "quiet-offers-at-start",
+      "operation": "env.spans",
+      "input": {
+        "names": ["execution-surface.offers.refresh"],
+        "lastMs": 30000,
+        "limit": 8
+      },
+      "assert": [
+        {
+          "pointer": "/matched",
+          "expect": {
+            "atLeast": 1
+          }
+        },
+        {
+          "pointer": "/spans/*/attributes/offers",
+          "expect": {
+            "noneEquals": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "quiet-no-rounds-after-start",
+      "operation": "env.spans",
+      "input": {
+        "names": ["execution-surface.offers.refresh"],
+        "lastMs": 10000,
+        "limit": 1
+      },
+      "assert": [
+        {
+          "pointer": "/matched",
+          "expect": {
+            "equals": 0
+          }
+        }
+      ]
+    }
+  ]
+}

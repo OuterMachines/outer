@@ -1,0 +1,223 @@
+{
+  "id": "task-that-names-no-place-runs-in-the-sandbox",
+  "lane": "L1",
+  "budgetMs": 30000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment",
+    "The join-a-runner setup unit has joined the runner ci-1 to the Space as the place widgets run 4242"
+  ],
+  "artifacts": {
+    "suite": "joined-places",
+    "shows": "With a CI runner joined to the Space, a Task that names no place runs in the sandbox and its command runs in the sandbox's Task folder, never on the joined runner"
+  },
+  "requires": ["space", "harness", "js-place"],
+  "setup": "joined-places/join-a-runner",
+  "steps": [
+    {
+      "id": "jn-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "jn-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "jn-task",
+                "goal": {
+                  "statement": "Run a command. [jn]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "jn-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "jn-task"
+        },
+        "match": {
+          "messageIncludes": ["[jn]"],
+          "toolName": "bash"
+        },
+        "timeoutMs": 8000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "jn-running",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "jn-task"
+        }
+      },
+      "retain": "/attempt/placeId",
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "jn-run",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "jn-request"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "echo jn-$(echo ran)-$(uname -s); pwd"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "jn-ran",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "jn-task"
+        },
+        "match": {
+          "messageIncludes": ["jn-ran-", "/space-folders/"]
+        },
+        "timeoutMs": 8000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "jn-shown",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.transcript",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "jn-task"
+              }
+            }
+          },
+          "select": "/data/items",
+          "filter": {
+            "pointer": "/name",
+            "equals": "bash"
+          }
+        },
+        "pointer": "/0/outputs/result",
+        "expect": {
+          "present": true
+        },
+        "timeoutMs": 4000
+      },
+      "retain": "/0/status",
+      "assert": [
+        {
+          "pointer": "/0/outputs/result",
+          "expect": {
+            "matches": "^(?![\\s\\S]*/runners/)[\\s\\S]*/space-folders/[\\s\\S]*$"
+          }
+        }
+      ]
+    },
+    {
+      "id": "jn-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "jn-ran"
+        },
+        "actions": [
+          {
+            "say": "jn-done"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "jn-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "jn-task"
+        },
+        "timeoutMs": 6000
+      },
+      "retain": "/task/lifecycle",
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    }
+  ]
+}

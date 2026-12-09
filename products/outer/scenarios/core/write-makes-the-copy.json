@@ -1,0 +1,174 @@
+{
+  "id": "write-makes-the-copy",
+  "lane": "L1",
+  "budgetMs": 30000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "core",
+    "shows": "A Task with no copy writes a file with task_files write and checkout: the Folder is checked out first, and the file is in the Task's folder the sandbox works in"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "wm-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "wm-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "wm-task",
+                "goal": {
+                  "statement": "Write one file without a checkout. [wm]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "wm-first",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "wm-task"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 15000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "wm-write",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "wm-first"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "write",
+              "path": "folder/wm-note.txt",
+              "text": "wm\n",
+              "checkout": ["folder"]
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "wm-written",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "wm-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "Checked out folder/ in",
+            "Made folder/wm-note.txt in your own working copy of folder/ (your own branch of it): 3 bytes"
+          ]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "wm-bytes",
+      "operation": "verify.effect",
+      "input": {
+        "kind": "file",
+        "taskId": {
+          "$binding": "wm-task"
+        },
+        "path": "folder/wm-note.txt",
+        "equals": "wm\n"
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "passed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "wm-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "wm-written"
+        },
+        "actions": [
+          {
+            "say": "Wrote it."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,487 @@
+{
+  "id": "closed-task-view-keeps-client-fields",
+  "lane": "L2",
+  "budgetMs": 40000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "task-view",
+    "shows": "A Task that settled itself with update_task settle has a view and a root snapshot that carry every field the client reads: identity, status, goal, the turn and output lists, the one Attempt with its settlement, and the root's closed outcome"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "closed",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "closed",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "closed",
+                "goal": {
+                  "statement": "Reply with the single word done.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "closed-pending",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "closed" },
+        "timeoutMs": 20000,
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ],
+      "retain": "/0/requestId"
+    },
+    {
+      "id": "closed-running",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "closed"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/attemptId",
+          "expect": {
+            "present": true
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "closed-asks-to-settle",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "closed-pending" },
+        "actions": { "$binding": "harness", "pointer": "/outer/settle/actions" }
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "closed-after-settle",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "closed" },
+        "match": { "$binding": "harness", "pointer": "/turn" },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "closed-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "closed-after-settle"
+        },
+        "actions": [
+          {
+            "say": "done"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "closed-terminal",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "settled": true,
+        "taskId": {
+          "$binding": "closed"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "closed-identity",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "closed"
+            }
+          }
+        }
+      },
+      "retain": "/ok",
+      "assert": [
+        {
+          "pointer": "/data/task/taskId",
+          "expect": {
+            "equals": {
+              "$binding": "closed"
+            }
+          }
+        },
+        {
+          "pointer": "/data/task/shortId",
+          "expect": {
+            "present": true
+          }
+        },
+        {
+          "pointer": "/data/task/status",
+          "expect": {
+            "equals": "settled"
+          }
+        },
+        {
+          "pointer": "/data/task/rootRef/taskId",
+          "expect": {
+            "equals": {
+              "$binding": "closed"
+            }
+          }
+        },
+        {
+          "pointer": "/data/task/spaceRef/spaceId",
+          "expect": {
+            "equals": {
+              "$binding": "space"
+            }
+          }
+        },
+        {
+          "pointer": "/data/task/createdAt",
+          "expect": {
+            "present": true
+          }
+        },
+        {
+          "pointer": "/data/task/updatedAt",
+          "expect": {
+            "present": true
+          }
+        },
+        {
+          "pointer": "/data/task/origin/kind",
+          "expect": {
+            "present": true
+          }
+        },
+        {
+          "pointer": "/data/task/goalContent/statement",
+          "expect": {
+            "equals": "Reply with the single word done."
+          }
+        },
+        {
+          "pointer": "/data/task/content/taskId",
+          "expect": {
+            "equals": {
+              "$binding": "closed"
+            }
+          }
+        },
+        {
+          "pointer": "/data/task/content/turns",
+          "expect": {
+            "present": true
+          }
+        },
+        {
+          "pointer": "/data/task/content/outputs",
+          "expect": {
+            "present": true
+          }
+        },
+        {
+          "pointer": "/data/task/evidenceRefs",
+          "expect": {
+            "present": true
+          }
+        },
+        {
+          "pointer": "/data/task/resources/budgets",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "closed-attempt-and-settlement",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "closed"
+            }
+          }
+        }
+      },
+      "retain": "/ok",
+      "assert": [
+        {
+          "pointer": "/data/task/attempts",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/data/task/attempts/0/attemptId",
+          "expect": {
+            "present": true
+          }
+        },
+        {
+          "pointer": "/data/task/attempts/0/taskId",
+          "expect": {
+            "equals": {
+              "$binding": "closed"
+            }
+          }
+        },
+        {
+          "pointer": "/data/task/attempts/0/status",
+          "expect": {
+            "equals": "completed"
+          }
+        },
+        {
+          "pointer": "/data/task/attempts/0/display/label",
+          "expect": {
+            "present": true
+          }
+        },
+        {
+          "pointer": "/data/task/attempts/0/settlement/terminalOutcome/kind",
+          "expect": {
+            "equals": "succeeded"
+          }
+        },
+        {
+          "pointer": "/data/task/attempts/0/settlement/evidenceRefs",
+          "expect": {
+            "present": true
+          }
+        },
+        {
+          "pointer": "/data/task/settlement/lifecycle",
+          "expect": {
+            "equals": "terminal"
+          }
+        },
+        {
+          "pointer": "/data/task/settlement/terminalOutcome/kind",
+          "expect": {
+            "equals": "succeeded"
+          }
+        },
+        {
+          "pointer": "/data/task/settlement/terminalOutcome/summary",
+          "expect": {
+            "present": true
+          }
+        },
+        {
+          "pointer": "/data/task/settlement/recordedAt",
+          "expect": {
+            "present": true
+          }
+        },
+        {
+          "pointer": "/data/task/settlement/evidenceRefs",
+          "expect": {
+            "present": true
+          }
+        },
+        {
+          "pointer": "/data/task/settlement/resourceUsage/evidenceRefs",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "closed-snapshot",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.snapshot",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "closed"
+            }
+          }
+        }
+      },
+      "retain": "/ok",
+      "assert": [
+        {
+          "pointer": "/data/snapshot/root/rootId",
+          "expect": {
+            "equals": {
+              "$binding": "closed"
+            }
+          }
+        },
+        {
+          "pointer": "/data/snapshot/root/spaceRef/spaceId",
+          "expect": {
+            "equals": {
+              "$binding": "space"
+            }
+          }
+        },
+        {
+          "pointer": "/data/snapshot/root/kind",
+          "expect": {
+            "equals": "ordinary"
+          }
+        },
+        {
+          "pointer": "/data/snapshot/root/createdAt",
+          "expect": {
+            "present": true
+          }
+        },
+        {
+          "pointer": "/data/snapshot/root/closed/outcome",
+          "expect": {
+            "equals": "settled"
+          }
+        },
+        {
+          "pointer": "/data/snapshot/tasks",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/data/snapshot/tasks/0/taskId",
+          "expect": {
+            "equals": {
+              "$binding": "closed"
+            }
+          }
+        },
+        {
+          "pointer": "/data/snapshot/tasks/0/shortId",
+          "expect": {
+            "present": true
+          }
+        },
+        {
+          "pointer": "/data/snapshot/tasks/0/status",
+          "expect": {
+            "equals": "settled"
+          }
+        },
+        {
+          "pointer": "/data/snapshot/tasks/0/updatedAt",
+          "expect": {
+            "present": true
+          }
+        },
+        {
+          "pointer": "/data/snapshot/tasks/0/goalContent/statement",
+          "expect": {
+            "equals": "Reply with the single word done."
+          }
+        },
+        {
+          "pointer": "/data/snapshot/goal/goal/statement",
+          "expect": {
+            "equals": "Reply with the single word done."
+          }
+        },
+        {
+          "pointer": "/data/snapshot/evidenceSummary/count",
+          "expect": {
+            "present": true
+          }
+        },
+        {
+          "pointer": "/data/snapshot/graph",
+          "expect": {
+            "present": true
+          }
+        },
+        {
+          "pointer": "/data/snapshot/controls",
+          "expect": {
+            "present": true
+          }
+        },
+        {
+          "pointer": "/data/snapshot/blockers",
+          "expect": {
+            "length": 0
+          }
+        }
+      ]
+    }
+  ]
+}

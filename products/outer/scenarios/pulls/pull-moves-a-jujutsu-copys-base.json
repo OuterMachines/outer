@@ -1,0 +1,1183 @@
+{
+  "id": "pull-moves-a-jujutsu-copys-base",
+  "lane": "L2",
+  "budgetMs": 300000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "pulls",
+    "shows": "A Task checks out a Jujutsu Folder by name and writes a file of its own in its working copy while two other Tasks write a.txt without a checkout and each merge it at the call. The first merge answers with the commit; the Task's pull answers that its copy now has a.txt from the Space's folder and is based on the folder's current version, its copy holds the pulled a.txt and its own mine.txt, and jj st shows only mine.txt. After the second Task takes a.txt back in the Folder, the Task's merge answers with the commit and the person's folder holds a.txt as taken back beside mine.txt: the pull moved the base, so the merge did not put the older a.txt back",
+    "finding": "2026-11-29: since 6a7d1c1ed0 (2026-11-23) a sandboxed Task's commands take the person's login-shell PATH, and the environment's person has a new home whose shell adds no Homebrew, so jj was not found and the unit waited out pj-person-made; its commands that run jj add Homebrew's folders to PATH as a person's profile does"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "pj-install",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.install",
+        "input": {
+          "path": {
+            "pluginId": "jujutsu"
+          },
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "commandId": "pj-install",
+            "reason": "isolated scripted model scenario",
+            "occurredAt": "2026-11-24T00:00:00.000Z"
+          }
+        },
+        "timeoutMs": 40000,
+        "select": "/data/action"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pj-enable",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.enable",
+        "input": {
+          "path": {
+            "pluginId": "jujutsu"
+          },
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "commandId": "pj-enable",
+            "reason": "isolated scripted model scenario",
+            "occurredAt": "2026-11-24T00:00:00.000Z",
+            "space": "scenarios"
+          }
+        },
+        "select": "/data/action"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pj-person",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "pj-person",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "pj-person",
+                "goal": {
+                  "statement": "Work on the Space's files as the messages say. [pj-person]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pj-person-first",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pj-person"
+        },
+        "match": {
+          "messageIncludes": ["[pj-person]"]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pj-person-running",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "pj-person"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pj-person-make",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pj-person-first"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "exec 2>&1; export PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin:/home/linuxbrew/.linuxbrew/bin\"; mkdir -p temporary/pj-repo && cd temporary/pj-repo && echo one > a.txt && git init -q -b main . && git config user.name person && git config user.email person@example.invalid && jj git init --colocate . && jj --config user.name=person --config user.email=person@example.invalid commit -m seed && echo made=$(pwd -P)=here"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pj-person-made",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pj-person"
+        },
+        "match": {
+          "messageIncludes": ["[pj-person]", "made=/"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ],
+      "capture": [
+        {
+          "as": "pj-folder",
+          "pointer": "/0/conversation/messages/*/parts/*/text",
+          "pattern": "made=(/[^=\\n]+)=here"
+        }
+      ]
+    },
+    {
+      "id": "pj-committer",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.plugins.accounts.change",
+        "input": {
+          "path": {
+            "pluginId": "jujutsu"
+          },
+          "body": {
+            "action": "add",
+            "kindId": "jujutsu-commits",
+            "secret": "person <person@example.invalid>",
+            "fields": {
+              "name": "person",
+              "email": "person@example.invalid"
+            }
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "pj-space",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.update",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "workingDirectory": {
+              "$binding": "pj-folder"
+            }
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "pj-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "pj-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "pj-task",
+                "goal": {
+                  "statement": "Work on the Space's files as the messages say. [pj-task]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pj-task-first",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pj-task"
+        },
+        "match": {
+          "messageIncludes": ["[pj-task]"]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pj-task-running",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "pj-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pj-task-checkout",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pj-task-first"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "checkout",
+              "folders": ["pj-repo"]
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pj-task-checked-out",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pj-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "[pj-task]",
+            "Checked out pj-repo/ in local-computer-sandboxed: a working copy of your own branch of the Space's folder as it is now."
+          ]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pj-task-write",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pj-task-checked-out"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "write",
+              "path": "pj-repo/mine.txt",
+              "text": "mine\n"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pj-task-wrote",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pj-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "[pj-task]",
+            "Made pj-repo/mine.txt in your own working copy of pj-repo/"
+          ]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pj-moves",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "pj-moves",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "pj-moves",
+                "goal": {
+                  "statement": "Work on the Space's files as the messages say. [pj-moves]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pj-moves-first",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pj-moves"
+        },
+        "match": {
+          "messageIncludes": ["[pj-moves]"]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pj-moves-write",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pj-moves-first"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "write",
+              "path": "pj-repo/a.txt",
+              "text": "two\n"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pj-moves-wrote",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pj-moves"
+        },
+        "match": {
+          "messageIncludes": [
+            "[pj-moves]",
+            "pj-repo/a.txt on your own branch of pj-repo/",
+            "No file was copied"
+          ]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pj-moves-merge",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pj-moves-wrote"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "merge"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pj-moves-merged",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pj-moves"
+        },
+        "match": {
+          "messageIncludes": [
+            "[pj-moves]",
+            "Merged your changes into pj-repo as "
+          ]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pj-moves-end",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pj-moves-merged"
+        },
+        "actions": [
+          {
+            "say": "Merged."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pj-moves-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "pj-moves"
+        },
+        "timeoutMs": 25000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pj-task-pull",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pj-task-wrote"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "pull"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pj-task-pulled",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pj-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "[pj-task]",
+            "copy of pj-repo/ now has what the Space's folder changed since it was taken: a.txt",
+            "The working copy is now based on the folder's current version, so a merge lands only its own changes."
+          ]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pj-task-has-the-pulled-file",
+      "operation": "verify.effect",
+      "input": {
+        "kind": "file",
+        "taskId": {
+          "$binding": "pj-task"
+        },
+        "path": "pj-repo/a.txt",
+        "equals": "two\n"
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "passed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pj-task-keeps-its-own-file",
+      "operation": "verify.effect",
+      "input": {
+        "kind": "file",
+        "taskId": {
+          "$binding": "pj-task"
+        },
+        "path": "pj-repo/mine.txt",
+        "equals": "mine\n"
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "passed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pj-task-look",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pj-task-pulled"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "exec 2>&1; export PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin:/home/linuxbrew/.linuxbrew/bin\"; cd pj-repo; st=$(jj --no-pager st | grep -v '^Working' | grep -v '^Parent' | grep .); echo shown=$(printf '%s\\n' \"$st\" | grep -c . | tr -d ' '); printf '%s\\n' \"$st\"; cd ..; echo looked"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pj-task-looked",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pj-task"
+        },
+        "match": {
+          "messageIncludes": ["[pj-task]", "shown=1", "A mine.txt", "looked"]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pj-reverts",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "pj-reverts",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "pj-reverts",
+                "goal": {
+                  "statement": "Work on the Space's files as the messages say. [pj-reverts]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pj-reverts-first",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pj-reverts"
+        },
+        "match": {
+          "messageIncludes": ["[pj-reverts]"]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pj-reverts-write",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pj-reverts-first"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "write",
+              "path": "pj-repo/a.txt",
+              "text": "one\n"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pj-reverts-wrote",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pj-reverts"
+        },
+        "match": {
+          "messageIncludes": [
+            "[pj-reverts]",
+            "pj-repo/a.txt on your own branch of pj-repo/",
+            "No file was copied"
+          ]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pj-reverts-merge",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pj-reverts-wrote"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "merge"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pj-reverts-merged",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pj-reverts"
+        },
+        "match": {
+          "messageIncludes": [
+            "[pj-reverts]",
+            "Merged your changes into pj-repo as "
+          ]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pj-reverts-end",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pj-reverts-merged"
+        },
+        "actions": [
+          {
+            "say": "Merged."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pj-reverts-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "pj-reverts"
+        },
+        "timeoutMs": 25000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pj-task-merge",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pj-task-looked"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "merge"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pj-task-merged",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pj-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "[pj-task]",
+            "Merged your changes into pj-repo as "
+          ]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pj-task-end",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pj-task-merged"
+        },
+        "actions": [
+          {
+            "say": "Merged."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pj-task-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "pj-task"
+        },
+        "timeoutMs": 25000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pj-person-look",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pj-person-made"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "exec 2>&1; cd temporary/pj-repo; echo holds=$(cat a.txt)+$(cat mine.txt); cd ../.."
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pj-person-looked",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pj-person"
+        },
+        "match": {
+          "messageIncludes": ["[pj-person]", "holds=one+mine"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pj-person-end",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pj-person-looked"
+        },
+        "actions": [
+          {
+            "say": "Done."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pj-person-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "pj-person"
+        },
+        "timeoutMs": 25000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    }
+  ]
+}

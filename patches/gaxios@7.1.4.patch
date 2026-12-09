@@ -1,0 +1,24 @@
+diff --git a/build/cjs/src/gaxios.js b/build/cjs/src/gaxios.js
+--- a/build/cjs/src/gaxios.js
++++ b/build/cjs/src/gaxios.js
+@@ -527,7 +527,7 @@
+         const hasWindow = typeof window !== 'undefined' && !!window;
+         this.#fetch ||= hasWindow
+             ? window.fetch
+-            : (await import('node-fetch')).default;
++            : globalThis.fetch;
+         return this.#fetch;
+     }
+     /**
+diff --git a/build/esm/src/gaxios.js b/build/esm/src/gaxios.js
+--- a/build/esm/src/gaxios.js
++++ b/build/esm/src/gaxios.js
+@@ -521,7 +521,7 @@
+         const hasWindow = typeof window !== 'undefined' && !!window;
+         this.#fetch ||= hasWindow
+             ? window.fetch
+-            : (await import('node-fetch')).default;
++            : globalThis.fetch;
+         return this.#fetch;
+     }
+     /**

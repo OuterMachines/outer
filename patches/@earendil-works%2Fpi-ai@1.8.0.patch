@@ -1,0 +1,453 @@
+diff --git a/dist/api/openai-codex-responses.js b/dist/api/openai-codex-responses.js
+index 532ea262fa273964aebb3889770672e1193e23f7..8d862b5c8f4e9335b14957a74809c0cef5d8ae4a 100644
+--- a/dist/api/openai-codex-responses.js
++++ b/dist/api/openai-codex-responses.js
+@@ -750,7 +750,9 @@ function recordWebSocketFailure(sessionId, error) {
+     stats.websocketFallbackActive = true;
+ }
+ let _cachedWebsocket = null;
+-async function getWebSocketConstructor(env) {
++async function getWebSocketConstructor(env, WebSocketOverride) {
++    if (WebSocketOverride)
++        return WebSocketOverride;
+     if (!env && _cachedWebsocket)
+         return _cachedWebsocket;
+     // bun doesn't respect http proxy envs, ref: https://github.com/oven-sh/bun/issues/15489
+@@ -824,8 +826,8 @@ function scheduleSessionWebSocketExpiry(sessionId, accountId, entry) {
+             websocketSessionCache.delete(sessionId);
+     }, SESSION_WEBSOCKET_CACHE_TTL_MS);
+ }
+-async function connectWebSocket(url, headers, signal, connectTimeoutMs = DEFAULT_WEBSOCKET_CONNECT_TIMEOUT_MS, env) {
+-    const WebSocketCtor = await getWebSocketConstructor(env);
++async function connectWebSocket(url, headers, signal, connectTimeoutMs = DEFAULT_WEBSOCKET_CONNECT_TIMEOUT_MS, env, WebSocketOverride) {
++    const WebSocketCtor = await getWebSocketConstructor(env, WebSocketOverride);
+     if (!WebSocketCtor) {
+         throw new Error("WebSocket transport is not available in this runtime");
+     }
+@@ -892,9 +894,9 @@ async function connectWebSocket(url, headers, signal, connectTimeoutMs = DEFAULT
+         }
+     });
+ }
+-async function acquireWebSocket(url, headers, sessionId, accountId, signal, connectTimeoutMs, env) {
++async function acquireWebSocket(url, headers, sessionId, accountId, signal, connectTimeoutMs, env, WebSocketOverride) {
+     if (!sessionId) {
+-        const socket = await connectWebSocket(url, headers, signal, connectTimeoutMs, env);
++        const socket = await connectWebSocket(url, headers, signal, connectTimeoutMs, env, WebSocketOverride);
+         return {
+             socket,
+             reused: false,
+@@ -936,7 +938,7 @@ async function acquireWebSocket(url, headers, sessionId, accountId, signal, conn
+             };
+         }
+         if (cached.busy) {
+-            const socket = await connectWebSocket(url, headers, signal, connectTimeoutMs, env);
++            const socket = await connectWebSocket(url, headers, signal, connectTimeoutMs, env, WebSocketOverride);
+             return {
+                 socket,
+                 reused: false,
+@@ -952,7 +954,7 @@ async function acquireWebSocket(url, headers, sessionId, accountId, signal, conn
+                 websocketSessionCache.delete(sessionId);
+         }
+     }
+-    const socket = await connectWebSocket(url, headers, signal, connectTimeoutMs, env);
++    const socket = await connectWebSocket(url, headers, signal, connectTimeoutMs, env, WebSocketOverride);
+     const entry = { socket, busy: true, createdAt: Date.now() };
+     accountEntries = websocketSessionCache.get(sessionId);
+     if (!accountEntries) {
+@@ -1198,7 +1200,7 @@ async function* startWebSocketOutputOnFirstEvent(events, onStart) {
+     }
+ }
+ async function processWebSocketStream(url, body, headers, output, stream, model, onStart, idleTimeoutMs, websocketConnectTimeoutMs, cacheSessionId, accountId, grammarToolInputProperties, options) {
+-    const { socket, entry, reused, release } = await acquireWebSocket(url, headers, cacheSessionId, accountId, options?.signal, websocketConnectTimeoutMs, options?.env);
++    const { socket, entry, reused, release } = await acquireWebSocket(url, headers, cacheSessionId, accountId, options?.signal, websocketConnectTimeoutMs, options?.env, options?.WebSocket);
+     let keepConnection = true;
+     const useCachedContext = options?.transport === "websocket-cached" || options?.transport === "auto";
+     // ChatGPT Codex Responses rejects `store: true` ("Store must be set to false").
+diff --git a/dist/api/simple-options.js b/dist/api/simple-options.js
+index a119bf912008e77ec051af6d9701e24c9f2b468b..91badea8fc747fb31f7e465f2fc9362d0f6438b8 100644
+--- a/dist/api/simple-options.js
++++ b/dist/api/simple-options.js
+@@ -38,6 +38,7 @@ export function buildBaseOptions(model, context, options, apiKey) {
+         telemetry: options?.telemetry,
+         apiKey: apiKey || options?.apiKey,
+         fetch: options?.fetch,
++        WebSocket: options?.WebSocket,
+         transport: options?.transport,
+         cacheRetention: options?.cacheRetention,
+         sessionId: options?.sessionId,
+diff --git a/dist/auth/helpers.js b/dist/auth/helpers.js
+index 67a787f77253168cf96fa509b015e0c97a4cda1c..4514591cc24f94beb8b317d73064a56c1fc21755 100644
+--- a/dist/auth/helpers.js
++++ b/dist/auth/helpers.js
+@@ -46,7 +46,7 @@ export function lazyOAuth(input) {
+         isSubscription: input.isSubscription,
+         loginLabel: input.loginLabel,
+         login: async (interaction, options) => (await loaded()).login(interaction, options),
+-        refresh: async (credential, signal) => (await loaded()).refresh(credential, signal),
++        refresh: async (credential, signal, request) => (await loaded()).refresh(credential, signal, request),
+         toAuth: async (credential) => (await loaded()).toAuth(credential),
+     };
+ }
+diff --git a/dist/auth/oauth/openrouter.js b/dist/auth/oauth/openrouter.js
+index b9587c246449505a6f0e6e5bed96f050a05f48ef..bda175513e88f3b02166f24a467b4813aa1b6d13 100644
+--- a/dist/auth/oauth/openrouter.js
++++ b/dist/auth/oauth/openrouter.js
+@@ -49,7 +49,7 @@ function errorDetail(body) {
+     }
+     return undefined;
+ }
+-async function exchangeAuthorizationCode(code, verifier, signal) {
++async function exchangeAuthorizationCode(code, verifier, signal, request = fetch) {
+     if (signal.aborted)
+         throw new Error("Login cancelled");
+     const controller = new AbortController();
+@@ -59,7 +59,7 @@ async function exchangeAuthorizationCode(code, verifier, signal) {
+     let response;
+     let body = {};
+     try {
+-        response = await fetch(TOKEN_URL, {
++        response = await request(TOKEN_URL, {
+             method: "POST",
+             headers: { accept: "application/json", "content-type": "application/json" },
+             body: JSON.stringify({ code, code_verifier: verifier, code_challenge_method: "S256" }),
+@@ -108,7 +108,7 @@ async function loginOpenRouter(interaction) {
+         host: getCallbackHost(),
+         port: 0,
+         path: `/oauth/callback/${crypto.randomUUID()}`,
+-        complete: (code) => exchangeAuthorizationCode(code, verifier, interaction.signal),
++        complete: (code) => exchangeAuthorizationCode(code, verifier, interaction.signal, interaction.fetch),
+         signal: interaction.signal,
+         timeoutMs: LOGIN_TIMEOUT_MS,
+     });
+@@ -138,7 +138,7 @@ async function loginOpenRouter(interaction) {
+         if (!code)
+             throw new Error("Missing authorization code");
+         interaction.notify({ type: "progress", message: "Exchanging authorization code for an API key..." });
+-        return await exchangeAuthorizationCode(code, verifier, interaction.signal);
++        return await exchangeAuthorizationCode(code, verifier, interaction.signal, interaction.fetch);
+     }
+     finally {
+         callback.close();
+diff --git a/dist/auth/oauth/xai.js b/dist/auth/oauth/xai.js
+index f70a3beaf50222a12006d8f4ffc951397d1a9b62..df179b4b792dc84d4d76e4d66ecdabef9cc5eb06 100644
+--- a/dist/auth/oauth/xai.js
++++ b/dist/auth/oauth/xai.js
+@@ -38,10 +38,10 @@ function validateVerificationUri(raw) {
+     }
+     return url.href;
+ }
+-async function postForm(url, fields, signal) {
++async function postForm(url, fields, signal, request = fetch) {
+     let response;
+     try {
+-        response = await fetch(url, {
++        response = await request(url, {
+             method: "POST",
+             headers: {
+                 Accept: "application/json",
+@@ -111,18 +111,18 @@ function credentialsFromTokenResponse(body, previousRefreshToken) {
+         expires: Date.now() + expiresInSeconds * 1000 - REFRESH_SKEW_MS,
+     };
+ }
+-async function requestDeviceCode(signal) {
++async function requestDeviceCode(signal, request) {
+     const response = await postForm(XAI_DEVICE_CODE_URL, {
+         client_id: XAI_CLIENT_ID,
+         scope: XAI_SCOPE,
+         referrer: "pi",
+-    }, signal);
++    }, signal, request);
+     if (!response.ok) {
+         throw requestFailure("device authorization", response);
+     }
+     return parseDeviceCode(response.body);
+ }
+-async function pollForTokens(device, signal) {
++async function pollForTokens(device, signal, request) {
+     return pollOAuthDeviceCodeFlow({
+         intervalSeconds: device.intervalSeconds,
+         expiresInSeconds: device.expiresInSeconds,
+@@ -133,7 +133,7 @@ async function pollForTokens(device, signal) {
+                 grant_type: "urn:ietf:params:oauth:grant-type:device_code",
+                 client_id: XAI_CLIENT_ID,
+                 device_code: device.deviceCode,
+-            }, signal);
++            }, signal, request);
+             if (response.ok) {
+                 return { status: "complete", value: credentialsFromTokenResponse(response.body) };
+             }
+@@ -156,7 +156,7 @@ async function pollForTokens(device, signal) {
+     });
+ }
+ async function loginXai(interaction) {
+-    const device = await requestDeviceCode(interaction.signal);
++    const device = await requestDeviceCode(interaction.signal, interaction.fetch);
+     interaction.notify({
+         type: "device_code",
+         userCode: device.userCode,
+@@ -164,14 +164,14 @@ async function loginXai(interaction) {
+         intervalSeconds: device.intervalSeconds,
+         expiresInSeconds: device.expiresInSeconds,
+     });
+-    return pollForTokens(device, interaction.signal);
++    return pollForTokens(device, interaction.signal, interaction.fetch);
+ }
+-async function refreshXaiToken(refreshToken, signal) {
++async function refreshXaiToken(refreshToken, signal, request) {
+     const response = await postForm(XAI_TOKEN_URL, {
+         grant_type: "refresh_token",
+         client_id: XAI_CLIENT_ID,
+         refresh_token: refreshToken,
+-    }, signal);
++    }, signal, request);
+     if (!response.ok) {
+         throw requestFailure("token refresh", response);
+     }
+@@ -182,7 +182,7 @@ export const xaiOAuth = {
+     isSubscription: true,
+     loginLabel: "Sign in with SuperGrok or X Premium",
+     login: loginXai,
+-    refresh: (credential, signal) => refreshXaiToken(credential.refresh, signal),
++    refresh: (credential, signal, request) => refreshXaiToken(credential.refresh, signal, request),
+     async toAuth(credential) {
+         return { apiKey: credential.access };
+     },
+diff --git a/dist/auth/types.d.ts b/dist/auth/types.d.ts
+index 7bd4423e6772a4bf4c126a82a5e06aa54eb8588c..e5bb9acda25a3d5e988e5225eaa0333507177524 100644
+--- a/dist/auth/types.d.ts
++++ b/dist/auth/types.d.ts
+@@ -160,6 +160,7 @@ export type AuthEvent = {
+  */
+ export interface AuthInteraction {
+     signal?: AbortSignal;
++    fetch?: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
+     prompt(prompt: AuthPrompt): Promise<string>;
+     notify(event: AuthEvent): void;
+ }
+@@ -229,7 +230,7 @@ export interface OAuthAuth {
+      * Exchange the refresh token. Network call; throws on failure
+      * (invalid_grant etc.). `Models` runs this under the store lock.
+      */
+-    refresh(credential: OAuthCredential, signal: AbortSignal): Promise<OAuthCredential>;
++    refresh(credential: OAuthCredential, signal: AbortSignal, request?: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>): Promise<OAuthCredential>;
+     /**
+      * Side-effect-free derivation of request auth from a valid credential.
+      * Covers per-credential baseUrl (GitHub Copilot). Async so lazy wrappers
+diff --git a/dist/types.d.ts b/dist/types.d.ts
+index b410a7bab16c395090ab63e362288306950dec64..ee5b820643f9de7c201c9174c4f3261fb1948259 100644
+--- a/dist/types.d.ts
++++ b/dist/types.d.ts
+@@ -56,6 +56,7 @@ export interface ProviderRequestOptions<TModel = Model<Api>> {
+      * This does not affect WebSocket transports.
+      */
+     fetch?: FetchFunction;
++    WebSocket?: typeof globalThis.WebSocket;
+     /**
+      * Provider-scoped environment values. These take precedence over process.env for
+      * provider configuration such as regional settings, endpoint placeholders, and
+diff --git a/dist/utils/oauth-page.js b/dist/utils/oauth-page.js
+index e88fef3637b295d03261445908e10e08f5749c2a..6f1d3b799b29d35f9cc5a579ad735624d1cb6698 100644
+--- a/dist/utils/oauth-page.js
++++ b/dist/utils/oauth-page.js
+@@ -1,4 +1,3 @@
+-const LOGO_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 800" aria-hidden="true"><path fill="#F09082" d="M165.29 165.29H517.36V400H400V282.65H165.29Z"/><path fill="#4D9ABF" d="M165.29 282.65H282.65V400H400V517.36H282.65V634.72H165.29Z"/><path fill="#F1BE58" d="M517.36 400H634.72V634.72H517.36Z"/></svg>`;
+ function escapeHtml(value) {
+     return value
+         .replaceAll("&", "&amp;")
+@@ -8,10 +7,98 @@ function escapeHtml(value) {
+         .replaceAll("'", "&#39;");
+ }
+ function renderPage(options) {
++    const returnToAppUrl = options.returnToAppUrl ? escapeHtml(options.returnToAppUrl) : undefined;
++    const returnToAppScript = returnToAppUrl
++        ? `
++(() => {
++  const link = document.querySelector("[data-return-to-app]");
++  if (!link) return;
++  window.setTimeout(() => {
++    window.location.assign(link.getAttribute("href"));
++  }, 400);
++})();
++`
++        : "";
++    const flowerScript = `
++(() => {
++  const base = 0x2800;
++  const blank = "\\u2800";
++  const width = 8;
++  const height = 12;
++  const frameCount = 120;
++  const petalCount = 5;
++  const dotBits = [[0x01, 0x08], [0x02, 0x10], [0x04, 0x20], [0x40, 0x80]];
++  const setDot = (codes, pixelX, pixelY) => {
++    const charCol = Math.floor(pixelX / 2);
++    const charRow = Math.floor(pixelY / 4);
++    const dotCol = pixelX % 2;
++    const dotRow = pixelY % 4;
++    if (charCol < 0 || charCol >= width || charRow < 0 || charRow >= height || dotCol < 0 || dotCol > 1 || dotRow < 0 || dotRow > 3) return;
++    codes[charRow][charCol] |= dotBits[dotRow][dotCol];
++  };
++  const clearDot = (codes, pixelX, pixelY) => {
++    const charCol = Math.floor(pixelX / 2);
++    const charRow = Math.floor(pixelY / 4);
++    const dotCol = pixelX % 2;
++    const dotRow = pixelY % 4;
++    if (charCol < 0 || charCol >= width || charRow < 0 || charRow >= height || dotCol < 0 || dotCol > 1 || dotRow < 0 || dotRow > 3) return;
++    codes[charRow][charCol] &= ~dotBits[dotRow][dotCol];
++  };
++  const frames = [];
++  const pixelCols = width * 2;
++  const pixelRows = height * 4;
++  const cx = pixelCols / 2 - 0.5;
++  const cy = pixelRows / 2 - 0.5;
++  const aspect = 0.5;
++  const maxR = Math.min(pixelCols, pixelRows) * 0.48;
++  const minR = maxR * 0.08;
++  const ringRadius = 3.2;
++  const ringThickness = 1.1;
++  for (let t = 0; t < frameCount; t += 1) {
++    const spin = (t / frameCount) * Math.PI * 2;
++    const codes = Array.from({ length: height }, () => Array.from({ length: width }, () => base));
++    for (let px = 0; px < pixelCols; px += 1) {
++      for (let py = 0; py < pixelRows; py += 1) {
++        const dx = px - cx;
++        const dy = (py - cy) * aspect;
++        const dist = Math.sqrt(dx * dx + dy * dy);
++        const angle = Math.atan2(dy, dx) - spin;
++        const rose = Math.abs(Math.cos((petalCount * angle) / 2)) ** 0.45 * maxR;
++        if (dist <= Math.max(minR, rose)) setDot(codes, px, py);
++      }
++    }
++    for (let px = 0; px < pixelCols; px += 1) {
++      for (let py = 0; py < pixelRows; py += 1) {
++        const dx = px - cx;
++        const dy = (py - cy) * aspect;
++        const dist = Math.sqrt(dx * dx + dy * dy);
++        if (dist <= ringRadius && dist >= ringRadius - ringThickness) setDot(codes, px, py);
++        if (dist < ringRadius - ringThickness) clearDot(codes, px, py);
++      }
++    }
++    frames.push(codes.map((row) => row.map((code) => String.fromCharCode(code)).join("")).join("\\n"));
++  }
++  const flower = document.querySelector("[data-flower-loader]");
++  if (!flower) return;
++  const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
++  if (reduceMotion) {
++    flower.textContent = frames[0] ?? blank.repeat(width);
++    return;
++  }
++  let step = 0;
++  window.setInterval(() => {
++    flower.textContent = frames[step % frames.length] ?? blank.repeat(width);
++    step += 1;
++  }, 45);
++})();
++`;
+     const title = escapeHtml(options.title);
+     const heading = escapeHtml(options.heading);
+     const message = escapeHtml(options.message);
+     const details = options.details ? escapeHtml(options.details) : undefined;
++    const returnToApp = returnToAppUrl
++        ? `<a class="return-link" data-return-to-app href="${returnToAppUrl}">Return to Outer</a>`
++        : "";
+     return `<!doctype html>
+ <html lang="en">
+ <head>
+@@ -20,9 +107,10 @@ function renderPage(options) {
+   <title>${title}</title>
+   <style>
+     :root {
+-      --text: #fafafa;
+-      --text-dim: #a1a1aa;
+-      --page-bg: #09090b;
++      --text: #f7f3e8;
++      --text-dim: #a8a093;
++      --page-bg: #0b0a07;
++      --accent: #e8b923;
+       --font-sans: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";
+       --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+     }
+@@ -39,6 +127,7 @@ function renderPage(options) {
+       color: var(--text);
+       font-family: var(--font-sans);
+       text-align: center;
++      text-rendering: optimizeLegibility;
+     }
+     main {
+       width: 100%;
+@@ -48,11 +137,22 @@ function renderPage(options) {
+       align-items: center;
+       justify-content: center;
+     }
+-    .logo {
+-      width: 72px;
+-      height: 72px;
++    .flower {
+       display: block;
++      min-width: 8ch;
++      min-height: 12lh;
+       margin-bottom: 24px;
++      color: var(--accent);
++      font-family: var(--font-mono);
++      font-size: 10px;
++      line-height: 0.62;
++      letter-spacing: 0.03em;
++      white-space: pre;
++      background: linear-gradient(135deg, var(--text-dim), var(--accent), var(--text));
++      -webkit-background-clip: text;
++      background-clip: text;
++      -webkit-text-fill-color: transparent;
++      filter: drop-shadow(0 0 22px color-mix(in srgb, var(--accent) 24%, transparent));
+     }
+     h1 {
+       margin: 0 0 10px;
+@@ -75,23 +175,46 @@ function renderPage(options) {
+       white-space: pre-wrap;
+       word-break: break-word;
+     }
++    .return-link {
++      display: inline-flex;
++      align-items: center;
++      justify-content: center;
++      min-height: 36px;
++      margin-top: 22px;
++      padding: 0 16px;
++      border: 1px solid color-mix(in srgb, var(--accent) 42%, transparent);
++      border-radius: 8px;
++      color: var(--text);
++      background: color-mix(in srgb, var(--accent) 16%, transparent);
++      text-decoration: none;
++      font-size: 14px;
++      font-weight: 600;
++    }
++    .return-link:hover {
++      border-color: color-mix(in srgb, var(--accent) 70%, transparent);
++      background: color-mix(in srgb, var(--accent) 24%, transparent);
++    }
+   </style>
+ </head>
+ <body>
+   <main>
+-    <div class="logo">${LOGO_SVG}</div>
++    <pre class="flower" data-flower-loader aria-hidden="true">⠀⠀⠀⠀⠀⠀⠀⠀</pre>
+     <h1>${heading}</h1>
+     <p>${message}</p>
++    ${returnToApp}
+     ${details ? `<div class="details">${details}</div>` : ""}
+   </main>
++  <script>${flowerScript}</script>
++  <script>${returnToAppScript}</script>
+ </body>
+ </html>`;
+ }
+ export function oauthSuccessHtml(message) {
+     return renderPage({
+-        title: "Authentication successful",
+-        heading: "Authentication successful",
++        title: "Connected to Outer",
++        heading: "Connected to Outer",
+         message,
++        returnToAppUrl: "outer://launcher",
+     });
+ }
+ export function oauthErrorHtml(message, details) {

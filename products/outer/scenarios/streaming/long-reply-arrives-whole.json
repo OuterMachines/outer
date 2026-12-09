@@ -1,0 +1,189 @@
+{
+  "id": "long-reply-arrives-whole",
+  "lane": "L2",
+  "budgetMs": 120000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "streaming",
+    "shows": "A Task asks with update_task settle to settle, then the harness writes a reply of 6,144 numbered lines, about 400,000 characters, in the same turn; it reaches the Task's settled answer whole and in order: the answer has the digest of the text the scripted model sent",
+    "text": "Line n is n as eight digits followed by 56 full stops; lines are joined by a newline with none at the end"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "stream-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "stream-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "stream-task",
+                "goal": {
+                  "statement": "Answer once, at length, then finish.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "stream-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "stream-task" },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "stream-asks-to-settle",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "stream-request" },
+        "actions": { "$binding": "harness", "pointer": "/outer/settle/actions" }
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "stream-after-settle",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "stream-task" },
+        "match": { "$binding": "harness", "pointer": "/turn" },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "stream-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "stream-after-settle" },
+        "actions": [
+          {
+            "sayLines": {
+              "count": 6144,
+              "width": 64
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "stream-settled",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "settled": true,
+        "taskId": {
+          "$binding": "stream-task"
+        },
+        "timeoutMs": 60000
+      },
+      "assert": [
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "stream-whole",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "stream-task"
+            }
+          }
+        },
+        "select": "/data/task/settlement/terminalOutcome"
+      },
+      "retain": "/kind",
+      "assert": [
+        {
+          "pointer": "/kind",
+          "expect": {
+            "equals": "succeeded"
+          }
+        },
+        {
+          "pointer": "/summary",
+          "expect": {
+            "minLength": 399359
+          }
+        },
+        {
+          "pointer": "/summary",
+          "expect": {
+            "maxLength": 399359
+          }
+        },
+        {
+          "pointer": "/summary",
+          "expect": {
+            "sha256": "ad8da8c6eaf37395cac5c2663df72f06d51642375d9dc49e660f75605406f228"
+          }
+        }
+      ]
+    }
+  ]
+}

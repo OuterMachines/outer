@@ -1,0 +1,215 @@
+{
+  "id": "here-document-runs-at-the-task-folder-top",
+  "lane": "L1",
+  "budgetMs": 30000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "core",
+    "shows": "A sandboxed Pi Task's bash command run at the top of its Task folder feeds a here-document and a here-string to their commands, leaves no temporary file of theirs behind, and still cannot make a new file there",
+    "guards": "A fault that reached main by 2026-11-27 (fcd48bd315): on macOS every here-document and here-string a command ran at the top of a sandboxed Task folder failed with \"cannot create temp file for here document: Operation not permitted\", because /bin/bash 3.2 never reads TMPDIR for one, finds /var/tmp and /tmp closed by the sandbox, and makes it in its working folder, whose top takes no new entry. The sandbox now lets a command make and remove there only a regular file named sh-thd- and digits, the name bash 3.2 gives it"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "hd-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "hd-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "hd-task",
+                "goal": {
+                  "statement": "Run a here-document at the top of the Task folder. [hd-task]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "places": {
+                  "list": [
+                    {
+                      "placeId": "local-computer-sandboxed"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "hd-first",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "hd-task"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 15000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "hd-run",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "hd-first"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "n=six; cat <<EOF > temporary/hd-document\nhd-document-$n\nEOF\nread a b <<< 'hd string'; echo \"hd-$a-$b\" > temporary/hd-string; touch hd-new 2>/dev/null && echo hd-top-made || echo hd-top-re\"\"fused; echo \"hd-left-$(ls -A | grep -c '^sh-thd-')\""
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "hd-ran",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "hd-task"
+        },
+        "match": {
+          "messageIncludes": ["hd-top-refused", "hd-left-0"]
+        },
+        "timeoutMs": 15000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "hd-document",
+      "operation": "verify.effect",
+      "input": {
+        "kind": "file",
+        "taskId": {
+          "$binding": "hd-task"
+        },
+        "path": "temporary/hd-document",
+        "equals": "hd-document-six\n"
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "passed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "hd-string",
+      "operation": "verify.effect",
+      "input": {
+        "kind": "file",
+        "taskId": {
+          "$binding": "hd-task"
+        },
+        "path": "temporary/hd-string",
+        "equals": "hd-hd-string\n"
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "passed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "hd-finish",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "hd-ran"
+        },
+        "actions": [
+          {
+            "say": "Done."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "hd-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "hd-task"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/task/lifecycle",
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    }
+  ]
+}

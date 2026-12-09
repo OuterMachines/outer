@@ -1,0 +1,291 @@
+{
+  "id": "remote-mcp-call-that-acts-asks-first",
+  "lane": "L2",
+  "budgetMs": 130000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment",
+    "remote-mcp-call-from-the-place has added the server notes to scenarios"
+  ],
+  "artifacts": {
+    "suite": "mcp-tools",
+    "shows": "Under Ask for approval a sandboxed Task's call to the remote MCP server's post_note, a tool that acts in the open world, waits on one approval naming notes: post_note, and returns the server's answer once the person approves; the Task ran in the sandbox and ended done"
+  },
+  "requires": ["space", "harness", "mt-enable"],
+  "steps": [
+    {
+      "id": "mt-ask-me",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "configure_place_permissions",
+            "placeId": "local-computer-sandboxed",
+            "choice": "ask_for_approval",
+            "commandRules": []
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "mt-post",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "mt-post",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "mt-post",
+                "goal": {
+                  "statement": "Post a note to the site, then finish. [mt-post]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mt-post-first",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "mt-post"
+        },
+        "match": {
+          "messageIncludes": ["[mt-post]"],
+          "toolName": "codemode"
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "mt-post-in-sandbox",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "mt-post"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mt-post-call",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "mt-post-first"
+        },
+        "actions": [
+          {
+            "tool": "codemode",
+            "input": {
+              "code": "text(JSON.stringify(await tools.mcp__outer__mcp_notes_post_note({\"text\":\"journey\"})))"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mt-post-pending",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.authorizations",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "mt-post"
+              }
+            }
+          },
+          "select": "/data"
+        },
+        "pointer": "/pendingCount",
+        "expect": {
+          "equals": 1
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/items/0/requestId",
+      "assert": [
+        {
+          "pointer": "/items/0/kind",
+          "expect": {
+            "equals": "pending_approval"
+          }
+        },
+        {
+          "pointer": "/items/0/ask",
+          "expect": {
+            "equals": "notes: post_note"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mt-post-approve",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "internal.spaceThread.answerAsk",
+        "input": {
+          "body": {
+            "scope": {
+              "kind": "root",
+              "rootRef": {
+                "kind": "task",
+                "taskId": {
+                  "$binding": "mt-post"
+                }
+              }
+            },
+            "interactionRequestId": {
+              "$binding": "mt-post-pending"
+            },
+            "response": {
+              "optionId": "approve"
+            }
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mt-post-result",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "mt-post"
+        },
+        "match": {
+          "messageIncludes": ["[mt-post]", "site-posted: journey"]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "mt-post-finish",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "mt-post-result"
+        },
+        "actions": [
+          {
+            "say": "mt-post-done"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mt-post-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "mt-post"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    }
+  ]
+}

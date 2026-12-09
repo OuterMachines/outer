@@ -1,0 +1,405 @@
+{
+  "id": "remote-mcp-servers-on-one-url-each-use-their-own-token",
+  "lane": "L2",
+  "budgetMs": 220000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment",
+    "remote-mcp-call-from-the-place has added the server notes to scenarios"
+  ],
+  "artifacts": {
+    "suite": "mcp-tools",
+    "shows": "Beside notes, the person adds spare, with a token of its own, and vacant, whose token is not saved, at the same https://mcp.test/mcp; a sandboxed Task's call to vacant is refused at the proxy with vacant's own reason, and its call to spare returns the server's answer; the Task ran in the sandbox and ended done"
+  },
+  "requires": ["space", "harness", "mt-account", "mt-enable"],
+  "steps": [
+    {
+      "id": "mt-one-url-secret",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "gateway.internal.passwords.save",
+        "input": {
+          "body": {
+            "spaceId": {
+              "$binding": "mt-account"
+            },
+            "holder": "space",
+            "site": "mcp.test",
+            "username": "mcp-spare-token",
+            "kind": "token",
+            "password": "journey-spare-mcp-bearer",
+            "name": "mcp-spare-token"
+          }
+        },
+        "select": "/data/name"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "mcp-spare-token"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mt-one-url-servers",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "gateway.internal.accountSettings.change",
+        "input": {
+          "body": {
+            "files": [
+              {
+                "path": "mcp.json",
+                "content": "{\"mcpServers\": {\"notes\": {\"url\": \"https://mcp.test/mcp\", \"auth\": {\"secret\": \"mcp-site-token\"}}, \"spare\": {\"url\": \"https://mcp.test/mcp\", \"auth\": {\"secret\": \"mcp-spare-token\"}}, \"vacant\": {\"url\": \"https://mcp.test/mcp\", \"auth\": {\"secret\": \"mcp-vacant-token\"}}}}\n"
+              }
+            ]
+          }
+        },
+        "select": "/data/applied"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mt-one-url-enable-spare",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.mcpServers.update",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios",
+            "serverId": "spare"
+          },
+          "body": {
+            "enabled": true
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "mt-one-url-enable-vacant",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.mcpServers.update",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios",
+            "serverId": "vacant"
+          },
+          "body": {
+            "enabled": true
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "mt-one-url-ready-spare",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "gateway.internal.mcp.capabilities",
+          "input": {
+            "body": {
+              "spaceSlug": "scenarios"
+            }
+          },
+          "select": "/data/servers"
+        },
+        "pointer": "/*/serverId",
+        "expect": {
+          "contains": "spare"
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "/*/serverId",
+          "expect": {
+            "contains": "spare"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mt-one-url-ready-vacant",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "gateway.internal.mcp.capabilities",
+          "input": {
+            "body": {
+              "spaceSlug": "scenarios"
+            }
+          },
+          "select": "/data/servers"
+        },
+        "pointer": "/*/serverId",
+        "expect": {
+          "contains": "vacant"
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "/*/serverId",
+          "expect": {
+            "contains": "vacant"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mt-one-url",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "mt-one-url",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "mt-one-url",
+                "goal": {
+                  "statement": "Read the spare and vacant servers' notes, then finish. [mt-one-url]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mt-one-url-first",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "mt-one-url"
+        },
+        "match": {
+          "messageIncludes": ["[mt-one-url]"],
+          "toolName": "codemode"
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "mt-one-url-in-sandbox",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "mt-one-url"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mt-one-url-vacant-call",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "mt-one-url-first"
+        },
+        "actions": [
+          {
+            "tool": "codemode",
+            "input": {
+              "code": "text(JSON.stringify(await tools.mcp__outer__mcp_vacant_read_note({})))"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mt-one-url-vacant-refused",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "mt-one-url"
+        },
+        "match": {
+          "messageIncludes": [
+            "[mt-one-url]",
+            "secret mcp-vacant-token is not held on this computer"
+          ]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "mt-one-url-spare-call",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "mt-one-url-vacant-refused"
+        },
+        "actions": [
+          {
+            "tool": "codemode",
+            "input": {
+              "code": "text(JSON.stringify(await tools.mcp__outer__mcp_spare_read_note({})))"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mt-one-url-spare-result",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "mt-one-url"
+        },
+        "match": {
+          "messageIncludes": ["[mt-one-url]", "site-note: hello"]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "mt-one-url-finish",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "mt-one-url-spare-result"
+        },
+        "actions": [
+          {
+            "say": "mt-one-url-done"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mt-one-url-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "mt-one-url"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    }
+  ]
+}

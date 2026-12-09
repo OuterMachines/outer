@@ -1,0 +1,333 @@
+{
+  "id": "idle-root-message-is-a-turn",
+  "lane": "L2",
+  "budgetMs": 80000,
+  "prerequisites": [
+    "The harness's configure unit has run: the Space scenarios, the harness, its provider and local-computer, the sandboxed local place, the model hold"
+  ],
+  "artifacts": {
+    "suite": "messages",
+    "shows": "A message with no Folder to an idle root is a turn on that Task, answered task_steered with the same Task, and it gets its own Attempt: two turns, two Attempts",
+    "step": "execution-core 4A"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "ir-root",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "ir-root",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "ir-root",
+                "goal": {
+                  "statement": "Answer each turn briefly and wait for the next one.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed",
+                "standing": true
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ir-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "ir-root" },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ir-attempt",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "ir-root"
+        }
+      },
+      "retain": "/attempt/attemptId",
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/attemptId",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ir-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ir-request"
+        },
+        "actions": [
+          {
+            "say": "First turn complete."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ir-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "ir-root"
+        },
+        "attemptId": {
+          "$binding": "ir-attempt"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/attempt/outcome",
+      "assert": [
+        {
+          "pointer": "/attempt/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ir-message",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "turns.submit",
+        "input": {
+          "body": {
+            "idempotencyKey": "ir-message",
+            "to": {
+              "kind": "task",
+              "taskId": {
+                "$binding": "ir-root"
+              }
+            },
+            "submission": {
+              "kind": "prompt",
+              "parts": [
+                {
+                  "kind": "text",
+                  "text": "Answer a second turn on the same Task."
+                }
+              ]
+            },
+            "requestedAt": "2026-10-12T00:00:00.000Z"
+          }
+        },
+        "select": "/data/outcome"
+      },
+      "retain": "",
+      "assert": [
+        {
+          "pointer": "/kind",
+          "expect": {
+            "equals": "task_steered"
+          }
+        },
+        {
+          "pointer": "/taskId",
+          "expect": {
+            "equals": {
+              "$binding": "ir-root"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "ir-second-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "ir-root" },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ir-second-turn",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "ir-root"
+            }
+          }
+        },
+        "select": "/data/task"
+      },
+      "retain": "/taskId",
+      "assert": [
+        {
+          "pointer": "/attempts",
+          "expect": {
+            "length": 2
+          }
+        },
+        {
+          "pointer": "/content/turns",
+          "expect": {
+            "length": 2
+          }
+        }
+      ]
+    },
+    {
+      "id": "ir-second-attempt",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "ir-root"
+        }
+      },
+      "retain": "/attempt/attemptId",
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/attemptId",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ir-second-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ir-second-request"
+        },
+        "actions": [
+          {
+            "say": "Second turn complete."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ir-second-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "ir-root"
+        },
+        "attemptId": {
+          "$binding": "ir-second-attempt"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/attempt/outcome",
+      "assert": [
+        {
+          "pointer": "/attempt/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ir-quiet",
+      "operation": "model.pending",
+      "input": {
+        "taskId": { "$binding": "ir-root" },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/count",
+          "expect": {
+            "equals": 0
+          }
+        }
+      ]
+    }
+  ]
+}

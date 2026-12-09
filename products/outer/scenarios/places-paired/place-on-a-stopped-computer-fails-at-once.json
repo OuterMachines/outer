@@ -1,0 +1,354 @@
+{
+  "id": "place-on-a-stopped-computer-fails-at-once",
+  "lane": "L2",
+  "budgetMs": 90000,
+  "prerequisites": [
+    "The paired configure unit has completed; both Gateways use isolated roots and the same scripted model server",
+    "The paired setup unit has made the shared Space with each computer's own sandbox attached and Pi chosen"
+  ],
+  "artifacts": {
+    "suite": "places-paired",
+    "shows": "Once second stops, a Pi Task on first whose bash call names second's sandbox is answered at once that the place could not be reached and that nothing ran there or anywhere else; the file the command would have written is not in first's sandbox either; second is started again after"
+  },
+  "requires": [
+    "paired-space-id",
+    "paired-first-computer",
+    "paired-second-computer",
+    "harness"
+  ],
+  "setup": "paired-gateways/prepare-space",
+  "steps": [
+    {
+      "id": "ps-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "ps-task",
+            "space": {
+              "$binding": "paired-space-id"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "ps-task",
+                "goal": {
+                  "statement": "Use the other computer's sandbox, then again after it stops. [ps]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": {
+                  "$concat": [
+                    "local-computer-sandboxed@",
+                    { "$binding": "paired-first-computer" }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ps-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ps-task"
+        },
+        "match": {
+          "messageIncludes": ["[ps]"],
+          "toolName": "bash"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ps-there",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ps-request"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "echo places-before-stop",
+              "place": {
+                "$concat": [
+                  "local-computer-sandboxed@",
+                  {
+                    "$binding": "paired-second-computer"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ps-heard-there",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ps-task"
+        },
+        "match": {
+          "messageIncludes": ["places-before-stop"]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ps-second-stopped",
+      "operation": "env.gateway-stop",
+      "gateway": "second",
+      "input": {},
+      "assert": [
+        {
+          "pointer": "/stopped",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ps-after-stop",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ps-heard-there"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "echo places-after-stop > places-after-stop.txt && echo places-after-stop",
+              "place": {
+                "$concat": [
+                  "local-computer-sandboxed@",
+                  {
+                    "$binding": "paired-second-computer"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ps-refused",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ps-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "could not be reached",
+            "Nothing ran there or anywhere else."
+          ]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ps-look-here",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ps-refused"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "ls places-after-stop.txt 2>&1; echo places-looked"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ps-not-here",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ps-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "places-after-stop.txt: No such file or directory",
+            "places-looked"
+          ]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ps-on-first",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "ps-task"
+        }
+      },
+      "retain": "/attempt/placeId",
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/computerId",
+          "expect": {
+            "equals": {
+              "$binding": "paired-first-computer"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "ps-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ps-not-here"
+        },
+        "actions": [
+          {
+            "say": "ps-done"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ps-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "ps-task"
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/task/lifecycle",
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ps-second-restarted",
+      "operation": "env.restart",
+      "gateway": "second",
+      "input": {
+        "timeoutMs": 60000
+      },
+      "assert": [
+        {
+          "pointer": "/restarted",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    }
+  ]
+}

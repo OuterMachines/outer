@@ -1,0 +1,75 @@
+import * as stylex from "@stylexjs/stylex"
+import { themeVars as t } from "#theme-vars.stylex"
+
+export const styles = stylex.create({
+  videoMark: {
+    position: "absolute",
+    inset: 0,
+    display: "grid",
+    placeItems: "center",
+    color: "white",
+    textShadow: "0 1px 4px black",
+    pointerEvents: "none",
+  },
+  tray: {
+    display: "flex",
+    gap: 8,
+    overflowX: "auto",
+    paddingBlock: 4,
+    maxWidth: "100%",
+    scrollbarWidth: "thin",
+    overscrollBehaviorX: "contain",
+  },
+  chip: {
+    display: "flex",
+    alignItems: "center",
+    gap: 6,
+    flexShrink: 0,
+    paddingLeft: 10,
+    paddingRight: 4,
+    minHeight: 32,
+    border: "0.5px solid",
+    borderColor: t.borderStrong,
+    borderRadius: 10,
+    // Inside the composer's glass, a tint rather than an opaque surface.
+    backgroundColor: `color-mix(in srgb, ${t.foregroundBase} 6%, transparent)`,
+  },
+  tile: {
+    position: "relative",
+    width: 56,
+    height: 56,
+    flexShrink: 0,
+  },
+  tileButton: {
+    appearance: "none",
+    display: "block",
+    width: "100%",
+    height: "100%",
+    padding: 0,
+    boxSizing: "border-box",
+    borderWidth: 0.5,
+    borderStyle: "solid",
+    borderColor: t.borderStrong,
+    borderRadius: 10,
+    overflow: "hidden",
+    backgroundColor: t.borderBase,
+    cursor: "pointer",
+    outline: { default: "none", ":focus-visible": "2px solid" },
+    outlineColor: { default: "transparent", ":focus-visible": t.focusRing },
+    outlineOffset: 2,
+  },
+  tileImage: {
+    display: "block",
+    width: "100%",
+    height: "100%",
+    objectFit: "cover",
+  },
+  // The remove control rides the tile's corner; its scrim is its own.
+  tileRemove: {
+    position: "absolute",
+    top: 3,
+    right: 3,
+    display: "inline-flex",
+  },
+  attachmentName: { maxWidth: 150 },
+})

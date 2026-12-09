@@ -1,0 +1,760 @@
+{
+  "id": "conversation-and-program-carry-their-session-and-values",
+  "lane": "L2",
+  "budgetMs": 300000,
+  "prerequisites": [
+    "The paired configure unit and the prepare-space setup have completed in a fresh environment: both Gateways use isolated roots and the same scripted model server"
+  ],
+  "artifacts": {
+    "suite": "paired-gateways",
+    "shows": "A conversation and a standing program that stores its runs with store() rest on first, which puts their harness sessions and stored values at the lead before it releases them; second is made the Space's first manager computer and a person's turn there claims each and its next turn there holds the earlier exchange once in the same session, and the program's run there loads what it stored; both rest on second and come back to first the same way once first is first again, with every earlier exchange once and the runs list grown on each computer",
+    "guards": "On 2026-12-05 a message that reached a Task parked for another computer ran there before the hand-over had carried the Task's harness session and stored values, so the program loaded nothing and the conversation opened a fresh session; in one lead, one feed the carry is put and named at the lead before the release, and the computer that claims the Task takes it up before its first Attempt there",
+    "order": "a fresh environment of its own: it leaves the Space's Tasks moved between the computers"
+  },
+  "requires": ["paired-space-id", "paired-second-computer", "harness"],
+  "setup": "paired-gateways/prepare-space",
+  "freshEnvironment": true,
+  "steps": [
+    {
+      "id": "cb-talk",
+      "gateway": "first",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "cb-talk",
+            "space": {
+              "$binding": "paired-space-id"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "cb-talk",
+                "goal": {
+                  "statement": "Talk with the person. [cb-talk]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cb-one",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "cb-talk"
+        },
+        "match": {
+          "messageIncludes": ["[cb-talk]"]
+        },
+        "timeoutMs": 60000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "/0/gateway",
+          "expect": {
+            "equals": "first"
+          }
+        }
+      ]
+    },
+    {
+      "id": "cb-one-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "cb-one"
+        },
+        "actions": [
+          {
+            "say": "cb-one-answer"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cb-prog",
+      "gateway": "first",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "cb-prog",
+            "space": {
+              "$binding": "paired-space-id"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "cb-prog",
+                "goal": {
+                  "statement": "Program keeps a list of its runs. [cb-prog]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed",
+                "standing": true,
+                "executor": {
+                  "kind": "program",
+                  "language": "code_mode",
+                  "source": "const runs = (load(\"runs\") ?? []).concat([\"start\"])\nstore(\"runs\", runs)\nreturn \"runs \" + runs.join(\" \")"
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cb-prog-ran",
+      "gateway": "first",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "cb-prog"
+              }
+            }
+          },
+          "select": "/data/task/attempts"
+        },
+        "pointer": "/0/settlement/terminalOutcome/summary",
+        "expect": {
+          "equals": "runs start"
+        },
+        "timeoutMs": 60000,
+        "retryStatuses": [404, 409, 503]
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cb-prog-again",
+      "gateway": "first",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.turn",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "cb-prog"
+            }
+          },
+          "body": {
+            "text": "Run again.",
+            "whenBusy": "followUp",
+            "key": "cb-prog-again"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "oneOf": [200, 202]
+          }
+        }
+      ]
+    },
+    {
+      "id": "cb-prog-ran-again",
+      "gateway": "first",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "cb-prog"
+              }
+            }
+          },
+          "select": "/data/task/attempts"
+        },
+        "pointer": "/1/settlement/terminalOutcome/summary",
+        "expect": {
+          "equals": "runs start start"
+        },
+        "timeoutMs": 60000,
+        "retryStatuses": [404, 409, 503]
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cb-talk-rests-on-first",
+      "gateway": "first",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.inspection.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "cb-talk"
+              }
+            }
+          },
+          "select": "/data/holder"
+        },
+        "pointer": "/computer",
+        "expect": {
+          "equals": null
+        },
+        "timeoutMs": 90000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cb-prog-rests-on-first",
+      "gateway": "first",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.inspection.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "cb-prog"
+              }
+            }
+          },
+          "select": "/data/holder"
+        },
+        "pointer": "/computer",
+        "expect": {
+          "equals": null
+        },
+        "timeoutMs": 90000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cb-managers-second-first",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "set_manager_computers",
+            "managerComputers": [
+              {
+                "kind": "computer",
+                "computer": {
+                  "$binding": "paired-second-computer"
+                }
+              },
+              {
+                "kind": "lead"
+              }
+            ]
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "cb-two-turn",
+      "gateway": "second",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.turn",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "cb-talk"
+            }
+          },
+          "body": {
+            "text": "cb-two on second",
+            "whenBusy": "followUp",
+            "key": "cb-two-turn"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "oneOf": [200, 202]
+          }
+        }
+      ]
+    },
+    {
+      "id": "cb-two",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "cb-talk"
+        },
+        "match": {
+          "messageIncludes": ["cb-two on second"]
+        },
+        "timeoutMs": 60000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "/0/gateway",
+          "expect": {
+            "equals": "second"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages",
+          "expect": {
+            "length": 3
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/1/role",
+          "expect": {
+            "equals": "assistant"
+          }
+        }
+      ]
+    },
+    {
+      "id": "cb-two-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "cb-two"
+        },
+        "actions": [
+          {
+            "say": "cb-two-answer"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cb-prog-turn-on-second",
+      "gateway": "second",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.turn",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "cb-prog"
+            }
+          },
+          "body": {
+            "text": "Run on second.",
+            "whenBusy": "followUp",
+            "key": "cb-prog-turn-on-second"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "oneOf": [200, 202]
+          }
+        }
+      ]
+    },
+    {
+      "id": "cb-prog-ran-on-second",
+      "gateway": "second",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "cb-prog"
+              }
+            }
+          },
+          "select": "/data/task/attempts"
+        },
+        "pointer": "/2/settlement/terminalOutcome/summary",
+        "expect": {
+          "equals": "runs start start start"
+        },
+        "timeoutMs": 60000,
+        "retryStatuses": [404, 409, 503]
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cb-talk-rests-on-second",
+      "gateway": "second",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.inspection.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "cb-talk"
+              }
+            }
+          },
+          "select": "/data/holder"
+        },
+        "pointer": "/computer",
+        "expect": {
+          "equals": null
+        },
+        "timeoutMs": 90000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cb-prog-rests-on-second",
+      "gateway": "second",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.inspection.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "cb-prog"
+              }
+            }
+          },
+          "select": "/data/holder"
+        },
+        "pointer": "/computer",
+        "expect": {
+          "equals": null
+        },
+        "timeoutMs": 90000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cb-managers-first-again",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "set_manager_computers",
+            "managerComputers": [
+              {
+                "kind": "lead"
+              },
+              {
+                "kind": "computer",
+                "computer": {
+                  "$binding": "paired-second-computer"
+                }
+              }
+            ]
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "cb-three-turn",
+      "gateway": "first",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.turn",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "cb-talk"
+            }
+          },
+          "body": {
+            "text": "cb-three on first",
+            "whenBusy": "followUp",
+            "key": "cb-three-turn"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "oneOf": [200, 202]
+          }
+        }
+      ]
+    },
+    {
+      "id": "cb-three",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "cb-talk"
+        },
+        "match": {
+          "messageIncludes": ["cb-three on first"]
+        },
+        "timeoutMs": 60000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "/0/gateway",
+          "expect": {
+            "equals": "first"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages",
+          "expect": {
+            "length": 5
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/3/role",
+          "expect": {
+            "equals": "assistant"
+          }
+        }
+      ]
+    },
+    {
+      "id": "cb-three-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "cb-three"
+        },
+        "actions": [
+          {
+            "say": "cb-three-answer"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cb-prog-turn-back-on-first",
+      "gateway": "first",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.turn",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "cb-prog"
+            }
+          },
+          "body": {
+            "text": "Run back on first.",
+            "whenBusy": "followUp",
+            "key": "cb-prog-turn-back-on-first"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "oneOf": [200, 202]
+          }
+        }
+      ]
+    },
+    {
+      "id": "cb-prog-ran-back-on-first",
+      "gateway": "first",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "cb-prog"
+              }
+            }
+          },
+          "select": "/data/task/attempts"
+        },
+        "pointer": "/3/settlement/terminalOutcome/summary",
+        "expect": {
+          "equals": "runs start start start start"
+        },
+        "timeoutMs": 60000,
+        "retryStatuses": [404, 409, 503]
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cb-talk-requests",
+      "operation": "model.requests",
+      "input": {
+        "taskId": {
+          "$binding": "cb-talk"
+        },
+        "match": {
+          "messageIncludes": ["cb-"]
+        }
+      },
+      "retain": "/count",
+      "assert": [
+        {
+          "pointer": "/count",
+          "expect": {
+            "atLeast": 3
+          }
+        }
+      ]
+    }
+  ]
+}

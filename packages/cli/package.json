@@ -1,0 +1,52 @@
+{
+  "name": "@outer/cli",
+  "version": "0.10.0",
+  "type": "module",
+  "description": "The person-facing outer commands: sign in, send work, follow Tasks.",
+  "license": "Apache-2.0",
+  "imports": {
+    "#cli/*": {
+      "types": "./src/*.ts",
+      "development": "./src/*.ts",
+      "default": "./dist/*.js"
+    }
+  },
+  "exports": {
+    ".": {
+      "types": "./src/main.ts",
+      "development": "./src/main.ts",
+      "default": "./dist/main.js"
+    },
+    "./gateways": {
+      "types": "./src/gateways.ts",
+      "development": "./src/gateways.ts",
+      "default": "./dist/gateways.js"
+    },
+    "./package.json": "./package.json",
+    "./commands": {
+      "types": "./src/commands.ts",
+      "development": "./src/commands.ts",
+      "default": "./dist/commands.js"
+    }
+  },
+  "scripts": {
+    "build": "effect-tsgo tsrs -p tsconfig.build.json --declaration",
+    "typecheck": "effect-tsgo tsrs --noEmit",
+    "acceptance": "bun x --bun vitest run --config vitest.acceptance.config.ts"
+  },
+  "dependencies": {
+    "@outer/api-client": "workspace:*",
+    "@outer/gate": "workspace:*",
+    "@outer/sdk": "workspace:*",
+    "@outer/utils": "workspace:*",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@types/bun": "catalog:",
+    "@types/node": "catalog:",
+    "@effect/tsgo": "catalog:",
+    "@effect/vitest": "catalog:",
+    "vitest": "catalog:",
+    "@outer/process-environment": "workspace:*"
+  }
+}

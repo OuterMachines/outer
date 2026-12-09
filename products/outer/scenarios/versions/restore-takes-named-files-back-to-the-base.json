@@ -1,0 +1,796 @@
+{
+  "id": "restore-takes-named-files-back-to-the-base",
+  "lane": "L1",
+  "budgetMs": 30000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "versions",
+    "shows": "A Task checks out a Git Folder by name, changes a.txt and adds mine.txt in its working copy, then restores a.txt alone to the base: the answer names the file and says what it replaced is kept as v1; the working copy's a.txt is the Folder's again while mine.txt stays, git status shows only mine.txt, versions lists v1 as what a restore replaced, and the merge at the call lands mine.txt and leaves the person's a.txt as it was"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "vb-person",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "vb-person",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "vb-person",
+                "goal": {
+                  "statement": "Work on the Space's files as the messages say. [vb-person]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "vb-person-first",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "vb-person"
+        },
+        "match": {
+          "messageIncludes": ["[vb-person]"]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "vb-person-running",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "vb-person"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "vb-person-make",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "vb-person-first"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "exec 2>&1; mkdir -p temporary/vb-repo && cd temporary/vb-repo && echo one > a.txt && git init -q -b main . && git config user.name person && git config user.email person@example.invalid && git add -A && git commit -qm seed && echo made=$(pwd -P)=here"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "vb-person-made",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "vb-person"
+        },
+        "match": {
+          "messageIncludes": ["[vb-person]", "made=/"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ],
+      "capture": [
+        {
+          "as": "vb-folder",
+          "pointer": "/0/conversation/messages/*/parts/*/text",
+          "pattern": "made=(/[^=\\n]+)=here"
+        }
+      ]
+    },
+    {
+      "id": "vb-committer",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.plugins.accounts.change",
+        "input": {
+          "path": {
+            "pluginId": "git"
+          },
+          "body": {
+            "action": "add",
+            "kindId": "git-commits",
+            "secret": "person <person@example.invalid>",
+            "fields": {
+              "name": "person",
+              "email": "person@example.invalid"
+            }
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "vb-space",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.update",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "workingDirectory": {
+              "$binding": "vb-folder"
+            }
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "vb-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "vb-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "vb-task",
+                "goal": {
+                  "statement": "Work on the Space's files as the messages say. [vb-task]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "vb-task-first",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "vb-task"
+        },
+        "match": {
+          "messageIncludes": ["[vb-task]"]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "vb-task-checkout",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "vb-task-first"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "checkout",
+              "folders": ["vb-repo"]
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "vb-task-checkout-said",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "vb-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "[vb-task]",
+            "Checked out vb-repo/ in local-computer-sandboxed: a working copy of your own branch"
+          ]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "vb-task-write-a",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "vb-task-checkout-said"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "write",
+              "path": "vb-repo/a.txt",
+              "text": "changed\n"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "vb-task-write-a-said",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "vb-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "[vb-task]",
+            "vb-repo/a.txt in your own working copy of vb-repo/"
+          ]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "vb-task-write-mine",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "vb-task-write-a-said"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "write",
+              "path": "vb-repo/mine.txt",
+              "text": "mine\n"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "vb-task-write-mine-said",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "vb-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "[vb-task]",
+            "Made vb-repo/mine.txt in your own working copy of vb-repo/"
+          ]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "vb-task-restore",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "vb-task-write-mine-said"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "restore",
+              "to": "base",
+              "paths": ["vb-repo/a.txt"]
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "vb-task-restore-said",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "vb-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "[vb-task]",
+            "vb-repo: took back vb-repo/a.txt to the base.",
+            "What it replaced is kept as v1 of your branch"
+          ]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "vb-task-a-is-the-base",
+      "operation": "verify.effect",
+      "input": {
+        "kind": "file",
+        "taskId": {
+          "$binding": "vb-task"
+        },
+        "path": "vb-repo/a.txt",
+        "equals": "one\n"
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "passed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "vb-task-mine-stays",
+      "operation": "verify.effect",
+      "input": {
+        "kind": "file",
+        "taskId": {
+          "$binding": "vb-task"
+        },
+        "path": "vb-repo/mine.txt",
+        "equals": "mine\n"
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "passed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "vb-task-look",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "vb-task-restore-said"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "exec 2>&1; cd vb-repo; echo shown=$(git status --short | grep -c . | tr -d ' '); git status --short; cd ..; echo looked"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "vb-task-look-said",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "vb-task"
+        },
+        "match": {
+          "messageIncludes": ["[vb-task]", "shown=1", "?? mine.txt", "looked"]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "vb-task-versions",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "vb-task-look-said"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "versions"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "vb-task-versions-said",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "vb-task"
+        },
+        "match": {
+          "messageIncludes": ["[vb-task]", "v1 what a restore replaced"]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "vb-task-merge",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "vb-task-versions-said"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "merge"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "vb-task-merged",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "vb-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "[vb-task]",
+            "Merged your changes into vb-repo as "
+          ]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "vb-task-end",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "vb-task-merged"
+        },
+        "actions": [
+          {
+            "say": "Merged."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "vb-task-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "vb-task"
+        },
+        "timeoutMs": 25000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    },
+    {
+      "id": "vb-person-look",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "vb-person-made"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "exec 2>&1; cd temporary/vb-repo; echo holds=$(cat a.txt)+$(cat mine.txt); cd ../.."
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "vb-person-looked",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "vb-person"
+        },
+        "match": {
+          "messageIncludes": ["[vb-person]", "holds=one+mine"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "vb-person-end",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "vb-person-looked"
+        },
+        "actions": [
+          {
+            "say": "Done."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "vb-person-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "vb-person"
+        },
+        "timeoutMs": 25000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    }
+  ]
+}

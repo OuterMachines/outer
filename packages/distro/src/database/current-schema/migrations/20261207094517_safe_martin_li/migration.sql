@@ -1,0 +1,1 @@
+CREATE INDEX `outer_lead_feed_birth_idx` ON `outer_lead_feed` (`owner`,json_extract("entry_json", '$.item.record.body.task'),`revision`) WHERE "kind" = 'record' AND json_extract("entry_json", '$.item.record.body.kind') = 'conversation/task.admitted.v1';

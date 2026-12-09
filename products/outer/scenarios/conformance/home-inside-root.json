@@ -1,0 +1,141 @@
+{
+  "id": "home-inside-root",
+  "lane": "L2",
+  "budgetMs": 80000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "conformance",
+    "shows": "The harness's own shell prints where HOME and a second directory variable the harness file names (its private configuration directory where its shell can see one, otherwise TMPDIR) lead, with no approval asked: both lead inside this environment's root, following links such as the short $TMPDIR link to the Task's temporary folder, and resolving the nearest folder that exists when one has not been made yet, as Claude's CLAUDE_CONFIG_DIR is not until its place tool server starts, so the harness is not running on the person's real home"
+  },
+  "requires": ["space", "harness", "run"],
+  "steps": [
+    {
+      "id": "home-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "home-task",
+            "space": { "$binding": "space" },
+            "roots": true,
+            "trees": [
+              {
+                "key": "home-task",
+                "goal": {
+                  "statement": "Print where your home and private folders lead, then finish.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [{ "pointer": "", "expect": { "present": true } }]
+    },
+    {
+      "id": "home-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "home-task" },
+        "match": { "$binding": "harness", "pointer": "/turn" },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "home-running",
+      "operation": "inspect",
+      "input": { "taskId": { "$binding": "home-task" } },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": { "equals": "local-computer-sandboxed" }
+        },
+        { "pointer": "/attempt/endedAt", "expect": { "present": false } },
+        { "pointer": "/task/outcome", "expect": { "present": false } }
+      ]
+    },
+    {
+      "id": "home-print",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "home-request" },
+        "actions": [
+          {
+            "shell": {
+              "$concat": [
+                "for v in HOME ",
+                { "$binding": "harness", "pointer": "/home/private" },
+                "; do p=\"$(printenv \"$v\")\"; d=\"$p\"; r=\"\"; while [ -n \"$d\" ] && [ ! -d \"$d\" ]; do r=\"/${d##*/}$r\"; d=\"${d%/*}\"; done; if [ -n \"$d\" ]; then printf '%s=%s%s/\\n' \"$v\" \"$(cd -P \"$d\" && pwd)\" \"$r\"; else printf '%s=%s (no such folder)\\n' \"$v\" \"$p\"; fi; done"
+              ]
+            }
+          }
+        ]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "home-inside-root",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "home-task" },
+        "match": {
+          "messageIncludes": [
+            {
+              "$concat": [
+                "HOME=",
+                { "$binding": "run", "pointer": "/root" },
+                "/"
+              ]
+            },
+            {
+              "$concat": [
+                { "$binding": "harness", "pointer": "/home/private" },
+                "=",
+                { "$binding": "run", "pointer": "/root" },
+                "/"
+              ]
+            }
+          ],
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "home-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "home-inside-root" },
+        "actions": [{ "say": "Printed where the folders lead." }]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "home-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": { "$binding": "home-task" },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        { "pointer": "/task/lifecycle", "expect": { "equals": "done" } }
+      ]
+    }
+  ]
+}

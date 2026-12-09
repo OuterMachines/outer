@@ -1,0 +1,227 @@
+{
+  "id": "terminal-opens-and-shows-its-output",
+  "lane": "L1",
+  "budgetMs": 30000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "terminals",
+    "shows": "A Task in the sandbox opens a terminal with a command through the terminals plugin, which is on in the Space by default, and the terminal's screen, read back with terminal_read, shows the command's output in the Task's folder"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "to-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "to-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "to-task",
+                "goal": {
+                  "statement": "Open a terminal and read it. [to]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "places": {
+                  "list": [
+                    {
+                      "placeId": "local-computer-sandboxed"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "to-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "to-task"
+        },
+        "match": {
+          "messageIncludes": ["[to]"],
+          "toolName": "codemode"
+        },
+        "timeoutMs": 8000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "to-open",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "to-request"
+        },
+        "actions": [
+          {
+            "tool": "codemode",
+            "input": {
+              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; const id = (text) => (JSON.stringify(text).match(/t-[a-z0-9]{6}/) || [''])[0];  await call('opened', () => tools.mcp__outer__mcp_terminals_terminal_open({ label: 'first', command: 'echo terminals-$((6*7))' })); await call('read', () => tools.mcp__outer__mcp_terminals_terminal_read({ terminal: id(out[0]) })); console.log(out.join(' | '))"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "to-read",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "to-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "read {",
+            "terminals-42",
+            "(first) in ",
+            "at its prompt"
+          ]
+        },
+        "timeoutMs": 12000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "to-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "to-read"
+        },
+        "actions": [
+          {
+            "say": "to-done"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "to-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "to-task"
+        },
+        "timeoutMs": 6000
+      },
+      "retain": "/task/lifecycle",
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    },
+    {
+      "id": "to-cancel",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.cancel",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "to-task"
+            }
+          },
+          "body": {
+            "reason": "The person is done with it",
+            "key": "to-cancel"
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "to-canceled",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "to-task"
+        },
+        "settled": true,
+        "timeoutMs": 4000
+      },
+      "retain": "/task/outcome",
+      "assert": [
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    }
+  ]
+}

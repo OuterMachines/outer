@@ -1,0 +1,945 @@
+{
+  "id": "waiting-attempt-is-handed-a-result",
+  "lane": "L2",
+  "budgetMs": 280000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "harness-withdrawn",
+    "shows": "An agent Task that wakes on each result waits on a program child, and the child is stopped. The agent's harness plugin is turned off for the Space and a turn is sent to it: the turn's Attempt waits, placed nowhere, for the harness. The child is then told to go and settles. Its result is handed to the waiting Attempt, which goes on waiting and holds it. Turning the plugin on places that same Attempt, and its model request carries the child's result; its answer leaves the Task done",
+    "step": "execution-core 3.5, stage B2b",
+    "redOnMainBefore": "stage B2b: after stage B2a a waiting Attempt was not handed a result, so it was never stopped and the result waited for the Task's next Attempt"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "wl-full-access",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "configure_place_permissions",
+            "placeId": "local-computer-sandboxed",
+            "choice": "full_access",
+            "commandRules": []
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "wl-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "wl-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "wl-task",
+                "goal": {
+                  "statement": "Start one child, wait for it, then report what it said. [waiting-list]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed",
+                "wake": "each"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "wl-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": [
+            "Start one child, wait for it, then report what it said. [waiting-list]"
+          ],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "wl-first",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "wl-task"
+        }
+      },
+      "retain": "/attempt/attemptId",
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/number",
+          "expect": {
+            "equals": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "wl-creates-child",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "wl-request"
+        },
+        "actions": [
+          {
+            "tool": "create_task",
+            "input": {
+              "nodes": [
+                {
+                  "key": "child",
+                  "goal": {
+                    "statement": "Hold until told to go, then report.",
+                    "details": null
+                  },
+                  "executor": {
+                    "kind": "program",
+                    "language": "shell",
+                    "source": "if [ -f temporary/wl-go ]; then printf waiting-list-child-done; else printf x > temporary/wl-go; sleep 300; fi"
+                  },
+                  "place": "local-computer-sandboxed"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "wl-after-create",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": [
+            "Start one child, wait for it, then report what it said. [waiting-list]"
+          ],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "wl-ends-turn",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "wl-after-create"
+        },
+        "actions": [
+          {
+            "say": "Waiting for the child."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "wl-first-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "wl-task"
+        },
+        "attemptId": {
+          "$binding": "wl-first"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/attempt/outcome",
+      "assert": [
+        {
+          "pointer": "/attempt/endedAt",
+          "expect": {
+            "present": true
+          }
+        },
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "present": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "wl-waits",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "wl-task"
+            }
+          }
+        },
+        "select": "/data/task"
+      },
+      "retain": "/waitingOn/0",
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "waiting"
+          }
+        },
+        {
+          "pointer": "/waitingOn",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/attempts",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "wl-child-folder",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "wl-waits"
+              }
+            }
+          },
+          "select": "/data/task/folderBindings/primaryFolderId"
+        },
+        "pointer": "",
+        "expect": {
+          "present": true
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "wl-child-holding",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.inspection.history",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "wl-waits"
+              }
+            }
+          },
+          "select": "/data/items"
+        },
+        "pointer": "/0/kind",
+        "expect": {
+          "equals": "conversation.tool-intent"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/0/kind",
+          "expect": {
+            "equals": "conversation.tool-intent"
+          }
+        }
+      ]
+    },
+    {
+      "id": "wl-child-pause",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["never-present-waiting-list"]
+        },
+        "timeoutMs": 4000
+      },
+      "expectError": "deadline_exceeded",
+      "assert": [
+        {
+          "pointer": "/error/code",
+          "expect": {
+            "equals": "deadline_exceeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "wl-child-started",
+      "operation": "verify.effect",
+      "input": {
+        "kind": "file",
+        "taskId": {
+          "$binding": "wl-waits"
+        },
+        "path": {
+          "$concat": ["temporary", "/", "wl-go"]
+        },
+        "equals": "x"
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "passed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "wl-child-first",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "wl-waits"
+        }
+      },
+      "retain": "/attempt/attemptId",
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/number",
+          "expect": {
+            "equals": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "wl-stop-child",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.stop",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "wl-waits"
+            }
+          },
+          "body": {
+            "reason": "Hold the child until it is told to go",
+            "key": "wl-stop-child"
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "wl-child-stopped",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "wl-waits"
+        },
+        "attemptId": {
+          "$binding": "wl-child-first"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/attempt/outcome",
+      "assert": [
+        {
+          "pointer": "/attempt/outcome",
+          "expect": {
+            "equals": "stopped"
+          }
+        }
+      ]
+    },
+    {
+      "id": "wl-still-waits",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "wl-task"
+            }
+          }
+        },
+        "select": "/data/task"
+      },
+      "retain": "/status",
+      "assert": [
+        {
+          "pointer": "/waitingOn",
+          "expect": {
+            "equals": [
+              {
+                "$binding": "wl-waits"
+              }
+            ]
+          }
+        },
+        {
+          "pointer": "/attempts",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "wl-disable",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.disable",
+        "input": {
+          "path": {
+            "pluginId": {
+              "$binding": "harness",
+              "pointer": "/selection/processorId"
+            }
+          },
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "commandId": "wl-disable",
+            "reason": "isolated scripted model scenario",
+            "occurredAt": "2026-10-13T00:00:00.000Z",
+            "space": "scenarios"
+          }
+        },
+        "select": "/data"
+      },
+      "retain": "/action",
+      "assert": [
+        {
+          "pointer": "/action",
+          "expect": {
+            "equals": "disable"
+          }
+        },
+        {
+          "pointer": "/plugin/enabled",
+          "expect": {
+            "equals": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "wl-turn",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.turn",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "wl-task"
+            }
+          },
+          "body": {
+            "text": "Say whether the child has reported. [waiting-list]",
+            "key": "wl-turn"
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "wl-no-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": [
+            "Say whether the child has reported. [waiting-list]"
+          ],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 8000
+      },
+      "expectError": "deadline_exceeded",
+      "assert": [
+        {
+          "pointer": "/error/code",
+          "expect": {
+            "equals": "deadline_exceeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "wl-waiting",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "wl-task"
+        }
+      },
+      "retain": "/attempt/attemptId",
+      "assert": [
+        {
+          "pointer": "/attempt/number",
+          "expect": {
+            "equals": 2
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "unplaced"
+          }
+        },
+        {
+          "pointer": "/attempt/endedAt",
+          "expect": {
+            "present": false
+          }
+        },
+        {
+          "pointer": "/placement/waiting/reason",
+          "expect": {
+            "equals": "model"
+          }
+        },
+        {
+          "pointer": "/place/instances",
+          "expect": {
+            "length": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "wl-child-go",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.turn",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "wl-waits"
+            }
+          },
+          "body": {
+            "text": "Go.",
+            "key": "wl-child-go"
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "wl-child-settled",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "settled": true,
+        "taskId": {
+          "$binding": "wl-waits"
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/task/outcome",
+      "assert": [
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "wl-handed",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "wl-task"
+              }
+            }
+          },
+          "select": "/data/task/attempts/1/dependencyResults/0/taskId"
+        },
+        "pointer": "",
+        "expect": {
+          "equals": {
+            "$binding": "wl-waits"
+          }
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": {
+              "$binding": "wl-waits"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "wl-keeps-waiting",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "wl-task"
+        }
+      },
+      "retain": "/attempt/attemptId",
+      "assert": [
+        {
+          "pointer": "/attempt/attemptId",
+          "expect": {
+            "equals": {
+              "$binding": "wl-waiting"
+            }
+          }
+        },
+        {
+          "pointer": "/attempt/number",
+          "expect": {
+            "equals": 2
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "unplaced"
+          }
+        },
+        {
+          "pointer": "/attempt/endedAt",
+          "expect": {
+            "present": false
+          }
+        },
+        {
+          "pointer": "/placement/waiting/reason",
+          "expect": {
+            "equals": "model"
+          }
+        },
+        {
+          "pointer": "/place/instances",
+          "expect": {
+            "length": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "wl-enable",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.enable",
+        "input": {
+          "path": {
+            "pluginId": {
+              "$binding": "harness",
+              "pointer": "/selection/processorId"
+            }
+          },
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "commandId": "wl-enable",
+            "reason": "isolated scripted model scenario",
+            "occurredAt": "2026-10-13T00:00:00.000Z",
+            "space": "scenarios"
+          }
+        },
+        "select": "/data"
+      },
+      "retain": "/action",
+      "assert": [
+        {
+          "pointer": "/action",
+          "expect": {
+            "equals": "enable"
+          }
+        },
+        {
+          "pointer": "/plugin/enabled",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "wl-told",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": [
+            "Say whether the child has reported. [waiting-list]",
+            "waiting-list-child-done"
+          ],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "wl-told-attempt",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "wl-task"
+        }
+      },
+      "retain": "/attempt/attemptId",
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/number",
+          "expect": {
+            "equals": 2
+          }
+        },
+        {
+          "pointer": "/attempt/attemptId",
+          "expect": {
+            "equals": {
+              "$binding": "wl-waiting"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "wl-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "wl-told"
+        },
+        "actions": [
+          {
+            "say": "The child reported."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "wl-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "wl-task"
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/task/lifecycle",
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    },
+    {
+      "id": "wl-at-end",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "wl-task"
+            }
+          }
+        },
+        "select": "/data/task"
+      },
+      "retain": "/status",
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "done"
+          }
+        },
+        {
+          "pointer": "/attempts",
+          "expect": {
+            "length": 2
+          }
+        },
+        {
+          "pointer": "/attempts/1/status",
+          "expect": {
+            "equals": "completed"
+          }
+        }
+      ]
+    }
+  ]
+}

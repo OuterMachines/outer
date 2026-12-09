@@ -1,0 +1,31 @@
+{
+  "id": "warm-timing",
+  "lane": "L1",
+  "budgetMs": 30000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "latency",
+    "shows": "The driver reports the warm series over every trial in this place: how many samples, their 50th and 95th percentile, and that the reading was taken with trace export off. The runner prints it beside the 200 ms requirement and, with --gate, fails the run when the 95th percentile is over it or a sample is missing"
+  },
+  "requires": ["harness"],
+  "steps": [
+    {
+      "id": "warm-series",
+      "operation": "env.timing",
+      "input": { "series": "warm", "settleMs": 0 },
+      "retain": "/elapsedMs",
+      "assert": [
+        { "pointer": "/series", "expect": { "equals": "warm" } },
+        { "pointer": "/spans", "expect": { "equals": "off" } },
+        {
+          "pointer": "/reading",
+          "expect": { "equals": "without_trace_export" }
+        },
+        { "pointer": "/elapsedMs/p95", "expect": { "present": true } },
+        { "pointer": "/samples", "expect": { "atLeast": 1 } }
+      ]
+    }
+  ]
+}

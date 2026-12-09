@@ -1,0 +1,527 @@
+{
+  "id": "merge-into-another-computers-folder-is-reported-whatever-its-text",
+  "lane": "L1",
+  "budgetMs": 30000,
+  "prerequisites": [
+    "The paired configure unit has completed; both Gateways use isolated roots and the same scripted model server",
+    "The paired setup unit has made the shared Space with each computer's own sandbox attached and Pi chosen"
+  ],
+  "artifacts": {
+    "suite": "paired-merge",
+    "shows": "A Pi Task seated on first merges a note whose text looks like an Anthropic API key into a Git Folder made in second's sandbox and set as the Space's folder on second, so second holds its head; the merge is relayed to second, which commits it and answers, the Task is told it merged, a command in second's sandbox finds the one commit and the note's text as written, and the Task ends done (until 2026-12-05 the computer holding the Folder refused to record the merge's outcome because its diff held key-shaped text, so the commit landed and the Task never heard it merged). It runs in a suite of its own because it moves the Space's Folder head to second, which no later unit of a shared paired environment could change back"
+  },
+  "requires": [
+    "paired-space-id",
+    "paired-first-computer",
+    "paired-second-computer",
+    "harness"
+  ],
+  "setup": "paired-gateways/prepare-space",
+  "steps": [
+    {
+      "id": "mk-person",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "mk-person",
+            "space": {
+              "$binding": "paired-space-id"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "mk-person",
+                "goal": {
+                  "statement": "Make a repository on the other computer as the messages say. [mk-person]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": {
+                  "$concat": [
+                    "local-computer-sandboxed@",
+                    {
+                      "$binding": "paired-second-computer"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mk-person-first",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "mk-person"
+        },
+        "match": {
+          "messageIncludes": ["[mk-person]"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "mk-person-make",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "mk-person-first"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "exec 2>&1; mkdir -p temporary/mk-repo && cd temporary/mk-repo && echo one > a.txt && git init -q -b main . && git add a.txt && git -c user.name=person -c user.email=person@example.invalid commit -q -m seed && echo made=$(pwd -P)=here"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mk-person-made",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "mk-person"
+        },
+        "match": {
+          "messageIncludes": ["[mk-person]", "made=/"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ],
+      "capture": [
+        {
+          "as": "mk-folder",
+          "pointer": "/0/conversation/messages/*/parts/*/text",
+          "pattern": "made=(/[^=\\n]+)=here"
+        }
+      ]
+    },
+    {
+      "id": "mk-person-end",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "mk-person-made"
+        },
+        "actions": [
+          {
+            "say": "Made."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mk-person-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "mk-person"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mk-committer",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.plugins.accounts.change",
+        "input": {
+          "path": {
+            "pluginId": "git"
+          },
+          "body": {
+            "action": "add",
+            "kindId": "git-commits",
+            "secret": "person <person@example.invalid>",
+            "fields": {
+              "name": "person",
+              "email": "person@example.invalid"
+            }
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "mk-space-on-second",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.update",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "workingDirectory": {
+              "$binding": "mk-folder"
+            }
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ],
+      "gateway": "second"
+    },
+    {
+      "id": "mk-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "mk-task",
+            "space": {
+              "$binding": "paired-space-id"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "mk-task",
+                "goal": {
+                  "statement": "Merge a note into the Space's folder as the messages say. [mk-task]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": {
+                  "$concat": [
+                    "local-computer-sandboxed@",
+                    {
+                      "$binding": "paired-first-computer"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mk-first",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "mk-task"
+        },
+        "match": {
+          "messageIncludes": ["[mk-task]"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "mk-write",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "mk-first"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "write",
+              "path": "mk-repo/key-note.txt",
+              "text": "the key is sk-ant-merged-into-second-0123456789\n"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mk-written",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "mk-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "[mk-task]",
+            "mk-repo/key-note.txt on your own branch"
+          ]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "mk-merge",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "mk-written"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "merge"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mk-merged",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "mk-task"
+        },
+        "match": {
+          "messageIncludes": ["[mk-task]", "Merged your changes into mk-repo"]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "mk-look",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "mk-merged"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": {
+                "$concat": [
+                  "git -C ",
+                  {
+                    "$binding": "mk-folder"
+                  },
+                  " log --format=%s -- key-note.txt | wc -l | tr -d ' ' | sed 's/^/commits=/;s/$/=counted/' && grep -cxF 'the key is sk-ant-merged-into-second-0123456789' ",
+                  {
+                    "$binding": "mk-folder"
+                  },
+                  "/key-note.txt | sed 's/^/note=/;s/$/=as-written/'"
+                ]
+              },
+              "place": {
+                "$concat": [
+                  "local-computer-sandboxed@",
+                  {
+                    "$binding": "paired-second-computer"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mk-looked",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "mk-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "[mk-task]",
+            "commits=1=counted",
+            "note=1=as-written"
+          ]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "mk-finish",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "mk-looked"
+        },
+        "actions": [
+          {
+            "say": "Merged."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mk-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "mk-task"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,421 @@
+{
+  "id": "stop-ends-program-process-tree",
+  "lane": "L2",
+  "budgetMs": 140000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "programs",
+    "shows": "A standing shell program runs its command as a place process with no worker of its own. Stopping its second turn while the command holds ends the command and the process it started in the background: the Attempt ends stopped, neither writes its late marker, and the Task stays open until it is canceled.",
+    "cannotAssert": "That the command's own processes are gone by name: the process list carries ids and parents and no command lines, so the command is every process under the Task's exec server that was not there between the turns, at any depth, which also covers the sandbox's wrapper processes on Linux. Other Tasks' processes are not read: they come and go with work this unit does not own"
+  },
+  "requires": ["space"],
+  "steps": [
+    {
+      "id": "tree-full-access",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "configure_place_permissions",
+            "placeId": "local-computer-sandboxed",
+            "choice": "full_access",
+            "commandRules": []
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "tree-held-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "held-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "held-task",
+                "goal": {
+                  "statement": "Hold on the second turn.",
+                  "details": null
+                },
+                "executor": {
+                  "kind": "program",
+                  "language": "shell",
+                  "source": "if [ -f temporary/started ]; then printf held > temporary/held.txt; (sleep 6; printf late > temporary/late-child.txt) & sleep 6; printf late > temporary/late.txt; fi; touch temporary/started; printf ready"
+                },
+                "place": "local-computer-sandboxed",
+                "standing": true
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "tree-ready-turn-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "tree-held-task"
+              }
+            }
+          },
+          "select": "/data/task/attempts/0/status"
+        },
+        "pointer": "",
+        "expect": {
+          "equals": "completed"
+        },
+        "timeoutMs": 15000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "tree-holding-turn",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.turn",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "tree-held-task"
+            }
+          },
+          "body": {
+            "text": "Hold now.",
+            "key": "holding-turn"
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "tree-holding-running",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "tree-held-task"
+              }
+            }
+          },
+          "select": "/data/task/attempts/1/status"
+        },
+        "pointer": "",
+        "expect": {
+          "equals": "running"
+        },
+        "timeoutMs": 10000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "tree-held-folder",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "tree-held-task"
+              }
+            }
+          },
+          "select": "/data/task/folderBindings/primaryFolderId"
+        },
+        "pointer": "",
+        "expect": {
+          "present": true
+        },
+        "timeoutMs": 10000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "tree-held-file",
+      "operation": "wait",
+      "input": {
+        "kind": "effect",
+        "check": {
+          "kind": "file",
+          "taskId": {
+            "$binding": "tree-held-task"
+          },
+          "path": {
+            "$concat": ["temporary", "/", "held.txt"]
+          },
+          "equals": "held"
+        },
+        "timeoutMs": 15000
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "passed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "tree-holding-attempt",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "tree-held-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/number",
+          "expect": {
+            "equals": 2
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "tree-stop",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.stop",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "tree-held-task"
+            }
+          },
+          "body": {
+            "reason": "Stop the hold",
+            "key": "stop-hold"
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "tree-stopped",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "tree-held-task"
+        },
+        "attemptId": {
+          "$binding": "tree-holding-attempt",
+          "pointer": "/attempt/attemptId"
+        },
+        "timeoutMs": 10000
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/outcome",
+          "expect": {
+            "equals": "stopped"
+          }
+        }
+      ]
+    },
+    {
+      "id": "tree-command-gone",
+      "operation": "wait",
+      "input": {
+        "kind": "effect",
+        "check": {
+          "kind": "file",
+          "taskId": {
+            "$binding": "tree-held-task"
+          },
+          "path": {
+            "$concat": ["temporary", "/", "late.txt"]
+          },
+          "equals": "late"
+        },
+        "timeoutMs": 10000
+      },
+      "expectError": "deadline_exceeded",
+      "assert": [
+        {
+          "pointer": "/error/code",
+          "expect": {
+            "equals": "deadline_exceeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "tree-child-gone",
+      "operation": "wait",
+      "input": {
+        "kind": "effect",
+        "check": {
+          "kind": "file",
+          "taskId": {
+            "$binding": "tree-held-task"
+          },
+          "path": {
+            "$concat": ["temporary", "/", "late-child.txt"]
+          },
+          "equals": "late"
+        },
+        "timeoutMs": 2000
+      },
+      "expectError": "deadline_exceeded",
+      "assert": [
+        {
+          "pointer": "/error/code",
+          "expect": {
+            "equals": "deadline_exceeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "tree-still-open",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "tree-held-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "present": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "tree-cancel",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.cancel",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "tree-held-task"
+            }
+          },
+          "body": {
+            "reason": "Release the Task's worker",
+            "key": "tree-cancel"
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "tree-canceled",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "tree-held-task"
+        },
+        "settled": true,
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "equals": "canceled"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,485 @@
+{
+  "id": "in-use-plugin-is-disabled-after-stop",
+  "lane": "L2",
+  "budgetMs": 150000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "plugin-in-use",
+    "shows": "A standing Task is mid-turn on a harness whose plugin supplies a Runtime Pack. Disabling the plugin is refused and names the Task; the worker stays. The Task is stopped: its worker is still warm, and the disable is now accepted, and then the Task holds no process. The plugin is enabled again and the Task's next turn runs on a worker that is not the old one"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "inuse-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "inuse-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "inuse-task",
+                "goal": {
+                  "statement": "Answer each turn briefly and wait for the next one.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed",
+                "standing": true
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId",
+        "correlationId": "inuse-task"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "inuse-request-1",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "inuse-task" },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "inuse-attempt-1",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "inuse-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/endedAt",
+          "expect": {
+            "present": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "inuse-worker",
+      "operation": "env.latency",
+      "input": {
+        "correlationId": "inuse-task",
+        "requestId": {
+          "$binding": "inuse-request-1"
+        },
+        "taskId": {
+          "$binding": "inuse-task"
+        }
+      },
+      "retain": "/worker/identities/0/processId",
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "observed"
+          }
+        },
+        {
+          "pointer": "/worker/state",
+          "expect": {
+            "equals": "first_observed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "inuse-disable-refused",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.disable",
+        "input": {
+          "path": {
+            "pluginId": {
+              "$binding": "harness",
+              "pointer": "/selection/processorId"
+            }
+          },
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "commandId": "inuse-disable-refused",
+            "reason": "plugin in use scenario",
+            "occurredAt": "2026-10-13T00:00:00.000Z",
+            "space": "scenarios"
+          }
+        },
+        "select": "/data/action"
+      },
+      "expectError": "operation_failed",
+      "assert": [
+        {
+          "pointer": "/error/message",
+          "expect": {
+            "contains": "is still using, so it was not unpinned"
+          }
+        },
+        {
+          "pointer": "/error/message",
+          "expect": {
+            "contains": {
+              "$binding": "inuse-task"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "inuse-still-alive",
+      "operation": "process.list",
+      "input": {},
+      "assert": [
+        {
+          "pointer": "/processes/*/processId",
+          "expect": {
+            "contains": {
+              "$binding": "inuse-worker"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "inuse-stop",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.stop",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "inuse-task"
+            }
+          },
+          "body": {
+            "reason": "Scenario stop",
+            "key": "inuse-stop"
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "inuse-stopped",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "inuse-task"
+        },
+        "attemptId": {
+          "$binding": "inuse-attempt-1",
+          "pointer": "/attempt/attemptId"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/outcome",
+          "expect": {
+            "equals": "stopped"
+          }
+        }
+      ]
+    },
+    {
+      "id": "inuse-warm-after-stop",
+      "operation": "process.list",
+      "input": {},
+      "assert": [
+        {
+          "pointer": "/processes/*/processId",
+          "expect": {
+            "contains": {
+              "$binding": "inuse-worker"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "inuse-disable",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.disable",
+        "input": {
+          "path": {
+            "pluginId": {
+              "$binding": "harness",
+              "pointer": "/selection/processorId"
+            }
+          },
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "commandId": "inuse-disable",
+            "reason": "plugin in use scenario",
+            "occurredAt": "2026-10-13T00:00:00.000Z",
+            "space": "scenarios"
+          }
+        },
+        "select": "/data/action"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "disable"
+          }
+        }
+      ]
+    },
+    {
+      "id": "inuse-settle",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["never-present-inuse-settle"]
+        },
+        "timeoutMs": 4000
+      },
+      "expectError": "deadline_exceeded",
+      "assert": [
+        {
+          "pointer": "/error/code",
+          "expect": {
+            "equals": "deadline_exceeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "inuse-gone",
+      "operation": "wait",
+      "input": {
+        "kind": "process",
+        "taskId": { "$binding": "inuse-task" },
+        "present": false,
+        "timeoutMs": 15000
+      },
+      "assert": [{ "pointer": "/processes", "expect": { "length": 0 } }]
+    },
+    {
+      "id": "inuse-enable",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.enable",
+        "input": {
+          "path": {
+            "pluginId": {
+              "$binding": "harness",
+              "pointer": "/selection/processorId"
+            }
+          },
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "commandId": "inuse-enable",
+            "reason": "plugin in use scenario",
+            "occurredAt": "2026-10-13T00:00:00.000Z",
+            "space": "scenarios"
+          }
+        },
+        "select": "/data/action"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "enable"
+          }
+        }
+      ]
+    },
+    {
+      "id": "inuse-turn-2",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.turn",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "inuse-task"
+            }
+          },
+          "body": {
+            "text": "Answer turn 2 on the same Task.",
+            "key": "inuse-turn-2"
+          }
+        },
+        "correlationId": "inuse-turn-2"
+      },
+      "retain": "/ok",
+      "assert": [
+        {
+          "pointer": "/ok",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "inuse-request-2",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "inuse-task" },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 40000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "inuse-fresh-worker",
+      "operation": "env.latency",
+      "input": {
+        "correlationId": "inuse-turn-2",
+        "requestId": {
+          "$binding": "inuse-request-2"
+        },
+        "taskId": {
+          "$binding": "inuse-task"
+        },
+        "previousProcessId": {
+          "$binding": "inuse-worker"
+        }
+      },
+      "retain": "/worker/identities/0/processId",
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "observed"
+          }
+        },
+        {
+          "pointer": "/worker/state",
+          "expect": {
+            "equals": "changed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "inuse-placed",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "inuse-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "inuse-answer-2",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "inuse-request-2"
+        },
+        "actions": [
+          {
+            "say": "Turn 2 done."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "inuse-ended-2",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "inuse-task"
+        },
+        "attemptId": {
+          "$binding": "inuse-placed",
+          "pointer": "/attempt/attemptId"
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    }
+  ]
+}

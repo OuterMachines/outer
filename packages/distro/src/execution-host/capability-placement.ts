@@ -1,0 +1,787 @@
+import {
+  placeRequirementMismatches,
+  type SpaceVmSize,
+} from "@outer/gate/contracts/place-requirements"
+import { spaceVmSizeAttemptCapacity } from "#outer/execution-host/space-vm-size"
+import {
+  compareCanonicalText,
+  canonicalJson as sharedCanonicalJson,
+} from "@outer/utils/canonical-json"
+import { type RuntimePackRequirementPlan } from "@outer/gate/contracts/runtime-packs"
+import {
+  EXECUTION_SURFACE_PLACEMENT_SCHEMA_VERSION,
+  decodeExecutionSurfaceAttemptBinding,
+  decodeExecutionSurfacePlacementPolicy,
+  decodeExecutionSurfacePlacementResult,
+  type ExecutionSurfaceAttemptBinding,
+  type ExecutionSurfaceMissingPredicate,
+  type ExecutionSurfaceOffer,
+  type ExecutionSurfacePlacementPolicy,
+  type ExecutionSurfaceRankingCriterion,
+} from "@outer/gate/contracts"
+import type { TaskPlaceChoice } from "@outer/gate/contracts/place"
+import type { GatewayUnknownValue } from "@outer/gate/contracts/common"
+import {
+  EXECUTION_DIRECT_NETWORK_DEVICE,
+  executionClaimsSatisfy,
+  executionConfinementClassSatisfies,
+  type ExecutionConfinementClass,
+  type ExecutionConfinementRequirement,
+  type ExecutionWorkspaceKind,
+} from "@outer/gate/contracts/execution-host"
+import type { WorkspaceIsolationOwner } from "@outer/gate/contracts/place"
+import {
+  joinExecutionConfinementRequirements,
+  UNCONSTRAINED_EXECUTION_REQUIREMENT,
+} from "@outer/services/execution-host"
+import { Effect } from "effect"
+import { sha256Hex } from "#outer/crypto/hash"
+import {
+  pluginVmSetupRunsOnGuest,
+  type VmSetupGuestInstallSource,
+} from "#outer/vm-setup/plugin-sources"
+import { suppliedByGuestRuntime } from "#outer/execution-host/attempt-api-client"
+import type { AttemptPlacement } from "#outer/execution-host/surface-selection-service"
+
+const EXECUTION_SURFACE_TASK_PREPARATION_SCHEMA_VERSION =
+  "outer.execution-surface-task-preparation.v1" as const
+export const EXECUTION_SURFACE_ATTEMPT_BINDING_SCHEMA_VERSION =
+  "outer.execution-surface-attempt-binding.v1" as const
+const EXECUTION_SURFACE_PLACEMENT_POLICY_SCHEMA_VERSION =
+  "outer.execution-surface-placement-policy.v1" as const
+export const EXECUTION_SURFACE_SELECTED_OFFER_SCHEMA_VERSION =
+  "outer.execution-surface-selected-offer.v1" as const
+
+type AttemptPlacementOperation = {
+  readonly operationId: string
+  readonly operationHash: string
+  readonly address: {
+    readonly rootId: string
+    readonly taskId: string
+    readonly attemptId: string
+  }
+}
+
+type TaskPreparationPlacementBinding = {
+  readonly schemaVersion: typeof EXECUTION_SURFACE_TASK_PREPARATION_SCHEMA_VERSION
+  readonly bindingId: string
+  readonly bindingContentAddress: string
+  readonly runtimePackRequirementPlan?: RuntimePackRequirementPlan
+  readonly operationRef: { readonly rootId: string; readonly taskId: string }
+  readonly taskSeat: ExecutionSurfaceAttemptBinding["taskSeat"]
+}
+
+type PlacementBinding =
+  | ExecutionSurfaceAttemptBinding
+  | TaskPreparationPlacementBinding
+
+function placementBindingNamespace(binding: PlacementBinding) {
+  return binding.schemaVersion ===
+    EXECUTION_SURFACE_TASK_PREPARATION_SCHEMA_VERSION
+    ? EXECUTION_SURFACE_TASK_PREPARATION_SCHEMA_VERSION
+    : EXECUTION_SURFACE_ATTEMPT_BINDING_SCHEMA_VERSION
+}
+
+export function joinTaskPreparationPlacementBinding(input: {
+  readonly taskRef: TaskPreparationPlacementBinding["operationRef"]
+  readonly runtimePackRequirementPlan?: RuntimePackRequirementPlan
+  readonly taskSeat: ExecutionSurfaceAttemptBinding["taskSeat"]
+}) {
+  const body = {
+    schemaVersion: EXECUTION_SURFACE_TASK_PREPARATION_SCHEMA_VERSION,
+    bindingId: `execution-surface-preparation:${input.taskRef.taskId}`,
+    runtimePackRequirementPlan: input.runtimePackRequirementPlan,
+    operationRef: input.taskRef,
+    taskSeat: {
+      seatId: input.taskSeat.seatId,
+      object: input.taskSeat.object,
+      holderComputer: input.taskSeat.holderComputer,
+      epoch: input.taskSeat.epoch,
+      lawFrontier: input.taskSeat.lawFrontier,
+    },
+  }
+  return executionSurfacePlacementContentAddress(body.schemaVersion, body).pipe(
+    Effect.map(
+      (bindingContentAddress): TaskPreparationPlacementBinding => ({
+        ...body,
+        bindingContentAddress,
+      }),
+    ),
+  )
+}
+
+const ordered = (values: ReadonlyArray<string>) => [...new Set(values)].sort()
+
+export function executionSurfacePlacementContentAddress(
+  namespace: string,
+  value: GatewayUnknownValue,
+) {
+  return sha256Hex([sharedCanonicalJson([namespace, value])]).pipe(
+    Effect.map((digest): `sha256:${string}` => `sha256:${digest}`),
+  )
+}
+
+export function joinCapabilityPlacementBinding(input: {
+  readonly bindingId: string
+  readonly runtimePackRequirementPlan?: RuntimePackRequirementPlan
+  readonly operation: AttemptPlacementOperation
+  readonly taskSeat: ExecutionSurfaceAttemptBinding["taskSeat"]
+}) {
+  const body = {
+    schemaVersion: EXECUTION_SURFACE_PLACEMENT_SCHEMA_VERSION,
+    bindingId: input.bindingId,
+    runtimePackRequirementPlan: input.runtimePackRequirementPlan,
+    operationRef: {
+      operationId: input.operation.operationId,
+      operationHash: input.operation.operationHash,
+      rootId: input.operation.address.rootId,
+      taskId: input.operation.address.taskId,
+      attemptId: input.operation.address.attemptId,
+    },
+    taskSeat: {
+      seatId: input.taskSeat.seatId,
+      object: input.taskSeat.object,
+      holderComputer: input.taskSeat.holderComputer,
+      epoch: input.taskSeat.epoch,
+      lawFrontier: input.taskSeat.lawFrontier,
+    },
+  }
+  return executionSurfacePlacementContentAddress(
+    EXECUTION_SURFACE_ATTEMPT_BINDING_SCHEMA_VERSION,
+    body,
+  ).pipe(
+    Effect.flatMap((bindingContentAddress) =>
+      Effect.try(() =>
+        decodeExecutionSurfaceAttemptBinding({
+          ...body,
+          bindingContentAddress,
+        }),
+      ),
+    ),
+  )
+}
+
+export function makeExecutionSurfacePlacementPolicy(
+  input: Omit<
+    ExecutionSurfacePlacementPolicy,
+    "schemaVersion" | "policyFingerprint"
+  >,
+) {
+  const body = {
+    schemaVersion: EXECUTION_SURFACE_PLACEMENT_SCHEMA_VERSION,
+    allowedCostClasses: ordered(input.allowedCostClasses),
+    maximumPriceMicrosPerHour: input.maximumPriceMicrosPerHour,
+    ranking: input.ranking,
+  }
+  if (input.placeRequirements !== undefined)
+    Object.assign(body, {
+      placeRequirements: input.placeRequirements,
+    })
+  return executionSurfacePlacementContentAddress(
+    EXECUTION_SURFACE_PLACEMENT_POLICY_SCHEMA_VERSION,
+    body,
+  ).pipe(
+    Effect.flatMap((policyFingerprint) =>
+      Effect.try(() =>
+        decodeExecutionSurfacePlacementPolicy({
+          ...body,
+          policyFingerprint,
+        }),
+      ),
+    ),
+  )
+}
+
+function missing(
+  offerId: string,
+  code: ExecutionSurfaceMissingPredicate["code"],
+  required: string,
+  observed: string,
+): ExecutionSurfaceMissingPredicate {
+  return { offerId, code, required, observed }
+}
+
+function placementMatchesSeat(input: {
+  readonly placement: AttemptPlacement
+  readonly binding: PlacementBinding
+}) {
+  const { placement, binding } = input
+  const seatScope = binding.taskSeat.object.scope
+  return (
+    binding.taskSeat.object.family === "task" &&
+    binding.taskSeat.object.objectId === binding.operationRef.taskId &&
+    seatScope.kind === "space" &&
+    seatScope.space.spaceId === placement.spaceId
+  )
+}
+
+type VmSetupGuestInstallSourceDecision = {
+  readonly offerIds: ReadonlyArray<string>
+  readonly packId: string
+  readonly entrypoint: string
+  readonly source: VmSetupGuestInstallSource | null
+}
+
+type ExecutionWorkspacePreparationDeclaration = {
+  readonly workspaceIsolationOwner: WorkspaceIsolationOwner
+  readonly workspaceKinds: ReadonlyArray<ExecutionWorkspaceKind>
+  readonly compatibleConfinementClasses: ReadonlyArray<ExecutionConfinementClass>
+}
+
+type OfferNeed = {
+  readonly binding: Pick<
+    ExecutionSurfaceAttemptBinding,
+    "runtimePackRequirementPlan"
+  >
+  readonly place: TaskPlaceChoice
+  readonly localComputerId?: string | undefined
+  readonly placeRequirements: ExecutionSurfacePlacementPolicy["placeRequirements"]
+  readonly artifact?: ExecutionConfinementRequirement | undefined
+  readonly directNetworkPosture?: boolean
+  readonly directNetworkRequired?: boolean
+  readonly workspace?: ExecutionWorkspacePreparationDeclaration | undefined
+}
+
+type SelectionNeed = OfferNeed & {
+  readonly placement: AttemptPlacement
+  readonly binding: PlacementBinding
+  readonly costs: Pick<
+    ExecutionSurfacePlacementPolicy,
+    "allowedCostClasses" | "maximumPriceMicrosPerHour"
+  >
+  readonly decidedAt: string
+  readonly vmSize?: SpaceVmSize | null
+  readonly vmSetupGuestInstallSources?: ReadonlyArray<VmSetupGuestInstallSourceDecision>
+  readonly room?: (offer: ExecutionSurfaceOffer) => number | null
+}
+
+type AttemptNeed =
+  | (OfferNeed & { readonly stage: "launch" })
+  | (SelectionNeed & { readonly stage: "select" })
+
+const DIRECT_NETWORK_UNAVAILABLE = "direct_network"
+
+function isolatedPlaceFloor(input: {
+  readonly acceptedCustodies: ExecutionConfinementRequirement["acceptedCustodies"]
+  readonly directNetwork: boolean
+}): ExecutionConfinementRequirement {
+  return {
+    minimumClass: "kernel_confined",
+    filesystem: "profile_enforced",
+    network: {
+      direct: input.directNetwork ? "ambient" : "denied",
+      hostCalls: "brokered",
+    },
+    process: "profile_enforced",
+    resources: "observed",
+    acceptedCustodies: input.acceptedCustodies,
+  }
+}
+
+export function attemptRequirement(input: {
+  readonly artifact?: ExecutionConfinementRequirement | undefined
+  readonly asOwner: boolean
+  readonly directNetwork: boolean
+}) {
+  const requested = input.artifact ?? UNCONSTRAINED_EXECUTION_REQUIREMENT
+  return input.asOwner
+    ? Effect.succeed(requested)
+    : joinExecutionConfinementRequirements(
+        requested,
+        isolatedPlaceFloor({
+          acceptedCustodies: requested.acceptedCustodies,
+          directNetwork: input.directNetwork,
+        }),
+      )
+}
+
+function servesPlacement(offer: ExecutionSurfaceOffer, packet: boolean) {
+  return packet
+    ? offer.profile.workspaceKinds.includes("packet_only")
+    : offer.profile.workspaceKinds.some((kind) => kind !== "packet_only")
+}
+
+function offerHostsPlace(
+  offer: ExecutionSurfaceOffer,
+  need: Pick<OfferNeed, "place" | "localComputerId">,
+) {
+  const choice = need.place
+  return (
+    offer.profile.place.placeId === choice.placeId &&
+    (choice.host === undefined ||
+      offer.targetComputer.computerId === choice.host.computerId) &&
+    (need.localComputerId === undefined ||
+      offer.targetComputer.computerId === need.localComputerId)
+  )
+}
+
+function workspaceFits(
+  offer: ExecutionSurfaceOffer,
+  declaration: ExecutionWorkspacePreparationDeclaration,
+) {
+  return (
+    offer.profile.supportedWorkspaceIsolationOwners.includes(
+      declaration.workspaceIsolationOwner,
+    ) &&
+    declaration.workspaceKinds.some((kind) =>
+      offer.profile.workspaceKinds.includes(kind),
+    ) &&
+    declaration.compatibleConfinementClasses.includes(
+      offer.profile.confinementClass,
+    )
+  )
+}
+
+function offerRefusals(offer: ExecutionSurfaceOffer, need: AttemptNeed) {
+  return Effect.gen(function* () {
+    const { binding } = need
+    const failures: Array<ExecutionSurfaceMissingPredicate> = []
+    const reject = (
+      code: ExecutionSurfaceMissingPredicate["code"],
+      required: string,
+      observed: string,
+    ) => failures.push(missing(offer.offerId, code, required, observed))
+    if (
+      !offerHostsPlace(offer, need) ||
+      (need.stage === "select" &&
+        !servesPlacement(offer, need.placement.packet))
+    ) {
+      reject(
+        "place_not_offered",
+        need.place.placeId,
+        offer.profile.place.placeId,
+      )
+      return failures
+    }
+    if (need.stage === "select") {
+      const { decidedAt } = need
+      if (offer.issuedAt > decidedAt)
+        reject("offer_not_yet_issued", `<=${decidedAt}`, offer.issuedAt)
+      if (offer.capacity.observedAt > decidedAt)
+        reject(
+          "capacity_observation_future",
+          `<=${decidedAt}`,
+          offer.capacity.observedAt,
+        )
+      if (offer.expiresAt <= decidedAt)
+        reject("offer_expired", `>${decidedAt}`, offer.expiresAt)
+      if (
+        offer.lawFrontierDigest !==
+        need.binding.taskSeat.lawFrontier.lawFrontierDigest
+      )
+        reject(
+          "seat_frontier_mismatch",
+          need.binding.taskSeat.lawFrontier.lawFrontierDigest,
+          offer.lawFrontierDigest,
+        )
+      const sized = spaceVmSizeAttemptCapacity({
+        vmSize: need.vmSize ?? null,
+        confinementClass: offer.profile.confinementClass,
+        placeCapabilities: offer.profile.placeCapabilities,
+      })
+      const requiredSlots = sized?.slots ?? 1
+      const room = need.room?.(offer) ?? null
+      if (room !== null && room < requiredSlots)
+        reject(
+          "capacity_insufficient",
+          `attempts:${requiredSlots}`,
+          `attempts:${room}`,
+        )
+      if (sized !== null && !sized.fits)
+        reject(
+          "capacity_insufficient",
+          `vmSize:${sized.cpuMillis}m/${sized.memoryBytes}`,
+          `maximumAttemptCapacity:${offer.profile.placeCapabilities?.maximumAttemptCapacity?.cpuMillis ?? 0}m/${offer.profile.placeCapabilities?.maximumAttemptCapacity?.memoryBytes ?? 0}`,
+        )
+    }
+    for (const placeRequirements of [
+      binding.runtimePackRequirementPlan?.placeRequirements,
+      ...(need.placeRequirements ?? []),
+    ]) {
+      if (placeRequirements === undefined) continue
+      for (const mismatch of placeRequirementMismatches({
+        requirements: placeRequirements,
+        computerId: offer.targetComputer.computerId,
+        ...offer.profile,
+      }))
+        reject(
+          "place_requirement_unsatisfied",
+          mismatch.required,
+          mismatch.observed,
+        )
+    }
+    const asOwner = offer.profile.confinementClass === "unconfined"
+    const directNetwork =
+      need.directNetworkRequired === true || need.directNetworkPosture === true
+    if (
+      need.directNetworkRequired === true &&
+      offer.profile.claims.network.direct !== "ambient"
+    )
+      reject(
+        "place_requirement_unsatisfied",
+        DIRECT_NETWORK_UNAVAILABLE,
+        `network:${offer.profile.claims.network.direct}`,
+      )
+    if (
+      need.stage === "launch" &&
+      need.directNetworkPosture === true &&
+      offer.profile.claims.network.direct !== "ambient" &&
+      !(offer.profile.placeCapabilities?.devices ?? []).includes(
+        EXECUTION_DIRECT_NETWORK_DEVICE,
+      )
+    )
+      reject(
+        "place_requirement_unsatisfied",
+        DIRECT_NETWORK_UNAVAILABLE,
+        `network:${offer.profile.claims.network.direct}`,
+      )
+    const requirement = yield* attemptRequirement({
+      artifact: need.artifact,
+      asOwner,
+      directNetwork,
+    }).pipe(
+      Effect.catch(() =>
+        Effect.succeed<ExecutionConfinementRequirement | null>(null),
+      ),
+    )
+    if (requirement === null)
+      reject(
+        "place_requirement_unsatisfied",
+        "custody:compatible",
+        "custody:conflict",
+      )
+    else {
+      if (
+        !executionConfinementClassSatisfies({
+          actual: offer.profile.confinementClass,
+          minimum: requirement.minimumClass,
+        })
+      )
+        reject(
+          "place_requirement_unsatisfied",
+          `confinement:${requirement.minimumClass}`,
+          `confinement:${offer.profile.confinementClass}`,
+        )
+      if (
+        !executionClaimsSatisfy({
+          claims: offer.profile.claims,
+          requirement,
+        })
+      )
+        reject(
+          "place_requirement_unsatisfied",
+          "claims:required",
+          "claims:insufficient",
+        )
+      if (
+        !offer.profile.supportedCustodies.some((custody) =>
+          requirement.acceptedCustodies.includes(custody),
+        )
+      )
+        reject(
+          "place_requirement_unsatisfied",
+          `custody:${requirement.acceptedCustodies.join(",")}`,
+          `custody:${offer.profile.supportedCustodies.join(",")}`,
+        )
+    }
+    if (need.workspace !== undefined && !workspaceFits(offer, need.workspace))
+      reject(
+        "place_requirement_unsatisfied",
+        `workspace:${need.workspace.workspaceIsolationOwner}`,
+        `workspace:${offer.profile.supportedWorkspaceIsolationOwners.join(",")}`,
+      )
+    if (need.stage !== "select") return failures
+    const { decidedAt, costs } = need
+    for (const requiredPack of binding.runtimePackRequirementPlan
+      ?.requirements ?? []) {
+      if (offer.profile.runtimePackSupplyBoundary === "place_guest") {
+        if (suppliedByGuestRuntime(requiredPack)) continue
+        const guestTarget = offer.profile.runtimePackGuestSupply?.guestTarget
+        const source =
+          guestTarget === undefined
+            ? null
+            : (need.vmSetupGuestInstallSources?.find(
+                (decision) =>
+                  decision.offerIds.includes(offer.offerId) &&
+                  decision.packId === requiredPack.packId &&
+                  decision.entrypoint === requiredPack.entrypoint,
+              )?.source ?? null)
+        if (source === null)
+          reject(
+            "runtime_pack_unavailable",
+            `${requiredPack.packId}@${requiredPack.versionRange}:${requiredPack.entrypoint}`,
+            guestTarget === undefined || pluginVmSetupRunsOnGuest(guestTarget)
+              ? "not installed by a plugin's VM setup section"
+              : `no ${guestTarget.platform} build to copy into the guest and no plugin's VM setup section names it`,
+          )
+        continue
+      }
+      const offered = offer.profile.runtimePackAvailability.filter(
+        (pack) => pack.packId === requiredPack.packId,
+      )
+      const available = offered.find(
+        (pack) =>
+          pack.version !== null &&
+          ["available", "acquisition_required", "acquiring"].includes(
+            pack.state,
+          ) &&
+          Bun.semver.satisfies(pack.version, requiredPack.versionRange),
+      )
+      if (!available)
+        reject(
+          "runtime_pack_unavailable",
+          `${requiredPack.packId}@${requiredPack.versionRange}:${requiredPack.entrypoint}`,
+          offered.length === 0
+            ? "absent on selected surface"
+            : `${offered
+                .map((pack) =>
+                  pack.version === null
+                    ? pack.state
+                    : `${pack.state}@${pack.version}`,
+                )
+                .join(",")} on selected surface`,
+        )
+    }
+    if (
+      !need.placement.packet &&
+      (offer.ownerPresence.kind !== "present" ||
+        offer.ownerPresence.expiresAt <= decidedAt)
+    )
+      reject("owner_presence_missing", "present", offer.ownerPresence.kind)
+    if (
+      !costs.allowedCostClasses.includes(offer.cost.costClass) ||
+      offer.cost.priceMicrosPerHour > costs.maximumPriceMicrosPerHour
+    )
+      reject(
+        "cost_refused",
+        `${costs.allowedCostClasses.join(",")}<=${costs.maximumPriceMicrosPerHour}`,
+        `${offer.cost.costClass}:${offer.cost.priceMicrosPerHour}`,
+      )
+    return failures
+  })
+}
+
+export function offersHostingPlace(
+  offers: ReadonlyArray<ExecutionSurfaceOffer>,
+  need: Pick<SelectionNeed, "place" | "localComputerId" | "placement">,
+) {
+  return offers.filter(
+    (offer) =>
+      offerHostsPlace(offer, need) &&
+      servesPlacement(offer, need.placement.packet),
+  )
+}
+
+function rankingValue(
+  criterion: ExecutionSurfaceRankingCriterion,
+  offer: ExecutionSurfaceOffer,
+  binding: PlacementBinding,
+) {
+  switch (criterion) {
+    case "seat_proximity":
+      return offer.targetComputer.computerId ===
+        binding.taskSeat.holderComputer.computerId
+        ? 0
+        : 1
+    case "cost":
+      return offer.cost.priceMicrosPerHour
+    case "presence_stability":
+      return offer.ownerPresence.kind === "present"
+        ? -Date.parse(offer.ownerPresence.expiresAt)
+        : Number.MAX_SAFE_INTEGER
+    default: {
+      const exhaustive: never = criterion
+      return exhaustive
+    }
+  }
+}
+
+function compareOffers(
+  left: ExecutionSurfaceOffer,
+  right: ExecutionSurfaceOffer,
+  binding: PlacementBinding,
+  policy: ExecutionSurfacePlacementPolicy,
+  preferredOfferGroups: ReadonlyArray<ReadonlyArray<string>> = [],
+) {
+  const preferenceRank = (offer: ExecutionSurfaceOffer) => {
+    const index = preferredOfferGroups.findIndex((group) =>
+      group.includes(offer.offerId),
+    )
+    return index < 0 ? preferredOfferGroups.length : index
+  }
+  const hostPreference = preferenceRank(left) - preferenceRank(right)
+  if (hostPreference !== 0) return hostPreference
+  for (const criterion of policy.ranking) {
+    const difference =
+      rankingValue(criterion, left, binding) -
+      rankingValue(criterion, right, binding)
+    if (difference !== 0) return difference
+  }
+  return (
+    compareCanonicalText(left.offerId, right.offerId) ||
+    left.generation - right.generation
+  )
+}
+
+export function planCapabilityPlacement(
+  input: Omit<SelectionNeed, "costs" | "placeRequirements"> & {
+    readonly offers: ReadonlyArray<ExecutionSurfaceOffer>
+    readonly policy: ExecutionSurfacePlacementPolicy
+    readonly preferredOfferGroups?: ReadonlyArray<ReadonlyArray<string>>
+    readonly pinnedPlaceDeclared?: boolean
+  },
+) {
+  return Effect.gen(function* () {
+    const consideredOfferIds = ordered(
+      input.offers.map(({ offerId }) => offerId),
+    )
+    const { bindingContentAddress: _bindingContentAddress, ...bindingBody } =
+      input.binding
+    const { policyFingerprint: _policyFingerprint, ...policyBody } =
+      input.policy
+    const bindingContentAddress =
+      yield* executionSurfacePlacementContentAddress(
+        placementBindingNamespace(input.binding),
+        bindingBody,
+      )
+    const policyFingerprint = yield* executionSurfacePlacementContentAddress(
+      EXECUTION_SURFACE_PLACEMENT_POLICY_SCHEMA_VERSION,
+      policyBody,
+    )
+    const bindingMismatch =
+      input.binding.bindingContentAddress !== bindingContentAddress ||
+      input.policy.policyFingerprint !== policyFingerprint ||
+      !placementMatchesSeat(input)
+    const evaluated = yield* Effect.forEach(input.offers, (offer) =>
+      offerRefusals(offer, {
+        ...input,
+        stage: "select",
+        costs: input.policy,
+        placeRequirements: input.policy.placeRequirements,
+      }).pipe(Effect.map((failures) => ({ offer, failures }))),
+    )
+    const failures = evaluated
+      .flatMap(({ failures }) => failures)
+      .sort((left, right) =>
+        compareCanonicalText(
+          `${left.offerId}\0${left.code}\0${left.required}\0${left.observed}`,
+          `${right.offerId}\0${right.code}\0${right.required}\0${right.observed}`,
+        ),
+      )
+    const pinnedEnvironment = input.place
+    const pinnedPlaceId = pinnedEnvironment.placeId
+    const computerAbsent =
+      pinnedEnvironment.host !== undefined || input.pinnedPlaceDeclared === true
+    if (
+      !input.offers.some(
+        (offer) =>
+          offer.profile.place.placeId === pinnedPlaceId &&
+          (pinnedEnvironment.host === undefined ||
+            offer.targetComputer.computerId ===
+              pinnedEnvironment.host.computerId),
+      )
+    )
+      failures.push(
+        computerAbsent
+          ? missing(
+              `place:${pinnedPlaceId}`,
+              "owner_presence_missing",
+              "present",
+              "absent",
+            )
+          : missing(
+              `place:${pinnedPlaceId}`,
+              "place_not_offered",
+              "offered",
+              "absent",
+            ),
+      )
+    if (bindingMismatch) {
+      failures.unshift(
+        missing(
+          `binding:${input.binding.bindingId}`,
+          "binding_mismatch",
+          input.placement.spaceId,
+          input.binding.bindingContentAddress,
+        ),
+      )
+    }
+    const eligible = bindingMismatch
+      ? []
+      : evaluated
+          .filter(({ failures: offerFailures }) => offerFailures.length === 0)
+          .map(({ offer }) => offer)
+          .sort((left, right) =>
+            compareOffers(
+              left,
+              right,
+              input.binding,
+              input.policy,
+              input.preferredOfferGroups,
+            ),
+          )
+    const shared = {
+      schemaVersion: EXECUTION_SURFACE_PLACEMENT_SCHEMA_VERSION,
+      bindingContentAddress: input.binding.bindingContentAddress,
+      policyFingerprint: input.policy.policyFingerprint,
+      consideredOfferIds,
+      decidedAt: input.decidedAt,
+    }
+    if (eligible.length === 0) {
+      const body = {
+        ...shared,
+        kind: "missing_predicates" as const,
+        missingPredicates:
+          failures.length > 0
+            ? failures
+            : [
+                missing(
+                  "offer:none",
+                  "place_not_offered",
+                  "surface_offer",
+                  "absent",
+                ),
+              ],
+      }
+      const contentAddress = yield* executionSurfacePlacementContentAddress(
+        "outer.execution-surface-missing-predicates.v1",
+        body,
+      )
+      return yield* Effect.try(() =>
+        decodeExecutionSurfacePlacementResult({
+          ...body,
+          contentAddress,
+        }),
+      )
+    }
+    const selected = eligible[0]!
+    const body = {
+      ...shared,
+      kind: "selected_offer" as const,
+      proposalId: `surface-proposal:${input.binding.bindingId}`,
+      selectedOffer: {
+        offerId: selected.offerId,
+        generation: selected.generation,
+        payloadSha256: selected.payloadSha256,
+        targetComputer: selected.targetComputer,
+        providerId: selected.profile.providerId,
+        providerFingerprint: selected.profile.providerFingerprint,
+        declaredProviderFingerprint:
+          selected.profile.declaredProviderFingerprint,
+        profileId: selected.profile.profileId,
+        profileFingerprint: selected.profile.profileFingerprint,
+      },
+      refusals: failures,
+    }
+    const contentAddress = yield* executionSurfacePlacementContentAddress(
+      EXECUTION_SURFACE_SELECTED_OFFER_SCHEMA_VERSION,
+      body,
+    )
+    return yield* Effect.try(() =>
+      decodeExecutionSurfacePlacementResult({
+        ...body,
+        contentAddress,
+      }),
+    )
+  })
+}

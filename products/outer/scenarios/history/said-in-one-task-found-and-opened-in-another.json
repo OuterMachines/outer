@@ -1,0 +1,421 @@
+{
+  "id": "said-in-one-task-found-and-opened-in-another",
+  "lane": "L2",
+  "budgetMs": 290000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "history",
+    "shows": "A Task says a sentence holding a made-up word and ends its turn done in the sandbox. A second Task in the sandbox finds that sentence with one search_history call, whose answer names the first Task and the position of its reply; one read_task call with that taskId and around that position hands it the transcript window holding the sentence; and one query_history call answers which Task's reply held the word, naming the first Task"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "hs-said",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "hs-said",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "hs-said",
+                "goal": {
+                  "statement": "Say the code word once, then finish. [hs-said]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "hs-said-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "hs-said"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "hs-said-running",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "hs-said"
+        }
+      },
+      "retain": "/attempt/placeId",
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "hs-said-says",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "hs-said-request"
+        },
+        "actions": [
+          {
+            "say": "The lighthouse keeper's code word is zebracornfive and it opens the north door."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "hs-said-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "hs-said"
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    },
+    {
+      "id": "hs-finder",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "hs-finder",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "hs-finder",
+                "goal": {
+                  "statement": "Find what the lighthouse keeper said earlier. [hs-finder]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "hs-finder-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "hs-finder"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "hs-finder-running",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "hs-finder"
+        }
+      },
+      "retain": "/attempt/placeId",
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "hs-finder-searches",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "hs-finder-request"
+        },
+        "actions": [
+          {
+            "tool": "search_history",
+            "input": {
+              "query": "zebracornfive"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "hs-finder-found",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "hs-finder"
+        },
+        "match": {
+          "messageIncludes": [
+            {
+              "$binding": "hs-said"
+            },
+            "[zebracornfive]"
+          ]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "hs-finder-opens",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "hs-finder-found"
+        },
+        "actions": [
+          {
+            "tool": "read_task",
+            "input": {
+              "taskId": {
+                "fromToolResult": "\"taskId\":\"(task:[^\"]+)\",\"position\""
+              },
+              "around": {
+                "fromToolResult": "\"position\":(\\d+)"
+              }
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "hs-finder-read",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "hs-finder"
+        },
+        "match": {
+          "messageIncludes": [
+            "transcript characters of task",
+            "code word is zebracornfive and it opens the north door"
+          ]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "hs-finder-queries",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "hs-finder-read"
+        },
+        "actions": [
+          {
+            "tool": "query_history",
+            "input": {
+              "sql": "SELECT task_id AS hs_task, kind AS hs_kind FROM entries WHERE text LIKE '%zebracornfive%' AND kind = 'reply'"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "hs-finder-answered",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "hs-finder"
+        },
+        "match": {
+          "messageIncludes": [
+            "\"hs_task\"",
+            {
+              "$binding": "hs-said"
+            }
+          ]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "hs-finder-finishes",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "hs-finder-answered"
+        },
+        "actions": [
+          {
+            "say": "It was zebracornfive."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "hs-finder-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "hs-finder"
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    }
+  ]
+}

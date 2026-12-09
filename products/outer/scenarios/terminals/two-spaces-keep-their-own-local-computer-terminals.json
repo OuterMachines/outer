@@ -1,0 +1,754 @@
+{
+  "id": "two-spaces-keep-their-own-local-computer-terminals",
+  "lane": "L2",
+  "budgetMs": 300000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "terminals",
+    "shows": "Each Space has its own terminals host on the Local Computer: outer terminal ls in one Space lists only its own terminals, and turning the plugin off in the other Space ends only that Space's terminals"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "a2s-space",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.create",
+        "input": {
+          "body": {
+            "slug": "second",
+            "displayName": "Second"
+          }
+        },
+        "timeoutMs": 60000,
+        "select": "/data/space/id"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "a2s-second-local",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.enable",
+        "input": {
+          "path": {
+            "pluginId": "local-computer"
+          },
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "commandId": "a2s-second-local",
+            "reason": "isolated scripted model scenario",
+            "occurredAt": "2026-11-27T00:00:00.000Z",
+            "space": "second"
+          }
+        },
+        "select": "/data/action"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "enable"
+          }
+        }
+      ]
+    },
+    {
+      "id": "a2s-attach-sandbox",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "second"
+          },
+          "body": {
+            "kind": "attach_place",
+            "placeId": "local-computer-sandboxed"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "a2s-sandbox-asks",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "second"
+          },
+          "body": {
+            "kind": "configure_place_permissions",
+            "placeId": "local-computer-sandboxed",
+            "choice": "ask_for_approval",
+            "commandRules": []
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "a2s-sandbox-default",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "second"
+          },
+          "body": {
+            "kind": "set_default_place",
+            "placeId": "local-computer-sandboxed"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "a2s-detach-own",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "second"
+          },
+          "body": {
+            "kind": "detach_place",
+            "placeId": "local-computer"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "a2s-only-sandbox",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.get",
+        "input": {
+          "path": {
+            "spaceSlug": "second"
+          }
+        },
+        "select": "/data/places"
+      },
+      "assert": [
+        {
+          "pointer": "/*/placeId",
+          "expect": {
+            "equals": [
+              "local-computer-sandboxed",
+              "local-computer-unsafe",
+              "local-computer"
+            ]
+          }
+        },
+        {
+          "pointer": "/*/attached",
+          "expect": {
+            "equals": [true, false, false]
+          }
+        }
+      ]
+    },
+    {
+      "id": "a2s-second-anthropic",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.enable",
+        "input": {
+          "path": {
+            "pluginId": "anthropic"
+          },
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "commandId": "a2s-second-anthropic",
+            "reason": "isolated scripted model scenario",
+            "occurredAt": "2026-11-27T00:00:00.000Z",
+            "space": "second"
+          }
+        },
+        "select": "/data/action"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "enable"
+          }
+        }
+      ]
+    },
+    {
+      "id": "a2s-second-pi",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.enable",
+        "input": {
+          "path": {
+            "pluginId": "pi"
+          },
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "commandId": "a2s-second-pi",
+            "reason": "isolated scripted model scenario",
+            "occurredAt": "2026-11-27T00:00:00.000Z",
+            "space": "second"
+          }
+        },
+        "select": "/data/action"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "enable"
+          }
+        }
+      ]
+    },
+    {
+      "id": "a2s-second-execution",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "second"
+          },
+          "body": {
+            "kind": "select_execution",
+            "choiceId": "[\"pi\",\"pi-model\",\"anthropic:claude-haiku-4-5\"]"
+          }
+        },
+        "select": "/data/selectedChoiceId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "a2s-hello",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "turns.submit",
+        "input": {
+          "body": {
+            "idempotencyKey": "a2s-hello",
+            "to": {
+              "kind": "space",
+              "spaceId": {
+                "$binding": "a2s-space"
+              }
+            },
+            "submission": {
+              "kind": "prompt",
+              "parts": [
+                {
+                  "kind": "text",
+                  "text": "Hello."
+                }
+              ]
+            },
+            "requestedAt": "2026-11-27T00:00:00.000Z"
+          }
+        },
+        "select": "/data/outcome"
+      },
+      "retain": "",
+      "assert": [
+        {
+          "pointer": "/rootId",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "a2s-hello-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "a2s-hello",
+          "pointer": "/rootId"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "a2s-hello-reply",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "a2s-hello-request"
+        },
+        "actions": {
+          "$binding": "harness",
+          "pointer": "/outer/message/actions"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "a2s-hello-sent",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "a2s-hello",
+          "pointer": "/rootId"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "a2s-hello-done",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "a2s-hello-sent"
+        },
+        "actions": [
+          {
+            "say": "Hello."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "a2s-attach-own",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "second"
+          },
+          "body": {
+            "kind": "attach_place",
+            "placeId": "local-computer"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "a2s-attach-place",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "attach_place",
+            "placeId": "local-computer"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "a2s-open-first",
+      "operation": "env.outer",
+      "input": {
+        "args": [
+          "terminal",
+          "open",
+          "--space",
+          "scenarios",
+          "--place",
+          "local-computer",
+          "--label",
+          "a2s-first",
+          "--",
+          "sleep 900"
+        ],
+        "timeoutMs": 40000
+      },
+      "assert": [
+        {
+          "pointer": "/exitCode",
+          "expect": {
+            "equals": 0
+          }
+        },
+        {
+          "pointer": "/stdout",
+          "expect": {
+            "contains": "(a2s-first) in "
+          }
+        }
+      ]
+    },
+    {
+      "id": "a2s-open-second",
+      "operation": "env.outer",
+      "input": {
+        "args": [
+          "terminal",
+          "open",
+          "--space",
+          "second",
+          "--place",
+          "local-computer",
+          "--label",
+          "a2s-second",
+          "--",
+          "sleep 900"
+        ],
+        "timeoutMs": 40000
+      },
+      "assert": [
+        {
+          "pointer": "/exitCode",
+          "expect": {
+            "equals": 0
+          }
+        },
+        {
+          "pointer": "/stdout",
+          "expect": {
+            "contains": "(a2s-second) in "
+          }
+        }
+      ]
+    },
+    {
+      "id": "a2s-ls-first",
+      "operation": "env.outer",
+      "input": {
+        "args": ["terminal", "ls", "--space", "scenarios"],
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/stdout",
+          "expect": {
+            "contains": "(a2s-first) in "
+          }
+        },
+        {
+          "pointer": "/stdout",
+          "expect": {
+            "matches": "^(?![\\s\\S]*a2s-second)[\\s\\S]*$"
+          }
+        }
+      ]
+    },
+    {
+      "id": "a2s-ls-second",
+      "operation": "env.outer",
+      "input": {
+        "args": ["terminal", "ls", "--space", "second"],
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/stdout",
+          "expect": {
+            "contains": "(a2s-second) in "
+          }
+        },
+        {
+          "pointer": "/stdout",
+          "expect": {
+            "matches": "^(?![\\s\\S]*a2s-first)[\\s\\S]*$"
+          }
+        }
+      ]
+    },
+    {
+      "id": "a2s-second-off",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.disable",
+        "input": {
+          "path": {
+            "pluginId": "terminals"
+          },
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "commandId": "a2s-second-off",
+            "reason": "isolated scripted model scenario",
+            "occurredAt": "2026-11-27T00:00:00.000Z",
+            "space": "second"
+          }
+        },
+        "select": "/data/action"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "disable"
+          }
+        }
+      ]
+    },
+    {
+      "id": "a2s-retired",
+      "operation": "wait",
+      "input": {
+        "kind": "log",
+        "match": "Terminals was turned off in second: its server in local-computer ended",
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/lines/0",
+          "expect": {
+            "contains": "its server in local-computer ended 1 things it held."
+          }
+        }
+      ]
+    },
+    {
+      "id": "a2s-ls-still",
+      "operation": "env.outer",
+      "input": {
+        "args": ["terminal", "ls", "--space", "scenarios"],
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/stdout",
+          "expect": {
+            "contains": "(a2s-first) in "
+          }
+        },
+        {
+          "pointer": "/stdout",
+          "expect": {
+            "contains": ": running sleep"
+          }
+        }
+      ]
+    },
+    {
+      "id": "a2s-close-first",
+      "operation": "env.outer",
+      "input": {
+        "args": ["terminal", "close", "a2s-first", "--space", "scenarios"],
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/exitCode",
+          "expect": {
+            "equals": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "a2s-hello-cancel",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.cancel",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "a2s-hello",
+              "pointer": "/rootId"
+            }
+          },
+          "body": {
+            "reason": "The person is done with it",
+            "key": "a2s-hello-cancel"
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "a2s-hello-canceled",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "a2s-hello",
+          "pointer": "/rootId"
+        },
+        "settled": true,
+        "timeoutMs": 10000
+      },
+      "retain": "/task/outcome",
+      "assert": [
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "a2s-detach-own-again",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "second"
+          },
+          "body": {
+            "kind": "detach_place",
+            "placeId": "local-computer"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "a2s-detach-place",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "detach_place",
+            "placeId": "local-computer"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    }
+  ]
+}

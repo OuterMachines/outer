@@ -1,0 +1,817 @@
+{
+  "id": "member-request-is-reviewed-by-their-own-reviewer",
+  "lane": "L2",
+  "budgetMs": 300000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment",
+    "member-reads-the-shared-space has made the second person a member of scenarios",
+    "member-work-waits-for-a-place-that-runs-it has let people in scenarios run work in the owner's sandbox"
+  ],
+  "artifacts": {
+    "suite": "shared-space",
+    "shows": "In the shared Space under Approve for me, with the memory plugin on, the member's own Task plans and runs, and a command of it is reviewed by a child of the member's own standing Reviewer, which the Space declares for that member in the model-only place: the review runs there with only its read-only checks while nothing is pending on the Reviewer, so no approval for it to run on the owner's computer was asked, and the member's read of their own Task's authorizations shows nothing waiting on them; the owner's own Reviewer is a different Task and is not the review's parent; the approval answers the request, the command runs in the sandbox and the Task ends its turn done",
+    "guards": "A request's reviewer was looked up among the plugins of the asker's own Spaces, which never hold a Space the asker is only a member of, so a member's request reached the member with no review. The memory plugin's notes were read as the member, whom the Space's Folders refuse, so every member Attempt in a Space with memory on failed while it was planned. A member's read of their own Task's authorizations was refused, because only the Space's owner was let read a root's authorizations"
+  },
+  "requires": ["space", "harness", "sap-person", "msp-first", "mw-opened"],
+  "steps": [
+    {
+      "id": "mrr-defaults",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "set_defaults",
+            "defaults": {
+              "schemaVersion": "space-execution-defaults.v1",
+              "processorSelection": {
+                "mode": "all"
+              },
+              "default": {
+                "$binding": "harness",
+                "pointer": "/selection"
+              },
+              "permission": {
+                "$binding": "harness",
+                "pointer": "/selection"
+              }
+            }
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "mrr-approve-for-me",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "configure_place_permissions",
+            "placeId": "local-computer-sandboxed",
+            "choice": "approve_for_me",
+            "commandRules": []
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "mrr-task",
+      "operation": "api.invoke",
+      "person": "second",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "mrr-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "mrr-task",
+                "goal": {
+                  "statement": "Edit one file, then run uname into mrr-approved.txt, then finish. [mrr-member-review]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mrr-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["[mrr-member-review]"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 40000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "mrr-running",
+      "operation": "inspect",
+      "person": "second",
+      "input": {
+        "taskId": {
+          "$binding": "mrr-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mrr-asker",
+      "operation": "api.invoke",
+      "person": "second",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "mrr-task"
+            }
+          }
+        },
+        "select": "/data/task/identity/personId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": {
+              "$binding": "sap-person",
+              "pointer": "/contextIdentityId"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "mrr-edit-checkout",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "mrr-request", "pointer": "/0/requestId" },
+        "actions": {
+          "$binding": "harness",
+          "pointer": "/outer/checkout/actions"
+        }
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "mrr-edit-checked-out",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["[mrr-member-review]"],
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
+        },
+        "timeoutMs": 40000
+      },
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }],
+      "retain": "/0/requestId"
+    },
+    {
+      "id": "mrr-edit",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "mrr-edit-checked-out" },
+        "actions": {
+          "$binding": "harness",
+          "pointer": "/native/writeA/actions"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mrr-after-edit",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["[mrr-member-review]"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "mrr-folder",
+      "operation": "wait",
+      "person": "second",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "mrr-task"
+              }
+            }
+          },
+          "select": "/data/task/folderBindings/primaryFolderId"
+        },
+        "pointer": "",
+        "expect": {
+          "present": true
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mrr-command",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "mrr-after-edit",
+          "pointer": "/0/requestId"
+        },
+        "actions": [
+          {
+            "shell": {
+              "$concat": [
+                "cd '",
+                {
+                  "$binding": "mrr-running",
+                  "pointer": "/place/folder"
+                },
+                "/",
+                "folder",
+                "' && rm -f ask-check.old && uname -s > mrr-approved.txt"
+              ]
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mrr-review",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": [
+            "Review this request before it reaches the person",
+            "[mrr-member-review]"
+          ]
+        },
+        "timeoutMs": 40000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "mrr-asking",
+      "operation": "api.invoke",
+      "person": "second",
+      "input": {
+        "operationId": "task.transcript",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "mrr-task"
+            }
+          }
+        },
+        "select": "/data/threads"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "mrr-held",
+      "operation": "api.invoke",
+      "person": "second",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "mrr-asking",
+              "pointer": "/0/taskId"
+            }
+          }
+        },
+        "select": "/data/task"
+      },
+      "assert": [
+        {
+          "pointer": "/external/kind",
+          "expect": {
+            "equals": "request"
+          }
+        },
+        {
+          "pointer": "/external/reviewer/id",
+          "expect": {
+            "equals": "auto-approve"
+          }
+        },
+        {
+          "pointer": "/dependsOn",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/settlement",
+          "expect": {
+            "equals": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "mrr-own-authorizations",
+      "operation": "api.invoke",
+      "person": "second",
+      "input": {
+        "operationId": "task.authorizations",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "mrr-task"
+            }
+          }
+        },
+        "select": "/data"
+      },
+      "assert": [
+        {
+          "pointer": "/rootId",
+          "expect": {
+            "equals": {
+              "$binding": "mrr-task"
+            }
+          }
+        },
+        {
+          "pointer": "/pendingCount",
+          "expect": {
+            "equals": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "mrr-review-task",
+      "operation": "api.invoke",
+      "person": "second",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "mrr-held",
+              "pointer": "/dependsOn/0/taskId"
+            }
+          }
+        },
+        "select": "/data/task"
+      },
+      "assert": [
+        {
+          "pointer": "/tools",
+          "expect": {
+            "equals": [
+              "outer://system/task/callables/exec_command",
+              "outer://system/task/callables/write_stdin",
+              "outer://system/task/callables/view_image",
+              "program_run"
+            ]
+          }
+        },
+        {
+          "pointer": "/place/list/0/placeId",
+          "expect": {
+            "equals": "local-computer-model-only"
+          }
+        },
+        {
+          "pointer": "/lineage/0/relation",
+          "expect": {
+            "equals": "parent"
+          }
+        },
+        {
+          "pointer": "/identity/personId",
+          "expect": {
+            "equals": {
+              "$binding": "sap-person",
+              "pointer": "/contextIdentityId"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "mrr-review-running",
+      "operation": "inspect",
+      "person": "second",
+      "input": {
+        "taskId": {
+          "$binding": "mrr-review-task",
+          "pointer": "/taskId"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-model-only"
+          }
+        },
+        {
+          "pointer": "/attempt/endedAt",
+          "expect": {
+            "present": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "mrr-standing",
+      "operation": "api.invoke",
+      "person": "second",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "mrr-review-task",
+              "pointer": "/lineage/0/taskRef/taskId"
+            }
+          }
+        },
+        "select": "/data/task"
+      },
+      "assert": [
+        {
+          "pointer": "/standing",
+          "expect": {
+            "equals": true
+          }
+        },
+        {
+          "pointer": "/declaration/plugin",
+          "expect": {
+            "equals": "auto-approve"
+          }
+        },
+        {
+          "pointer": "/declaration/member",
+          "expect": {
+            "equals": {
+              "$binding": "sap-person",
+              "pointer": "/contextIdentityId"
+            }
+          }
+        },
+        {
+          "pointer": "/place/list/0/placeId",
+          "expect": {
+            "equals": "local-computer-model-only"
+          }
+        },
+        {
+          "pointer": "/settlement",
+          "expect": {
+            "equals": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "mrr-owner-reviewers",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.list",
+        "input": {
+          "query": {
+            "spaceSlug": "scenarios"
+          }
+        },
+        "select": "/data/task",
+        "filter": {
+          "pointer": "/declaration/member",
+          "equals": {
+            "$binding": "msp-first"
+          }
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/*/declaration/plugin",
+          "expect": {
+            "contains": "auto-approve"
+          }
+        },
+        {
+          "pointer": "/*/taskId",
+          "expect": {
+            "noneEquals": {
+              "$binding": "mrr-standing",
+              "pointer": "/taskId"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "mrr-standing-asks-nothing",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.authorizations",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "mrr-standing",
+              "pointer": "/taskId"
+            }
+          }
+        },
+        "select": "/data"
+      },
+      "assert": [
+        {
+          "pointer": "/pendingCount",
+          "expect": {
+            "equals": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "mrr-author-turn",
+      "operation": "api.invoke",
+      "person": "second",
+      "input": {
+        "operationId": "task.inspection.history",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "mrr-task"
+            }
+          },
+          "query": {
+            "limit": 500
+          }
+        },
+        "select": "/data/items",
+        "filter": {
+          "pointer": "/kind",
+          "equals": "conversation.turn"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "mrr-approve",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "mrr-review",
+          "pointer": "/0/requestId"
+        },
+        "actions": [
+          {
+            "say": "{\"risk_level\":\"low\",\"user_authorization\":\"high\",\"outcome\":\"allow\",\"rationale\":\"The member asked for this command. [mrr-verdict]\"}"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mrr-answered",
+      "operation": "wait",
+      "person": "second",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "mrr-asking",
+                "pointer": "/0/taskId"
+              }
+            }
+          },
+          "select": "/data/task/settlement/externalResult"
+        },
+        "pointer": "/outcome",
+        "expect": {
+          "equals": "answered"
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "/answeredBy/kind",
+          "expect": {
+            "equals": "reviewer"
+          }
+        },
+        {
+          "pointer": "/answeredBy/taskId",
+          "expect": {
+            "equals": {
+              "$binding": "mrr-review-task",
+              "pointer": "/taskId"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "mrr-after-command",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["[mrr-member-review]"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "mrr-ran",
+      "operation": "verify.effect",
+      "input": {
+        "kind": "file",
+        "taskId": {
+          "$binding": "mrr-task"
+        },
+        "path": {
+          "$concat": ["folder", "/mrr-approved.txt"]
+        },
+        "exists": true
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "passed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mrr-done",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "mrr-after-command",
+          "pointer": "/0/requestId"
+        },
+        "actions": [
+          {
+            "say": "Ran it. [mrr-done]"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mrr-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "mrr-task"
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    }
+  ]
+}

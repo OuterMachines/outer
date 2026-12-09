@@ -1,0 +1,410 @@
+{
+  "id": "space-message-delegates",
+  "lane": "L2",
+  "budgetMs": 120000,
+  "prerequisites": [
+    "The harness's configure unit has run: the Space scenarios, the harness, its provider and local-computer, the sandboxed local place, the model hold"
+  ],
+  "artifacts": {
+    "suite": "delegation",
+    "shows": "A message addressed to a bot Space by id is a turn on that Space's conversation root, and that root's Attempt creates a Task in the Space mounted beneath it",
+    "step": "execution-core 4A",
+    "redOnMainBefore": "the fix for delegation from Main"
+  },
+  "requires": ["space", "harness", "ds-pier", "ds-dock"],
+  "steps": [
+    {
+      "id": "sm-message",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "turns.submit",
+        "input": {
+          "body": {
+            "idempotencyKey": "sm-message",
+            "to": {
+              "kind": "space",
+              "spaceId": {
+                "$binding": "ds-pier"
+              }
+            },
+            "submission": {
+              "kind": "prompt",
+              "parts": [
+                {
+                  "kind": "text",
+                  "text": "Create work in Dock and wait for it."
+                }
+              ]
+            },
+            "requestedAt": "2026-10-12T00:00:00.000Z"
+          }
+        },
+        "select": "/data/outcome"
+      },
+      "retain": "",
+      "assert": [
+        {
+          "pointer": "/kind",
+          "expect": {
+            "equals": "task_steered"
+          }
+        },
+        {
+          "pointer": "/spaceId",
+          "expect": {
+            "equals": {
+              "$binding": "ds-pier"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "sm-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "sm-message", "pointer": "/rootId" },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "sm-create",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "sm-request"
+        },
+        "actions": [
+          {
+            "tool": "create_task",
+            "input": {
+              "key": "sm-create",
+              "space": {
+                "$binding": "ds-dock"
+              },
+              "roots": true,
+              "nodes": [
+                {
+                  "key": "sm-work",
+                  "resultsTo": "creator",
+                  "goal": {
+                    "statement": "Work for the conversation in Dock.",
+                    "details": null
+                  },
+                  "place": "local-computer-sandboxed"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sm-continues",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "sm-message", "pointer": "/rootId" },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "sm-waits",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "sm-continues"
+        },
+        "actions": [
+          {
+            "say": "Waiting for Dock."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sm-created",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "sm-message",
+              "pointer": "/rootId"
+            }
+          }
+        },
+        "select": "/data/task/dependsOn"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "sm-created-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "sm-created", "pointer": "/0/taskId" },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "sm-in-dock",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "sm-created",
+          "pointer": "/0/taskId"
+        }
+      },
+      "retain": "/task/taskId",
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/task/spaceId",
+          "expect": {
+            "equals": {
+              "$binding": "ds-dock"
+            }
+          }
+        },
+        {
+          "pointer": "/attempt/attemptId",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sm-created-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "sm-created-request"
+        },
+        "actions": [
+          {
+            "say": "The work in Dock is done."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sm-created-settled",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "settled": true,
+        "taskId": {
+          "$binding": "sm-created",
+          "pointer": "/0/taskId"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/task/outcome",
+      "assert": [
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "sm-woken",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "sm-message", "pointer": "/rootId" },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "sm-woken-attempt",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "sm-message",
+          "pointer": "/rootId"
+        }
+      },
+      "retain": "/attempt/attemptId",
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/attemptId",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sm-woken-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "sm-woken"
+        },
+        "actions": [
+          {
+            "say": "Dock's work is back."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sm-woken-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "sm-message",
+          "pointer": "/rootId"
+        },
+        "attemptId": {
+          "$binding": "sm-woken-attempt"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/attempt/outcome",
+      "assert": [
+        {
+          "pointer": "/attempt/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "sm-quiet",
+      "operation": "model.pending",
+      "input": {
+        "taskId": { "$binding": "sm-message", "pointer": "/rootId" },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/count",
+          "expect": {
+            "equals": 0
+          }
+        }
+      ]
+    }
+  ]
+}

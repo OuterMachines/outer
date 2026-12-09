@@ -1,0 +1,1577 @@
+{
+  "id": "checkout-leaves-a-folder-out",
+  "lane": "L2",
+  "budgetMs": 300000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "core",
+    "shows": "task_files checkout with leaveOut makes a copy without that folder: the sandbox lacks it, read and list show it as the Space's folder has it, a write there needs no checkout and lands with the rest, a stray file a command writes there never reaches the Space's folder, and the change and a deletion elsewhere merge; folders naming a folder inside the Folder leaves out the ones beside it, a later checkout naming more brings them in, and one leaving out a folder already there keeps it and says so",
+    "finding": "The left-out set is recorded with the Task's copy, and seal keeps the base's entries for left-out folders whatever the copy holds there"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "pc-seed",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "pc-seed",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "pc-seed",
+                "goal": {
+                  "statement": "Lay out a monorepo. [pcseed]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pc-s1",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pc-seed"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pc-sw0",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pc-s1"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "write",
+              "path": "folder/package.json",
+              "text": "{\"workspaces\":[\"products/*\"]}\n"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pc-sr0",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pc-seed"
+        },
+        "match": {
+          "messageIncludes": ["folder/package.json on your own branch"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pc-sw1",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pc-sr0"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "write",
+              "path": "folder/products/web/a.txt",
+              "text": "web v1\n"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pc-sr1",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pc-seed"
+        },
+        "match": {
+          "messageIncludes": ["folder/products/web/a.txt on your own branch"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pc-sw2",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pc-sr1"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "write",
+              "path": "folder/products/mobile/m.txt",
+              "text": "mobile v1\n"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pc-sr2",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pc-seed"
+        },
+        "match": {
+          "messageIncludes": ["folder/products/mobile/m.txt on your own branch"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pc-sw3",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pc-sr2"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "write",
+              "path": "folder/products/mobile/deep/n.txt",
+              "text": "deep v1\n"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pc-sr3",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pc-seed"
+        },
+        "match": {
+          "messageIncludes": [
+            "folder/products/mobile/deep/n.txt on your own branch"
+          ]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pc-sw4",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pc-sr3"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "write",
+              "path": "folder/docs/readme.md",
+              "text": "docs v1\n"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pc-sr4",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pc-seed"
+        },
+        "match": {
+          "messageIncludes": ["folder/docs/readme.md on your own branch"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pc-smerge",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pc-sr4"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "merge"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pc-smerged",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pc-seed"
+        },
+        "match": {
+          "messageIncludes": ["Merged your changes into folder"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pc-sdone",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pc-smerged"
+        },
+        "actions": [
+          {
+            "say": "Laid out."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pc-seed-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "pc-seed"
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pc-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "pc-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "pc-task",
+                "goal": {
+                  "statement": "Change the web product only. [pctask]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pc-t1",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pc-task"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pc-co",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pc-t1"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "checkout",
+              "folders": ["folder"],
+              "leaveOut": ["folder/products/mobile"]
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pc-cod",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pc-task"
+        },
+        "match": {
+          "messageIncludes": ["Left out of folder/: products/mobile"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pc-ls",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pc-cod"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "ls folder/products; ls folder/products/mobile 2>&1; cat folder/package.json; echo pc-ls-done"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pc-lsd",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pc-task"
+        },
+        "match": {
+          "messageIncludes": ["No such file", "workspaces", "pc-ls-done"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pc-read-out",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pc-lsd"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "read",
+              "path": "folder/products/mobile/m.txt"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pc-read-outd",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pc-task"
+        },
+        "match": {
+          "messageIncludes": ["mobile v1", "checkout does not hold it"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pc-list",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pc-read-outd"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "list",
+              "path": "folder/products"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pc-listd",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pc-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "Not in the checkout, so shown as the Space's folder has it now: folder/products/mobile/"
+          ]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pc-write-out",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pc-listd"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "write",
+              "path": "folder/products/mobile/x.txt",
+              "text": "x"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pc-write-outd",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pc-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "Made folder/products/mobile/x.txt on your own branch of folder/",
+            "No file was copied"
+          ]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pc-cmd",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pc-write-outd"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "echo web v2 > folder/products/web/a.txt; mkdir -p folder/products/mobile; echo stray > folder/products/mobile/stray.txt; rm folder/docs/readme.md; rmdir folder/docs; echo pc-cmd-done"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pc-cmdd",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pc-task"
+        },
+        "match": {
+          "messageIncludes": ["pc-cmd-done"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pc-merge",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pc-cmdd"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "merge"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pc-merged",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pc-task"
+        },
+        "match": {
+          "messageIncludes": ["Merged your changes into folder"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pc-tdone",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pc-merged"
+        },
+        "actions": [
+          {
+            "say": "Changed the web product."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pc-task-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "pc-task"
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pc-reader",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "pc-reader",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "pc-reader",
+                "goal": {
+                  "statement": "Read the folder. [pcread]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pc-r1",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pc-reader"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pc-rr0",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pc-r1"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "read",
+              "path": "folder/products/mobile/m.txt",
+              "origin": true
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pc-rd0",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pc-reader"
+        },
+        "match": {
+          "messageIncludes": ["mobile v1"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pc-rr1",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pc-rd0"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "read",
+              "path": "folder/products/mobile/deep/n.txt",
+              "origin": true
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pc-rd1",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pc-reader"
+        },
+        "match": {
+          "messageIncludes": ["deep v1"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pc-rr2",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pc-rd1"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "read",
+              "path": "folder/products/web/a.txt",
+              "origin": true
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pc-rd2",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pc-reader"
+        },
+        "match": {
+          "messageIncludes": ["web v2"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pc-rrx",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pc-rd2"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "read",
+              "path": "folder/products/mobile/x.txt",
+              "origin": true
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pc-rdx",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pc-reader"
+        },
+        "match": {
+          "messageIncludes": ["products/mobile/x.txt, lines 1 to 1 of 1"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pc-rr3",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pc-rdx"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "read",
+              "path": "folder/products/mobile/stray.txt",
+              "origin": true
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pc-rd3",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pc-reader"
+        },
+        "match": {
+          "messageIncludes": ["does not exist in the Space's folder"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pc-rr4",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pc-rd3"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "read",
+              "path": "folder/docs/readme.md",
+              "origin": true
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pc-rd4",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pc-reader"
+        },
+        "match": {
+          "messageIncludes": ["does not exist in the Space's folder"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pc-rdone",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pc-rd4"
+        },
+        "actions": [
+          {
+            "say": "Read it."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pc-reader-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "pc-reader"
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pc-widen",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "pc-widen",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "pc-widen",
+                "goal": {
+                  "statement": "Bring the mobile product in later. [pcwiden]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pc-w1",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pc-widen"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pc-keep",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pc-w1"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "checkout",
+              "folders": ["folder/products/web"]
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pc-kept",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pc-widen"
+        },
+        "match": {
+          "messageIncludes": ["Left out of folder/: ", "products/mobile"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pc-bring",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pc-kept"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "checkout",
+              "folders": "all"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pc-brought",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pc-widen"
+        },
+        "match": {
+          "messageIncludes": ["Brought into folder/: products/mobile"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pc-cat",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pc-brought"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "cat folder/products/mobile/m.txt folder/products/mobile/deep/n.txt; echo pc-cat-done"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pc-catd",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pc-widen"
+        },
+        "match": {
+          "messageIncludes": ["mobile v1", "deep v1", "pc-cat-done"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pc-narrow",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pc-catd"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "checkout",
+              "folders": ["folder"],
+              "leaveOut": ["folder/products/web"]
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pc-narrowd",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pc-widen"
+        },
+        "match": {
+          "messageIncludes": [
+            "products/web of folder/ was checked out there already and stays: a later checkout never removes any"
+          ]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pc-wdone",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pc-narrowd"
+        },
+        "actions": [
+          {
+            "say": "Done."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pc-widen-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "pc-widen"
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,23 @@
+{
+  "name": "@outer/scripted-tailnet-server",
+  "version": "0.10.0",
+  "type": "module",
+  "private": true,
+  "license": "Apache-2.0",
+  "imports": {
+    "#scripted-tailnet/*": "./src/*.ts"
+  },
+  "exports": {
+    ".": {
+      "types": "./src/server.ts",
+      "development": "./src/server.ts",
+      "default": "./src/server.ts"
+    }
+  },
+  "dependencies": {
+    "effect": "catalog:"
+  },
+  "scripts": {
+    "typecheck": "effect-tsgo tsrs --noEmit"
+  }
+}

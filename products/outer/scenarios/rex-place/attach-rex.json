@@ -1,0 +1,104 @@
+{
+  "id": "attach-rex",
+  "lane": "L2",
+  "budgetMs": 90000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment",
+    "The machine has Rex installed: rex on the driver's PATH or in Rex's install in the person's home; without it the first step fails with unavailable",
+    "The rex plugin is listed in the product's marketplace"
+  ],
+  "artifacts": {
+    "suite": "rex-place",
+    "shows": "Rex's server runs on the computer, the person installs the rex plugin, turns it on in the Space and attaches Rex there, asking first before acting; the computer's app places list Rex on this computer, running"
+  },
+  "requires": ["space"],
+  "steps": [
+    {
+      "id": "rx-server",
+      "operation": "env.rex",
+      "input": { "server": "running" },
+      "retain": "/json/api_revision",
+      "assert": [
+        { "pointer": "/exitCode", "expect": { "equals": 0 } },
+        { "pointer": "/json/api_revision", "expect": { "present": true } }
+      ]
+    },
+    {
+      "id": "rx-install",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.install",
+        "input": {
+          "path": { "pluginId": "rex" },
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "commandId": "rx-install",
+            "reason": "rex place journey",
+            "occurredAt": "2026-11-26T00:00:00.000Z"
+          }
+        },
+        "timeoutMs": 30000,
+        "select": "/data/action"
+      },
+      "assert": [{ "pointer": "", "expect": { "equals": "install" } }]
+    },
+    {
+      "id": "rx-enable",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.enable",
+        "input": {
+          "path": { "pluginId": "rex" },
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "commandId": "rx-enable",
+            "reason": "rex place journey",
+            "occurredAt": "2026-11-26T00:00:00.000Z",
+            "space": "scenarios"
+          }
+        },
+        "timeoutMs": 30000,
+        "select": "/data/action"
+      },
+      "assert": [{ "pointer": "", "expect": { "equals": "enable" } }]
+    },
+    {
+      "id": "rx-attach",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.plugins.settings.update",
+        "input": {
+          "path": { "pluginId": "rex" },
+          "body": {
+            "space": "scenarios",
+            "settings": { "places": ["rex"], "permission": "ask" }
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [{ "pointer": "", "expect": { "equals": 200 } }]
+    },
+    {
+      "id": "rx-attached",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "appPlaces.list",
+          "select": "/data/places",
+          "filter": { "pointer": "/pluginId", "equals": "rex" }
+        },
+        "pointer": "/0/state",
+        "expect": { "equals": "running" },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/state",
+      "assert": [
+        { "pointer": "/0/placeId", "expect": { "equals": "rex" } },
+        { "pointer": "/0/name", "expect": { "matches": "^Rex on " } },
+        { "pointer": "/0/kind", "expect": { "equals": "Rex server" } },
+        { "pointer": "/0/spaces/0", "expect": { "present": true } }
+      ]
+    }
+  ]
+}

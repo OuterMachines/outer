@@ -1,0 +1,421 @@
+{
+  "id": "acting-asks-first-and-runs-once-approved",
+  "lane": "L1",
+  "budgetMs": 30000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment",
+    "The attach-rex setup unit has attached Rex on this computer to the Space and its Rex server runs"
+  ],
+  "artifacts": {
+    "suite": "rex-place",
+    "shows": "Under Ask first, a Task's rex call waits on a card that says in words what it will do and names Rex on this computer; nothing exists in Rex until the person approves, and then the tab opens and its command runs"
+  },
+  "requires": ["space", "harness", "rx-attached"],
+  "setup": "rex-place/attach-rex",
+  "steps": [
+    {
+      "id": "ra-ask",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.plugins.settings.update",
+        "input": {
+          "path": {
+            "pluginId": "rex"
+          },
+          "body": {
+            "space": "scenarios",
+            "settings": {
+              "places": ["rex"],
+              "permission": "ask",
+              "readOnly": false
+            }
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "ra-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "ra-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "ra-task",
+                "goal": {
+                  "statement": "Open a tab in Rex once the person approves. [ra]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ra-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ra-task"
+        },
+        "match": {
+          "messageIncludes": ["[ra]"],
+          "toolName": "codemode"
+        },
+        "timeoutMs": 8000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ra-title",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "ra-task"
+            }
+          }
+        },
+        "select": "/data/task/title"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ra-short",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "ra-task"
+            }
+          }
+        },
+        "select": "/data/task/shortId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ra-open",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ra-request"
+        },
+        "actions": [
+          {
+            "tool": "codemode",
+            "input": {
+              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; await call('opened', () => tools.mcp__outer__mcp_rex_rex({ args: [\"run\", \"--label\", \"Approved\", \"--keep-open\", \"--focus=false\", \"--\", \"sh\", \"-c\", \"echo rex-place-approved-$((2*3))\"] })); await call('waited', () => tools.mcp__outer__mcp_rex_rex_look({\"op\": \"wait\", \"block\": \"Approved\", \"for\": \"10s\"})); console.log(out.join('\\n'))"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ra-card",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.authorizations",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "ra-task"
+              }
+            }
+          },
+          "select": "/data"
+        },
+        "pointer": "/pendingCount",
+        "expect": {
+          "equals": 1
+        },
+        "timeoutMs": 6000
+      },
+      "retain": "/items/0/requestId",
+      "assert": [
+        {
+          "pointer": "/items/0/ask",
+          "expect": {
+            "contains": "Open a new tab labelled `Approved` in this Task's Rex session running `sh -c 'echo rex-place-approved-$((2*3))'`, in Rex on "
+          }
+        },
+        {
+          "pointer": "/items/0/ask",
+          "expect": {
+            "contains": "`rex run --label Approved --keep-open --focus=false -- sh -c 'echo rex-place-approved-$((2*3))'`"
+          }
+        },
+        {
+          "pointer": "/items/0/requestId",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ra-nothing-yet",
+      "operation": "env.rex",
+      "input": {
+        "args": [
+          "session",
+          "inspect",
+          {
+            "$concat": [
+              "Outer: ",
+              {
+                "$binding": "ra-title"
+              },
+              " (",
+              {
+                "$binding": "ra-short"
+              },
+              ")"
+            ]
+          },
+          "--json"
+        ]
+      },
+      "retain": "/exitCode",
+      "assert": [
+        {
+          "pointer": "/exitCode",
+          "expect": {
+            "atLeast": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ra-approve",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "internal.spaceThread.answerAsk",
+        "input": {
+          "body": {
+            "scope": {
+              "kind": "root",
+              "rootRef": {
+                "kind": "task",
+                "taskId": {
+                  "$binding": "ra-task"
+                }
+              }
+            },
+            "interactionRequestId": {
+              "$binding": "ra-card"
+            },
+            "response": {
+              "optionId": "approve"
+            }
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ra-ran",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ra-task"
+        },
+        "match": {
+          "messageIncludes": ["waited "]
+        },
+        "timeoutMs": 8000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ra-screen",
+      "operation": "env.rex",
+      "input": {
+        "args": [
+          "capture",
+          "-s",
+          {
+            "$concat": [
+              "Outer: ",
+              {
+                "$binding": "ra-title"
+              },
+              " (",
+              {
+                "$binding": "ra-short"
+              },
+              ")"
+            ]
+          },
+          "-b",
+          "Approved",
+          "--trim"
+        ]
+      },
+      "retain": "/exitCode",
+      "assert": [
+        {
+          "pointer": "/exitCode",
+          "expect": {
+            "equals": 0
+          }
+        },
+        {
+          "pointer": "/stdout",
+          "expect": {
+            "contains": "rex-place-approved-6"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ra-cleared",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.authorizations",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "ra-task"
+            }
+          }
+        },
+        "select": "/data/pendingCount"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "ra-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ra-ran"
+        },
+        "actions": [
+          {
+            "say": "ra-done"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ra-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "ra-task"
+        },
+        "timeoutMs": 6000
+      },
+      "retain": "/task/lifecycle",
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    }
+  ]
+}

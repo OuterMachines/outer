@@ -1,0 +1,292 @@
+{
+  "id": "gateway-the-collective-owns-takes-its-seat",
+  "lane": "L2",
+  "budgetMs": 280000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "shows": "A collective Space stays on its founder's computer until the collective owns a Gateway; a Gateway is the collective's once an admin and that Gateway both sign for it, and the Space's head moves there while the founder's computer is still up; someone who is not an admin cannot enroll one."
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "cg-main",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "gateway.internal.bots.designate",
+        "input": {
+          "path": { "spaceSlug": "scenarios" },
+          "body": {
+            "main": true,
+            "look": { "agentName": "Scenarios", "avatar": null, "color": null }
+          }
+        },
+        "select": "/data/setupFinished"
+      },
+      "assert": [{ "pointer": "", "expect": { "equals": true } }]
+    },
+    {
+      "id": "cg-person",
+      "operation": "env.add-person",
+      "input": { "name": "cg-outsider" },
+      "assert": [
+        { "pointer": "/person", "expect": { "equals": "cg-outsider" } }
+      ]
+    },
+    {
+      "id": "cg-org",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "gateway.internal.collectives.create",
+        "input": {
+          "body": {
+            "schemaVersion": "collective-management.v1",
+            "commandId": "cg-org",
+            "display": { "displayName": "Example Corp" }
+          }
+        },
+        "select": "/data/collective"
+      },
+      "assert": [{ "pointer": "/kind", "expect": { "equals": "collective" } }]
+    },
+    {
+      "id": "cg-space",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "gateway.internal.collective.instantiate",
+        "input": {
+          "body": {
+            "commandId": "cg-space",
+            "owner": { "$binding": "cg-org" },
+            "spaceSlug": "org-space",
+            "displayName": "Org Space"
+          }
+        },
+        "select": "/data/spaceId"
+      },
+      "assert": [{ "pointer": "", "expect": { "present": true } }]
+    },
+    {
+      "id": "cg-pair",
+      "operation": "env.pair",
+      "input": { "name": "second", "timeoutMs": 60000 },
+      "assert": [{ "pointer": "/paired", "expect": { "equals": true } }]
+    },
+    {
+      "id": "cg-first-computer",
+      "operation": "api.get",
+      "input": {
+        "path": "/gateway/v1/computers/pair/info",
+        "select": "/data/data"
+      },
+      "retain": "/computer/identity/computerId",
+      "assert": [
+        {
+          "pointer": "/computer/identity/computerId",
+          "expect": { "present": true }
+        }
+      ]
+    },
+    {
+      "id": "cg-second-computer",
+      "operation": "api.get",
+      "gateway": "second",
+      "input": {
+        "path": "/gateway/v1/computers/pair/info",
+        "select": "/data/data"
+      },
+      "retain": "/computer/identity/computerId",
+      "assert": [
+        {
+          "pointer": "/computer/identity/computerId",
+          "expect": { "present": true }
+        }
+      ]
+    },
+    {
+      "id": "cg-second-holds",
+      "operation": "wait",
+      "gateway": "second",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "gateway.internal.collectives.list",
+          "select": "/data/collectives/*/collective/collectiveContextId"
+        },
+        "pointer": "",
+        "expect": {
+          "contains": {
+            "$binding": "cg-org",
+            "pointer": "/collectiveContextId"
+          }
+        },
+        "timeoutMs": 60000,
+        "retryStatuses": [400, 404, 409, 503]
+      },
+      "assert": [{ "pointer": "", "expect": { "present": true } }]
+    },
+    {
+      "id": "cg-on-the-founders",
+      "operation": "wait",
+      "gateway": "second",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "gateway.internal.accountSettings.get",
+          "filter": { "pointer": "/path", "equals": "computers.json" },
+          "select": "/data/files"
+        },
+        "pointer": "/0/content",
+        "expect": {
+          "contains": {
+            "$concat": [
+              "\"",
+              { "$binding": "cg-space" },
+              "\": \"",
+              { "$binding": "cg-first-computer" },
+              "\""
+            ]
+          }
+        },
+        "timeoutMs": 60000,
+        "retryStatuses": [400, 404, 409, 503]
+      },
+      "assert": [{ "pointer": "", "expect": { "present": true } }]
+    },
+    {
+      "id": "cg-outsider-refused",
+      "operation": "api.invoke",
+      "person": "cg-outsider",
+      "input": {
+        "operationId": "gateway.internal.collectives.setGateway",
+        "input": {
+          "path": {
+            "collectiveContextId": {
+              "$binding": "cg-org",
+              "pointer": "/collectiveContextId"
+            },
+            "computerId": { "$binding": "cg-first-computer" }
+          },
+          "body": {
+            "schemaVersion": "collective-management.v1",
+            "commandId": "cg-outsider",
+            "enrolled": true
+          }
+        }
+      },
+      "expectRefusal": "refused",
+      "assert": [
+        { "pointer": "/error/refusal/code", "expect": { "equals": "refused" } },
+        { "pointer": "/error/refusal/status", "expect": { "equals": 403 } }
+      ]
+    },
+    {
+      "id": "cg-admin-enrolls",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "gateway.internal.collectives.setGateway",
+        "input": {
+          "path": {
+            "collectiveContextId": {
+              "$binding": "cg-org",
+              "pointer": "/collectiveContextId"
+            },
+            "computerId": { "$binding": "cg-second-computer" }
+          },
+          "body": {
+            "schemaVersion": "collective-management.v1",
+            "commandId": "cg-admin-enrolls",
+            "enrolled": true
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [{ "pointer": "", "expect": { "equals": 200 } }]
+    },
+    {
+      "id": "cg-awaits-the-gateway",
+      "operation": "wait",
+      "gateway": "second",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "gateway.internal.collectives.list",
+          "select": "/data/collectives/0/gateways/*/awaiting"
+        },
+        "pointer": "",
+        "expect": { "contains": "gateway" },
+        "timeoutMs": 60000,
+        "retryStatuses": [400, 404, 409, 503]
+      },
+      "assert": [{ "pointer": "", "expect": { "present": true } }]
+    },
+    {
+      "id": "cg-gateway-accepts",
+      "operation": "api.invoke",
+      "gateway": "second",
+      "input": {
+        "operationId": "gateway.internal.collectives.setGateway",
+        "input": {
+          "path": {
+            "collectiveContextId": {
+              "$binding": "cg-org",
+              "pointer": "/collectiveContextId"
+            },
+            "computerId": { "$binding": "cg-second-computer" }
+          },
+          "body": {
+            "schemaVersion": "collective-management.v1",
+            "commandId": "cg-gateway-accepts",
+            "enrolled": true
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [{ "pointer": "", "expect": { "equals": 200 } }]
+    },
+    {
+      "id": "cg-owned",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "gateway.internal.collectives.list",
+          "select": "/data/collectives/0/gateways/*/owned"
+        },
+        "pointer": "",
+        "expect": { "contains": true },
+        "timeoutMs": 30000,
+        "retryStatuses": [400, 404, 409, 503]
+      },
+      "assert": [{ "pointer": "", "expect": { "present": true } }]
+    },
+    {
+      "id": "cg-moved",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "gateway.internal.accountSettings.get",
+          "filter": { "pointer": "/path", "equals": "computers.json" },
+          "select": "/data/files"
+        },
+        "pointer": "/0/content",
+        "expect": {
+          "contains": {
+            "$concat": [
+              "\"",
+              { "$binding": "cg-space" },
+              "\": \"",
+              { "$binding": "cg-second-computer" },
+              "\""
+            ]
+          }
+        },
+        "timeoutMs": 30000,
+        "retryStatuses": [400, 404, 409, 503]
+      },
+      "assert": [{ "pointer": "", "expect": { "present": true } }]
+    }
+  ]
+}

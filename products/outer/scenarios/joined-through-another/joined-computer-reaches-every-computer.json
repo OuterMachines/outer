@@ -1,0 +1,479 @@
+{
+  "id": "joined-computer-reaches-every-computer",
+  "lane": "L2",
+  "budgetMs": 200000,
+  "prerequisites": [
+    "third-joins-through-second has completed: third joined through second and never paired with first"
+  ],
+  "artifacts": {
+    "suite": "joined-through-another",
+    "shows": "A computer that joined through another computer and the computer it never paired with each hold the other's signed address list under one pair id, neither reads that the other does not recognise it, each of the three lists the other two as active, and none of the three failed a refresh of the person's roster. Until 2026-11-13 the two held one pair under two ids, answered each other 401 for good, and both failed every roster refresh"
+  },
+  "requires": ["harness"],
+  "steps": [
+    {
+      "id": "jta-first-info",
+      "operation": "api.get",
+      "gateway": "first",
+      "input": {
+        "path": "/gateway/v1/computers/pair/info",
+        "select": "/data/data/computer/identity/computerId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "jta-second-info",
+      "operation": "api.get",
+      "gateway": "second",
+      "input": {
+        "path": "/gateway/v1/computers/pair/info",
+        "select": "/data/data/computer/identity/computerId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "jta-third-info",
+      "operation": "api.get",
+      "gateway": "third",
+      "input": {
+        "path": "/gateway/v1/computers/pair/info",
+        "select": "/data/data/computer/identity/computerId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "jta-first-holds-third",
+      "operation": "wait",
+      "gateway": "first",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "computers.pair.overview",
+          "select": "/data/computers",
+          "filter": {
+            "pointer": "/approval",
+            "equals": "fleet"
+          }
+        },
+        "pointer": "/0/addresses/payload/generation",
+        "expect": {
+          "present": true
+        },
+        "timeoutMs": 90000
+      },
+      "retain": "/0/pairId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "jta-third-holds-first",
+      "operation": "wait",
+      "gateway": "third",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "computers.pair.overview",
+          "select": "/data/computers",
+          "filter": {
+            "pointer": "/approval",
+            "equals": "fleet"
+          }
+        },
+        "pointer": "/0/addresses/payload/generation",
+        "expect": {
+          "present": true
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/pairId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "jta-second-holds-third",
+      "operation": "wait",
+      "gateway": "second",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "computers.pair.overview",
+          "select": "/data/computers",
+          "filter": {
+            "pointer": "/computer/identity/computerId",
+            "equals": {
+              "$binding": "jta-third-info"
+            }
+          }
+        },
+        "pointer": "/0/addresses/payload/generation",
+        "expect": {
+          "present": true
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/pairId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "jta-third-holds-second",
+      "operation": "wait",
+      "gateway": "third",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "computers.pair.overview",
+          "select": "/data/computers",
+          "filter": {
+            "pointer": "/computer/identity/computerId",
+            "equals": {
+              "$binding": "jta-second-info"
+            }
+          }
+        },
+        "pointer": "/0/addresses/payload/generation",
+        "expect": {
+          "present": true
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/pairId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "jta-first-sees-third",
+      "operation": "api.invoke",
+      "gateway": "first",
+      "input": {
+        "operationId": "computers.pair.overview",
+        "select": "/data/computers",
+        "filter": {
+          "pointer": "/computer/identity/computerId",
+          "equals": {
+            "$binding": "jta-third-info"
+          }
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/0/status",
+          "expect": {
+            "equals": "active"
+          }
+        },
+        {
+          "pointer": "/0/refused",
+          "expect": {
+            "present": false
+          }
+        },
+        {
+          "pointer": "/0/addresses/payload/generation",
+          "expect": {
+            "present": true
+          }
+        },
+        {
+          "pointer": "/0/pairId",
+          "expect": {
+            "equals": {
+              "$binding": "jta-third-holds-first"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "jta-third-sees-first",
+      "operation": "api.invoke",
+      "gateway": "third",
+      "input": {
+        "operationId": "computers.pair.overview",
+        "select": "/data/computers",
+        "filter": {
+          "pointer": "/computer/identity/computerId",
+          "equals": {
+            "$binding": "jta-first-info"
+          }
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/0/status",
+          "expect": {
+            "equals": "active"
+          }
+        },
+        {
+          "pointer": "/0/refused",
+          "expect": {
+            "present": false
+          }
+        },
+        {
+          "pointer": "/0/addresses/payload/generation",
+          "expect": {
+            "present": true
+          }
+        },
+        {
+          "pointer": "/0/pairId",
+          "expect": {
+            "equals": {
+              "$binding": "jta-first-holds-third"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "jta-second-sees-third",
+      "operation": "api.invoke",
+      "gateway": "second",
+      "input": {
+        "operationId": "computers.pair.overview",
+        "select": "/data/computers",
+        "filter": {
+          "pointer": "/computer/identity/computerId",
+          "equals": {
+            "$binding": "jta-third-info"
+          }
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/0/status",
+          "expect": {
+            "equals": "active"
+          }
+        },
+        {
+          "pointer": "/0/refused",
+          "expect": {
+            "present": false
+          }
+        },
+        {
+          "pointer": "/0/addresses/payload/generation",
+          "expect": {
+            "present": true
+          }
+        },
+        {
+          "pointer": "/0/pairId",
+          "expect": {
+            "equals": {
+              "$binding": "jta-third-holds-second"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "jta-third-sees-second",
+      "operation": "api.invoke",
+      "gateway": "third",
+      "input": {
+        "operationId": "computers.pair.overview",
+        "select": "/data/computers",
+        "filter": {
+          "pointer": "/computer/identity/computerId",
+          "equals": {
+            "$binding": "jta-second-info"
+          }
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/0/status",
+          "expect": {
+            "equals": "active"
+          }
+        },
+        {
+          "pointer": "/0/refused",
+          "expect": {
+            "present": false
+          }
+        },
+        {
+          "pointer": "/0/addresses/payload/generation",
+          "expect": {
+            "present": true
+          }
+        },
+        {
+          "pointer": "/0/pairId",
+          "expect": {
+            "equals": {
+              "$binding": "jta-second-holds-third"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "jta-first-holds-two",
+      "operation": "api.invoke",
+      "gateway": "first",
+      "input": {
+        "operationId": "computers.pair.overview",
+        "select": "/data/computers"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 2
+          }
+        },
+        {
+          "pointer": "/*/status",
+          "expect": {
+            "everyEquals": "active"
+          }
+        }
+      ]
+    },
+    {
+      "id": "jta-second-holds-two",
+      "operation": "api.invoke",
+      "gateway": "second",
+      "input": {
+        "operationId": "computers.pair.overview",
+        "select": "/data/computers"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 2
+          }
+        },
+        {
+          "pointer": "/*/status",
+          "expect": {
+            "everyEquals": "active"
+          }
+        }
+      ]
+    },
+    {
+      "id": "jta-third-holds-two",
+      "operation": "api.invoke",
+      "gateway": "third",
+      "input": {
+        "operationId": "computers.pair.overview",
+        "select": "/data/computers"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 2
+          }
+        },
+        {
+          "pointer": "/*/status",
+          "expect": {
+            "everyEquals": "active"
+          }
+        }
+      ]
+    },
+    {
+      "id": "jta-first-roster-refreshed",
+      "operation": "env.logs",
+      "gateway": "first",
+      "input": {
+        "match": "Fleet roster refresh failed"
+      },
+      "assert": [
+        {
+          "pointer": "/lines",
+          "expect": {
+            "length": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "jta-second-roster-refreshed",
+      "operation": "env.logs",
+      "gateway": "second",
+      "input": {
+        "match": "Fleet roster refresh failed"
+      },
+      "assert": [
+        {
+          "pointer": "/lines",
+          "expect": {
+            "length": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "jta-third-roster-refreshed",
+      "operation": "env.logs",
+      "gateway": "third",
+      "input": {
+        "match": "Fleet roster refresh failed"
+      },
+      "assert": [
+        {
+          "pointer": "/lines",
+          "expect": {
+            "length": 0
+          }
+        }
+      ]
+    }
+  ]
+}

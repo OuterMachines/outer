@@ -1,0 +1,744 @@
+{
+  "id": "account-missing-scopes-asks-to-allow",
+  "lane": "L1",
+  "budgetMs": 30000,
+  "prerequisites": [
+    "split-google-accounts-per-plugin has completed in this environment",
+    "The environment serves the Google stand-ins accounts.google.com, oauth2.googleapis.com, gmailmcp.googleapis.com and calendarmcp.googleapis.com"
+  ],
+  "artifacts": {
+    "suite": "account-families",
+    "shows": "A third Google account, person-3@google.test, whose person unticked Calendar's permissions on Google's page, holds Gmail's scopes alone, read from Google's answer. Chosen for Gmail and for Calendar in the Space, Gmail is offered and Calendar is not: Calendar's row offers Allow Google Calendar for person-3@google.test, a sandboxed Task's first request carries no Calendar tool and its prompt says Google Calendar is not offered in this Space and why. Pressing Allow, with Google granting only what each consent asks for as it does for a Desktop client, sends Google a consent request for person-3 holding the scopes the account already has and Calendar's, and updates the same account, which then holds both Gmail's and Calendar's: neither plugin offers Allow"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "gm-next",
+      "operation": "env.google",
+      "input": {
+        "signInAs": "person-3",
+        "untick": [
+          "https://www.googleapis.com/auth/calendar.events",
+          "https://www.googleapis.com/auth/calendar.calendarlist.readonly"
+        ]
+      },
+      "retain": "/state/nextConsent/signInAs",
+      "assert": [
+        {
+          "pointer": "/state/nextConsent/signInAs",
+          "expect": {
+            "equals": "person-3@google.test"
+          }
+        }
+      ]
+    },
+    {
+      "id": "gm-sign-in",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.plugins.accounts.change",
+        "input": {
+          "path": {
+            "pluginId": "gmail"
+          },
+          "body": {
+            "action": "sign_in",
+            "kindId": "google"
+          }
+        },
+        "select": "/data/signIn/step"
+      },
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "authorize"
+          }
+        },
+        {
+          "pointer": "/url",
+          "expect": {
+            "contains": "https://accounts.google.com/o/oauth2/v2/auth?"
+          }
+        }
+      ]
+    },
+    {
+      "id": "gm-consent",
+      "operation": "env.browse",
+      "input": {
+        "url": {
+          "$binding": "gm-sign-in",
+          "pointer": "/url"
+        }
+      },
+      "retain": "/title",
+      "assert": [
+        {
+          "pointer": "/title",
+          "expect": {
+            "equals": "Back to Outer"
+          }
+        }
+      ]
+    },
+    {
+      "id": "gm-signed-in",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.plugins.accounts.change",
+        "input": {
+          "path": {
+            "pluginId": "gmail"
+          },
+          "body": {
+            "action": "sign_in_continue",
+            "loginId": {
+              "$binding": "gm-sign-in",
+              "pointer": "/loginId"
+            }
+          }
+        },
+        "select": "/data"
+      },
+      "retain": "/accountId",
+      "assert": [
+        {
+          "pointer": "/signIn/step/state",
+          "expect": {
+            "equals": "success"
+          }
+        },
+        {
+          "pointer": "/accountId",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "gm-granted",
+      "operation": "env.google",
+      "input": {},
+      "retain": "/state/consents/2/account",
+      "assert": [
+        {
+          "pointer": "/state/consents/2/account",
+          "expect": {
+            "equals": "person-3@google.test"
+          }
+        },
+        {
+          "pointer": "/state/consents/2/requestedScopes",
+          "expect": {
+            "contains": "https://www.googleapis.com/auth/calendar.events"
+          }
+        },
+        {
+          "pointer": "/state/consents/2/grantedScopes",
+          "expect": {
+            "noneEquals": "https://www.googleapis.com/auth/calendar.events"
+          }
+        }
+      ]
+    },
+    {
+      "id": "gm-family",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.plugins.accounts.change",
+        "input": {
+          "path": {
+            "pluginId": "gmail"
+          },
+          "body": {
+            "action": "choose_for_space",
+            "space": "scenarios",
+            "accountId": {
+              "$binding": "gm-signed-in"
+            }
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "gm-calendar-too",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.plugins.accounts.change",
+        "input": {
+          "path": {
+            "pluginId": "calendar"
+          },
+          "body": {
+            "action": "choose_for_space",
+            "space": "scenarios",
+            "accountId": {
+              "$binding": "gm-signed-in"
+            }
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "gm-calendar-row",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.plugins.space.get",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          }
+        },
+        "select": "/data/plugins",
+        "filter": {
+          "pointer": "/pluginId",
+          "equals": "calendar"
+        }
+      },
+      "retain": "/0/account/allow",
+      "assert": [
+        {
+          "pointer": "/0/account/using/identity",
+          "expect": {
+            "equals": "person-3@google.test"
+          }
+        },
+        {
+          "pointer": "/0/account/allow/label",
+          "expect": {
+            "equals": "Allow Google Calendar for person-3@google.test"
+          }
+        },
+        {
+          "pointer": "/0/account/allow/kindId",
+          "expect": {
+            "equals": "google"
+          }
+        },
+        {
+          "pointer": "/0/account/allow/scopes",
+          "expect": {
+            "equals": [
+              "https://www.googleapis.com/auth/calendar.events",
+              "https://www.googleapis.com/auth/calendar.calendarlist.readonly"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "gm-gmail-row",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.plugins.space.get",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          }
+        },
+        "select": "/data/plugins",
+        "filter": {
+          "pointer": "/pluginId",
+          "equals": "gmail"
+        }
+      },
+      "retain": "/0/account/login",
+      "assert": [
+        {
+          "pointer": "/0/account/using/identity",
+          "expect": {
+            "equals": "person-3@google.test"
+          }
+        },
+        {
+          "pointer": "/0/account/allow",
+          "expect": {
+            "equals": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "gm-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "gm-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "gm-task",
+                "goal": {
+                  "statement": "Look at what you are offered, then finish. [gm-task]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "places": {
+                  "list": [
+                    {
+                      "placeId": "local-computer-sandboxed"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "gm-task-first",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "gm-task"
+        },
+        "match": {
+          "messageIncludes": ["[gm-task]"],
+          "toolName": "codemode",
+          "systemIncludes": "Google Calendar is not offered in this Space: "
+        },
+        "timeoutMs": 8000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "gm-task-look",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "gm-task-first"
+        },
+        "actions": [
+          {
+            "tool": "codemode",
+            "input": {
+              "code": "text(Object.keys(tools).filter((name) => name.includes(\"_mcp_\")).join(\" \"))"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "gm-task-looked",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "gm-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "[gm-task]",
+            "mcp__outer__mcp_gmail_search_threads"
+          ]
+        },
+        "timeoutMs": 8000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "gm-no-calendar",
+      "operation": "model.requests",
+      "input": {
+        "taskId": {
+          "$binding": "gm-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "[gm-task]",
+            "mcp__outer__mcp_calendar_list_events"
+          ]
+        }
+      },
+      "retain": "/count",
+      "assert": [
+        {
+          "pointer": "/count",
+          "expect": {
+            "equals": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "gm-task-end",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "gm-task-looked"
+        },
+        "actions": [
+          {
+            "say": "gm-task-done"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "gm-task-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "gm-task"
+        },
+        "timeoutMs": 6000
+      },
+      "retain": "/task/lifecycle",
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "gm-installed-app",
+      "operation": "env.google",
+      "input": {
+        "installedApp": true
+      },
+      "assert": [
+        {
+          "pointer": "/state/installedApp",
+          "expect": {
+            "equals": true
+          }
+        }
+      ],
+      "retain": "/state/installedApp"
+    },
+    {
+      "id": "gm-allow-sign-in",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.plugins.accounts.change",
+        "input": {
+          "path": {
+            "pluginId": "calendar"
+          },
+          "body": {
+            "action": "sign_in",
+            "kindId": {
+              "$binding": "gm-calendar-row",
+              "pointer": "/kindId"
+            },
+            "accountId": {
+              "$binding": "gm-calendar-row",
+              "pointer": "/accountId"
+            }
+          }
+        },
+        "select": "/data/signIn/step"
+      },
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "authorize"
+          }
+        },
+        {
+          "pointer": "/url",
+          "expect": {
+            "contains": "https://accounts.google.com/o/oauth2/v2/auth?"
+          }
+        }
+      ]
+    },
+    {
+      "id": "gm-allow-consent",
+      "operation": "env.browse",
+      "input": {
+        "url": {
+          "$binding": "gm-allow-sign-in",
+          "pointer": "/url"
+        }
+      },
+      "retain": "/title",
+      "assert": [
+        {
+          "pointer": "/title",
+          "expect": {
+            "equals": "Back to Outer"
+          }
+        }
+      ]
+    },
+    {
+      "id": "gm-allow-signed-in",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.plugins.accounts.change",
+        "input": {
+          "path": {
+            "pluginId": "calendar"
+          },
+          "body": {
+            "action": "sign_in_continue",
+            "loginId": {
+              "$binding": "gm-allow-sign-in",
+              "pointer": "/loginId"
+            }
+          }
+        },
+        "select": "/data"
+      },
+      "retain": "/accountId",
+      "assert": [
+        {
+          "pointer": "/signIn/step/state",
+          "expect": {
+            "equals": "success"
+          }
+        },
+        {
+          "pointer": "/accountId",
+          "expect": {
+            "present": true
+          }
+        },
+        {
+          "pointer": "/accountId",
+          "expect": {
+            "equals": {
+              "$binding": "gm-signed-in"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "gm-allow-asked",
+      "operation": "env.google",
+      "input": {},
+      "retain": "/state/consents/3/account",
+      "assert": [
+        {
+          "pointer": "/state/consents/3/account",
+          "expect": {
+            "equals": "person-3@google.test"
+          }
+        },
+        {
+          "pointer": "/state/consents/3/loginHint",
+          "expect": {
+            "equals": "person-3@google.test"
+          }
+        },
+        {
+          "pointer": "/state/consents/3/requestedScopes",
+          "expect": {
+            "contains": "https://www.googleapis.com/auth/gmail.modify"
+          }
+        },
+        {
+          "pointer": "/state/consents/3/requestedScopes",
+          "expect": {
+            "contains": "https://www.googleapis.com/auth/calendar.events"
+          }
+        },
+        {
+          "pointer": "/state/consents/3/grantedScopes",
+          "expect": {
+            "contains": "https://www.googleapis.com/auth/gmail.modify"
+          }
+        },
+        {
+          "pointer": "/state/consents/3/grantedScopes",
+          "expect": {
+            "contains": "https://www.googleapis.com/auth/calendar.events"
+          }
+        }
+      ]
+    },
+    {
+      "id": "gm-same-account",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.plugins.list",
+        "select": "/data/plugins",
+        "filter": {
+          "pointer": "/pluginId",
+          "equals": "calendar"
+        }
+      },
+      "retain": "/0/pluginId",
+      "assert": [
+        {
+          "pointer": "/0/accounts/accounts",
+          "expect": {
+            "length": 3
+          }
+        },
+        {
+          "pointer": "/0/accounts/accounts/*/accountId",
+          "expect": {
+            "contains": {
+              "$binding": "gm-signed-in"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "gm-allowed",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.plugins.space.get",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          }
+        },
+        "select": "/data/plugins",
+        "filter": {
+          "pointer": "/pluginId",
+          "equals": "calendar"
+        }
+      },
+      "retain": "/0/account/login",
+      "assert": [
+        {
+          "pointer": "/0/account/allow",
+          "expect": {
+            "equals": null
+          }
+        },
+        {
+          "pointer": "/0/account/using/identity",
+          "expect": {
+            "equals": "person-3@google.test"
+          }
+        }
+      ]
+    },
+    {
+      "id": "gm-gmail-kept",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.plugins.space.get",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          }
+        },
+        "select": "/data/plugins",
+        "filter": {
+          "pointer": "/pluginId",
+          "equals": "gmail"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/0/account/using/identity",
+          "expect": {
+            "equals": "person-3@google.test"
+          }
+        },
+        {
+          "pointer": "/0/account/allow",
+          "expect": {
+            "equals": null
+          }
+        }
+      ],
+      "retain": "/0/account/login"
+    },
+    {
+      "id": "gm-ordinary-app",
+      "operation": "env.google",
+      "input": {
+        "installedApp": false
+      },
+      "assert": [
+        {
+          "pointer": "/state/installedApp",
+          "expect": {
+            "equals": false
+          }
+        }
+      ],
+      "retain": "/state/installedApp"
+    }
+  ]
+}

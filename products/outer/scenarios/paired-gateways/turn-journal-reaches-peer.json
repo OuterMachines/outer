@@ -1,0 +1,265 @@
+{
+  "id": "turn-journal-reaches-peer",
+  "lane": "L2",
+  "budgetMs": 150000,
+  "prerequisites": [
+    "The paired configure unit has completed; both Gateways use isolated roots and the same scripted model server"
+  ],
+  "artifacts": {
+    "suite": "paired-gateways",
+    "shows": "One real Pi turn on first is followed by a bounded inventory of every public Journal entry and retained content on both computers. Exact missing entries, differing values and missing content fail the checkpoint. The peer has no local harness instance.",
+    "reports": [
+      {
+        "step": "paired-turn-inventory",
+        "pointer": "/entries",
+        "label": "Journal entries on peer"
+      },
+      {
+        "step": "paired-turn-inventory",
+        "pointer": "/content",
+        "label": "Retained content on peer"
+      },
+      {
+        "step": "paired-turn-inventory",
+        "pointer": "/receiver",
+        "label": "Peer entry values and content"
+      },
+      {
+        "step": "paired-turn-peer-view",
+        "pointer": "/content",
+        "label": "Peer public conversation"
+      }
+    ]
+  },
+  "requires": ["paired-space-id", "paired-first-computer", "harness"],
+  "steps": [
+    {
+      "id": "paired-turn-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "paired-turn-task",
+            "space": {
+              "$binding": "paired-space-id"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "paired-turn-task",
+                "goal": {
+                  "statement": "Remember paired-input-cobalt and answer this turn.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": {
+                  "$concat": [
+                    "local-computer-sandboxed@",
+                    { "$binding": "paired-first-computer" }
+                  ]
+                },
+                "standing": true
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "paired-turn-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["paired-input-cobalt"],
+          "toolName": "write"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ],
+      "retain": "/0/requestId"
+    },
+    {
+      "id": "paired-turn-running",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "paired-turn-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/endedAt",
+          "expect": {
+            "present": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "paired-turn-reply",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "paired-turn-request"
+        },
+        "actions": [
+          {
+            "say": "paired-answer-cobalt"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "paired-turn-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "paired-turn-task"
+        },
+        "attemptId": {
+          "$binding": "paired-turn-running",
+          "pointer": "/attempt/attemptId"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "paired-turn-inventory",
+      "operation": "env.compare",
+      "input": {
+        "taskId": {
+          "$binding": "paired-turn-task"
+        },
+        "target": "second",
+        "timeoutMs": 90000
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "complete"
+          }
+        },
+        {
+          "pointer": "/entries/received",
+          "expect": {
+            "minLength": 1
+          }
+        },
+        {
+          "pointer": "/entries/missing",
+          "expect": {
+            "length": 0
+          }
+        },
+        {
+          "pointer": "/entries/different",
+          "expect": {
+            "length": 0
+          }
+        },
+        {
+          "pointer": "/content/missing",
+          "expect": {
+            "length": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "paired-turn-peer-view",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "paired-turn-task"
+            }
+          }
+        },
+        "select": "/data/task"
+      },
+      "assert": [
+        {
+          "pointer": "/taskId",
+          "expect": {
+            "equals": {
+              "$binding": "paired-turn-task"
+            }
+          }
+        },
+        {
+          "pointer": "/goalContent/statement",
+          "expect": {
+            "equals": "Remember paired-input-cobalt and answer this turn."
+          }
+        }
+      ],
+      "gateway": "second"
+    },
+    {
+      "id": "paired-turn-peer-processes",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "paired-turn-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/place/instances",
+          "expect": {
+            "length": 0
+          }
+        }
+      ],
+      "gateway": "second"
+    }
+  ],
+  "setup": "paired-gateways/prepare-space"
+}

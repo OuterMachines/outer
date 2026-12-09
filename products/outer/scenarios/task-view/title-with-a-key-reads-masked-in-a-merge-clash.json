@@ -1,0 +1,696 @@
+{
+  "id": "title-with-a-key-reads-masked-in-a-merge-clash",
+  "lane": "L2",
+  "budgetMs": 200000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "task-view",
+    "shows": "A Task's title holding text that looks like an API key reads back exactly for the person, while another Task that started from its branch and merges into it after it changed the same file reads the clash, which names that title, with [redacted] in place of the key, and no model request holds the key",
+    "guards": "Until 2026-12-05 a Task's title, stored as written since 2026-12-04, reached a model inside a tool's refusal, such as the clash a merge into that Task's branch answers with or a short id naming more than one Task"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "cl-tree",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "cl-tree",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "cl-a",
+                "title": "Ship with sk-ant-api03-ClashKeyOfThePerson0123456789",
+                "goal": {
+                  "statement": "Work on the Space's files as the messages say. [cl-a]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed",
+                "standing": true
+              },
+              {
+                "key": "cl-b",
+                "goal": {
+                  "statement": "Work on the Space's files as the messages say. [cl-b]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 2
+          }
+        }
+      ]
+    },
+    {
+      "id": "cl-a-first",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "cl-tree",
+          "pointer": "/0/taskId"
+        },
+        "match": {
+          "messageIncludes": ["[cl-a]"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "cl-a-attempt",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "cl-tree",
+          "pointer": "/0/taskId"
+        }
+      },
+      "retain": "/attempt/attemptId",
+      "assert": [
+        {
+          "pointer": "/attempt/attemptId",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cl-a-checkout",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "cl-a-first"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "checkout",
+              "folders": "all"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cl-a-checked-out",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "cl-tree",
+          "pointer": "/0/taskId"
+        },
+        "match": {
+          "messageIncludes": ["[cl-a]", "Checked out"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "cl-a-write",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "cl-a-checked-out"
+        },
+        "actions": [
+          {
+            "shell": "printf 'A1\\n' > folder/clash.txt"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cl-a-wrote",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "cl-tree",
+          "pointer": "/0/taskId"
+        },
+        "match": {
+          "messageIncludes": ["[cl-a]"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "cl-a-ends",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "cl-a-wrote"
+        },
+        "actions": [
+          {
+            "say": "Wrote A1."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cl-a-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "cl-tree",
+          "pointer": "/0/taskId"
+        },
+        "attemptId": {
+          "$binding": "cl-a-attempt"
+        },
+        "timeoutMs": 25000
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "cl-b-first",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "cl-tree",
+          "pointer": "/1/taskId"
+        },
+        "match": {
+          "messageIncludes": ["[cl-b]"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "cl-b-checkout",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "cl-b-first"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "checkout",
+              "folders": ["folder"],
+              "taskId": {
+                "$binding": "cl-tree",
+                "pointer": "/0/taskId"
+              }
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cl-b-checked-out",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "cl-tree",
+          "pointer": "/1/taskId"
+        },
+        "match": {
+          "messageIncludes": ["[cl-b]", "own branch of Task"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "cl-b-write",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "cl-b-checked-out"
+        },
+        "actions": [
+          {
+            "shell": "printf 'B\\n' > folder/clash.txt"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cl-b-wrote",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "cl-tree",
+          "pointer": "/1/taskId"
+        },
+        "match": {
+          "messageIncludes": ["[cl-b]"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "cl-a-again",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.turn",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "cl-tree",
+              "pointer": "/0/taskId"
+            }
+          },
+          "body": {
+            "text": "Write again. [cl-a-again]",
+            "key": "cl-a-again"
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cl-a-second",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "cl-tree",
+          "pointer": "/0/taskId"
+        },
+        "match": {
+          "messageIncludes": ["[cl-a-again]"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "cl-a-second-attempt",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "cl-tree",
+          "pointer": "/0/taskId"
+        }
+      },
+      "retain": "/attempt/attemptId",
+      "assert": [
+        {
+          "pointer": "/attempt/attemptId",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cl-a-write-again",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "cl-a-second"
+        },
+        "actions": [
+          {
+            "shell": "printf 'A2\\n' > folder/clash.txt"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cl-a-wrote-again",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "cl-tree",
+          "pointer": "/0/taskId"
+        },
+        "match": {
+          "messageIncludes": ["[cl-a-again]"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "cl-a-ends-again",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "cl-a-wrote-again"
+        },
+        "actions": [
+          {
+            "say": "Wrote A2."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cl-a-ended-again",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "cl-tree",
+          "pointer": "/0/taskId"
+        },
+        "attemptId": {
+          "$binding": "cl-a-second-attempt"
+        },
+        "timeoutMs": 25000
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "cl-b-merge",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "cl-b-wrote"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "merge"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cl-b-clash",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "cl-tree",
+          "pointer": "/1/taskId"
+        },
+        "match": {
+          "messageIncludes": ["[cl-b]", "The changes clash with Task"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "cl-b-clash-masked",
+      "operation": "model.requests",
+      "input": {
+        "taskId": {
+          "$binding": "cl-tree",
+          "pointer": "/1/taskId"
+        },
+        "match": {
+          "messageIncludes": [
+            "The changes clash with Task",
+            "Ship with [redacted]"
+          ]
+        }
+      },
+      "retain": "/count",
+      "assert": [
+        {
+          "pointer": "/count",
+          "expect": {
+            "atLeast": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "cl-b-ends",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "cl-b-clash"
+        },
+        "actions": [
+          {
+            "say": "Clashed."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cl-person-title",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "cl-tree",
+              "pointer": "/0/taskId"
+            }
+          }
+        },
+        "select": "/data/task/title"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "Ship with sk-ant-api03-ClashKeyOfThePerson0123456789"
+          }
+        }
+      ]
+    },
+    {
+      "id": "cl-key-unseen",
+      "operation": "model.requests",
+      "input": {
+        "match": {
+          "messageIncludes": ["ClashKeyOfThePerson"]
+        }
+      },
+      "retain": "/count",
+      "assert": [
+        {
+          "pointer": "/count",
+          "expect": {
+            "equals": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "cl-key-unseen-system",
+      "operation": "model.requests",
+      "input": {
+        "match": {
+          "messageIncludes": [" "],
+          "systemIncludes": "ClashKeyOfThePerson"
+        }
+      },
+      "retain": "/count",
+      "assert": [
+        {
+          "pointer": "/count",
+          "expect": {
+            "equals": 0
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,70 @@
+import * as stylex from "@stylexjs/stylex"
+import { themeVars as t } from "#theme-vars.stylex"
+
+export const styles = stylex.create({
+  summary: {
+    display: "flex",
+    flexDirection: "column",
+    gap: 14,
+    paddingBlock: 14,
+    paddingInline: 14,
+    borderBottomWidth: 1,
+    borderBottomStyle: "solid",
+    borderBottomColor: t.borderBase,
+  },
+  stats: {
+    display: "grid",
+    gridTemplateColumns: "repeat(4, minmax(0, 1fr))",
+    gap: 12,
+    margin: 0,
+  },
+  stat: { display: "flex", flexDirection: "column", gap: 2, minWidth: 0 },
+  statValue: { margin: 0, fontVariantNumeric: "tabular-nums" },
+  bar: {
+    display: "flex",
+    gap: 2,
+    height: 6,
+    overflow: "hidden",
+    borderRadius: 999,
+    backgroundColor: t.borderBase,
+  },
+  segment: (share: number) => ({
+    flexGrow: share,
+    flexShrink: 0,
+    flexBasis: 0,
+    minWidth: share > 0 ? 3 : 0,
+    borderRadius: 999,
+  }),
+  swatch: { width: 10, height: 10, flexShrink: 0, borderRadius: 3 },
+  input: { backgroundColor: t.accentBase },
+  output: { backgroundColor: t.criticalSolid },
+  cacheWrite: { backgroundColor: t.positiveSolid },
+  cacheRead: { backgroundColor: t.attentionSolid },
+  figures: { display: "flex", alignItems: "center", gap: 12 },
+  shareTrack: {
+    display: "block",
+    width: 72,
+    height: 4,
+    overflow: "hidden",
+    borderRadius: 999,
+    backgroundColor: t.borderBase,
+  },
+  shareFill: (share: number) => ({
+    display: "block",
+    width: `${Math.max(share > 0 ? 4 : 0, share * 100)}%`,
+    height: "100%",
+    borderRadius: 999,
+    backgroundColor: t.accentBase,
+  }),
+  figure: (width: number) => ({
+    width,
+    textAlign: "right",
+    fontVariantNumeric: "tabular-nums",
+  }),
+  notes: {
+    display: "flex",
+    flexDirection: "column",
+    gap: 2,
+    paddingInline: 2,
+  },
+})

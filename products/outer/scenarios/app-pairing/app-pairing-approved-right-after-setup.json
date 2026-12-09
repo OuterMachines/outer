@@ -1,0 +1,61 @@
+{
+  "id": "app-pairing-approved-right-after-setup",
+  "lane": "L1",
+  "budgetMs": 30000,
+  "prerequisites": [
+    "The suite's configure unit has completed in this environment",
+    "The Gateway has not restarted since the driver set up its account, and the person has no Space yet"
+  ],
+  "artifacts": {
+    "suite": "app-pairing",
+    "shows": "On a Gateway whose account was set up after it started, before the person has made any Space, an app with its own device key asks to pair and its owner approves it: the approval is answered, the owner's paired apps list the app's connection as active, and the app reads that connection as its own"
+  },
+  "steps": [
+    {
+      "id": "ap-pair",
+      "operation": "env.pair-app",
+      "input": { "name": "pairing-guard" },
+      "assert": [
+        { "pointer": "/status", "expect": { "equals": "paired" } },
+        { "pointer": "/connectionId", "expect": { "present": true } }
+      ]
+    },
+    {
+      "id": "ap-listed",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.apps.list",
+        "select": "/data/connections",
+        "filter": {
+          "pointer": "/id",
+          "equals": { "$binding": "ap-pair", "pointer": "/connectionId" }
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/0/appId",
+          "expect": { "equals": "outer-environment-driver-pairing-guard" }
+        },
+        { "pointer": "/0/status", "expect": { "equals": "active" } }
+      ]
+    },
+    {
+      "id": "ap-reads",
+      "operation": "api.invoke",
+      "app": "pairing-guard",
+      "input": {
+        "operationId": "apps.connection.current",
+        "select": "/data/connection"
+      },
+      "assert": [
+        {
+          "pointer": "/id",
+          "expect": {
+            "equals": { "$binding": "ap-pair", "pointer": "/connectionId" }
+          }
+        },
+        { "pointer": "/status", "expect": { "equals": "active" } }
+      ]
+    }
+  ]
+}

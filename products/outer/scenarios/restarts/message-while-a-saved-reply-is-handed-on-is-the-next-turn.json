@@ -1,0 +1,387 @@
+{
+  "id": "message-while-a-saved-reply-is-handed-on-is-the-next-turn",
+  "lane": "L1",
+  "budgetMs": 30000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "restarts",
+    "shows": "A Gateway is killed after its Task's harness saved the reply that ends the Task's first turn and before the Gateway recorded that end. After the restart a person's message reaches the resumed Attempt while it only hands that saved reply on: the Attempt ends with the saved reply, and the message becomes the Task's next turn, answered by exactly one model request",
+    "redOnBase": "On 502ac12f51 the resumed Attempt takes the message as its own input and ends with the saved reply without showing it to the model, so the Task is done with the message unanswered and the unit fails at hr-next"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "hr-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "hr-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "hr-task",
+                "goal": {
+                  "statement": "Answer each message briefly. [hr-cut]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "hr-first",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "hr-task"
+        },
+        "match": {
+          "messageIncludes": ["Answer each message briefly. [hr-cut]"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 8000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "hr-worker",
+      "operation": "process.list",
+      "input": {
+        "taskId": {
+          "$binding": "hr-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/processes/0/processId",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "hr-hold",
+      "operation": "env.freeze",
+      "input": {
+        "state": "frozen",
+        "processId": {
+          "$binding": "hr-worker",
+          "pointer": "/processes/0/processId"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "hr-reply",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "hr-first"
+        },
+        "actions": [
+          {
+            "say": "hr-first-answer"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "hr-saved",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["never-present-hr"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 1500
+      },
+      "expectError": "deadline_exceeded",
+      "assert": [
+        {
+          "pointer": "/error/code",
+          "expect": {
+            "equals": "deadline_exceeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "hr-gateway",
+      "operation": "env.status",
+      "input": {},
+      "assert": [
+        {
+          "pointer": "/processes/0/role",
+          "expect": {
+            "equals": "gateway"
+          }
+        },
+        {
+          "pointer": "/processes/0/state",
+          "expect": {
+            "equals": "running"
+          }
+        }
+      ]
+    },
+    {
+      "id": "hr-kill",
+      "operation": "process.interrupt",
+      "input": {
+        "processId": {
+          "$binding": "hr-gateway",
+          "pointer": "/processes/0/processId"
+        },
+        "signal": "SIGKILL"
+      },
+      "assert": [
+        {
+          "pointer": "/delivered",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "hr-restart",
+      "operation": "env.restart",
+      "input": {
+        "timeoutMs": 12000
+      },
+      "retain": "/restarted",
+      "assert": [
+        {
+          "pointer": "/restarted",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "hr-message",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.turn",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "hr-task"
+            }
+          },
+          "body": {
+            "text": "hr-second-message",
+            "key": "hr-second-message"
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "hr-next",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "hr-task"
+        },
+        "match": {
+          "messageIncludes": ["hr-second-message"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 5000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "hr-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "hr-next"
+        },
+        "actions": [
+          {
+            "say": "hr-second-answer"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "hr-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "hr-task"
+        },
+        "timeoutMs": 3000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    },
+    {
+      "id": "hr-once",
+      "operation": "model.requests",
+      "input": {
+        "taskId": {
+          "$binding": "hr-task"
+        },
+        "match": {
+          "messageIncludes": ["hr-second-message"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "occurrencesOf": ["hr-second-message"]
+      },
+      "retain": "/count",
+      "assert": [
+        {
+          "pointer": "/count",
+          "expect": {
+            "equals": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "hr-record",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "hr-task"
+            }
+          }
+        },
+        "select": "/data/task"
+      },
+      "retain": "/status",
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "done"
+          }
+        },
+        {
+          "pointer": "/content/turns",
+          "expect": {
+            "length": 2
+          }
+        },
+        {
+          "pointer": "/attempts",
+          "expect": {
+            "length": 2
+          }
+        },
+        {
+          "pointer": "/attempts/0/settlement/terminalOutcome/summary",
+          "expect": {
+            "equals": "hr-first-answer"
+          }
+        },
+        {
+          "pointer": "/attempts/1/settlement/terminalOutcome/summary",
+          "expect": {
+            "equals": "hr-second-answer"
+          }
+        }
+      ]
+    }
+  ]
+}

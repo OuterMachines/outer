@@ -1,0 +1,756 @@
+{
+  "id": "person-message-reactions",
+  "lane": "L2",
+  "budgetMs": 220000,
+  "prerequisites": [
+    "The harness's configure unit has run: the Space scenarios, the harness, its provider and local-computer, the sandboxed local place, the model hold",
+    "This journey makes its own sandbox-only Space so prior conversation turns cannot become its reaction target"
+  ],
+  "artifacts": {
+    "suite": "messages",
+    "shows": "A person adds, retries and removes a persisted message reaction through the public gateway, and the added reaction wakes the agent for one turn in the sandbox that ends when it is answered"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "rx-space",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.create",
+        "input": {
+          "body": {
+            "slug": "reaction-probe",
+            "displayName": "Scenarios"
+          }
+        },
+        "timeoutMs": 60000,
+        "select": "/data/space/id"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rx-fixture-space-local-computer",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.enable",
+        "input": {
+          "path": {
+            "pluginId": "local-computer"
+          },
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "commandId": "space-local-computer",
+            "reason": "isolated scripted model scenario",
+            "occurredAt": "2026-10-12T00:00:00.000Z",
+            "space": "reaction-probe"
+          }
+        },
+        "select": "/data/action"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "enable"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rx-fixture-attach-sandbox",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "reaction-probe"
+          },
+          "body": {
+            "kind": "attach_place",
+            "placeId": "local-computer-sandboxed"
+          }
+        },
+        "timeoutMs": 60000,
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "rx-fixture-sandbox-asks",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "reaction-probe"
+          },
+          "body": {
+            "kind": "configure_place_permissions",
+            "placeId": "local-computer-sandboxed",
+            "choice": "ask_for_approval",
+            "commandRules": []
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "rx-fixture-sandbox-default",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "reaction-probe"
+          },
+          "body": {
+            "kind": "set_default_place",
+            "placeId": "local-computer-sandboxed"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "rx-fixture-detach-own-computer",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "reaction-probe"
+          },
+          "body": {
+            "kind": "detach_place",
+            "placeId": "local-computer"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "rx-fixture-only-sandbox-attached",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.get",
+        "input": {
+          "path": {
+            "spaceSlug": "reaction-probe"
+          }
+        },
+        "select": "/data/places"
+      },
+      "retain": "/*/placeId",
+      "assert": [
+        {
+          "pointer": "/*/placeId",
+          "expect": {
+            "equals": [
+              "local-computer-sandboxed",
+              "local-computer-unsafe",
+              "local-computer"
+            ]
+          }
+        },
+        {
+          "pointer": "/*/attached",
+          "expect": {
+            "equals": [true, false, false]
+          }
+        },
+        {
+          "pointer": "/*/isDefault",
+          "expect": {
+            "equals": [true, false, false]
+          }
+        }
+      ]
+    },
+    {
+      "id": "rx-fixture-space-anthropic",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.enable",
+        "input": {
+          "path": {
+            "pluginId": "anthropic"
+          },
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "commandId": "space-anthropic",
+            "reason": "isolated scripted model scenario",
+            "occurredAt": "2026-10-12T00:00:00.000Z",
+            "space": "reaction-probe"
+          }
+        },
+        "select": "/data/action"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "enable"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rx-fixture-space-pi",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.enable",
+        "input": {
+          "path": {
+            "pluginId": "pi"
+          },
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "commandId": "space-pi",
+            "reason": "isolated scripted model scenario",
+            "occurredAt": "2026-10-12T00:00:00.000Z",
+            "space": "reaction-probe"
+          }
+        },
+        "select": "/data/action"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "enable"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rx-fixture-execution-choice",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "reaction-probe"
+          },
+          "body": {
+            "kind": "select_execution",
+            "choiceId": "[\"pi\",\"pi-model\",\"anthropic:claude-haiku-4-5\"]"
+          }
+        },
+        "select": "/data/selectedChoiceId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rx-first",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "turns.submit",
+        "input": {
+          "body": {
+            "idempotencyKey": "rx-first",
+            "to": {
+              "kind": "space",
+              "spaceId": {
+                "$binding": "rx-space"
+              }
+            },
+            "submission": {
+              "kind": "prompt",
+              "parts": [
+                {
+                  "kind": "text",
+                  "text": "First message."
+                }
+              ]
+            },
+            "requestedAt": "2026-10-12T00:00:00.000Z"
+          }
+        },
+        "select": "/data/outcome"
+      },
+      "retain": "",
+      "assert": [
+        {
+          "pointer": "/kind",
+          "expect": {
+            "equals": "task_steered"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rx-first-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "rx-first", "pointer": "/rootId" },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "rx-first-request-attempt",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "rx-first",
+          "pointer": "/rootId"
+        }
+      },
+      "retain": "/attempt/attemptId",
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/attemptId",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rx-first-request-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "rx-first-request"
+        },
+        "actions": {
+          "$binding": "harness",
+          "pointer": "/outer/message/actions"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "reaction-message-sent",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "rx-first", "pointer": "/rootId" },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "reaction-message-finished",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "reaction-message-sent"
+        },
+        "actions": [
+          {
+            "say": "Sent."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rx-first-request-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "rx-first",
+          "pointer": "/rootId"
+        },
+        "attemptId": {
+          "$binding": "rx-first-request-attempt"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/attempt/outcome",
+      "assert": [
+        {
+          "pointer": "/attempt/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "reaction-target",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.transcript",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "rx-first",
+              "pointer": "/rootId"
+            }
+          }
+        },
+        "select": "/data/items/2"
+      },
+      "retain": "/entryRef/evidenceId",
+      "assert": [
+        {
+          "pointer": "/kind",
+          "expect": {
+            "equals": "message"
+          }
+        },
+        {
+          "pointer": "/text",
+          "expect": {
+            "equals": {
+              "$binding": "harness",
+              "pointer": "/outer/message/text"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "reaction-added",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.react",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "rx-first",
+              "pointer": "/rootId"
+            }
+          },
+          "body": {
+            "requestId": "person-reaction-add",
+            "messageId": {
+              "$binding": "reaction-target"
+            },
+            "emoji": "\ud83d\udc4d",
+            "action": "add"
+          }
+        },
+        "select": "/data/items"
+      },
+      "retain": "",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 5
+          }
+        },
+        {
+          "pointer": "/4/kind",
+          "expect": {
+            "equals": "reaction"
+          }
+        },
+        {
+          "pointer": "/4/action",
+          "expect": {
+            "equals": "add"
+          }
+        },
+        {
+          "pointer": "/4/person/contextIdentityId",
+          "expect": {
+            "present": true
+          }
+        },
+        {
+          "pointer": "/4/messageId",
+          "expect": {
+            "equals": {
+              "$binding": "reaction-target"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "reaction-retried",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.react",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "rx-first",
+              "pointer": "/rootId"
+            }
+          },
+          "body": {
+            "requestId": "person-reaction-add",
+            "messageId": {
+              "$binding": "reaction-target"
+            },
+            "emoji": "\ud83d\udc4d",
+            "action": "add"
+          }
+        },
+        "select": "/data/items"
+      },
+      "retain": "",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": {
+              "$binding": "reaction-added"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "reaction-removed",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.react",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "rx-first",
+              "pointer": "/rootId"
+            }
+          },
+          "body": {
+            "requestId": "person-reaction-remove",
+            "messageId": {
+              "$binding": "reaction-target"
+            },
+            "emoji": "\ud83d\udc4d",
+            "action": "remove"
+          }
+        },
+        "select": "/data/items"
+      },
+      "retain": "",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 6
+          }
+        },
+        {
+          "pointer": "/5/action",
+          "expect": {
+            "equals": "remove"
+          }
+        },
+        {
+          "pointer": "/5/person",
+          "expect": {
+            "equals": {
+              "$binding": "reaction-added",
+              "pointer": "/4/person"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "reaction-readback",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.transcript",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "rx-first",
+              "pointer": "/rootId"
+            }
+          }
+        },
+        "select": "/data/items"
+      },
+      "retain": "",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": {
+              "$binding": "reaction-removed"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "reaction-turn",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["Reacted \ud83d\udc4d to your message"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "reaction-turn-attempt",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "rx-first",
+          "pointer": "/rootId"
+        }
+      },
+      "retain": "/attempt/attemptId",
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/endedAt",
+          "expect": {
+            "present": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "reaction-turn-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "reaction-turn"
+        },
+        "actions": [
+          {
+            "say": "Noted."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "reaction-turn-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "rx-first",
+          "pointer": "/rootId"
+        },
+        "attemptId": {
+          "$binding": "reaction-turn-attempt"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    }
+  ]
+}

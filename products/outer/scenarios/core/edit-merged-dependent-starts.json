@@ -1,0 +1,373 @@
+{
+  "id": "edit-merged-dependent-starts",
+  "lane": "L2",
+  "budgetMs": 160000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "core",
+    "shows": "A Task that edits a file merges it with task_files merge; a Task that depends on it has no Attempt until it settles after the merge, starts with the editing Task in its dependency results, and reads the merged bytes with its own read tool",
+    "cannotAssert": "verify.effect refuses a Task's read view of a Folder (a link outside the Task workspace) and cannot see the Space folder, so the merged bytes are not checked from outside in the dependent's workspace; they are read through the dependent's own read tool and seen in the tool result its next model request carries",
+    "finding": "The editing Task asks for the merge itself; the merge runs when its turn ends, and the Task settles after it because another Task waits on it"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "merge-tree",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "merge-tree",
+            "space": { "$binding": "space" },
+            "roots": true,
+            "trees": [
+              {
+                "key": "merge-producer",
+                "goal": {
+                  "statement": "Write one file with your own write tool, then finish.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              },
+              {
+                "key": "merge-consumer",
+                "goal": {
+                  "statement": "Read the file the first Task wrote.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed",
+                "dependsOn": [{ "key": "merge-producer" }]
+              }
+            ]
+          }
+        },
+        "select": "/data/created"
+      },
+      "assert": [
+        { "pointer": "", "expect": { "length": 2 } },
+        { "pointer": "/0/key", "expect": { "equals": "merge-producer" } },
+        { "pointer": "/1/key", "expect": { "equals": "merge-consumer" } }
+      ]
+    },
+    {
+      "id": "merge-producer-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "merge-tree", "pointer": "/0/taskId" },
+        "match": { "$binding": "harness", "pointer": "/turn" },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "merge-producer-running",
+      "operation": "inspect",
+      "input": {
+        "taskId": { "$binding": "merge-tree", "pointer": "/0/taskId" }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": { "equals": "local-computer-sandboxed" }
+        },
+        { "pointer": "/attempt/endedAt", "expect": { "present": false } },
+        { "pointer": "/task/outcome", "expect": { "present": false } }
+      ]
+    },
+    {
+      "id": "merge-consumer-waits",
+      "operation": "inspect",
+      "input": {
+        "taskId": { "$binding": "merge-tree", "pointer": "/1/taskId" }
+      },
+      "assert": [
+        { "pointer": "/attempt", "expect": { "present": false } },
+        {
+          "pointer": "/dependencies/taskIds",
+          "expect": {
+            "equals": [{ "$binding": "merge-tree", "pointer": "/0/taskId" }]
+          }
+        }
+      ]
+    },
+    {
+      "id": "merge-write-checkout",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "merge-producer-request" },
+        "actions": {
+          "$binding": "harness",
+          "pointer": "/outer/checkout/actions"
+        }
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "merge-write-checked-out",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "merge-tree", "pointer": "/0/taskId" },
+        "match": { "$binding": "harness", "pointer": "/turn" },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "merge-write",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "merge-write-checked-out" },
+        "actions": {
+          "$binding": "harness",
+          "pointer": "/native/writeB/actions"
+        }
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "merge-producer-after-write",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "merge-tree", "pointer": "/0/taskId" },
+        "match": { "$binding": "harness", "pointer": "/turn" },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "merge-folder",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": { "$binding": "merge-tree", "pointer": "/0/taskId" }
+          }
+        },
+        "select": "/data/task/folderBindings/primaryFolderId"
+      },
+      "assert": [{ "pointer": "", "expect": { "present": true } }]
+    },
+    {
+      "id": "merge-edit-bytes",
+      "operation": "verify.effect",
+      "input": {
+        "kind": "file",
+        "taskId": { "$binding": "merge-tree", "pointer": "/0/taskId" },
+        "path": {
+          "$concat": [
+            "folder",
+            "/",
+            { "$binding": "harness", "pointer": "/native/writeB/path" }
+          ]
+        },
+        "equals": { "$binding": "harness", "pointer": "/native/writeB/content" }
+      },
+      "assert": [{ "pointer": "/status", "expect": { "equals": "passed" } }]
+    },
+    {
+      "id": "merge-consumer-still-waits",
+      "operation": "inspect",
+      "input": {
+        "taskId": { "$binding": "merge-tree", "pointer": "/1/taskId" }
+      },
+      "assert": [{ "pointer": "/attempt", "expect": { "present": false } }]
+    },
+    {
+      "id": "merge-producer-merges",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "merge-producer-after-write" },
+        "actions": { "$binding": "harness", "pointer": "/outer/merge/actions" }
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "merge-producer-after-merge",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "merge-tree", "pointer": "/0/taskId" },
+        "match": { "$binding": "harness", "pointer": "/turn" },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "merge-consumer-waits-for-the-merge",
+      "operation": "inspect",
+      "input": {
+        "taskId": { "$binding": "merge-tree", "pointer": "/1/taskId" }
+      },
+      "assert": [{ "pointer": "/attempt", "expect": { "present": false } }]
+    },
+    {
+      "id": "merge-producer-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "merge-producer-after-merge" },
+        "actions": [{ "say": "Wrote the file." }]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "merge-producer-settled",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "settled": true,
+        "taskId": { "$binding": "merge-tree", "pointer": "/0/taskId" },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        { "pointer": "/task/outcome", "expect": { "equals": "succeeded" } }
+      ]
+    },
+    {
+      "id": "merge-consumer-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "merge-tree", "pointer": "/1/taskId" },
+        "match": { "$binding": "harness", "pointer": "/turn" },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "merge-consumer-running",
+      "operation": "inspect",
+      "input": {
+        "taskId": { "$binding": "merge-tree", "pointer": "/1/taskId" }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": { "equals": "local-computer-sandboxed" }
+        },
+        { "pointer": "/attempt/endedAt", "expect": { "present": false } },
+        { "pointer": "/task/outcome", "expect": { "present": false } },
+        { "pointer": "/attempt/number", "expect": { "equals": 1 } }
+      ]
+    },
+    {
+      "id": "merge-consumer-started-from",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": { "$binding": "merge-tree", "pointer": "/1/taskId" }
+          }
+        },
+        "select": "/data/task"
+      },
+      "retain": "/status",
+      "assert": [
+        { "pointer": "/attempts", "expect": { "length": 1 } },
+        {
+          "pointer": "/attempts/0/dependencyResults",
+          "expect": { "length": 1 }
+        },
+        {
+          "pointer": "/attempts/0/dependencyResults/0/taskId",
+          "expect": {
+            "equals": { "$binding": "merge-tree", "pointer": "/0/taskId" }
+          }
+        }
+      ]
+    },
+    {
+      "id": "merge-read-checkout",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "merge-consumer-request" },
+        "actions": {
+          "$binding": "harness",
+          "pointer": "/outer/checkout/actions"
+        }
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "merge-read-checked-out",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "merge-tree", "pointer": "/1/taskId" },
+        "match": { "$binding": "harness", "pointer": "/turn" },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "merge-read",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "merge-read-checked-out" },
+        "actions": { "$binding": "harness", "pointer": "/native/readB/actions" }
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "merge-consumer-read-result",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "merge-tree", "pointer": "/1/taskId" },
+        "match": { "$binding": "harness", "pointer": "/turn" },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "capture": [
+        {
+          "as": "merge-bytes-read",
+          "pointer": "/0/conversation/messages/*/parts/*/text",
+          "pattern": "scenario-b-ok"
+        }
+      ],
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "merge-consumer-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "merge-consumer-read-result" },
+        "actions": [{ "say": "Read the merged file." }]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "merge-consumer-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": { "$binding": "merge-tree", "pointer": "/1/taskId" },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        { "pointer": "/task/lifecycle", "expect": { "equals": "done" } }
+      ]
+    }
+  ]
+}

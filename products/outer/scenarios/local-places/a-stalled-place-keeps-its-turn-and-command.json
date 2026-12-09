@@ -1,0 +1,392 @@
+{
+  "id": "a-stalled-place-keeps-its-turn-and-command",
+  "lane": "L2",
+  "budgetMs": 290000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "local-places",
+    "shows": "A Pi bash command running in this computer's sandbox whose exec server stops answering for over a minute (SIGSTOP) while connected: the Task shows its turn waiting for its place, no turn is cut off and the exec server is not ended; when it answers again the same exec server's command has run to its end and the turn is told its whole output, each line exactly once"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "sp-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "sp-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "sp-task",
+                "goal": {
+                  "statement": "Run the command, then finish.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sp-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "sp-task"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "sp-command",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "sp-request"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "for i in $(seq 1 400); do echo stalled-line-$i; sleep 0.25; done; echo stalled-done"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sp-pause",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "sp-task"
+        },
+        "match": {
+          "messageIncludes": ["sp-no-such-request"]
+        },
+        "timeoutMs": 3000
+      },
+      "expectError": "deadline_exceeded",
+      "assert": [
+        {
+          "pointer": "/error/code",
+          "expect": {
+            "equals": "deadline_exceeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "sp-server-up",
+      "operation": "wait",
+      "input": {
+        "kind": "process",
+        "taskId": {
+          "$binding": "sp-task"
+        },
+        "present": true,
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sp-server",
+      "operation": "process.list",
+      "input": {
+        "taskId": {
+          "$binding": "sp-task"
+        }
+      },
+      "retain": "/processes/0",
+      "assert": [
+        {
+          "pointer": "/processes",
+          "expect": {
+            "minLength": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "sp-freeze",
+      "operation": "env.freeze",
+      "input": {
+        "state": "frozen",
+        "processId": {
+          "$binding": "sp-server",
+          "pointer": "/processId"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sp-waits-shown",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "sp-task"
+              }
+            }
+          },
+          "select": "/data/task"
+        },
+        "pointer": "/waitingReasons/0",
+        "expect": {
+          "contains": "stopped answering"
+        },
+        "timeoutMs": 60000
+      },
+      "retain": "/status",
+      "assert": [
+        {
+          "pointer": "/waitingReasons/0",
+          "expect": {
+            "contains": "stopped answering"
+          }
+        }
+      ]
+    },
+    {
+      "id": "sp-stalled",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "sp-task"
+        },
+        "match": {
+          "messageIncludes": ["sp-no-such-request"]
+        },
+        "timeoutMs": 35000
+      },
+      "expectError": "deadline_exceeded",
+      "assert": [
+        {
+          "pointer": "/error/code",
+          "expect": {
+            "equals": "deadline_exceeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "sp-thaw",
+      "operation": "env.freeze",
+      "input": {
+        "state": "thawed"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sp-server-kept",
+      "operation": "process.list",
+      "input": {
+        "taskId": {
+          "$binding": "sp-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/processes/0/processId",
+          "expect": {
+            "equals": {
+              "$binding": "sp-server",
+              "pointer": "/processId"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "sp-picked-up",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "sp-task"
+        },
+        "match": {
+          "messageIncludes": ["stalled-done\n"]
+        },
+        "timeoutMs": 90000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "sp-whole-once",
+      "operation": "model.pending",
+      "input": {
+        "taskId": {
+          "$binding": "sp-task"
+        },
+        "occurrencesOf": [
+          "stalled-line-1\n",
+          "stalled-line-200\n",
+          "stalled-line-400\n",
+          "stalled-done\n",
+          "cut off"
+        ]
+      },
+      "retain": "/requests/0/occurrences",
+      "assert": [
+        {
+          "pointer": "/count",
+          "expect": {
+            "equals": 1
+          }
+        },
+        {
+          "pointer": "/requests/0/occurrences/0/count",
+          "expect": {
+            "equals": 1
+          }
+        },
+        {
+          "pointer": "/requests/0/occurrences/1/count",
+          "expect": {
+            "equals": 1
+          }
+        },
+        {
+          "pointer": "/requests/0/occurrences/2/count",
+          "expect": {
+            "equals": 1
+          }
+        },
+        {
+          "pointer": "/requests/0/occurrences/3/count",
+          "expect": {
+            "equals": 1
+          }
+        },
+        {
+          "pointer": "/requests/0/occurrences/4/count",
+          "expect": {
+            "equals": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "sp-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "sp-picked-up"
+        },
+        "actions": [
+          {
+            "say": "stall-kept-the-command"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sp-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "sp-task"
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,129 @@
+{
+  "$schema": "https://json.schemastore.org/package.json",
+  "name": "@outer/invocation-kernel",
+  "version": "0.10.0",
+  "private": true,
+  "type": "module",
+  "description": "Private durable identity and invocation lifecycle kernel.",
+  "license": "Apache-2.0",
+  "scripts": {
+    "typecheck": "bun x --bun effect-tsgo tsrs --noEmit",
+    "build": "bun x --bun effect-tsgo tsrs -b tsconfig.json --clean --declaration --declarationMap && bun x --bun effect-tsgo tsrs -p tsconfig.build.json --declaration --declarationMap"
+  },
+  "imports": {
+    "#build-tsconfig": "./tsconfig.build.json",
+    "#package-json": "./package.json",
+    "#sha256": {
+      "types": "./src/sha256.ts",
+      "development": "./src/sha256.ts",
+      "default": "./dist/sha256.js"
+    }
+  },
+  "exports": {
+    "./attempt-operation-profile": {
+      "types": "./src/attempt-operation-profile.ts",
+      "development": "./src/attempt-operation-profile.ts",
+      "default": "./dist/attempt-operation-profile.js"
+    },
+    "./lease-transaction/task-lease-set": {
+      "types": "./src/lease-transaction/task-lease-set.ts",
+      "development": "./src/lease-transaction/task-lease-set.ts",
+      "default": "./dist/lease-transaction/task-lease-set.js"
+    },
+    "./durable-identity": {
+      "types": "./src/durable-identity.ts",
+      "development": "./src/durable-identity.ts",
+      "default": "./dist/durable-identity.js"
+    },
+    "./effective-skill-manifest-profile": {
+      "types": "./src/effective-skill-manifest-profile.ts",
+      "development": "./src/effective-skill-manifest-profile.ts",
+      "default": "./dist/effective-skill-manifest-profile.js"
+    },
+    "./folder-authority-snapshot-profile": {
+      "types": "./src/folder-authority-snapshot-profile.ts",
+      "development": "./src/folder-authority-snapshot-profile.ts",
+      "default": "./dist/folder-authority-snapshot-profile.js"
+    },
+    "./scheduler/internal/coerce": {
+      "types": "./src/scheduler/internal/coerce.ts",
+      "development": "./src/scheduler/internal/coerce.ts",
+      "default": "./dist/scheduler/internal/coerce.js"
+    },
+    "./scheduler/internal/attempt-input": {
+      "types": "./src/scheduler/internal/attempt-input.ts",
+      "development": "./src/scheduler/internal/attempt-input.ts",
+      "default": "./dist/scheduler/internal/attempt-input.js"
+    },
+    "./scheduler/internal/execution-context": {
+      "types": "./src/scheduler/internal/execution-context.ts",
+      "development": "./src/scheduler/internal/execution-context.ts",
+      "default": "./dist/scheduler/internal/execution-context.js"
+    },
+    "./scheduler/contracts": {
+      "types": "./src/scheduler/contracts.ts",
+      "development": "./src/scheduler/contracts.ts",
+      "default": "./dist/scheduler/contracts.js"
+    },
+    "./scheduler/ports/admission": {
+      "types": "./src/scheduler/ports/admission.ts",
+      "development": "./src/scheduler/ports/admission.ts",
+      "default": "./dist/scheduler/ports/admission.js"
+    },
+    "./scheduler/internal/evidence-refs": {
+      "types": "./src/scheduler/internal/evidence-refs.ts",
+      "development": "./src/scheduler/internal/evidence-refs.ts",
+      "default": "./dist/scheduler/internal/evidence-refs.js"
+    },
+    "./scheduler/programs/cancellation": {
+      "types": "./src/scheduler/programs/cancellation.ts",
+      "development": "./src/scheduler/programs/cancellation.ts",
+      "default": "./dist/scheduler/programs/cancellation.js"
+    },
+    "./scheduler/programs/provider-dispatch": {
+      "types": "./src/scheduler/programs/provider-dispatch.ts",
+      "development": "./src/scheduler/programs/provider-dispatch.ts",
+      "default": "./dist/scheduler/programs/provider-dispatch.js"
+    },
+    "./scheduler/programs/task-attempt-ref": {
+      "types": "./src/scheduler/programs/task-attempt-ref.ts",
+      "development": "./src/scheduler/programs/task-attempt-ref.ts",
+      "default": "./dist/scheduler/programs/task-attempt-ref.js"
+    },
+    "./scheduler/programs/conversation-evidence": {
+      "types": "./src/scheduler/programs/conversation-evidence.ts",
+      "development": "./src/scheduler/programs/conversation-evidence.ts",
+      "default": "./dist/scheduler/programs/conversation-evidence.js"
+    },
+    "./scheduler/programs/runtime-supervision": {
+      "types": "./src/scheduler/programs/runtime-supervision.ts",
+      "development": "./src/scheduler/programs/runtime-supervision.ts",
+      "default": "./dist/scheduler/programs/runtime-supervision.js"
+    },
+    "./scheduler/programs/settlement-decision": {
+      "types": "./src/scheduler/programs/settlement-decision.ts",
+      "development": "./src/scheduler/programs/settlement-decision.ts",
+      "default": "./dist/scheduler/programs/settlement-decision.js"
+    },
+    "./scheduler/programs/wake-commands": {
+      "types": "./src/scheduler/programs/wake-commands.ts",
+      "development": "./src/scheduler/programs/wake-commands.ts",
+      "default": "./dist/scheduler/programs/wake-commands.js"
+    },
+    "./scheduler/internal/task-dependencies": {
+      "types": "./src/scheduler/internal/task-dependencies.ts",
+      "development": "./src/scheduler/internal/task-dependencies.ts",
+      "default": "./dist/scheduler/internal/task-dependencies.js"
+    }
+  },
+  "dependencies": {
+    "@outer/gate": "workspace:*",
+    "@outer/settlement": "workspace:*",
+    "effect": "catalog:",
+    "@outer/utils": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/bun": "catalog:",
+    "typescript": "catalog:"
+  }
+}

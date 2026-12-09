@@ -1,0 +1,437 @@
+{
+  "id": "two-joined-machines-each-run-their-own-calls",
+  "lane": "L2",
+  "budgetMs": 100000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment",
+    "The join-a-runner setup unit has joined the runner ci-1 to the Space as the place widgets run 4242"
+  ],
+  "artifacts": {
+    "suite": "joined-places",
+    "shows": "With two CI runners joined to the Space at once, a Task naming each runs its command on that runner, in that runner's own folder: neither is answered that it could not be prepared"
+  },
+  "requires": ["space", "harness", "js-place", "js-token"],
+  "setup": "joined-places/join-a-runner",
+  "steps": [
+    {
+      "id": "jw-runner",
+      "operation": "env.place-runner",
+      "input": {
+        "runner": "ci-4",
+        "start": {
+          "token": {
+            "$binding": "js-token",
+            "pointer": "/secret"
+          },
+          "variables": {
+            "GITHUB_REPOSITORY": "acme/widgets",
+            "GITHUB_RUN_ID": "4401",
+            "GITHUB_REF": "refs/heads/main",
+            "GITHUB_SHA": "abc123"
+          },
+          "timeout": "30m"
+        }
+      },
+      "retain": "/joinedAs",
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "running"
+          }
+        },
+        {
+          "pointer": "/joinedAs",
+          "expect": {
+            "equals": "widgets run 4401"
+          }
+        }
+      ]
+    },
+    {
+      "id": "jw-place",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "users.me.spaces.joinedPlaces.list",
+          "input": {
+            "path": {
+              "spaceSlug": "scenarios"
+            }
+          },
+          "select": "/data/places",
+          "filter": {
+            "pointer": "/labels/GITHUB_RUN_ID",
+            "equals": "4401"
+          }
+        },
+        "pointer": "/0/state",
+        "expect": {
+          "equals": "running"
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/placeId",
+      "assert": [
+        {
+          "pointer": "/0/state",
+          "expect": {
+            "equals": "running"
+          }
+        }
+      ]
+    },
+    {
+      "id": "jw-first",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "jw-first",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "jw-first",
+                "goal": {
+                  "statement": "Run on the first machine. [jwa]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "places": {
+                  "list": [
+                    {
+                      "placeId": "local-computer-sandboxed"
+                    },
+                    {
+                      "placeId": {
+                        "$binding": "js-place"
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "jw-second",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "jw-second",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "jw-second",
+                "goal": {
+                  "statement": "Run on the second machine. [jwb]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "places": {
+                  "list": [
+                    {
+                      "placeId": "local-computer-sandboxed"
+                    },
+                    {
+                      "placeId": {
+                        "$binding": "jw-place"
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "jw-first-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "jw-first"
+        },
+        "match": {
+          "messageIncludes": ["[jwa]"],
+          "toolName": "bash"
+        },
+        "timeoutMs": 8000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "jw-second-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "jw-second"
+        },
+        "match": {
+          "messageIncludes": ["[jwb]"],
+          "toolName": "bash"
+        },
+        "timeoutMs": 8000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "jw-first-run",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "jw-first-request"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "echo jwa-$(echo ran); pwd",
+              "place": {
+                "$binding": "js-place"
+              }
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "jw-second-run",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "jw-second-request"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "echo jwb-$(echo ran); pwd",
+              "place": {
+                "$binding": "jw-place"
+              }
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "jw-first-ran",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "jw-first"
+        },
+        "match": {
+          "messageIncludes": ["jwa-ran", "/runners/ci-1/"]
+        },
+        "timeoutMs": 15000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "jw-second-ran",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "jw-second"
+        },
+        "match": {
+          "messageIncludes": ["jwb-ran", "/runners/ci-4/"]
+        },
+        "timeoutMs": 15000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "jw-first-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "jw-first-ran"
+        },
+        "actions": [
+          {
+            "say": "jwa-done"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "jw-second-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "jw-second-ran"
+        },
+        "actions": [
+          {
+            "say": "jwb-done"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "jw-first-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "jw-first"
+        },
+        "timeoutMs": 6000
+      },
+      "retain": "/task/lifecycle",
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    },
+    {
+      "id": "jw-second-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "jw-second"
+        },
+        "timeoutMs": 6000
+      },
+      "retain": "/task/lifecycle",
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    },
+    {
+      "id": "jw-end",
+      "operation": "env.place-runner",
+      "input": {
+        "runner": "ci-4",
+        "stop": "job_ends"
+      },
+      "retain": "/state",
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "exited"
+          }
+        }
+      ]
+    }
+  ]
+}

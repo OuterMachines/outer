@@ -1,0 +1,817 @@
+import path from "node:path"
+import { bashParserWasmFiles } from "#bash-parser-wasm"
+import type { Node, Parser, Tree } from "web-tree-sitter"
+
+export interface BashCommandMatch {
+  candidate: string
+  commandName: string
+  pathKind: "file" | "directory"
+  source: string
+  start: number
+  end: number
+}
+
+export interface BashCommandPattern {
+  commandName: string
+  source: string
+  tokens: string[]
+}
+
+export type BashCommandScanResult =
+  | {
+      ok: true
+      matches: BashCommandMatch[]
+      patterns: BashCommandPattern[]
+    }
+  | {
+      ok: false
+      error: unknown
+    }
+
+type BashCommandToken = {
+  text: string
+  start: number
+  end: number
+}
+
+type BashParserLoader = () => Promise<Parser>
+
+const PATH_COMMANDS = new Map<string, "file" | "directory">([
+  ["cat", "file"],
+  ["cd", "directory"],
+  ["chmod", "file"],
+  ["chown", "file"],
+  ["cp", "file"],
+  ["du", "directory"],
+  ["find", "directory"],
+  ["ln", "file"],
+  ["ls", "directory"],
+  ["mkdir", "directory"],
+  ["mv", "file"],
+  ["rm", "file"],
+  ["rmdir", "directory"],
+  ["stat", "directory"],
+  ["touch", "file"],
+  ["tree", "directory"],
+])
+
+let parserLoader: BashParserLoader = loadBashParser
+let parserPromise: Promise<Parser> | undefined
+
+export async function scanBashCommand(
+  command: string,
+  options?: { readonly strict?: boolean },
+): Promise<BashCommandScanResult> {
+  try {
+    if (process.env.OUTER_EXECUTION_ISOLATION === "isolated") {
+      throw new Error(
+        "The external WebAssembly bash parser is unavailable in confined execution.",
+      )
+    }
+    const parser = await getParser()
+    const tree = parser.parse(command)
+    if (!tree) {
+      throw new Error("Failed to parse bash command")
+    }
+
+    try {
+      return scanTree(tree, parser, options)
+    } finally {
+      tree.delete()
+    }
+  } catch (error) {
+    return {
+      ok: false,
+      error,
+    }
+  }
+}
+
+function scanTree(
+  tree: Tree,
+  parser: Parser,
+  options?: { readonly strict?: boolean },
+): BashCommandScanResult {
+  if (
+    options?.strict &&
+    (tree.rootNode.hasError ||
+      tree.rootNode.descendantsOfType([
+        "function_definition",
+        "variable_assignment",
+        "subshell",
+        "command_substitution",
+        "process_substitution",
+        "if_statement",
+        "for_statement",
+        "while_statement",
+        "case_statement",
+      ]).length > 0)
+  ) {
+    return {
+      ok: false,
+      error:
+        "The command requires shell evaluation beyond literal command arguments.",
+    }
+  }
+  return collectScan(tree.rootNode, arithmeticReading(parser))
+}
+
+function collectScan(
+  rootNode: Node,
+  arithmetic: ArithmeticReading,
+): Extract<BashCommandScanResult, { ok: true }> {
+  const matches: BashCommandMatch[] = []
+  const patterns: BashCommandPattern[] = []
+
+  for (const commandNode of rootNode.descendantsOfType("command")) {
+    if (arithmetic(commandNode) !== null) continue
+    const tokens = getCommandTokens(commandNode)
+    if (tokens.length === 0) {
+      continue
+    }
+
+    const commandName = tokens[0]?.text
+    if (!commandName) {
+      continue
+    }
+
+    const source = getCommandSource(commandNode)
+    if (!source) {
+      continue
+    }
+
+    patterns.push({
+      commandName,
+      source,
+      tokens: tokens.map((token) => token.text),
+    })
+
+    const fallbackKind = PATH_COMMANDS.get(commandName)
+    if (!fallbackKind) {
+      continue
+    }
+
+    for (const token of getPathArgumentTokens(commandName, tokens)) {
+      const segment = extractPathCandidateSegment(token)
+      if (!segment) {
+        continue
+      }
+
+      matches.push({
+        candidate: segment.candidate,
+        commandName,
+        pathKind: guessPathKind(segment.candidate, fallbackKind),
+        source,
+        start: segment.start,
+        end: segment.end,
+      })
+    }
+  }
+
+  for (const redirectNode of rootNode.descendantsOfType("file_redirect")) {
+    if (arithmetic(redirectNode) !== null) continue
+    const targetNode = redirectNode.namedChild(redirectNode.namedChildCount - 1)
+    const commandNode = redirectNode.parent
+      ?.descendantsOfType("command")
+      .filter((candidate) => candidate.endIndex <= redirectNode.startIndex)
+      .sort((left, right) => right.endIndex - left.endIndex)[0]
+    const commandName = commandNode
+      ? getCommandTokens(commandNode)[0]?.text
+      : undefined
+    if (!targetNode || !commandName) continue
+
+    const segment = extractPathCandidateSegment({
+      text: targetNode.text,
+      start: targetNode.startIndex,
+      end: targetNode.endIndex,
+    })
+    if (!segment) continue
+
+    matches.push({
+      candidate: segment.candidate,
+      commandName,
+      pathKind: "file",
+      source: redirectNode.parent?.text.trim() || redirectNode.text.trim(),
+      start: segment.start,
+      end: segment.end,
+    })
+  }
+
+  return {
+    ok: true,
+    matches,
+    patterns,
+  }
+}
+
+function getCommandTokens(commandNode: Node): BashCommandToken[] {
+  const tokens: BashCommandToken[] = []
+
+  for (let index = 0; index < commandNode.namedChildCount; index += 1) {
+    const child = commandNode.namedChild(index)
+    if (!child || child.type === "variable_assignment") {
+      continue
+    }
+
+    tokens.push({
+      text: child.text,
+      start: child.startIndex,
+      end: child.endIndex,
+    })
+  }
+
+  return tokens
+}
+
+function getCommandSource(commandNode: Node): string {
+  const sourceNode =
+    commandNode.parent?.type === "redirected_statement"
+      ? commandNode.parent
+      : commandNode
+  return sourceNode.text.trim()
+}
+
+function getPathArgumentTokens(
+  commandName: string,
+  tokens: BashCommandToken[],
+): BashCommandToken[] {
+  const args = tokens.slice(1)
+  if (commandName === "find") {
+    return getFindPathArgumentTokens(args)
+  }
+
+  return args.filter((token) => !token.text.startsWith("-"))
+}
+
+function getFindPathArgumentTokens(
+  tokens: BashCommandToken[],
+): BashCommandToken[] {
+  const selected: BashCommandToken[] = []
+
+  for (const token of tokens) {
+    if (selected.length === 0 && token.text.startsWith("-")) {
+      continue
+    }
+
+    if (
+      token.text.startsWith("-") ||
+      token.text === "!" ||
+      token.text === "(" ||
+      token.text === ")"
+    ) {
+      break
+    }
+
+    selected.push(token)
+  }
+
+  return selected
+}
+
+function extractPathCandidateSegment(token: BashCommandToken):
+  | {
+      candidate: string
+      start: number
+      end: number
+    }
+  | undefined {
+  const text = token.text
+  if (!text) {
+    return undefined
+  }
+
+  const firstChar = text[0]
+  const lastChar = text[text.length - 1]
+  const isQuoted =
+    text.length >= 2 &&
+    ((firstChar === '"' && lastChar === '"') ||
+      (firstChar === "'" && lastChar === "'"))
+
+  if (!isQuoted) {
+    if (!isPathLikeCandidate(text)) {
+      return undefined
+    }
+
+    return {
+      candidate: text,
+      start: token.start,
+      end: token.end,
+    }
+  }
+
+  const inner = text.slice(1, -1)
+  if (!inner) {
+    return undefined
+  }
+
+  if (!isPathLikeCandidate(inner, firstChar !== "'")) {
+    return undefined
+  }
+
+  return {
+    candidate: inner,
+    start: token.start + 1,
+    end: token.end - 1,
+  }
+}
+
+function isPathLikeCandidate(value: string, allowHomeAliases = true): boolean {
+  return value.startsWith("/") || (allowHomeAliases && isHomeAliasedPath(value))
+}
+
+function isHomeAliasedPath(candidate: string): boolean {
+  return (
+    candidate === "~" ||
+    candidate === "$HOME" ||
+    candidate === "${HOME}" ||
+    candidate.startsWith("~/") ||
+    candidate.startsWith("$HOME/") ||
+    candidate.startsWith("${HOME}/")
+  )
+}
+
+function guessPathKind(
+  candidate: string,
+  fallback: "file" | "directory",
+): "file" | "directory" {
+  if (candidate.endsWith("/") || candidate.endsWith(path.sep)) {
+    return "directory"
+  }
+
+  const basename = path.basename(candidate)
+  if (basename.includes(".")) {
+    return "file"
+  }
+
+  return fallback
+}
+
+export type ShellCommandWords = ReadonlyArray<string>
+
+const plainKinds = new Set([
+  "program",
+  "list",
+  "pipeline",
+  "command",
+  "command_name",
+  "word",
+  "string",
+  "string_content",
+  "raw_string",
+  "number",
+  "concatenation",
+])
+
+const plainOperators = new Set(["&&", "||", ";", "|", '"', "'"])
+
+async function withShellTree<A>(
+  script: string,
+  read: (tree: Tree, parser: Parser) => A | null,
+): Promise<A | null> {
+  if (process.env.OUTER_EXECUTION_ISOLATION === "isolated") return null
+  const parser = await getParser()
+  const tree = parser.parse(script)
+  if (tree === null) return null
+  try {
+    return read(tree, parser)
+  } finally {
+    tree.delete()
+  }
+}
+
+function readWithoutErrors<A>(read: (tree: Tree) => A | null) {
+  return (tree: Tree) => (tree.rootNode.hasError ? null : read(tree))
+}
+
+type ArithmeticReading = (node: Node) => "pure" | "nested" | null
+
+const substitutionKinds = ["command_substitution", "process_substitution"]
+
+function arithmeticReading(parser: Parser): ArithmeticReading {
+  const read = new Map<number, "pure" | "nested" | null>()
+  const substitution = (node: Node) => {
+    const known = read.get(node.id)
+    if (known !== undefined) return known
+    const found = arithmeticSubstitution(parser, node)
+    read.set(node.id, found)
+    return found
+  }
+  return (node) => {
+    for (let parent = node.parent; parent !== null; parent = parent.parent)
+      if (substitutionKinds.includes(parent.type)) return substitution(parent)
+    return null
+  }
+}
+
+function arithmeticSubstitution(parser: Parser, node: Node) {
+  if (node.type !== "command_substitution" || !node.text.startsWith("$(("))
+    return null
+  const tree = parser.parse(`: ${node.text}`)
+  if (tree === null) return null
+  try {
+    const expansion = tree.rootNode.hasError
+      ? null
+      : tree.rootNode.firstNamedChild?.lastNamedChild
+    if (
+      expansion?.type !== "arithmetic_expansion" ||
+      expansion.text !== node.text
+    )
+      return null
+    return expansion.descendantsOfType(substitutionKinds).length === 0
+      ? "pure"
+      : "nested"
+  } finally {
+    tree.delete()
+  }
+}
+
+function errorsOnlyInArithmetic(root: Node, arithmetic: ArithmeticReading) {
+  const stack: Array<Node> = [root]
+  while (stack.length > 0) {
+    const node = stack.pop()
+    if (node === undefined) break
+    if (node.isError || node.isMissing) {
+      if (arithmetic(node) !== "pure") return false
+      continue
+    }
+    for (const child of node.children)
+      if (child !== null && child.hasError) stack.push(child)
+  }
+  return true
+}
+
+export function parseShellPlainCommands(
+  script: string,
+): Promise<ReadonlyArray<ShellCommandWords> | null> {
+  return withShellTree(script, readWithoutErrors(plainCommandsOf))
+}
+
+function plainCommandsOf(tree: Tree): ReadonlyArray<ShellCommandWords> | null {
+  const commands: Array<Node> = []
+  const stack: Array<Node> = [tree.rootNode]
+  while (stack.length > 0) {
+    const node = stack.pop()
+    if (node === undefined) break
+    if (node.isNamed) {
+      if (!plainKinds.has(node.type)) return null
+      if (
+        (node.type === "word" || node.type === "number") &&
+        !literalWordOrNumber(node)
+      )
+        return null
+      if (node.type === "command") commands.push(node)
+    } else if (!plainOperators.has(node.type) && node.type.trim().length > 0)
+      return null
+    for (const child of node.children) if (child !== null) stack.push(child)
+  }
+  const words: Array<ShellCommandWords> = []
+  commands.sort((left, right) => left.startIndex - right.startIndex)
+  for (const node of commands) {
+    const command = plainCommand(node)
+    if (command === null) return null
+    words.push(command)
+  }
+  return words
+}
+
+export function parseShellLiteralCommands(
+  script: string,
+): Promise<ReadonlyArray<ShellCommandWords> | null> {
+  return withShellTree(script, readWithoutErrors(literalCommandsOf))
+}
+
+function literalCommandsOf(tree: Tree): ReadonlyArray<ShellCommandWords> {
+  const commands: Array<ShellCommandWords> = []
+  const stack: Array<Node> = [tree.rootNode]
+  while (stack.length > 0) {
+    const node = stack.pop()
+    if (node === undefined) break
+    if (node.type === "command") {
+      const command = literalCommand(node)
+      if (command !== null) commands.push(command)
+    }
+    for (const child of node.namedChildren)
+      if (child !== null) stack.push(child)
+  }
+  return commands
+}
+
+export interface ShellCommandPart {
+  readonly text: string
+  readonly words: ReadonlyArray<string | null>
+  readonly input: ShellCommandInput
+}
+
+export type ShellCommandInput =
+  | { readonly kind: "inherited" }
+  | { readonly kind: "script"; readonly script: string | null }
+  | { readonly kind: "stream" }
+
+export interface ShellCommandParse {
+  readonly parts: ReadonlyArray<ShellCommandPart>
+  readonly written: ReadonlyArray<string>
+  readonly writesUnknown: boolean
+  readonly functions: ReadonlyArray<string>
+}
+
+const partKinds = ["command", "declaration_command", "unset_command"]
+
+const skippedPartChildren = new Set([
+  "variable_assignment",
+  "subshell",
+  "file_redirect",
+  "heredoc_redirect",
+  "herestring_redirect",
+  "regex",
+])
+
+const inputOperators = new Set(["<", "<&", "<>"])
+
+const outputOperators = new Set([">", ">>", ">|", "&>", "&>>", ">&", "<>"])
+
+export function parseShellCommandParts(
+  script: string,
+): Promise<ShellCommandParse | null> {
+  return withShellTree(script, (tree, parser) => {
+    const arithmetic = arithmeticReading(parser)
+    return errorsOnlyInArithmetic(tree.rootNode, arithmetic)
+      ? commandPartsOf(tree, arithmetic)
+      : null
+  })
+}
+
+function commandPartsOf(
+  tree: Tree,
+  arithmetic: ArithmeticReading,
+): ShellCommandParse {
+  const parts: Array<{
+    readonly start: number
+    readonly part: ShellCommandPart
+  }> = []
+  for (const node of tree.rootNode.descendantsOfType(partKinds)) {
+    if (node === null || arithmetic(node) !== null) continue
+    const part = commandPart(node)
+    if (part !== null) parts.push({ start: node.startIndex, part })
+  }
+  const written: Array<string> = []
+  let writesUnknown = false
+  for (const redirect of tree.rootNode.descendantsOfType("file_redirect")) {
+    if (
+      redirect === null ||
+      arithmetic(redirect) !== null ||
+      !outputOperators.has(redirectOperator(redirect))
+    )
+      continue
+    const target = redirect.namedChild(redirect.namedChildCount - 1)
+    if (target === null || target.type === "file_descriptor") continue
+    const word = literalShellWord(target)
+    if (word === null) writesUnknown = true
+    else written.push(word)
+  }
+  const functions: Array<string> = []
+  for (const definition of tree.rootNode.descendantsOfType(
+    "function_definition",
+  )) {
+    const name = definition?.namedChildren.find(
+      (child) => child?.type === "word",
+    )
+    if (name !== undefined && name !== null) functions.push(name.text)
+  }
+  return {
+    parts: parts
+      .sort((left, right) => left.start - right.start)
+      .map((entry) => entry.part),
+    written,
+    writesUnknown,
+    functions,
+  }
+}
+
+function redirectOperator(redirect: Node) {
+  for (const child of redirect.children)
+    if (child !== null && !child.isNamed) return child.type
+  return ""
+}
+
+function commandPart(node: Node): ShellCommandPart | null {
+  const words: Array<string | null> = []
+  if (node.type !== "command") {
+    const keyword = node.child(0)
+    if (keyword === null || keyword.isNamed) return null
+    words.push(keyword.text)
+  }
+  for (const child of node.namedChildren) {
+    if (child === null || skippedPartChildren.has(child.type)) continue
+    if (child.type === "command_name") {
+      const name = child.namedChild(0)
+      words.push(name === null ? null : literalShellWord(name))
+      continue
+    }
+    words.push(literalShellWord(child))
+  }
+  return words.length === 0
+    ? null
+    : { text: node.text.trim(), words, input: commandInput(node) }
+}
+
+function redirectInput(redirect: Node): ShellCommandInput | undefined {
+  if (redirect.type === "herestring_redirect") {
+    const word = redirect.namedChild(redirect.namedChildCount - 1)
+    return {
+      kind: "script",
+      script: word === null ? null : literalShellWord(word),
+    }
+  }
+  if (redirect.type === "heredoc_redirect")
+    return { kind: "script", script: heredocScript(redirect) }
+  if (
+    redirect.type === "file_redirect" &&
+    inputOperators.has(redirectOperator(redirect))
+  ) {
+    const descriptor = redirect.namedChild(0)
+    return descriptor?.type === "file_descriptor" && descriptor.text !== "0"
+      ? undefined
+      : { kind: "stream" }
+  }
+  return undefined
+}
+
+function heredocScript(redirect: Node): string | null {
+  const start = redirect.namedChildren.find(
+    (child) => child?.type === "heredoc_start",
+  )
+  const body = redirect.namedChildren.find(
+    (child) => child?.type === "heredoc_body",
+  )
+  if (start === undefined || start === null) return null
+  if (body === undefined || body === null) return ""
+  const quoted = /['"\\]/u.test(start.text)
+  if (quoted) return body.text
+  return body.namedChildCount === 0 && !/[\\$`]/u.test(body.text)
+    ? body.text
+    : null
+}
+
+function commandInput(node: Node): ShellCommandInput {
+  let found: ShellCommandInput | undefined
+  for (const child of node.namedChildren) {
+    const input = child === null ? undefined : redirectInput(child)
+    if (input !== undefined) found = input
+  }
+  if (found !== undefined) return found
+  let child: Node = node
+  let direct = true
+  for (
+    let parent = node.parent;
+    parent !== null;
+    child = parent, parent = parent.parent
+  ) {
+    if (parent.type === "redirected_statement") {
+      let redirected: ShellCommandInput | undefined
+      for (const redirect of parent.namedChildren) {
+        if (redirect === null || redirect.id === child.id) continue
+        const input = redirectInput(redirect)
+        if (input !== undefined) redirected = input
+      }
+      if (redirected !== undefined)
+        return direct || redirected.kind !== "script"
+          ? redirected
+          : { kind: "stream" }
+      continue
+    }
+    if (parent.type === "pipeline") {
+      const first = parent.namedChildren.find((stage) => stage !== null)
+      if (first !== undefined && first !== null && first.id !== child.id)
+        return { kind: "stream" }
+    }
+    direct = false
+  }
+  return { kind: "inherited" }
+}
+
+function plainCommand(command: Node): ShellCommandWords | null {
+  const words: Array<string> = []
+  for (const child of command.namedChildren) {
+    if (child === null) return null
+    if (child.type === "command_name") {
+      const word = child.namedChild(0)
+      if (word?.type !== "word") return null
+      words.push(word.text)
+      continue
+    }
+    if (child.type === "word" || child.type === "number") {
+      words.push(child.text)
+      continue
+    }
+    if (child.type === "string" || child.type === "raw_string") {
+      const quoted = quotedWord(child)
+      if (quoted === null) return null
+      words.push(quoted)
+      continue
+    }
+    if (child.type !== "concatenation") return null
+    let concatenated = ""
+    for (const part of child.namedChildren) {
+      if (part === null) return null
+      if (part.type === "word" || part.type === "number")
+        concatenated += part.text
+      else {
+        const quoted = quotedWord(part)
+        if (quoted === null) return null
+        concatenated += quoted
+      }
+    }
+    if (concatenated.length === 0) return null
+    words.push(concatenated)
+  }
+  return words
+}
+
+function literalCommand(command: Node): ShellCommandWords | null {
+  const words: Array<string> = []
+  let named = false
+  for (const child of command.namedChildren) {
+    if (child === null) continue
+    if (child.type === "command_name") {
+      const name = child.namedChild(0)
+      const word = name === null ? null : literalShellWord(name)
+      if (word === null) return null
+      words.push(word)
+      named = true
+    } else if (named) {
+      const word = literalShellWord(child)
+      if (word !== null) words.push(word)
+    }
+  }
+  return named ? words : null
+}
+
+function literalShellWord(node: Node): string | null {
+  if (node.type === "word" || node.type === "number")
+    return literalWordOrNumber(node) ? node.text : null
+  if (node.type === "string" || node.type === "raw_string")
+    return quotedWord(node)
+  if (node.type !== "concatenation") return null
+  let concatenated = ""
+  for (const part of node.namedChildren) {
+    const word = part === null ? null : literalShellWord(part)
+    if (word === null) return null
+    concatenated += word
+  }
+  return concatenated.length === 0 ? null : concatenated
+}
+
+function literalWordOrNumber(node: Node) {
+  return (
+    (node.type === "word" || node.type === "number") &&
+    node.namedChildCount === 0 &&
+    !node.text.startsWith("=") &&
+    !/[{}*?[\]\\~^#$`]/u.test(node.text)
+  )
+}
+
+function quotedWord(node: Node): string | null {
+  if (node.type === "raw_string")
+    return node.text.startsWith("'") && node.text.endsWith("'")
+      ? node.text.slice(1, -1)
+      : null
+  if (node.type !== "string") return null
+  if (node.namedChildren.some((part) => part?.type !== "string_content"))
+    return null
+  if (!node.text.startsWith('"') || !node.text.endsWith('"')) return null
+  const inside = node.text.slice(1, -1)
+  return /\\[$`"\\\n]/u.test(inside) ? null : inside
+}
+
+async function getParser(): Promise<Parser> {
+  if (!parserPromise) {
+    parserPromise = parserLoader()
+  }
+
+  return await parserPromise
+}
+
+async function loadBashParser(): Promise<Parser> {
+  const { Language, Parser } = await import("web-tree-sitter")
+  const wasm = bashParserWasmFiles()
+  await Parser.init({
+    locateFile() {
+      return wasm.parser
+    },
+  })
+
+  const language = await Language.load(wasm.language)
+  const parser = new Parser()
+  parser.setLanguage(language)
+  return parser
+}
+
+export function __resetBashScannerForTests(): void {
+  parserLoader = loadBashParser
+  parserPromise = undefined
+}
+
+export function __setBashParserLoaderForTests(loader: BashParserLoader): void {
+  parserLoader = loader
+  parserPromise = undefined
+}

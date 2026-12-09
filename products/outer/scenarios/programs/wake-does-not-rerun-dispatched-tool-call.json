@@ -1,0 +1,377 @@
+{
+  "id": "wake-does-not-rerun-dispatched-tool-call",
+  "lane": "L2",
+  "budgetMs": 220000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "programs",
+    "shows": "A plugin tool a program had called before a Gateway restart is not run again when the program runs again from its start. The program stamps the time into the call, and the rerun reads the same time, so the call returns its recorded result; the command the restart cut off went on in the sandbox, and its rerun gets that command's result instead of running it, so the program finishes in one Attempt and the tool's effect is there once."
+  },
+  "requires": ["space"],
+  "steps": [
+    {
+      "id": "mark-full-access",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "configure_place_permissions",
+            "placeId": "local-computer-sandboxed",
+            "choice": "full_access",
+            "commandRules": []
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "mark-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "mark-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "mark-task",
+                "goal": {
+                  "statement": "Remember one mark, hold, then report.",
+                  "details": null
+                },
+                "executor": {
+                  "kind": "program",
+                  "language": "code_mode",
+                  "source": "const kept = await tools.mcp.memory.mcp_memory_remember({ id: 'wake-mark', kind: 'handbook', text: 'mark-' + Date.now() });\nif (!kept.ok) { console.error(JSON.stringify(kept.error)); throw new Error('The mark was refused.'); }\nawait run('sleep 12');\nreturn 'held through';"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mark-running",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.inspection.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "mark-task"
+              }
+            }
+          },
+          "select": "/data/place/instances/0/processes/0/processId"
+        },
+        "pointer": "",
+        "expect": {
+          "present": true
+        },
+        "timeoutMs": 60000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mark-holding",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "timeoutMs": 5000,
+        "match": {
+          "messageIncludes": ["never-present-mark-holding"]
+        }
+      },
+      "expectError": "deadline_exceeded",
+      "assert": [
+        {
+          "pointer": "/error/code",
+          "expect": {
+            "equals": "deadline_exceeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mark-before",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "mark-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/number",
+          "expect": {
+            "equals": 1
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mark-gateway",
+      "operation": "env.status",
+      "input": {},
+      "assert": [
+        {
+          "pointer": "/processes/0/state",
+          "expect": {
+            "equals": "running"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mark-kill",
+      "operation": "process.interrupt",
+      "input": {
+        "processId": {
+          "$binding": "mark-gateway",
+          "pointer": "/processes/0/processId"
+        },
+        "signal": "SIGKILL"
+      },
+      "assert": [
+        {
+          "pointer": "/delivered",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mark-restart",
+      "operation": "env.restart",
+      "input": {
+        "timeoutMs": 60000
+      },
+      "assert": [
+        {
+          "pointer": "/restarted",
+          "expect": {
+            "equals": true
+          }
+        },
+        {
+          "pointer": "/commandReplay",
+          "expect": {
+            "equals": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "mark-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "mark-task"
+        },
+        "attemptId": {
+          "$binding": "mark-before",
+          "pointer": "/attempt/attemptId"
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mark-terminal",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "settled": true,
+        "taskId": {
+          "$binding": "mark-task"
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mark-view",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "mark-task"
+            }
+          }
+        },
+        "select": "/data/task"
+      },
+      "retain": "/status",
+      "assert": [
+        {
+          "pointer": "/attempts",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/attempts/0/status",
+          "expect": {
+            "equals": "completed"
+          }
+        },
+        {
+          "pointer": "/settlement/terminalOutcome/summary",
+          "expect": {
+            "equals": "held through"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mark-count-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "count-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "count-task",
+                "goal": {
+                  "statement": "Count the marks that were remembered.",
+                  "details": null
+                },
+                "executor": {
+                  "kind": "program",
+                  "language": "code_mode",
+                  "source": "const found = await tools.mcp.memory.mcp_memory_search_memory({ query: 'wake-mark' });\nif (!found.ok) throw new Error(JSON.stringify(found));\nconst marks = [...new Set(JSON.stringify(found).match(/mark-[0-9]+/g) ?? [])];\nreturn 'marks ' + marks.length;"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mark-count-terminal",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "settled": true,
+        "taskId": {
+          "$binding": "mark-count-task"
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mark-count-result",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "mark-count-task"
+            }
+          }
+        },
+        "select": "/data/task/settlement/terminalOutcome/summary"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "marks 1"
+          }
+        }
+      ]
+    }
+  ]
+}

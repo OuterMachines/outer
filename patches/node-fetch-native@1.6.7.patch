@@ -1,0 +1,14 @@
+diff --git a/package.json b/package.json
+--- a/package.json
++++ b/package.json
+@@ -80,6 +80,10 @@
+       }
+     },
+     "./proxy": {
++      "bun": {
++        "types": "./lib/proxy.d.ts",
++        "default": "./dist/proxy-stub.mjs"
++      },
+       "node": {
+         "types": "./lib/proxy.d.ts",
+         "default": "./dist/proxy.cjs"

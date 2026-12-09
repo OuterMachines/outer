@@ -1,0 +1,363 @@
+{
+  "id": "a-terminal-keeps-job-control",
+  "lane": "L2",
+  "budgetMs": 80000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "terminals",
+    "shows": "A terminal keeps job control at its prompt: sleep 30 & is listed by jobs and kill %1 ends it; a foreground sleep 30 stopped with C-z is listed as stopped, bg sets it running, and jobs shows it running"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "jjc-choice",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "configure_place_permissions",
+            "placeId": "local-computer-sandboxed",
+            "choice": "ask_for_approval",
+            "commandRules": []
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "jjc-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "jjc-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "jjc-task",
+                "goal": {
+                  "statement": "Use job control in a terminal. [jjc]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "places": {
+                  "list": [
+                    {
+                      "placeId": "local-computer-sandboxed"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "jjc-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "jjc-task"
+        },
+        "match": {
+          "messageIncludes": ["[jjc]"],
+          "toolName": "codemode"
+        },
+        "timeoutMs": 8000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "jjc-bg",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "jjc-request"
+        },
+        "actions": [
+          {
+            "tool": "codemode",
+            "input": {
+              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; const id = (text) => (JSON.stringify(text).match(/t-[a-z0-9]{6}/) || [''])[0];  await call('opened', () => tools.mcp__outer__mcp_terminals_terminal_open({ label: 'jc' })); store('jc', id(out[0])); await call('started', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('jc'), text: \"sleep 30 &\", keys: ['Enter'] })); await call('listed', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('jc'), text: \"jobs\", keys: ['Enter'] })); await call('killed', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('jc'), text: \"kill %1\", keys: ['Enter'] })); await call('relisted', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('jc'), text: \"jobs\", keys: ['Enter'] })); console.log(out.join(' | '))"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "jjc-killed",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "jjc-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "listed {",
+            "[1]+  Running                 sleep 30 &",
+            "killed {",
+            "[1]   Done                    sleep 30 &"
+          ]
+        },
+        "timeoutMs": 15000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "jjc-fg",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "jjc-killed"
+        },
+        "actions": [
+          {
+            "tool": "codemode",
+            "input": {
+              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; await call('slept', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('jc'), text: \"sleep 30\", keys: ['Enter'] })); await call('stopped', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('jc'), keys: ['C-z'] })); console.log(out.join(' | '))"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "jjc-card",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.authorizations",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "jjc-task"
+              }
+            }
+          },
+          "select": "/data"
+        },
+        "pointer": "/pendingCount",
+        "expect": {
+          "equals": 1
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/items/0",
+      "assert": [
+        {
+          "pointer": "/items/0/ask",
+          "expect": {
+            "contains": "Type C-z into sleep"
+          }
+        }
+      ]
+    },
+    {
+      "id": "jjc-approve",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "internal.spaceThread.answerAsk",
+        "input": {
+          "body": {
+            "scope": {
+              "kind": "root",
+              "rootRef": {
+                "kind": "task",
+                "taskId": {
+                  "$binding": "jjc-task"
+                }
+              }
+            },
+            "interactionRequestId": {
+              "$binding": "jjc-card",
+              "pointer": "/requestId"
+            },
+            "response": {
+              "optionId": "approve"
+            }
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "jjc-stopped",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "jjc-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "stopped {",
+            "[1]+  Stopped                 sleep 30"
+          ]
+        },
+        "timeoutMs": 12000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "jjc-resumed",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "jjc-stopped"
+        },
+        "actions": [
+          {
+            "tool": "codemode",
+            "input": {
+              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; await call('bged', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('jc'), text: \"bg\", keys: ['Enter'] })); await call('jobs', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('jc'), text: \"jobs\", keys: ['Enter'] })); console.log(out.join(' | '))"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "jjc-running",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "jjc-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "bged {",
+            "[1]+ sleep 30 &",
+            "jobs {",
+            "[1]+  Running                 sleep 30 &"
+          ]
+        },
+        "timeoutMs": 12000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "jjc-cancel",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.cancel",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "jjc-task"
+            }
+          },
+          "body": {
+            "reason": "The person is done with it",
+            "key": "jjc-cancel"
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,122 @@
+{
+  "name": "@outermachines/holo",
+  "version": "0.1.2",
+  "type": "module",
+  "license": "Apache-2.0",
+  "description": "Version control for coding agents: every agent works on its own branch, and its work reaches your folder only when it merges.",
+  "bin": {
+    "holo": "./src/cli.ts"
+  },
+  "imports": {
+    "#holo/*": "./src/*.ts",
+    "#holo-manifest": "./package.json",
+    "#holo-store-sql": "./src/store/schema.sql",
+    "#holo-scenarios/*": "./scenarios/*.ts"
+  },
+  "exports": {
+    "./library": {
+      "types": "./src/library.ts",
+      "development": "./src/library.ts",
+      "default": "./src/library.ts"
+    },
+    "./adapter": {
+      "types": "./src/adapter.ts",
+      "development": "./src/adapter.ts",
+      "default": "./src/adapter.ts"
+    },
+    "./layers": {
+      "types": "./src/layers.ts",
+      "development": "./src/layers.ts",
+      "default": "./src/layers.ts"
+    },
+    "./line-merge": {
+      "types": "./src/line-merge.ts",
+      "development": "./src/line-merge.ts",
+      "default": "./src/line-merge.ts"
+    },
+    "./row-merge": {
+      "types": "./src/row-merge.ts",
+      "development": "./src/row-merge.ts",
+      "default": "./src/row-merge.ts"
+    },
+    "./command": {
+      "types": "./src/command.ts",
+      "development": "./src/command.ts",
+      "default": "./src/command.ts"
+    },
+    "./adapters/branch-publish": {
+      "types": "./src/adapters/branch-publish.ts",
+      "development": "./src/adapters/branch-publish.ts",
+      "default": "./src/adapters/branch-publish.ts"
+    },
+    "./adapters/custody": {
+      "types": "./src/adapters/custody.ts",
+      "development": "./src/adapters/custody.ts",
+      "default": "./src/adapters/custody.ts"
+    },
+    "./adapters/folder-state": {
+      "types": "./src/adapters/folder-state.ts",
+      "development": "./src/adapters/folder-state.ts",
+      "default": "./src/adapters/folder-state.ts"
+    },
+    "./adapters/merge-tree": {
+      "types": "./src/adapters/merge-tree.ts",
+      "development": "./src/adapters/merge-tree.ts",
+      "default": "./src/adapters/merge-tree.ts"
+    },
+    "./adapters/git": {
+      "types": "./src/adapters/git.ts",
+      "development": "./src/adapters/git.ts",
+      "default": "./src/adapters/git.ts"
+    },
+    "./adapters/jujutsu": {
+      "types": "./src/adapters/jujutsu.ts",
+      "development": "./src/adapters/jujutsu.ts",
+      "default": "./src/adapters/jujutsu.ts"
+    },
+    "./package.json": "./package.json",
+    "./copy/task-copy-git": {
+      "types": "./src/copy/task-copy-git.ts",
+      "development": "./src/copy/task-copy-git.ts",
+      "default": "./src/copy/task-copy-git.ts"
+    },
+    "./copy/task-copy-base": {
+      "types": "./src/copy/task-copy-base.ts",
+      "development": "./src/copy/task-copy-base.ts",
+      "default": "./src/copy/task-copy-base.ts"
+    },
+    "./copy/copy-refs": {
+      "types": "./src/copy/copy-refs.ts",
+      "development": "./src/copy/copy-refs.ts",
+      "default": "./src/copy/copy-refs.ts"
+    },
+    "./copy/git-commit-on-disk": {
+      "types": "./src/copy/git-commit-on-disk.ts",
+      "development": "./src/copy/git-commit-on-disk.ts",
+      "default": "./src/copy/git-commit-on-disk.ts"
+    },
+    "./copy/substrate": {
+      "types": "./src/copy/substrate.ts",
+      "development": "./src/copy/substrate.ts",
+      "default": "./src/copy/substrate.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "effect-tsgo tsrs --noEmit",
+    "test": "bun x --bun vitest run --config vitest.config.ts",
+    "generate:store": "bun x drizzle-kit export --dialect sqlite --schema src/store/schema.ts > src/store/schema.sql",
+    "compile": "bun build --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --no-compile-autoload-tsconfig --no-compile-autoload-package-json src/cli.ts --outfile dist/holo"
+  },
+  "dependencies": {
+    "@effect/platform-bun": "catalog:",
+    "drizzle-orm": "catalog:",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@effect/tsgo": "catalog:",
+    "@effect/vitest": "catalog:",
+    "@types/bun": "catalog:",
+    "drizzle-kit": "catalog:",
+    "vitest": "catalog:"
+  }
+}

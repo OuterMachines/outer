@@ -1,0 +1,320 @@
+{
+  "id": "place-on-another-computer-runs-the-call",
+  "lane": "L1",
+  "budgetMs": 30000,
+  "prerequisites": [
+    "The paired configure unit has completed; both Gateways use isolated roots and the same scripted model server",
+    "The paired setup unit has made the shared Space with each computer's own sandbox attached and Pi chosen"
+  ],
+  "artifacts": {
+    "suite": "places-paired",
+    "shows": "A Pi Task on first lists second's sandbox among its places, named local-computer-sandboxed@<second's computer>, and its bash call naming that place runs on second, in a folder of second's, while the Task's own Attempt stays in first's sandbox; the transcript shows the call with the place it named"
+  },
+  "requires": [
+    "paired-space-id",
+    "paired-first-computer",
+    "paired-second-computer",
+    "harness"
+  ],
+  "setup": "paired-gateways/prepare-space",
+  "steps": [
+    {
+      "id": "pa-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "pa-task",
+            "space": {
+              "$binding": "paired-space-id"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "pa-task",
+                "goal": {
+                  "statement": "Use the sandbox of the other computer. [pa]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": {
+                  "$concat": [
+                    "local-computer-sandboxed@",
+                    { "$binding": "paired-first-computer" }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pa-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pa-task"
+        },
+        "match": {
+          "messageIncludes": ["[pa]"],
+          "toolName": "bash"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pa-list",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pa-request"
+        },
+        "actions": [
+          {
+            "tool": "places",
+            "input": {}
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pa-listed",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pa-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "\"placeId\":\"local-computer-sandboxed@",
+            {
+              "$concat": [
+                "\"computerId\":\"",
+                {
+                  "$binding": "paired-second-computer"
+                },
+                "\""
+              ]
+            }
+          ]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pa-there",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pa-listed"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "echo places-second-$(uname -s) && pwd",
+              "place": {
+                "$concat": [
+                  "local-computer-sandboxed@",
+                  {
+                    "$binding": "paired-second-computer"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pa-heard-there",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pa-task"
+        },
+        "match": {
+          "messageIncludes": ["places-second-Darwin", "/gateways/second/"]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pa-shown",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.transcript",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "pa-task"
+              }
+            }
+          },
+          "select": "/data/items",
+          "filter": {
+            "pointer": "/name",
+            "equals": "bash"
+          }
+        },
+        "pointer": "/0/outputs/result",
+        "expect": {
+          "present": true
+        },
+        "timeoutMs": 8000
+      },
+      "retain": "/0/status",
+      "assert": [
+        {
+          "pointer": "/0/inputs/place",
+          "expect": {
+            "equals": {
+              "$concat": [
+                "local-computer-sandboxed@",
+                {
+                  "$binding": "paired-second-computer"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "pointer": "/0/outputs/result",
+          "expect": {
+            "matches": "^places-second-Darwin\n.*/gateways/second/"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pa-on-first",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "pa-task"
+        }
+      },
+      "retain": "/attempt/placeId",
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/computerId",
+          "expect": {
+            "equals": {
+              "$binding": "paired-first-computer"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "pa-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pa-heard-there"
+        },
+        "actions": [
+          {
+            "say": "pa-done"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pa-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "pa-task"
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/task/lifecycle",
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    }
+  ]
+}

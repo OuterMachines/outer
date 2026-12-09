@@ -1,0 +1,29 @@
+{
+  "id": "third-joins-through-second",
+  "lane": "L2",
+  "budgetMs": 60000,
+  "prerequisites": [
+    "The paired configure unit has completed: first and second are paired, each a machine of its own"
+  ],
+  "artifacts": {
+    "suite": "joined-through-another",
+    "shows": "A third computer, on a machine of its own, joins the person's Outer through second with second's code, so first learns of it only from the person's computer entries"
+  },
+  "requires": ["harness"],
+  "steps": [
+    {
+      "id": "jta-third-joins",
+      "operation": "env.pair",
+      "gateway": "second",
+      "input": {
+        "name": "third",
+        "timeoutMs": 60000
+      },
+      "assert": [
+        { "pointer": "/paired", "expect": { "equals": true } },
+        { "pointer": "/gateway", "expect": { "equals": "third" } },
+        { "pointer": "/approver", "expect": { "equals": "second" } }
+      ]
+    }
+  ]
+}

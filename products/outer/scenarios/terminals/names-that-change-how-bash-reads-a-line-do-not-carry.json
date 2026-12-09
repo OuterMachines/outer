@@ -1,0 +1,301 @@
+{
+  "id": "names-that-change-how-bash-reads-a-line-do-not-carry",
+  "lane": "L2",
+  "budgetMs": 48000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "terminals",
+    "shows": "No name that changes how bash parses, expands, resolves or prompts carries from one line to the next, from every family Outer withholds (IFS, the prompts and PROMPT_COMMAND, ENV and BASH_*, INPUTRC, the locale, HIST*, CDPATH, GLOBIGNORE, EXECIGNORE, FIGNORE, MAIL*, FUNCNEST, TMOUT, completion and readline names, OPTERR, OUTER_*, POSIXLY_CORRECT), while a plain variable set beside them does"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "jdl-choice",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "configure_place_permissions",
+            "placeId": "local-computer-sandboxed",
+            "choice": "ask_for_approval",
+            "commandRules": []
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "jdl-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "jdl-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "jdl-task",
+                "goal": {
+                  "statement": "Change how bash reads a line. [jdl]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "places": {
+                  "list": [
+                    {
+                      "placeId": "local-computer-sandboxed"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "jdl-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "jdl-task"
+        },
+        "match": {
+          "messageIncludes": ["[jdl]"],
+          "toolName": "codemode"
+        },
+        "timeoutMs": 8000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "jdl-set",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "jdl-request"
+        },
+        "actions": [
+          {
+            "tool": "codemode",
+            "input": {
+              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; const id = (text) => (JSON.stringify(text).match(/t-[a-z0-9]{6}/) || [''])[0];  await call('opened', () => tools.mcp__outer__mcp_terminals_terminal_open({ label: 'dl' })); store('dl', id(out[0])); await call('set-0', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('dl'), text: \"IFS=: && PS0=jdl PS1=jdl PS2=jdl PS3=jdl PS4=jdl PROMPT_COMMAND=jdl PROMPT_DIRTRIM=jdl ENV=jdl BASH_ENV=jdl\", keys: ['Enter'] })); await call('set-1', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('dl'), text: \"BASH_JDL=jdl INPUTRC=jdl LANG=jdl LANGUAGE=jdl LC_ALL=jdl LC_CTYPE=jdl HISTFILE=jdl HISTCONTROL=jdl HISTSIZE=jdl\", keys: ['Enter'] })); await call('set-2', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('dl'), text: \"CDPATH=jdl GLOBIGNORE=jdl EXECIGNORE=jdl FIGNORE=jdl MAILPATH=jdl MAILCHECK=jdl FUNCNEST=jdl TMOUT=jdl HOSTFILE=jdl\", keys: ['Enter'] })); await call('set', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('dl'), text: \"COMP_WORDBREAKS=jdl READLINE_LINE=jdl OPTERR=jdl OUTER_JDL=jdl POSIXLY_CORRECT=jdl && JDLK=kept && echo jdl-set\", keys: ['Enter'] })); console.log(out.join(' | '))"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "jdl-was-set",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "jdl-task"
+        },
+        "match": {
+          "messageIncludes": ["set {", "jdl-set"]
+        },
+        "timeoutMs": 12000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "jdl-ask-read",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "jdl-was-set"
+        },
+        "actions": [
+          {
+            "tool": "codemode",
+            "input": {
+              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; await call('cleared', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('dl'), keys: ['C-l'] })); await call('read', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('dl'), text: \"c=$( (set -o posix; set) | grep -c '=jdl$' ); [ \\\"$IFS\\\" = $' \\\\t\\\\n' ] && echo jdl-ifs-default; echo \\\"jdl-carried:[$c] jdl-plain:$JDLK\\\"\", keys: ['Enter'] })); console.log(out.join(' | '))"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "jdl-read",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "jdl-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "read {",
+            "jdl-ifs-default",
+            "jdl-carried:[0] jdl-plain:kept"
+          ]
+        },
+        "timeoutMs": 12000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "jdl-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "jdl-read"
+        },
+        "actions": [
+          {
+            "say": "jdl-done"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "jdl-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "jdl-task"
+        },
+        "timeoutMs": 6000
+      },
+      "retain": "/task/lifecycle",
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    },
+    {
+      "id": "jdl-cancel",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.cancel",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "jdl-task"
+            }
+          },
+          "body": {
+            "reason": "The person is done with it",
+            "key": "jdl-cancel"
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "jdl-canceled",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "jdl-task"
+        },
+        "settled": true,
+        "timeoutMs": 10000
+      },
+      "retain": "/task/outcome",
+      "assert": [
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    }
+  ]
+}

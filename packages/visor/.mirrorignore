@@ -1,0 +1,6 @@
+/.mirrorignore
+/.build/
+/.cache/
+/.turbo/
+/dist/
+/node_modules/

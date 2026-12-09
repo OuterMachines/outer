@@ -1,0 +1,375 @@
+{
+  "id": "terminal-on-an-away-computer-ends-when-it-returns",
+  "lane": "L2",
+  "budgetMs": 200000,
+  "prerequisites": [
+    "The paired configure unit has completed; both Gateways use isolated roots and the same scripted model server",
+    "The paired setup unit has made the shared Space with each computer's own sandbox attached and Pi chosen"
+  ],
+  "artifacts": {
+    "suite": "places-paired",
+    "shows": "A Task on first opens a terminal in second's sandbox; second's Gateway stops, which leaves the terminal running there, and the Task is cancelled meanwhile; once second is back, first tells it the Task ended without opening a place for the settled Task there, second stops the host that held the Task's terminal, first logs that the ending reached the place servers, and neither computer's outer terminal ls lists the terminal any more"
+  },
+  "requires": [
+    "harness",
+    "paired-space-id",
+    "paired-first-computer",
+    "paired-second-computer"
+  ],
+  "steps": [
+    {
+      "id": "ra-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "ra-task",
+            "space": {
+              "$binding": "paired-space-id"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "ra-task",
+                "goal": {
+                  "statement": "Leave a terminal on the other computer while it is away. [ra]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": {
+                  "$concat": [
+                    "local-computer-sandboxed@",
+                    {
+                      "$binding": "paired-first-computer"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ra-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ra-task"
+        },
+        "match": {
+          "messageIncludes": ["[ra]"],
+          "toolName": "codemode"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ra-open",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ra-request"
+        },
+        "actions": [
+          {
+            "tool": "codemode",
+            "input": {
+              "code": {
+                "$concat": [
+                  "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; const id = (text) => (JSON.stringify(text).match(/t-[a-z0-9]{6}/) || [''])[0]; ",
+                  "await call('opened', () => tools.mcp__outer__mcp_terminals_terminal_open({ label: 'rabox', place: '",
+                  {
+                    "$concat": [
+                      "local-computer-sandboxed@",
+                      {
+                        "$binding": "paired-second-computer"
+                      }
+                    ]
+                  },
+                  "' })); store('ra', id(out[0])); await call('set', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('ra'), text: 'echo ra-on-$(uname -s) $PWD', keys: ['Enter'] }));",
+                  " console.log(out.join(' | '))"
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ra-opened",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ra-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "opened {",
+            "(rabox) in ",
+            "set {",
+            "ra-on-Darwin",
+            "/gateways/second/"
+          ]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ra-end-turn",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ra-opened"
+        },
+        "actions": [
+          {
+            "say": "ra-first-turn"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ra-listed-on-second",
+      "gateway": "second",
+      "operation": "env.outer",
+      "input": {
+        "args": ["terminal", "ls", "--space", "scenarios"],
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/exitCode",
+          "expect": {
+            "equals": 0
+          }
+        },
+        {
+          "pointer": "/stdout",
+          "expect": {
+            "contains": "(rabox) in "
+          }
+        }
+      ]
+    },
+    {
+      "id": "ra-second-stopped",
+      "gateway": "second",
+      "operation": "env.gateway-stop",
+      "input": {},
+      "assert": [
+        {
+          "pointer": "/stopped",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ra-cancel",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.cancel",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "ra-task"
+            }
+          },
+          "body": {
+            "reason": "End the Task and its terminal",
+            "key": "ra-cancel"
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ra-cancelled",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "ra-task"
+        },
+        "settled": true,
+        "timeoutMs": 20000
+      },
+      "retain": "/task/outcome",
+      "assert": [
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ra-not-reached",
+      "operation": "wait",
+      "input": {
+        "kind": "log",
+        "match": "A Task's ending or stop has not reached a place server that holds things for it",
+        "timeoutMs": 30000
+      },
+      "retain": "/cursor",
+      "assert": [
+        {
+          "pointer": "/lines/0",
+          "expect": {
+            "contains": "local-computer-sandboxed@"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ra-second-restarted",
+      "gateway": "second",
+      "operation": "env.restart",
+      "input": {
+        "timeoutMs": 60000
+      },
+      "assert": [
+        {
+          "pointer": "/restarted",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ra-ending-reached",
+      "operation": "wait",
+      "input": {
+        "kind": "log",
+        "after": {
+          "$binding": "ra-not-reached"
+        },
+        "match": "A Task's ending reached the place servers that hold things for it.",
+        "timeoutMs": 90000
+      },
+      "retain": "/lines",
+      "assert": [
+        {
+          "pointer": "/lines/0",
+          "expect": {
+            "contains": "local-computer-sandboxed@"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ra-host-stopped-on-second",
+      "gateway": "second",
+      "operation": "wait",
+      "input": {
+        "kind": "log",
+        "match": "held things only for a Task that ended",
+        "timeoutMs": 30000
+      },
+      "retain": "/lines",
+      "assert": [
+        {
+          "pointer": "/lines/0",
+          "expect": {
+            "contains": "so Outer stopped it and everything it started"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ra-gone-on-second",
+      "gateway": "second",
+      "operation": "env.outer",
+      "input": {
+        "args": ["terminal", "ls", "--space", "scenarios"],
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/stdout",
+          "expect": {
+            "matches": "^(?![\\s\\S]*rabox)"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ra-gone-on-first",
+      "operation": "env.outer",
+      "input": {
+        "args": ["terminal", "ls", "--space", "scenarios"],
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/stdout",
+          "expect": {
+            "matches": "^(?![\\s\\S]*rabox)"
+          }
+        }
+      ]
+    }
+  ],
+  "setup": "paired-gateways/prepare-space"
+}

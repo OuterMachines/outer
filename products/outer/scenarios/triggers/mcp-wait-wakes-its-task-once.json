@@ -1,0 +1,567 @@
+{
+  "id": "mcp-wait-wakes-its-task-once",
+  "lane": "L2",
+  "budgetMs": 228000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment, which serves the stand-in site events.test"
+  ],
+  "artifacts": {
+    "suite": "mcp-events",
+    "shows": "A child adds an MCP event wait to itself with an expiry and ends its turn: it reads waiting, its parent is not woken, one event wakes it once with the payload, the wait closes, a later event wakes nothing, and only the child's next turn's end wakes its parent"
+  },
+  "requires": ["space", "harness", "me-learned"],
+  "steps": [
+    {
+      "id": "mw-parent",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "mw-parent",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "mw-parent",
+                "goal": {
+                  "statement": "Have a child wait for a note. [mw-parent]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mw-parent-req",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["[mw-parent]"]
+        },
+        "timeoutMs": 30000,
+        "taskId": {
+          "$binding": "mw-parent"
+        }
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mw-parent-create",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "mw-parent-req"
+        },
+        "actions": [
+          {
+            "tool": "create_task",
+            "input": {
+              "nodes": [
+                {
+                  "key": "mw-child",
+                  "goal": {
+                    "statement": "Wait for a note, then finish. [mw-child]",
+                    "details": null
+                  },
+                  "executionSelection": {
+                    "$binding": "harness",
+                    "pointer": "/selection"
+                  },
+                  "place": "local-computer-sandboxed"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mw-parent-told",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["[mw-parent]", "mw-child"]
+        },
+        "timeoutMs": 30000,
+        "taskId": {
+          "$binding": "mw-parent"
+        }
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mw-parent-ends",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "mw-parent-told"
+        },
+        "actions": [
+          {
+            "say": "The child waits."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mw-child-req",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["[mw-child]"]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mw-child-waits",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "mw-child-req",
+          "pointer": "/requestId"
+        },
+        "actions": [
+          {
+            "tool": "update_task",
+            "input": {
+              "action": "add_trigger",
+              "trigger": {
+                "key": "mw-note",
+                "expiresAt": {
+                  "$secondsFromNow": 3600
+                },
+                "source": {
+                  "kind": "source",
+                  "bundle": "outer",
+                  "event": "mcp.event",
+                  "mcp": {
+                    "server": "events",
+                    "event": "note.posted",
+                    "arguments": {
+                      "channel": "mw"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mw-child-told",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["[mw-child]", "Added trigger mw-note"]
+        },
+        "timeoutMs": 20000,
+        "taskId": {
+          "$binding": "mw-child-req",
+          "pointer": "/taskId"
+        }
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mw-child-ends",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "mw-child-told"
+        },
+        "actions": [
+          {
+            "say": "I wait for the note."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mw-child-waiting",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "mw-child-req",
+                "pointer": "/taskId"
+              }
+            }
+          },
+          "select": "/data/task"
+        },
+        "pointer": "/status",
+        "expect": {
+          "equals": "waiting"
+        },
+        "timeoutMs": 15000
+      },
+      "retain": "/status",
+      "assert": [
+        {
+          "pointer": "/attempts/0/settlement/continuation/kind",
+          "expect": {
+            "equals": "await_event"
+          }
+        },
+        {
+          "pointer": "/triggers/0/label",
+          "expect": {
+            "equals": "note.posted from events"
+          }
+        },
+        {
+          "pointer": "/waitingReasons/0",
+          "expect": {
+            "contains": "Waits for note.posted from events, until"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mw-listening",
+      "operation": "wait",
+      "input": {
+        "kind": "log",
+        "match": "listens by push for trigger mw-note",
+        "timeoutMs": 20000
+      },
+      "retain": "/cursor",
+      "assert": [
+        {
+          "pointer": "/lines",
+          "expect": {
+            "minLength": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "mw-parent-not-woken",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["[mw-parent]"]
+        },
+        "timeoutMs": 5000,
+        "taskId": {
+          "$binding": "mw-parent"
+        }
+      },
+      "expectError": "deadline_exceeded",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mw-emit",
+      "operation": "env.mcp-events",
+      "input": {
+        "hostname": "events.test",
+        "emit": {
+          "name": "note.posted",
+          "channel": "mw",
+          "eventId": "mw-1",
+          "data": {
+            "text": "first note"
+          }
+        }
+      },
+      "retain": "/seq",
+      "assert": [
+        {
+          "pointer": "/seq",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mw-child-woken",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": [
+            "[mw-child]",
+            "Your trigger \"mw-note\" fired",
+            "\"eventId\":\"mw-1\"",
+            "first note"
+          ]
+        },
+        "timeoutMs": 20000,
+        "taskId": {
+          "$binding": "mw-child-req",
+          "pointer": "/taskId"
+        }
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mw-closed",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "mw-child-req",
+              "pointer": "/taskId"
+            }
+          }
+        },
+        "select": "/data/task"
+      },
+      "retain": "/status",
+      "assert": [
+        {
+          "pointer": "/triggers",
+          "expect": {
+            "present": false
+          }
+        },
+        {
+          "pointer": "/attempts",
+          "expect": {
+            "length": 2
+          }
+        },
+        {
+          "pointer": "/attempts/0/status",
+          "expect": {
+            "equals": "completed"
+          }
+        },
+        {
+          "pointer": "/attempts/0/settlement/terminalOutcome/summary",
+          "expect": {
+            "contains": "it fired"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mw-child-finishes",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "mw-child-woken"
+        },
+        "actions": [
+          {
+            "say": "Saw the first note."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mw-parent-woken",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["[mw-parent]", "Saw the first note."]
+        },
+        "timeoutMs": 20000,
+        "taskId": {
+          "$binding": "mw-parent"
+        }
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mw-parent-finishes",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "mw-parent-woken"
+        },
+        "actions": [
+          {
+            "say": "Done."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mw-emit-again",
+      "operation": "env.mcp-events",
+      "input": {
+        "hostname": "events.test",
+        "emit": {
+          "name": "note.posted",
+          "channel": "mw",
+          "eventId": "mw-2",
+          "data": {
+            "text": "second note"
+          }
+        }
+      },
+      "retain": "/seq",
+      "assert": [
+        {
+          "pointer": "/seq",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mw-child-not-woken-again",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["second note"]
+        },
+        "timeoutMs": 8000,
+        "taskId": {
+          "$binding": "mw-child-req",
+          "pointer": "/taskId"
+        }
+      },
+      "expectError": "deadline_exceeded",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    }
+  ]
+}

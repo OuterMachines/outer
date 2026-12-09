@@ -1,0 +1,7 @@
+{
+  "schemaVersion": "outer.renderer-public-config.v1",
+  "analytics": {
+    "posthogProjectToken": null,
+    "posthogHost": null
+  }
+}

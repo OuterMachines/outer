@@ -1,0 +1,10 @@
+{
+  "$schema": "https://json.schemastore.org/tsconfig.json",
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "types": ["bun", "node"],
+    "noEmit": true
+  },
+  "include": ["scripts/**/*.ts", "scenarios/**/*.ts", "vitest.config.ts"],
+  "exclude": ["dist", "node_modules", ".build"]
+}

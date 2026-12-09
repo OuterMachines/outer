@@ -1,0 +1,506 @@
+{
+  "id": "computers-move-off-a-cut-address",
+  "lane": "L1",
+  "budgetMs": 30000,
+  "prerequisites": [
+    "The paired configure unit has completed: first and second are paired, started with networkOptions and the scripted tailnet"
+  ],
+  "artifacts": {
+    "suite": "network-options",
+    "shows": "Network options: with every plain address cut, each of two paired computers is left one encrypted address of the other at a time; each reads the other's network options over whichever address is left, so whichever address was in use when it was cut, the two went on over the other one"
+  },
+  "steps": [
+    {
+      "id": "move-first-computer",
+      "operation": "api.get",
+      "input": {
+        "path": "/gateway/v1/computers/pair/info",
+        "select": "/data/data/computer/identity/computerId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "move-second-computer",
+      "operation": "api.get",
+      "input": {
+        "path": "/gateway/v1/computers/pair/info",
+        "select": "/data/data/computer/identity/computerId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ],
+      "gateway": "second"
+    },
+    {
+      "id": "move-plain-cut",
+      "operation": "env.link",
+      "input": {
+        "state": "cut",
+        "encrypted": false
+      },
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "cut"
+          }
+        }
+      ],
+      "retain": "/state"
+    },
+    {
+      "id": "move-first-relays",
+      "operation": "env.link",
+      "input": {
+        "option": "network",
+        "encrypted": true
+      },
+      "assert": [
+        {
+          "pointer": "/relays",
+          "expect": {
+            "length": 2
+          }
+        },
+        {
+          "pointer": "/relays/*/state",
+          "expect": {
+            "everyEquals": "restored"
+          }
+        }
+      ],
+      "gateway": "first",
+      "retain": "/relays"
+    },
+    {
+      "id": "move-second-relays",
+      "operation": "env.link",
+      "input": {
+        "option": "network",
+        "encrypted": true
+      },
+      "assert": [
+        {
+          "pointer": "/relays",
+          "expect": {
+            "length": 2
+          }
+        },
+        {
+          "pointer": "/relays/*/state",
+          "expect": {
+            "everyEquals": "restored"
+          }
+        }
+      ],
+      "gateway": "second",
+      "retain": "/relays"
+    },
+    {
+      "id": "move-first-known",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "computers.pair.overview",
+          "select": "/data/computers/0/addresses/payload/addresses/*/url"
+        },
+        "pointer": "",
+        "expect": {
+          "contains": {
+            "$binding": "move-second-relays",
+            "pointer": "/1/origin"
+          }
+        },
+        "timeoutMs": 5000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "contains": {
+              "$binding": "move-second-relays",
+              "pointer": "/0/origin"
+            }
+          }
+        }
+      ],
+      "retain": ""
+    },
+    {
+      "id": "move-second-known",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "computers.pair.overview",
+          "select": "/data/computers/0/addresses/payload/addresses/*/url"
+        },
+        "pointer": "",
+        "expect": {
+          "contains": {
+            "$binding": "move-first-relays",
+            "pointer": "/1/origin"
+          }
+        },
+        "timeoutMs": 5000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "contains": {
+              "$binding": "move-first-relays",
+              "pointer": "/0/origin"
+            }
+          }
+        }
+      ],
+      "gateway": "second",
+      "retain": ""
+    },
+    {
+      "id": "move-cut-first-a",
+      "operation": "env.link",
+      "input": {
+        "state": "cut",
+        "address": {
+          "$binding": "move-first-relays",
+          "pointer": "/0/origin"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "cut"
+          }
+        },
+        {
+          "pointer": "/relays",
+          "expect": {
+            "length": 1
+          }
+        }
+      ],
+      "retain": "/state"
+    },
+    {
+      "id": "move-cut-second-a",
+      "operation": "env.link",
+      "input": {
+        "state": "cut",
+        "address": {
+          "$binding": "move-second-relays",
+          "pointer": "/0/origin"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "cut"
+          }
+        },
+        {
+          "pointer": "/relays",
+          "expect": {
+            "length": 1
+          }
+        }
+      ],
+      "retain": "/state"
+    },
+    {
+      "id": "move-first-reads-over-b",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.networkOptions.get",
+        "input": {
+          "path": {
+            "computerId": {
+              "$binding": "move-second-computer"
+            }
+          }
+        },
+        "select": "/data"
+      },
+      "assert": [
+        {
+          "pointer": "/computer/computerId",
+          "expect": {
+            "equals": {
+              "$binding": "move-second-computer"
+            }
+          }
+        },
+        {
+          "pointer": "/options/*/optionId",
+          "expect": {
+            "contains": "network"
+          }
+        }
+      ],
+      "retain": "/computer/computerId"
+    },
+    {
+      "id": "move-second-reads-over-b",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.networkOptions.get",
+        "input": {
+          "path": {
+            "computerId": {
+              "$binding": "move-first-computer"
+            }
+          }
+        },
+        "select": "/data"
+      },
+      "assert": [
+        {
+          "pointer": "/computer/computerId",
+          "expect": {
+            "equals": {
+              "$binding": "move-first-computer"
+            }
+          }
+        },
+        {
+          "pointer": "/options/*/optionId",
+          "expect": {
+            "contains": "network"
+          }
+        }
+      ],
+      "gateway": "second",
+      "retain": "/computer/computerId"
+    },
+    {
+      "id": "move-restore-first-a",
+      "operation": "env.link",
+      "input": {
+        "state": "restored",
+        "address": {
+          "$binding": "move-first-relays",
+          "pointer": "/0/origin"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "restored"
+          }
+        }
+      ],
+      "retain": "/state"
+    },
+    {
+      "id": "move-restore-second-a",
+      "operation": "env.link",
+      "input": {
+        "state": "restored",
+        "address": {
+          "$binding": "move-second-relays",
+          "pointer": "/0/origin"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "restored"
+          }
+        }
+      ],
+      "retain": "/state"
+    },
+    {
+      "id": "move-cut-first-b",
+      "operation": "env.link",
+      "input": {
+        "state": "cut",
+        "address": {
+          "$binding": "move-first-relays",
+          "pointer": "/1/origin"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "cut"
+          }
+        },
+        {
+          "pointer": "/relays",
+          "expect": {
+            "length": 1
+          }
+        }
+      ],
+      "retain": "/state"
+    },
+    {
+      "id": "move-cut-second-b",
+      "operation": "env.link",
+      "input": {
+        "state": "cut",
+        "address": {
+          "$binding": "move-second-relays",
+          "pointer": "/1/origin"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "cut"
+          }
+        },
+        {
+          "pointer": "/relays",
+          "expect": {
+            "length": 1
+          }
+        }
+      ],
+      "retain": "/state"
+    },
+    {
+      "id": "move-first-reads-over-a",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.networkOptions.get",
+        "input": {
+          "path": {
+            "computerId": {
+              "$binding": "move-second-computer"
+            }
+          }
+        },
+        "select": "/data"
+      },
+      "assert": [
+        {
+          "pointer": "/computer/computerId",
+          "expect": {
+            "equals": {
+              "$binding": "move-second-computer"
+            }
+          }
+        },
+        {
+          "pointer": "/options/*/optionId",
+          "expect": {
+            "contains": "network"
+          }
+        }
+      ],
+      "retain": "/computer/computerId"
+    },
+    {
+      "id": "move-second-reads-over-a",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.networkOptions.get",
+        "input": {
+          "path": {
+            "computerId": {
+              "$binding": "move-first-computer"
+            }
+          }
+        },
+        "select": "/data"
+      },
+      "assert": [
+        {
+          "pointer": "/computer/computerId",
+          "expect": {
+            "equals": {
+              "$binding": "move-first-computer"
+            }
+          }
+        },
+        {
+          "pointer": "/options/*/optionId",
+          "expect": {
+            "contains": "network"
+          }
+        }
+      ],
+      "gateway": "second",
+      "retain": "/computer/computerId"
+    },
+    {
+      "id": "move-restore-first-b",
+      "operation": "env.link",
+      "input": {
+        "state": "restored",
+        "address": {
+          "$binding": "move-first-relays",
+          "pointer": "/1/origin"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "restored"
+          }
+        }
+      ],
+      "retain": "/state"
+    },
+    {
+      "id": "move-restore-second-b",
+      "operation": "env.link",
+      "input": {
+        "state": "restored",
+        "address": {
+          "$binding": "move-second-relays",
+          "pointer": "/1/origin"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "restored"
+          }
+        }
+      ],
+      "retain": "/state"
+    },
+    {
+      "id": "move-plain-restored",
+      "operation": "env.link",
+      "input": {
+        "state": "restored",
+        "encrypted": false
+      },
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "restored"
+          }
+        }
+      ],
+      "retain": "/state"
+    }
+  ]
+}

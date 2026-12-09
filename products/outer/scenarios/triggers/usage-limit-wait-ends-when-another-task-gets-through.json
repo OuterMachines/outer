@@ -1,0 +1,469 @@
+{
+  "id": "usage-limit-wait-ends-when-another-task-gets-through",
+  "lane": "L1",
+  "budgetMs": 30000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "requires": ["space", "harness"],
+  "artifacts": {
+    "suite": "triggers",
+    "shows": "Two Tasks on the same plan wait an hour for its usage limit to reset; when a person's message gets one of them a model answer, the other carries on at once, told the limit reset, and neither holds the usage-limit wait any more"
+  },
+  "steps": [
+    {
+      "id": "ua-idle",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "ua-idle",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "ua-idle",
+                "goal": {
+                  "statement": "Work until the limit. [ua-idle]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ua-idle-first",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ua-idle"
+        },
+        "match": {
+          "messageIncludes": ["[ua-idle]"]
+        },
+        "timeoutMs": 40000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ua-idle-limit",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ua-idle-first"
+        },
+        "actions": [
+          {
+            "usageLimitResetsInSeconds": 3600
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ua-idle-waiting",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "ua-idle"
+              }
+            }
+          },
+          "select": "/data/task"
+        },
+        "pointer": "/triggers/0/key",
+        "expect": {
+          "equals": "usage-limit"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ua-talk",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "ua-talk",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "ua-talk",
+                "goal": {
+                  "statement": "Work until the limit. [ua-talk]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ua-talk-first",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ua-talk"
+        },
+        "match": {
+          "messageIncludes": ["[ua-talk]"]
+        },
+        "timeoutMs": 40000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ua-talk-limit",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ua-talk-first"
+        },
+        "actions": [
+          {
+            "usageLimitResetsInSeconds": 3600
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ua-talk-waiting",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "ua-talk"
+              }
+            }
+          },
+          "select": "/data/task"
+        },
+        "pointer": "/triggers/0/key",
+        "expect": {
+          "equals": "usage-limit"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ua-again",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.turn",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "ua-talk"
+            }
+          },
+          "body": {
+            "text": "The plan is back, try again. [ua-again]",
+            "key": "ua-again"
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ua-talk-second",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ua-talk"
+        },
+        "match": {
+          "messageIncludes": ["[ua-again]"]
+        },
+        "timeoutMs": 40000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ua-talk-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ua-talk-second"
+        },
+        "actions": [
+          {
+            "say": "Back at it."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ua-idle-woken",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ua-idle"
+        },
+        "match": {
+          "messageIncludes": [
+            "[ua-idle]",
+            "The plan's usage limit was reached, so this Task waited for it to reset at"
+          ]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ua-idle-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ua-idle-woken"
+        },
+        "actions": [
+          {
+            "say": "Carried on."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ua-idle-lifted",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "ua-idle"
+              }
+            }
+          },
+          "select": "/data/task"
+        },
+        "pointer": "/triggers",
+        "expect": {
+          "present": false
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ua-idle-after",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "ua-idle"
+            }
+          }
+        },
+        "select": "/data/task"
+      },
+      "retain": "/attempts/0/status",
+      "assert": [
+        {
+          "pointer": "/triggers",
+          "expect": {
+            "present": false
+          }
+        },
+        {
+          "pointer": "/attempts",
+          "expect": {
+            "length": 2
+          }
+        },
+        {
+          "pointer": "/attempts/0/status",
+          "expect": {
+            "equals": "failed"
+          }
+        },
+        {
+          "pointer": "/attempts/0/settlement/terminalOutcome/summary",
+          "expect": {
+            "contains": "so this run waited for it to reset at"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ua-talk-lifted",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "ua-talk"
+              }
+            }
+          },
+          "select": "/data/task"
+        },
+        "pointer": "/triggers",
+        "expect": {
+          "present": false
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,477 @@
+{
+  "id": "member-note-lands-with-its-author",
+  "lane": "L2",
+  "budgetMs": 240000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment",
+    "member-reads-the-shared-space has made the second person a member of scenarios",
+    "member-work-waits-for-a-place-that-runs-it has let people in scenarios run work in the owner's sandbox"
+  ],
+  "artifacts": {
+    "suite": "shared-space",
+    "shows": "In the shared Space, with the memory plugin on, the member's own Task remembers a note and the write lands: the Space's notes Folder holds it, its head was produced by the member's Task, whose person is the member, and the owner's later Task finds the member's note with the memory search tool; both Tasks ran in the sandbox and ended their turns done",
+    "guards": "A member's agent could not save notes in a Space shared with them: the memory plugin's notes were written as the member, whom the Space's Folders refuse, and the plugin was told the Space was not writable for anyone but its owner, so every remember by a member was refused with Plugin data write failed"
+  },
+  "requires": ["space", "harness", "sap-person", "msp-first", "mw-opened"],
+  "steps": [
+    {
+      "id": "mn-member-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "mn-member-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "mn-member-task",
+                "goal": {
+                  "statement": "Remember a preference, then finish. [mn-member]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ],
+      "person": "second"
+    },
+    {
+      "id": "mn-member-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["[mn-member]"],
+          "toolName": "codemode"
+        },
+        "timeoutMs": 40000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mn-member-running",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "mn-member-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ],
+      "person": "second"
+    },
+    {
+      "id": "mn-member-remember",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "mn-member-request"
+        },
+        "actions": [
+          {
+            "tool": "codemode",
+            "input": {
+              "code": "let out; try { const kept = await tools.mcp__outer__mcp_memory_remember({ id: 'mn-member-note', kind: 'preference', text: 'mn-member-fact: tea, not coffee' }); out = kept && (kept.ok === false || kept.isError === true) ? 'mn-remember-refused ' + JSON.stringify(kept) : 'mn-remember-landed ' + JSON.stringify(kept) } catch (error) { out = 'mn-remember-refused ' + String(error && error.message) } console.log(out)"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mn-member-reported",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["[mn-member]", "mn-remember-"]
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ],
+      "capture": [
+        {
+          "as": "mn-member-reported-shows",
+          "pointer": "/0/conversation/messages/*/parts/*/text",
+          "pattern": "mn-remember-landed"
+        }
+      ]
+    },
+    {
+      "id": "mn-member-done",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "mn-member-reported",
+          "pointer": "/0/requestId"
+        },
+        "actions": [
+          {
+            "say": "mn-member-done"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mn-member-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "mn-member-task"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mn-notes",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "spaceFolders.list",
+        "input": {
+          "query": {
+            "spaceId": {
+              "$binding": "space"
+            }
+          }
+        },
+        "select": "/data/folders",
+        "filter": {
+          "pointer": "/mentionHandle",
+          "equals": "plugin-memory-notes"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/0/folderId",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mn-notes-head",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "spaceFolders.head",
+        "input": {
+          "query": {
+            "folderId": {
+              "$binding": "mn-notes",
+              "pointer": "/0/folderId"
+            }
+          }
+        },
+        "select": "/data"
+      },
+      "assert": [
+        {
+          "pointer": "/producerTaskRef/taskId",
+          "expect": {
+            "equals": {
+              "$binding": "mn-member-task"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "mn-author",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "mn-notes-head",
+              "pointer": "/producerTaskRef/taskId"
+            }
+          }
+        },
+        "select": "/data/task/identity/personId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": {
+              "$binding": "sap-person",
+              "pointer": "/contextIdentityId"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "mn-check-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "mn-check-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "mn-check-task",
+                "goal": {
+                  "statement": "Search memory once, then finish. [mn-owner-check]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mn-check-owner",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "mn-check-task"
+            }
+          }
+        },
+        "select": "/data/task/identity/personId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": {
+              "$binding": "msp-first"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "mn-check-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["[mn-owner-check]"],
+          "toolName": "codemode"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mn-check-search",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "mn-check-request"
+        },
+        "actions": [
+          {
+            "tool": "codemode",
+            "input": {
+              "code": "{ let found; try { found = JSON.stringify(await tools.mcp__outer__mcp_memory_search_memory({ query: 'tea coffee' })) } catch (error) { found = 'refused ' + String(error && error.message) } console.log('mn-check-member-' + (found.includes('mn-member-fact') ? 'present' : 'absent')) }"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mn-check-found",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["[mn-owner-check]", "mn-check-member-"]
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ],
+      "capture": [
+        {
+          "as": "mn-check-found-shows",
+          "pointer": "/0/conversation/messages/*/parts/*/text",
+          "pattern": "mn-check-member-present"
+        }
+      ]
+    },
+    {
+      "id": "mn-check-done",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "mn-check-found",
+          "pointer": "/0/requestId"
+        },
+        "actions": [
+          {
+            "say": "mn-check-done"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mn-check-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "mn-check-task"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mn-quiet",
+      "operation": "model.pending",
+      "input": {
+        "match": {
+          "messageIncludes": ["[mn-"]
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/count",
+          "expect": {
+            "equals": 0
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,287 @@
+{
+  "id": "cleanly-stopped-computer-reads-unreachable-after-a-restart",
+  "lane": "L2",
+  "budgetMs": 60000,
+  "prerequisites": [
+    "The paired configure unit and the prepare-space setup have completed; both Gateways use isolated roots and the same scripted model server"
+  ],
+  "artifacts": {
+    "suite": "paired-gateways",
+    "shows": "Each computer in turn is stopped cleanly: the other still holds its address list, and once restarted while it is off says it can't be reached, until it is started again",
+    "guards": "Until 2026-11-21 a computer that stopped cleanly while the other had opened their feed socket signed and sent an address list with no addresses on its way out; the other computer, once restarted, knew no address for it, never called it, never showed it unreachable and never took back the idle Tasks it held, and a parent there could not make a child 345 s later"
+  },
+  "requires": ["paired-space-id", "harness"],
+  "setup": "paired-gateways/prepare-space",
+  "steps": [
+    {
+      "id": "csu-settled",
+      "operation": "wait",
+      "gateway": "second",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "computers.pair.overview",
+          "select": "/data/computers/0"
+        },
+        "pointer": "/readiness",
+        "expect": {
+          "present": false
+        },
+        "steadyForMs": 5000,
+        "timeoutMs": 15000
+      },
+      "assert": [
+        {
+          "pointer": "/readiness",
+          "expect": {
+            "present": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "csu-a-second-stopped",
+      "operation": "env.gateway-stop",
+      "gateway": "second",
+      "input": {},
+      "assert": [
+        {
+          "pointer": "/stopped",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "csu-a-first-keeps-second-addresses",
+      "operation": "wait",
+      "gateway": "first",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "computers.pair.overview",
+          "select": "/data/computers/0"
+        },
+        "pointer": "/addresses/payload/addresses/0/url",
+        "expect": {
+          "present": true
+        },
+        "timeoutMs": 5000
+      },
+      "assert": [
+        {
+          "pointer": "/addresses/payload/addresses/0/url",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "csu-a-first-restarted",
+      "operation": "env.restart",
+      "gateway": "first",
+      "input": {
+        "timeoutMs": 60000
+      },
+      "assert": [
+        {
+          "pointer": "/restarted",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "csu-a-first-shows-second-unreachable",
+      "operation": "wait",
+      "gateway": "first",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "computers.pair.overview",
+          "select": "/data/computers/0"
+        },
+        "pointer": "/readiness/state",
+        "expect": {
+          "equals": "unreachable"
+        },
+        "timeoutMs": 12000
+      },
+      "assert": [
+        {
+          "pointer": "/readiness/state",
+          "expect": {
+            "equals": "unreachable"
+          }
+        }
+      ]
+    },
+    {
+      "id": "csu-a-second-restarted",
+      "operation": "env.restart",
+      "gateway": "second",
+      "input": {
+        "timeoutMs": 60000
+      },
+      "assert": [
+        {
+          "pointer": "/restarted",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "csu-a-second-reaches-first",
+      "operation": "wait",
+      "gateway": "second",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "computers.pair.overview",
+          "select": "/data/computers/0"
+        },
+        "pointer": "/readiness",
+        "expect": {
+          "present": false
+        },
+        "steadyForMs": 3000,
+        "timeoutMs": 15000
+      },
+      "assert": [
+        {
+          "pointer": "/readiness",
+          "expect": {
+            "present": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "csu-b-first-stopped",
+      "operation": "env.gateway-stop",
+      "gateway": "first",
+      "input": {},
+      "assert": [
+        {
+          "pointer": "/stopped",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "csu-b-second-keeps-first-addresses",
+      "operation": "wait",
+      "gateway": "second",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "computers.pair.overview",
+          "select": "/data/computers/0"
+        },
+        "pointer": "/addresses/payload/addresses/0/url",
+        "expect": {
+          "present": true
+        },
+        "timeoutMs": 5000
+      },
+      "assert": [
+        {
+          "pointer": "/addresses/payload/addresses/0/url",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "csu-b-second-restarted",
+      "operation": "env.restart",
+      "gateway": "second",
+      "input": {
+        "timeoutMs": 60000
+      },
+      "assert": [
+        {
+          "pointer": "/restarted",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "csu-b-second-shows-first-unreachable",
+      "operation": "wait",
+      "gateway": "second",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "computers.pair.overview",
+          "select": "/data/computers/0"
+        },
+        "pointer": "/readiness/state",
+        "expect": {
+          "equals": "unreachable"
+        },
+        "timeoutMs": 12000
+      },
+      "assert": [
+        {
+          "pointer": "/readiness/state",
+          "expect": {
+            "equals": "unreachable"
+          }
+        }
+      ]
+    },
+    {
+      "id": "csu-b-first-restarted",
+      "operation": "env.restart",
+      "gateway": "first",
+      "input": {
+        "timeoutMs": 60000
+      },
+      "assert": [
+        {
+          "pointer": "/restarted",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "csu-b-first-reaches-second",
+      "operation": "wait",
+      "gateway": "first",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "computers.pair.overview",
+          "select": "/data/computers/0"
+        },
+        "pointer": "/readiness",
+        "expect": {
+          "present": false
+        },
+        "steadyForMs": 3000,
+        "timeoutMs": 15000
+      },
+      "assert": [
+        {
+          "pointer": "/readiness",
+          "expect": {
+            "present": false
+          }
+        }
+      ]
+    }
+  ]
+}

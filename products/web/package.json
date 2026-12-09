@@ -1,0 +1,51 @@
+{
+  "name": "@outer/web",
+  "version": "0.10.0",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "imports": {
+    "#client-fixture-runtime": "./client-fixture/runtime.ts"
+  },
+  "scripts": {
+    "dev": "vite",
+    "dev:client-fixture": "BUN_JSC_useFTLJIT=0 bun --conditions=development node_modules/vite/bin/vite.js --config client-fixture/vite.config.ts",
+    "build": "bun --conditions=development node_modules/vite/bin/vite.js build",
+    "build:client-fixture": "bun --conditions=development node_modules/vite/bin/vite.js build --config client-fixture/vite.config.ts",
+    "build:client-live-root-view": "bun --conditions=development node_modules/vite/bin/vite.js build --config client-live-root-view/vite.config.ts",
+    "start": "vite preview",
+    "typecheck": "effect-tsgo tsrs --noEmit && effect-tsgo tsrs -p tsconfig.transfer-check.json --noEmit",
+    "dev:react": "bun run dev:client-fixture",
+    "dev:onboarding": "bun run dev:client-fixture --mode onboarding",
+    "transfer-check": "bun x --bun vitest run --config vitest.transfer-check.config.ts"
+  },
+  "dependencies": {
+    "@outer/client": "workspace:*",
+    "@outer/design-contract": "workspace:*",
+    "@outer/gate": "workspace:*",
+    "@outer/sdk": "workspace:*",
+    "@outer/services": "workspace:*",
+    "@outer/utils": "workspace:*",
+    "effect": "catalog:",
+    "react": "catalog:",
+    "react-dom": "catalog:",
+    "@outer/process-environment": "workspace:*"
+  },
+  "devDependencies": {
+    "@effect/platform-node": "catalog:",
+    "@outer/ui-react": "workspace:*",
+    "@types/react": "catalog:",
+    "@types/react-dom": "catalog:",
+    "@vitejs/plugin-react": "^5.1.3",
+    "babel-plugin-react-compiler": "^1.0.0",
+    "typescript": "catalog:",
+    "vite": "^7.3.8",
+    "playwright": "catalog:",
+    "react-scan": "^0.4.3",
+    "@outer/product-outer": "workspace:*",
+    "@effect/vitest": "catalog:",
+    "@types/bun": "catalog:",
+    "@types/node": "catalog:",
+    "vitest": "catalog:"
+  }
+}

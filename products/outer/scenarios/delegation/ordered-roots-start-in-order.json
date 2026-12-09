@@ -1,0 +1,850 @@
+{
+  "id": "ordered-roots-start-in-order",
+  "lane": "L2",
+  "budgetMs": 250000,
+  "prerequisites": [
+    "The harness's configure unit has run: the Space scenarios, the harness, its provider and local-computer, the sandboxed local place, the model hold"
+  ],
+  "artifacts": {
+    "suite": "delegation",
+    "shows": "Two roots created in another Space in one create_task call by the Space's conversation, the second depending on the first: the second has no Attempt and no model request while the first runs, and starts once the first settles; the conversation that created them is woken by each as it settles, is told each result once, and ends its turn each time",
+    "step": "execution-core 4A",
+    "redOnMainBefore": "step 4A stage B"
+  },
+  "requires": ["space", "harness", "ds-pier", "ds-dock"],
+  "steps": [
+    {
+      "id": "or-open",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "turns.submit",
+        "input": {
+          "body": {
+            "idempotencyKey": "or-open",
+            "to": {
+              "kind": "space",
+              "spaceId": {
+                "$binding": "ds-pier"
+              }
+            },
+            "submission": {
+              "kind": "prompt",
+              "parts": [
+                {
+                  "kind": "text",
+                  "text": "Open the conversation."
+                }
+              ]
+            },
+            "requestedAt": "2026-10-12T00:00:00.000Z"
+          }
+        },
+        "select": "/data/outcome"
+      },
+      "retain": "",
+      "assert": [
+        {
+          "pointer": "/kind",
+          "expect": {
+            "equals": "task_steered"
+          }
+        }
+      ]
+    },
+    {
+      "id": "or-open-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "or-open",
+          "pointer": "/rootId"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "or-open-attempt",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "or-open",
+          "pointer": "/rootId"
+        }
+      },
+      "retain": "/attempt/attemptId",
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/attemptId",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "or-open-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "or-open-request"
+        },
+        "actions": [
+          {
+            "say": "The conversation is open."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "or-open-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "or-open",
+          "pointer": "/rootId"
+        },
+        "attemptId": {
+          "$binding": "or-open-attempt"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/attempt/outcome",
+      "assert": [
+        {
+          "pointer": "/attempt/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "or-creator",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "turns.submit",
+        "input": {
+          "body": {
+            "idempotencyKey": "or-creator",
+            "to": {
+              "kind": "space",
+              "spaceId": {
+                "$binding": "ds-pier"
+              }
+            },
+            "submission": {
+              "kind": "prompt",
+              "parts": [
+                {
+                  "kind": "text",
+                  "text": "Create two ordered tasks in Berth and wait for them."
+                }
+              ]
+            },
+            "requestedAt": "2026-10-12T00:00:00.000Z"
+          }
+        },
+        "select": "/data/outcome"
+      },
+      "retain": "",
+      "assert": [
+        {
+          "pointer": "/kind",
+          "expect": {
+            "equals": "task_steered"
+          }
+        },
+        {
+          "pointer": "/spaceId",
+          "expect": {
+            "equals": {
+              "$binding": "ds-pier"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "or-creator-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "or-open",
+          "pointer": "/rootId"
+        },
+        "match": {
+          "messageIncludes": ["Create two ordered tasks in Berth"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "or-create",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "or-creator-request"
+        },
+        "actions": [
+          {
+            "tool": "create_task",
+            "input": {
+              "key": "or-pair",
+              "space": {
+                "$binding": "ds-dock"
+              },
+              "roots": true,
+              "nodes": [
+                {
+                  "key": "first",
+                  "resultsTo": "creator",
+                  "goal": {
+                    "statement": "Produce the first result.",
+                    "details": null
+                  },
+                  "place": "local-computer-sandboxed"
+                },
+                {
+                  "key": "second",
+                  "resultsTo": "creator",
+                  "goal": {
+                    "statement": "Use the first result after it settles.",
+                    "details": null
+                  },
+                  "place": "local-computer-sandboxed",
+                  "dependsOn": ["first"]
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "or-continues",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "or-open",
+          "pointer": "/rootId"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "or-waits",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "or-continues"
+        },
+        "actions": [
+          {
+            "say": "Waiting for both."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "or-first",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.list",
+        "input": {
+          "query": {
+            "spaceSlug": "dock"
+          }
+        },
+        "select": "/data/task",
+        "filter": {
+          "pointer": "/title",
+          "equals": "Produce the first result."
+        }
+      },
+      "retain": "/0/taskId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/taskId",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "or-second",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.list",
+        "input": {
+          "query": {
+            "spaceSlug": "dock"
+          }
+        },
+        "select": "/data/task",
+        "filter": {
+          "pointer": "/title",
+          "equals": "Use the first result after it settles."
+        }
+      },
+      "retain": "/0/taskId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/taskId",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "or-first-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "or-first"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "or-second-waits",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "or-second"
+        }
+      },
+      "retain": "/task/taskId",
+      "assert": [
+        {
+          "pointer": "/task/spaceId",
+          "expect": {
+            "equals": {
+              "$binding": "ds-dock"
+            }
+          }
+        },
+        {
+          "pointer": "/dependencies/taskIds",
+          "expect": {
+            "equals": [
+              {
+                "$binding": "or-first"
+              }
+            ]
+          }
+        },
+        {
+          "pointer": "/attempt",
+          "expect": {
+            "present": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "or-no-early-start",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "or-second"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 6000
+      },
+      "expectError": "deadline_exceeded",
+      "assert": [
+        {
+          "pointer": "/error/code",
+          "expect": {
+            "equals": "deadline_exceeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "or-second-still-waits",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "or-second"
+        }
+      },
+      "retain": "/task/taskId",
+      "assert": [
+        {
+          "pointer": "/attempt",
+          "expect": {
+            "present": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "or-first-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "or-first-request"
+        },
+        "actions": [
+          {
+            "say": "The first result is ready."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "or-first-settled",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "settled": true,
+        "taskId": {
+          "$binding": "or-first"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/task/outcome",
+      "assert": [
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "or-woken-by-first",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "or-open",
+          "pointer": "/rootId"
+        },
+        "match": {
+          "messageIncludes": ["The first result is ready."],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "or-woken-by-first-attempt",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "or-open",
+          "pointer": "/rootId"
+        }
+      },
+      "retain": "/attempt/attemptId",
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/attemptId",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "or-woken-by-first-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "or-woken-by-first"
+        },
+        "actions": [
+          {
+            "say": "The first is done; the second is still running."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "or-woken-by-first-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "or-open",
+          "pointer": "/rootId"
+        },
+        "attemptId": {
+          "$binding": "or-woken-by-first-attempt"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/attempt/outcome",
+      "assert": [
+        {
+          "pointer": "/attempt/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "or-second-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "or-second"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "or-second-started",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "or-second"
+        }
+      },
+      "retain": "/attempt/attemptId",
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/attemptId",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "or-second-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "or-second-request"
+        },
+        "actions": [
+          {
+            "say": "Used the first result."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "or-second-settled",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "settled": true,
+        "taskId": {
+          "$binding": "or-second"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/task/outcome",
+      "assert": [
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "or-conversation-woken",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "or-open",
+          "pointer": "/rootId"
+        },
+        "match": {
+          "messageIncludes": ["Used the first result."],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "or-conversation-woken-attempt",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "or-open",
+          "pointer": "/rootId"
+        }
+      },
+      "retain": "/attempt/attemptId",
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/attemptId",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "or-conversation-woken-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "or-conversation-woken"
+        },
+        "actions": [
+          {
+            "say": "Both tasks are done."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "or-conversation-woken-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "or-open",
+          "pointer": "/rootId"
+        },
+        "attemptId": {
+          "$binding": "or-conversation-woken-attempt"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/attempt/outcome",
+      "assert": [
+        {
+          "pointer": "/attempt/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "or-quiet",
+      "operation": "model.pending",
+      "input": {
+        "taskId": {
+          "$binding": "or-open",
+          "pointer": "/rootId"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/count",
+          "expect": {
+            "equals": 0
+          }
+        }
+      ]
+    }
+  ]
+}

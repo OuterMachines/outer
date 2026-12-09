@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>ai.outer.desktop</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>Apache-2.0</project_license>
+  <name>Outer</name>
+  <summary>Desktop app for Outer</summary>
+  <description>
+    <p>
+      Outer is a modern desktop application for managing your codebase.
+    </p>
+  </description>
+  <launchable type="desktop-id">outer-desktop.desktop</launchable>
+  <icon type="stock">outer-desktop</icon>
+  <provides>
+    <binary>outer-desktop</binary>
+  </provides>
+  <categories>
+    <category>Development</category>
+  </categories>
+  <url type="homepage">https://outer.computer</url>
+</component>

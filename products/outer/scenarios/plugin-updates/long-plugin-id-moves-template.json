@@ -1,0 +1,154 @@
+{
+  "id": "long-plugin-id-moves-with-the-app",
+  "lane": "L1",
+  "budgetMs": 30000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment",
+    "A newer product distribution, built from the same source with %{marker} appended to the tailscale-for-agents plugin's skill, is prepared at %{newer_distribution_file}"
+  ],
+  "artifacts": {
+    "suite": "plugin-updates",
+    "shows": "Plugin updates, moved-at-start: tailscale-for-agents, whose id runs past fifteen characters, is installed and turned on in a Space; the Gateway restarts as a newer app that ships another build of it, and with no one touching the Space the computer's plugin list names a build the newer app ships, not the one it was turned on at",
+    "guards": "A fault that reached main and was fixed on 2026-10-18: a plugin whose id ran past fifteen characters could not move to its newer build, so the Space stayed on the old build after the app updated"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "lpm-passwords",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.enable",
+        "input": {
+          "path": {
+            "pluginId": "passwords"
+          },
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "commandId": "lpm-passwords",
+            "reason": "tailscale-for-agents requires passwords",
+            "occurredAt": "2026-10-18T00:00:00.000Z",
+            "space": "scenarios",
+            "grants": {
+              "passwords": true
+            }
+          }
+        },
+        "select": "/data/action"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "enable"
+          }
+        }
+      ]
+    },
+    {
+      "id": "lpm-install",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.install",
+        "input": {
+          "path": {
+            "pluginId": "tailscale-for-agents"
+          },
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "commandId": "lpm-install",
+            "reason": "a plugin whose id runs past fifteen characters",
+            "occurredAt": "2026-10-18T00:00:00.000Z"
+          }
+        },
+        "timeoutMs": 30000,
+        "select": "/data/action"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "install"
+          }
+        }
+      ]
+    },
+    {
+      "id": "lpm-enable",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.enable",
+        "input": {
+          "path": {
+            "pluginId": "tailscale-for-agents"
+          },
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "commandId": "lpm-enable",
+            "reason": "a plugin whose id runs past fifteen characters",
+            "occurredAt": "2026-10-18T00:00:00.000Z",
+            "space": "scenarios"
+          }
+        },
+        "select": "/data"
+      },
+      "retain": "/plugin/checksum",
+      "assert": [
+        {
+          "pointer": "/action",
+          "expect": {
+            "equals": "enable"
+          }
+        },
+        {
+          "pointer": "/plugin/enabled",
+          "expect": {
+            "equals": true
+          }
+        },
+        {
+          "pointer": "/plugin/checksum",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "lpm-app-updated",
+      "operation": "env.restart",
+      "input": {
+        "distribution": {
+          "file": "%{newer_distribution_file}",
+          "root": "%{newer_distribution_root}"
+        },
+        "timeoutMs": 14000
+      },
+      "assert": [
+        {
+          "pointer": "/restarted",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "lpm-moved",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.list",
+        "select": "/data/plugins/*/checksum"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "noneEquals": {
+              "$binding": "lpm-enable"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

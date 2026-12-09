@@ -1,0 +1,1089 @@
+{
+  "id": "tailscale-alone-carries-a-task-across",
+  "lane": "L2",
+  "budgetMs": 220000,
+  "prerequisites": [
+    "The paired configure unit has completed: first and second are paired, started with networkOptions and the scripted tailnet",
+    "The paired Space setup has completed on both computers"
+  ],
+  "artifacts": {
+    "suite": "network-options",
+    "shows": "Network options, the Tailscale option: on both paired computers it waits for the person with a sign-in link, then is ready with an https address on the tailnet; with the Network option off on both and the pairing address cut, each holds only the other's Tailscale address, a Task created on the first is read on the second, each computer's device has dialed the other's through the tailnet, and the route that hands the owner a token refuses this computer's local secret arriving through Tailscale"
+  },
+  "requires": [
+    "paired-space-id",
+    "paired-first-computer",
+    "paired-second-computer",
+    "harness"
+  ],
+  "setup": "paired-gateways/prepare-space",
+  "steps": [
+    {
+      "id": "ts-first-on",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.networkOptions.change",
+        "input": {
+          "path": {
+            "computerId": {
+              "$binding": "paired-first-computer"
+            },
+            "optionId": "tailscale"
+          },
+          "body": {
+            "on": true
+          }
+        },
+        "select": "/data/options",
+        "filter": {
+          "pointer": "/optionId",
+          "equals": "tailscale"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/0/on",
+          "expect": {
+            "equals": true
+          }
+        }
+      ],
+      "retain": "/0/state"
+    },
+    {
+      "id": "ts-second-on",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.networkOptions.change",
+        "input": {
+          "path": {
+            "computerId": {
+              "$binding": "paired-second-computer"
+            },
+            "optionId": "tailscale"
+          },
+          "body": {
+            "on": true
+          }
+        },
+        "select": "/data/options",
+        "filter": {
+          "pointer": "/optionId",
+          "equals": "tailscale"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/0/on",
+          "expect": {
+            "equals": true
+          }
+        }
+      ],
+      "gateway": "second",
+      "retain": "/0/state"
+    },
+    {
+      "id": "ts-first-waits",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "users.me.networkOptions.get",
+          "input": {
+            "path": {
+              "computerId": {
+                "$binding": "paired-first-computer"
+              }
+            }
+          },
+          "select": "/data/options",
+          "filter": {
+            "pointer": "/optionId",
+            "equals": "tailscale"
+          }
+        },
+        "pointer": "/0/state",
+        "expect": {
+          "equals": "needs_you"
+        },
+        "timeoutMs": 10000
+      },
+      "assert": [
+        {
+          "pointer": "/0/state",
+          "expect": {
+            "equals": "needs_you"
+          }
+        }
+      ],
+      "retain": "/0/state"
+    },
+    {
+      "id": "ts-second-waits",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "users.me.networkOptions.get",
+          "input": {
+            "path": {
+              "computerId": {
+                "$binding": "paired-second-computer"
+              }
+            }
+          },
+          "select": "/data/options",
+          "filter": {
+            "pointer": "/optionId",
+            "equals": "tailscale"
+          }
+        },
+        "pointer": "/0/state",
+        "expect": {
+          "equals": "needs_you"
+        },
+        "timeoutMs": 10000
+      },
+      "assert": [
+        {
+          "pointer": "/0/state",
+          "expect": {
+            "equals": "needs_you"
+          }
+        }
+      ],
+      "gateway": "second",
+      "retain": "/0/state"
+    },
+    {
+      "id": "ts-first-link",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.networkOptions.get",
+        "input": {
+          "path": {
+            "computerId": {
+              "$binding": "paired-first-computer"
+            }
+          }
+        },
+        "select": "/data/options",
+        "filter": {
+          "pointer": "/optionId",
+          "equals": "tailscale"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/0/link",
+          "expect": {
+            "matches": "^https://login\\.scripted-tailnet\\.test/a/[a-f0-9]+$"
+          }
+        },
+        {
+          "pointer": "/0/addresses",
+          "expect": {
+            "length": 0
+          }
+        }
+      ],
+      "retain": "/0/state"
+    },
+    {
+      "id": "ts-first-sign-in",
+      "operation": "env.tailnet",
+      "input": {
+        "signIn": true
+      },
+      "assert": [
+        {
+          "pointer": "/device/signedIn",
+          "expect": {
+            "equals": true
+          }
+        }
+      ],
+      "retain": "/device/dnsName"
+    },
+    {
+      "id": "ts-second-sign-in",
+      "operation": "env.tailnet",
+      "input": {
+        "signIn": true
+      },
+      "assert": [
+        {
+          "pointer": "/device/signedIn",
+          "expect": {
+            "equals": true
+          }
+        }
+      ],
+      "gateway": "second",
+      "retain": "/device/dnsName"
+    },
+    {
+      "id": "ts-first-ready",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "users.me.networkOptions.get",
+          "input": {
+            "path": {
+              "computerId": {
+                "$binding": "paired-first-computer"
+              }
+            }
+          },
+          "select": "/data/options",
+          "filter": {
+            "pointer": "/optionId",
+            "equals": "tailscale"
+          }
+        },
+        "pointer": "/0/state",
+        "expect": {
+          "equals": "ready"
+        },
+        "timeoutMs": 15000
+      },
+      "assert": [
+        {
+          "pointer": "/0/state",
+          "expect": {
+            "equals": "ready"
+          }
+        }
+      ],
+      "retain": "/0/state"
+    },
+    {
+      "id": "ts-second-ready",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "users.me.networkOptions.get",
+          "input": {
+            "path": {
+              "computerId": {
+                "$binding": "paired-second-computer"
+              }
+            }
+          },
+          "select": "/data/options",
+          "filter": {
+            "pointer": "/optionId",
+            "equals": "tailscale"
+          }
+        },
+        "pointer": "/0/state",
+        "expect": {
+          "equals": "ready"
+        },
+        "timeoutMs": 15000
+      },
+      "assert": [
+        {
+          "pointer": "/0/state",
+          "expect": {
+            "equals": "ready"
+          }
+        }
+      ],
+      "gateway": "second",
+      "retain": "/0/state"
+    },
+    {
+      "id": "ts-first-address",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.networkOptions.get",
+        "input": {
+          "path": {
+            "computerId": {
+              "$binding": "paired-first-computer"
+            }
+          }
+        },
+        "select": "/data/options",
+        "filter": {
+          "pointer": "/optionId",
+          "equals": "tailscale"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/0/addresses/0/url",
+          "expect": {
+            "equals": {
+              "$concat": [
+                "https://",
+                {
+                  "$binding": "ts-first-sign-in"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "pointer": "/0/addresses/0/encrypted",
+          "expect": {
+            "equals": true
+          }
+        },
+        {
+          "pointer": "/0/renewBy",
+          "expect": {
+            "present": true
+          }
+        }
+      ],
+      "retain": "/0/addresses/0/url"
+    },
+    {
+      "id": "ts-second-address",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.networkOptions.get",
+        "input": {
+          "path": {
+            "computerId": {
+              "$binding": "paired-second-computer"
+            }
+          }
+        },
+        "select": "/data/options",
+        "filter": {
+          "pointer": "/optionId",
+          "equals": "tailscale"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/0/addresses/0/url",
+          "expect": {
+            "equals": {
+              "$concat": [
+                "https://",
+                {
+                  "$binding": "ts-second-sign-in"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "pointer": "/0/addresses/0/encrypted",
+          "expect": {
+            "equals": true
+          }
+        },
+        {
+          "pointer": "/0/renewBy",
+          "expect": {
+            "present": true
+          }
+        }
+      ],
+      "gateway": "second",
+      "retain": "/0/addresses/0/url"
+    },
+    {
+      "id": "ts-first-network-off",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.networkOptions.change",
+        "input": {
+          "path": {
+            "computerId": {
+              "$binding": "paired-first-computer"
+            },
+            "optionId": "network"
+          },
+          "body": {
+            "on": false
+          }
+        },
+        "select": "/data/options",
+        "filter": {
+          "pointer": "/optionId",
+          "equals": "network"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/0/on",
+          "expect": {
+            "equals": false
+          }
+        }
+      ],
+      "retain": "/0/state"
+    },
+    {
+      "id": "ts-second-network-off",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.networkOptions.change",
+        "input": {
+          "path": {
+            "computerId": {
+              "$binding": "paired-second-computer"
+            },
+            "optionId": "network"
+          },
+          "body": {
+            "on": false
+          }
+        },
+        "select": "/data/options",
+        "filter": {
+          "pointer": "/optionId",
+          "equals": "network"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/0/on",
+          "expect": {
+            "equals": false
+          }
+        }
+      ],
+      "gateway": "second",
+      "retain": "/0/state"
+    },
+    {
+      "id": "ts-second-holds-no-network",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "computers.pair.overview",
+          "select": "/data/computers/0/addresses/payload/addresses",
+          "filter": {
+            "pointer": "/optionId",
+            "equals": "network"
+          }
+        },
+        "pointer": "",
+        "expect": {
+          "equals": []
+        },
+        "timeoutMs": 15000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 0
+          }
+        }
+      ],
+      "gateway": "second",
+      "retain": ""
+    },
+    {
+      "id": "ts-first-holds-no-network",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "computers.pair.overview",
+          "select": "/data/computers/0/addresses/payload/addresses",
+          "filter": {
+            "pointer": "/optionId",
+            "equals": "network"
+          }
+        },
+        "pointer": "",
+        "expect": {
+          "equals": []
+        },
+        "timeoutMs": 15000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 0
+          }
+        }
+      ],
+      "retain": ""
+    },
+    {
+      "id": "ts-second-holds-tailscale",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "computers.pair.overview",
+          "select": "/data/computers/0/addresses/payload/addresses",
+          "filter": {
+            "pointer": "/optionId",
+            "equals": "tailscale"
+          }
+        },
+        "pointer": "",
+        "expect": {
+          "present": true
+        },
+        "timeoutMs": 15000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/url",
+          "expect": {
+            "equals": {
+              "$binding": "ts-first-address"
+            }
+          }
+        },
+        {
+          "pointer": "/0/trust",
+          "expect": {
+            "equals": "public-certificate"
+          }
+        }
+      ],
+      "gateway": "second",
+      "retain": "/0/url"
+    },
+    {
+      "id": "ts-first-holds-tailscale",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "computers.pair.overview",
+          "select": "/data/computers/0/addresses/payload/addresses",
+          "filter": {
+            "pointer": "/optionId",
+            "equals": "tailscale"
+          }
+        },
+        "pointer": "",
+        "expect": {
+          "present": true
+        },
+        "timeoutMs": 15000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/url",
+          "expect": {
+            "equals": {
+              "$binding": "ts-second-address"
+            }
+          }
+        },
+        {
+          "pointer": "/0/trust",
+          "expect": {
+            "equals": "public-certificate"
+          }
+        }
+      ],
+      "retain": "/0/url"
+    },
+    {
+      "id": "ts-pairing-address-cut",
+      "operation": "env.link",
+      "input": {
+        "state": "cut",
+        "option": "core"
+      },
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "cut"
+          }
+        },
+        {
+          "pointer": "/relays",
+          "expect": {
+            "length": 2
+          }
+        }
+      ],
+      "retain": "/state"
+    },
+    {
+      "id": "ts-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "ts-task",
+            "space": {
+              "$binding": "paired-space-id"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "ts-task",
+                "goal": {
+                  "statement": "network-options-tailscale-goal",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": {
+                  "$concat": [
+                    "local-computer-sandboxed@",
+                    { "$binding": "paired-first-computer" }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ts-task-on-second",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "ts-task"
+              }
+            }
+          },
+          "select": "/data/task"
+        },
+        "pointer": "/taskId",
+        "expect": {
+          "equals": {
+            "$binding": "ts-task"
+          }
+        },
+        "timeoutMs": 40000,
+        "retryStatuses": [404]
+      },
+      "assert": [
+        {
+          "pointer": "/taskId",
+          "expect": {
+            "equals": {
+              "$binding": "ts-task"
+            }
+          }
+        },
+        {
+          "pointer": "/goalContent/statement",
+          "expect": {
+            "equals": "network-options-tailscale-goal"
+          }
+        }
+      ],
+      "gateway": "second",
+      "retain": "/taskId"
+    },
+    {
+      "id": "ts-task-stop",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.stop",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "ts-task"
+            }
+          },
+          "body": {
+            "reason": "network options proof complete"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "ts-first-dialed-second",
+      "operation": "env.tailnet",
+      "input": {},
+      "assert": [
+        {
+          "pointer": "/device/peers/*/dnsName",
+          "expect": {
+            "contains": {
+              "$binding": "ts-second-sign-in"
+            }
+          }
+        }
+      ],
+      "retain": "/device/dnsName"
+    },
+    {
+      "id": "ts-second-dialed-first",
+      "operation": "env.tailnet",
+      "input": {},
+      "assert": [
+        {
+          "pointer": "/device/peers/*/dnsName",
+          "expect": {
+            "contains": {
+              "$binding": "ts-first-sign-in"
+            }
+          }
+        }
+      ],
+      "gateway": "second",
+      "retain": "/device/dnsName"
+    },
+    {
+      "id": "ts-forward-never-local",
+      "operation": "env.request",
+      "input": {
+        "method": "POST",
+        "path": "/__outer/web/local-token/refresh",
+        "localSecret": true,
+        "address": {
+          "$binding": "ts-first-address"
+        },
+        "via": "phone"
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": 401
+          }
+        },
+        {
+          "pointer": "/body/data/message",
+          "expect": {
+            "equals": "Local token routes require loopback or bearer auth"
+          }
+        }
+      ],
+      "retain": "/status"
+    },
+    {
+      "id": "ts-pairing-address-restored",
+      "operation": "env.link",
+      "input": {
+        "state": "restored",
+        "option": "core"
+      },
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "restored"
+          }
+        }
+      ],
+      "retain": "/state"
+    },
+    {
+      "id": "ts-first-network-on",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.networkOptions.change",
+        "input": {
+          "path": {
+            "computerId": {
+              "$binding": "paired-first-computer"
+            },
+            "optionId": "network"
+          },
+          "body": {
+            "on": true
+          }
+        },
+        "select": "/data/options",
+        "filter": {
+          "pointer": "/optionId",
+          "equals": "network"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/0/on",
+          "expect": {
+            "equals": true
+          }
+        }
+      ],
+      "retain": "/0/state"
+    },
+    {
+      "id": "ts-second-network-on",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.networkOptions.change",
+        "input": {
+          "path": {
+            "computerId": {
+              "$binding": "paired-second-computer"
+            },
+            "optionId": "network"
+          },
+          "body": {
+            "on": true
+          }
+        },
+        "select": "/data/options",
+        "filter": {
+          "pointer": "/optionId",
+          "equals": "network"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/0/on",
+          "expect": {
+            "equals": true
+          }
+        }
+      ],
+      "gateway": "second",
+      "retain": "/0/state"
+    },
+    {
+      "id": "ts-first-sign-out",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.networkOptions.change",
+        "input": {
+          "path": {
+            "computerId": {
+              "$binding": "paired-first-computer"
+            },
+            "optionId": "tailscale"
+          },
+          "body": {
+            "action": "sign-out"
+          }
+        },
+        "select": "/data/options",
+        "filter": {
+          "pointer": "/optionId",
+          "equals": "tailscale"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/0/on",
+          "expect": {
+            "equals": true
+          }
+        }
+      ],
+      "retain": "/0/state"
+    },
+    {
+      "id": "ts-second-sign-out",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.networkOptions.change",
+        "input": {
+          "path": {
+            "computerId": {
+              "$binding": "paired-second-computer"
+            },
+            "optionId": "tailscale"
+          },
+          "body": {
+            "action": "sign-out"
+          }
+        },
+        "select": "/data/options",
+        "filter": {
+          "pointer": "/optionId",
+          "equals": "tailscale"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/0/on",
+          "expect": {
+            "equals": true
+          }
+        }
+      ],
+      "gateway": "second",
+      "retain": "/0/state"
+    },
+    {
+      "id": "ts-first-tailscale-off",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.networkOptions.change",
+        "input": {
+          "path": {
+            "computerId": {
+              "$binding": "paired-first-computer"
+            },
+            "optionId": "tailscale"
+          },
+          "body": {
+            "on": false
+          }
+        },
+        "select": "/data/options",
+        "filter": {
+          "pointer": "/optionId",
+          "equals": "tailscale"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/0/on",
+          "expect": {
+            "equals": false
+          }
+        }
+      ],
+      "retain": "/0/state"
+    },
+    {
+      "id": "ts-second-tailscale-off",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.networkOptions.change",
+        "input": {
+          "path": {
+            "computerId": {
+              "$binding": "paired-second-computer"
+            },
+            "optionId": "tailscale"
+          },
+          "body": {
+            "on": false
+          }
+        },
+        "select": "/data/options",
+        "filter": {
+          "pointer": "/optionId",
+          "equals": "tailscale"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/0/on",
+          "expect": {
+            "equals": false
+          }
+        }
+      ],
+      "gateway": "second",
+      "retain": "/0/state"
+    },
+    {
+      "id": "ts-first-network-ready",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "users.me.networkOptions.get",
+          "input": {
+            "path": {
+              "computerId": {
+                "$binding": "paired-first-computer"
+              }
+            }
+          },
+          "select": "/data/options",
+          "filter": {
+            "pointer": "/optionId",
+            "equals": "network"
+          }
+        },
+        "pointer": "/0/state",
+        "expect": {
+          "equals": "ready"
+        },
+        "timeoutMs": 10000
+      },
+      "assert": [
+        {
+          "pointer": "/0/state",
+          "expect": {
+            "equals": "ready"
+          }
+        }
+      ],
+      "retain": "/0/state"
+    },
+    {
+      "id": "ts-second-network-ready",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "users.me.networkOptions.get",
+          "input": {
+            "path": {
+              "computerId": {
+                "$binding": "paired-second-computer"
+              }
+            }
+          },
+          "select": "/data/options",
+          "filter": {
+            "pointer": "/optionId",
+            "equals": "network"
+          }
+        },
+        "pointer": "/0/state",
+        "expect": {
+          "equals": "ready"
+        },
+        "timeoutMs": 10000
+      },
+      "assert": [
+        {
+          "pointer": "/0/state",
+          "expect": {
+            "equals": "ready"
+          }
+        }
+      ],
+      "gateway": "second",
+      "retain": "/0/state"
+    }
+  ]
+}

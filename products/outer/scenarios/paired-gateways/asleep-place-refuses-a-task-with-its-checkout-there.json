@@ -1,0 +1,805 @@
+{
+  "id": "asleep-place-refuses-a-task-with-its-checkout-there",
+  "lane": "L2",
+  "budgetMs": 300000,
+  "prerequisites": [
+    "The paired configure unit and the prepare-space setup have completed; both Gateways use isolated roots and the same scripted model server"
+  ],
+  "artifacts": {
+    "suite": "paired-gateways",
+    "shows": "First leads while a Task checks out a folder in second's sandbox. When second sleeps, the next call promptly explains why nothing ran. The Task can explicitly choose first, check out the folder there and run bash.",
+    "guards": "On 2026-12-05 a Task handed to second while first slept kept first's sandbox as its place in use, and its call with no place named failed about 13.5 seconds later with could not be reached at any of its addresses"
+  },
+  "requires": [
+    "paired-space-id",
+    "paired-first-computer",
+    "paired-second-computer",
+    "harness"
+  ],
+  "setup": "paired-gateways/prepare-space",
+  "freshEnvironment": true,
+  "steps": [
+    {
+      "id": "second-default",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "set_default_place",
+            "placeId": "local-computer-sandboxed",
+            "computer": {
+              "$binding": "paired-second-computer"
+            }
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "aph",
+      "gateway": "first",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "aph",
+            "space": {
+              "$binding": "paired-space-id"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "aph",
+                "goal": {
+                  "statement": "Work where the messages say. [aph]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "aph-first",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "aph"
+        },
+        "match": {
+          "messageIncludes": ["[aph]"]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/gateway",
+          "expect": {
+            "equals": "first"
+          }
+        }
+      ]
+    },
+    {
+      "id": "aph-checkout",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "aph-first"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "checkout",
+              "folders": ["folder"]
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "aph-checked-out",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "aph"
+        },
+        "match": {
+          "messageIncludes": ["[aph]", "Checked out folder/ in "]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "aph-say",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "aph-checked-out"
+        },
+        "actions": [
+          {
+            "say": "aph-pre-done"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "aph-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "aph"
+              }
+            }
+          },
+          "select": "/data/task/attempts/0/status"
+        },
+        "pointer": "",
+        "expect": {
+          "equals": "completed"
+        },
+        "timeoutMs": 30000,
+        "retryStatuses": [400, 404, 409, 503]
+      },
+      "retain": "",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "completed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "aph-first-leads",
+      "gateway": "first",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "computers.pair.overview",
+          "select": "/data/leadConnection"
+        },
+        "pointer": "/state",
+        "expect": {
+          "equals": "leading"
+        },
+        "timeoutMs": 60000,
+        "retryStatuses": [404, 409, 503]
+      },
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "leading"
+          }
+        },
+        {
+          "pointer": "/lead",
+          "expect": {
+            "equals": {
+              "$binding": "paired-first-computer"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "aph-second-releases",
+      "gateway": "second",
+      "operation": "env.desktop",
+      "input": {
+        "call": "claims-release"
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": 200
+          }
+        },
+        {
+          "pointer": "/answer/data/leads",
+          "expect": {
+            "equals": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "aph-second-sleeps",
+      "gateway": "second",
+      "operation": "env.freeze",
+      "input": {
+        "state": "frozen"
+      },
+      "assert": [
+        {
+          "pointer": "/frozen",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "aph-still-leads",
+      "gateway": "first",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "computers.pair.overview",
+          "select": "/data/leadConnection"
+        },
+        "pointer": "/state",
+        "expect": {
+          "equals": "leading"
+        },
+        "timeoutMs": 60000,
+        "retryStatuses": [404, 409, 503]
+      },
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "leading"
+          }
+        },
+        {
+          "pointer": "/lead",
+          "expect": {
+            "equals": {
+              "$binding": "paired-first-computer"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "aph-second-stays-away",
+      "gateway": "first",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "computers.pair.overview",
+          "select": "/data/computers/0"
+        },
+        "pointer": "/readiness/state",
+        "expect": {
+          "equals": "unreachable"
+        },
+        "steadyForMs": 16000,
+        "timeoutMs": 45000,
+        "retryStatuses": [404, 409, 503]
+      },
+      "assert": [
+        {
+          "pointer": "/readiness/state",
+          "expect": {
+            "equals": "unreachable"
+          }
+        }
+      ]
+    },
+    {
+      "id": "aph-turn",
+      "gateway": "first",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.turn",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "aph"
+            }
+          },
+          "body": {
+            "text": "aph-turn-while-second-sleeps",
+            "whenBusy": "followUp",
+            "key": "aph-turn"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "oneOf": [200, 202]
+          }
+        }
+      ]
+    },
+    {
+      "id": "aph-turn-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "aph"
+        },
+        "match": {
+          "messageIncludes": ["aph-turn-while-second-sleeps"]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/gateway",
+          "expect": {
+            "equals": "first"
+          }
+        }
+      ]
+    },
+    {
+      "id": "aph-turn-bash",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "aph-turn-request"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "echo aph-turn-at-$((6*7))-in-$(pwd -P | grep -q /gateways/second/ && echo second || echo first)"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "aph-refused",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "aph"
+        },
+        "match": {
+          "messageIncludes": [
+            "is asleep or cannot be reached. Nothing ran there or anywhere else.",
+            "This Task's checkout is there",
+            "Up now: local-computer-sandboxed"
+          ]
+        },
+        "timeoutMs": 5000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "aph-use",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "aph-refused"
+        },
+        "actions": [
+          {
+            "tool": "places",
+            "input": {
+              "use": {
+                "$concat": [
+                  "local-computer-sandboxed@",
+                  {
+                    "$binding": "paired-first-computer"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "aph-used",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "aph"
+        },
+        "match": {
+          "messageIncludes": ["is now the place in use"]
+        },
+        "timeoutMs": 15000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "aph-checkout-there",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "aph-used"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "checkout",
+              "folders": ["folder"]
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "aph-checked-out-there",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "aph"
+        },
+        "match": {
+          "messageIncludes": ["Checked out folder/ in local-computer-sandboxed"]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "aph-there-bash",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "aph-checked-out-there"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "echo aph-there-at-$((6*7))-in-$(pwd -P | grep -q /gateways/second/ && echo second || echo first)"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "aph-there-ran",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "aph"
+        },
+        "match": {
+          "messageIncludes": ["aph-there-at-42-in-first"]
+        },
+        "timeoutMs": 15000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "aph-turn-say",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "aph-there-ran"
+        },
+        "actions": [
+          {
+            "say": "aph-turn-done"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "aph-turn-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "aph"
+              }
+            }
+          },
+          "select": "/data/task/attempts/1/status"
+        },
+        "pointer": "",
+        "expect": {
+          "equals": "completed"
+        },
+        "timeoutMs": 30000,
+        "retryStatuses": [400, 404, 409, 503]
+      },
+      "retain": "",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "completed"
+          }
+        }
+      ],
+      "gateway": "first"
+    },
+    {
+      "id": "aph-second-wakes",
+      "gateway": "second",
+      "operation": "env.freeze",
+      "input": {
+        "state": "thawed"
+      },
+      "assert": [
+        {
+          "pointer": "/frozen",
+          "expect": {
+            "equals": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "aph-second-is-back",
+      "gateway": "second",
+      "operation": "env.desktop",
+      "input": {
+        "call": "claims-back"
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": 200
+          }
+        },
+        {
+          "pointer": "/answer/data/resumed",
+          "expect": {
+            "atLeast": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "aph-second-rejoined",
+      "gateway": "second",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "computers.pair.overview",
+          "select": "/data/leadConnection"
+        },
+        "pointer": "/state",
+        "expect": {
+          "equals": "following"
+        },
+        "timeoutMs": 60000,
+        "retryStatuses": [404, 409, 503]
+      },
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "following"
+          }
+        },
+        {
+          "pointer": "/lead",
+          "expect": {
+            "equals": {
+              "$binding": "paired-first-computer"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "aph-connected",
+      "gateway": "first",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "computers.pair.overview",
+          "select": "/data/leadConnection/connected"
+        },
+        "pointer": "",
+        "expect": {
+          "contains": {
+            "$binding": "paired-second-computer"
+          }
+        },
+        "timeoutMs": 60000,
+        "retryStatuses": [404, 409, 503],
+        "steadyForMs": 5000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "contains": {
+              "$binding": "paired-second-computer"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "asleep-place-refuses-a-task-with-its-checkout-there-second-default-again",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "set_default_place",
+            "placeId": "local-computer-sandboxed",
+            "computer": {
+              "$binding": "paired-second-computer"
+            }
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    }
+  ]
+}

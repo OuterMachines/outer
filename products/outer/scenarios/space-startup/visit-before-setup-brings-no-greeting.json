@@ -1,0 +1,160 @@
+{
+  "id": "visit-before-setup-brings-no-greeting",
+  "lane": "L2",
+  "budgetMs": 60000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "space-startup",
+    "shows": "A person opens the Space before finishing setup: the socket subscribes and, for as long as the unit waits, no greeting reaches the model, because the Space's startup waits for the person's setup; the subscription is answered starting, followed by blocked with reason setup"
+  },
+  "requires": ["space"],
+  "steps": [
+    {
+      "id": "visit",
+      "operation": "socket.open",
+      "input": {
+        "spaceSlug": "scenarios"
+      },
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "open"
+          }
+        },
+        {
+          "pointer": "/spaceSlug",
+          "expect": {
+            "equals": "scenarios"
+          }
+        }
+      ]
+    },
+    {
+      "id": "setup-starting-snapshot",
+      "operation": "wait",
+      "input": {
+        "kind": "socket",
+        "connectionId": {
+          "$binding": "visit",
+          "pointer": "/connectionId"
+        },
+        "type": "space.startup",
+        "timeoutMs": 10000
+      },
+      "assert": [
+        {
+          "pointer": "/frame/event/properties/state",
+          "expect": {
+            "equals": "starting"
+          }
+        },
+        {
+          "pointer": "/frame/event/properties/spaceId",
+          "expect": {
+            "present": true
+          }
+        },
+        {
+          "pointer": "/frame/event/properties/reason",
+          "expect": {
+            "present": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "setup-starting-change",
+      "operation": "wait",
+      "input": {
+        "kind": "socket",
+        "connectionId": {
+          "$binding": "visit",
+          "pointer": "/connectionId"
+        },
+        "type": "space.startup",
+        "timeoutMs": 10000,
+        "after": {
+          "$binding": "setup-starting-snapshot",
+          "pointer": "/frame/index"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/frame/event/properties/state",
+          "expect": {
+            "equals": "starting"
+          }
+        },
+        {
+          "pointer": "/frame/event/properties/spaceId",
+          "expect": {
+            "present": true
+          }
+        },
+        {
+          "pointer": "/frame/event/properties/reason",
+          "expect": {
+            "present": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "setup-blocked",
+      "operation": "wait",
+      "input": {
+        "kind": "socket",
+        "connectionId": {
+          "$binding": "visit",
+          "pointer": "/connectionId"
+        },
+        "type": "space.startup",
+        "timeoutMs": 10000,
+        "after": {
+          "$binding": "setup-starting-change",
+          "pointer": "/frame/index"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/frame/event/properties/state",
+          "expect": {
+            "equals": "blocked"
+          }
+        },
+        {
+          "pointer": "/frame/event/properties/spaceId",
+          "expect": {
+            "present": true
+          }
+        },
+        {
+          "pointer": "/frame/event/properties/reason",
+          "expect": {
+            "equals": "setup"
+          }
+        }
+      ]
+    },
+    {
+      "id": "no-greeting-before-setup",
+      "operation": "model.pending",
+      "input": {
+        "match": {
+          "messageIncludes": ["space-first-started"]
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/count",
+          "expect": {
+            "equals": 0
+          }
+        }
+      ]
+    }
+  ]
+}

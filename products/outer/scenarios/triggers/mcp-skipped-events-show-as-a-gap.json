@@ -1,0 +1,346 @@
+{
+  "id": "mcp-skipped-events-show-as-a-gap",
+  "lane": "L2",
+  "budgetMs": 105000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment, which serves the stand-in site events.test"
+  ],
+  "artifacts": {
+    "suite": "mcp-events",
+    "shows": "When the server can no longer replay from a listener's cursor it answers truncated: the skipped event never runs, the next event carries gap true, and the trigger's status says so"
+  },
+  "requires": ["space", "harness", "me-learned"],
+  "steps": [
+    {
+      "id": "sg",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "sg",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "sg",
+                "goal": {
+                  "statement": "Answer each flagged note on sg. [sg]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed",
+                "standing": true,
+                "triggers": [
+                  {
+                    "key": "sg",
+                    "source": {
+                      "kind": "source",
+                      "bundle": "outer",
+                      "event": "mcp.event",
+                      "mcp": {
+                        "server": "events",
+                        "event": "note.flagged",
+                        "arguments": {
+                          "channel": "sg"
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sg-listening",
+      "operation": "wait",
+      "input": {
+        "kind": "log",
+        "match": "listens by poll for trigger sg",
+        "timeoutMs": 20000
+      },
+      "retain": "/cursor",
+      "assert": [
+        {
+          "pointer": "/lines",
+          "expect": {
+            "minLength": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "sg-emit-1",
+      "operation": "env.mcp-events",
+      "input": {
+        "hostname": "events.test",
+        "emit": {
+          "name": "note.flagged",
+          "channel": "sg",
+          "eventId": "sg-1",
+          "data": {
+            "text": "kept"
+          }
+        }
+      },
+      "retain": "/seq",
+      "assert": [
+        {
+          "pointer": "/seq",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sg-run-1",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["[sg]", "\"eventId\":\"sg-1\""]
+        },
+        "timeoutMs": 25000,
+        "taskId": {
+          "$binding": "sg"
+        }
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sg-answer-1",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "sg-run-1"
+        },
+        "actions": [
+          {
+            "say": "Handled sg-1."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sg-asleep",
+      "operation": "env.freeze",
+      "input": {
+        "state": "frozen"
+      },
+      "retain": "/frozen",
+      "assert": [
+        {
+          "pointer": "/frozen",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sg-emit-2",
+      "operation": "env.mcp-events",
+      "input": {
+        "hostname": "events.test",
+        "emit": {
+          "name": "note.flagged",
+          "channel": "sg",
+          "eventId": "sg-2",
+          "data": {
+            "text": "skipped"
+          }
+        }
+      },
+      "retain": "/seq",
+      "assert": [
+        {
+          "pointer": "/seq",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sg-truncate",
+      "operation": "env.mcp-events",
+      "input": {
+        "hostname": "events.test",
+        "truncate": true
+      },
+      "retain": "/floor",
+      "assert": [
+        {
+          "pointer": "/floor",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sg-emit-3",
+      "operation": "env.mcp-events",
+      "input": {
+        "hostname": "events.test",
+        "emit": {
+          "name": "note.flagged",
+          "channel": "sg",
+          "eventId": "sg-3",
+          "data": {
+            "text": "after the gap"
+          }
+        }
+      },
+      "retain": "/seq",
+      "assert": [
+        {
+          "pointer": "/seq",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sg-awake",
+      "operation": "env.freeze",
+      "input": {
+        "state": "thawed"
+      },
+      "retain": "/frozen",
+      "assert": [
+        {
+          "pointer": "/frozen",
+          "expect": {
+            "equals": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "sg-run-3",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["[sg]", "\"eventId\":\"sg-3\"", "\"gap\":true"]
+        },
+        "timeoutMs": 30000,
+        "taskId": {
+          "$binding": "sg"
+        }
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sg-status",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "sg"
+            }
+          }
+        },
+        "select": "/data/task"
+      },
+      "retain": "/triggers/0/status/state",
+      "assert": [
+        {
+          "pointer": "/triggers/0/status/state",
+          "expect": {
+            "equals": "gap"
+          }
+        }
+      ]
+    },
+    {
+      "id": "sg-answer-3",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "sg-run-3"
+        },
+        "actions": [
+          {
+            "say": "Handled sg-3."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sg-never-skipped",
+      "operation": "model.requests",
+      "input": {
+        "taskId": {
+          "$binding": "sg"
+        },
+        "match": {
+          "messageIncludes": ["\"eventId\":\"sg-2\""]
+        }
+      },
+      "retain": "/count",
+      "assert": [
+        {
+          "pointer": "/count",
+          "expect": {
+            "equals": 0
+          }
+        }
+      ]
+    }
+  ]
+}

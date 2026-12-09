@@ -1,0 +1,129 @@
+{
+  "id": "connecting-a-model-starts-the-space-and-greets",
+  "lane": "L2",
+  "budgetMs": 120000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "space-startup",
+    "shows": "With no further subscription, connecting a model account resumes the blocked Space's startup: the greeting for its first start reaches the model once and is answered; a new socket after the key change receives ready"
+  },
+  "requires": ["visit-without-a-model"],
+  "steps": [
+    {
+      "id": "model-connected",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.auth.providers.apiKey.set",
+        "input": {
+          "path": {
+            "providerId": "anthropic"
+          },
+          "body": {
+            "apiKey": "sk-ant-scripted-scenarios"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "greeting-after-model",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["space-first-started"]
+        },
+        "timeoutMs": 60000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "greeting-after-model-answered",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "greeting-after-model"
+        },
+        "actions": [
+          {
+            "say": "Hello."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "visit-after-model",
+      "operation": "socket.open",
+      "input": {
+        "spaceSlug": "modelless"
+      },
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "open"
+          }
+        }
+      ]
+    },
+    {
+      "id": "model-connected-ready",
+      "operation": "wait",
+      "input": {
+        "kind": "socket",
+        "connectionId": {
+          "$binding": "visit-after-model",
+          "pointer": "/connectionId"
+        },
+        "type": "space.startup",
+        "timeoutMs": 10000
+      },
+      "assert": [
+        {
+          "pointer": "/frame/event/properties/state",
+          "expect": {
+            "equals": "ready"
+          }
+        },
+        {
+          "pointer": "/frame/event/properties/spaceId",
+          "expect": {
+            "present": true
+          }
+        },
+        {
+          "pointer": "/frame/event/properties/reason",
+          "expect": {
+            "present": false
+          }
+        }
+      ]
+    }
+  ]
+}

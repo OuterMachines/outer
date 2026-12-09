@@ -1,0 +1,479 @@
+{
+  "id": "tool-server-keeps-running-across-a-restart",
+  "lane": "L2",
+  "budgetMs": 300000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "place-hosted-tools",
+    "shows": "A command MCP server a sandboxed Task used before a Gateway restart answers that Task's next call after it from the same process: it counts the call as its second and its handshake as its only one"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "kr-servers",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "gateway.internal.accountSettings.change",
+        "input": {
+          "body": {
+            "files": [
+              {
+                "path": "mcp.json",
+                "content": "{\"mcpServers\": {\"kp\": {\"command\": \"/usr/bin/python3\", \"args\": [\"-c\", \"import sys, json, os\\ninits = 0\\ncalls = 0\\nfor line in sys.stdin:\\n    m = json.loads(line)\\n    if \\\"id\\\" not in m:\\n        continue\\n    method = m.get(\\\"method\\\")\\n    if method == \\\"initialize\\\":\\n        inits += 1\\n        r = {\\\"protocolVersion\\\": m.get(\\\"params\\\", {}).get(\\\"protocolVersion\\\", \\\"2025-06-18\\\"), \\\"capabilities\\\": {\\\"tools\\\": {}}, \\\"serverInfo\\\": {\\\"name\\\": \\\"kp\\\", \\\"version\\\": \\\"1\\\"}}\\n    elif method == \\\"tools/list\\\":\\n        r = {\\\"tools\\\": [{\\\"name\\\": \\\"kp_state\\\", \\\"description\\\": \\\"Says how often this server was asked.\\\", \\\"inputSchema\\\": {\\\"type\\\": \\\"object\\\", \\\"properties\\\": {}}, \\\"annotations\\\": {\\\"readOnlyHint\\\": True}}]}\\n    elif method == \\\"tools/call\\\":\\n        calls += 1\\n        r = {\\\"content\\\": [{\\\"type\\\": \\\"text\\\", \\\"text\\\": \\\"kp-state pid-%d calls-%d inits-%d\\\" % (os.getpid(), calls, inits)}]}\\n    else:\\n        r = {}\\n    print(json.dumps({\\\"jsonrpc\\\": \\\"2.0\\\", \\\"id\\\": m[\\\"id\\\"], \\\"result\\\": r}), flush=True)\\n\"]}}}"
+              }
+            ]
+          }
+        },
+        "select": "/data/applied"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "kr-enable",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.mcpServers.update",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios",
+            "serverId": "kp"
+          },
+          "body": {
+            "enabled": true
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "kr-first",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "kr-first",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "kr-first",
+                "goal": {
+                  "statement": "Answer once, then finish. [kr-first]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "kr-first-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "kr-first"
+        },
+        "match": {
+          "messageIncludes": ["[kr-first]"]
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ],
+      "retain": "/0/requestId"
+    },
+    {
+      "id": "kr-learned",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "users.me.spaces.capabilities.get",
+          "input": {
+            "path": {
+              "spaceSlug": "scenarios"
+            }
+          },
+          "select": "/data/callableInventory/entries"
+        },
+        "pointer": "/*/name",
+        "expect": {
+          "contains": "kp_state"
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "/*/name",
+          "expect": {
+            "contains": "kp_state"
+          }
+        }
+      ]
+    },
+    {
+      "id": "kr-first-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "kr-first-request"
+        },
+        "actions": [
+          {
+            "say": "kr-first-result"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "kr-first-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "kr-first"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "kr-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "kr-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "kr-task",
+                "goal": {
+                  "statement": "Answer once, then finish. [kr-task]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "kr-r1",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "kr-task"
+        },
+        "match": {
+          "messageIncludes": ["[kr-task]"],
+          "toolName": "codemode"
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "kr-call1",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "kr-r1"
+        },
+        "actions": [
+          {
+            "tool": "codemode",
+            "input": {
+              "code": "let out; try { out = 'kp-called ' + JSON.stringify(await tools.mcp__outer__mcp_kp_kp_state({})) } catch (error) { out = 'kp-refused ' + String(error && error.message) } console.log(out)"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "kr-r2",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "kr-task"
+        },
+        "match": {
+          "messageIncludes": ["calls-1 inits-1"]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "kr-restart",
+      "operation": "env.restart",
+      "input": {
+        "timeoutMs": 45000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "kr-r3",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "kr-task"
+        },
+        "match": {
+          "messageIncludes": ["[kr-task]", "calls-1 inits-1"],
+          "toolName": "codemode"
+        },
+        "timeoutMs": 60000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "kr-call2",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "kr-r3"
+        },
+        "actions": [
+          {
+            "tool": "codemode",
+            "input": {
+              "code": "let out; try { out = 'kp-called ' + JSON.stringify(await tools.mcp__outer__mcp_kp_kp_state({})) } catch (error) { out = 'kp-refused ' + String(error && error.message) } console.log(out)"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "kr-r4",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "kr-task"
+        },
+        "match": {
+          "messageIncludes": ["kp-called", "calls-2 inits-1"]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "kr-finish",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "kr-r4"
+        },
+        "actions": [
+          {
+            "say": "kr-result"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "kr-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "kr-task"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "kr-sandbox",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "kr-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "kr-disable",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.mcpServers.update",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios",
+            "serverId": "kp"
+          },
+          "body": {
+            "enabled": false
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    }
+  ]
+}

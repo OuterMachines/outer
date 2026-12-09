@@ -1,0 +1,561 @@
+{
+  "id": "harness-child-runs-in-parent-workspace",
+  "lane": "L2",
+  "budgetMs": 175000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "programs",
+    "shows": "A harness child runs in its parent's folder: it reads the parent's edit, writes beside it, and ends its turn done, which wakes the parent with its result; the parent's answer leaves it done too."
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "pwh-full-access",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "configure_place_permissions",
+            "placeId": "local-computer-sandboxed",
+            "choice": "full_access",
+            "commandRules": []
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "pwh-parent",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "pwh-parent",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "pwh-parent",
+                "goal": {
+                  "statement": "Write a note, then hand part of the work to a child in your folder.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pwh-first",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "pwh-parent" },
+        "timeoutMs": 15000,
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        }
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pwh-write-checkout",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "pwh-first" },
+        "actions": {
+          "$binding": "harness",
+          "pointer": "/outer/checkout/actions"
+        }
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "pwh-write-checked-out",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "pwh-parent" },
+        "timeoutMs": 15000,
+        "match": { "$binding": "harness", "pointer": "/turn" }
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "pwh-write",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "pwh-write-checked-out" },
+        "actions": [
+          {
+            "tool": "write",
+            "input": {
+              "path": "folder/from-parent.txt",
+              "content": "parent-edit"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pwh-written",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "pwh-parent" },
+        "timeoutMs": 15000,
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        }
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pwh-folder",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "pwh-parent"
+              }
+            }
+          },
+          "select": "/data/task/folderBindings/primaryFolderId"
+        },
+        "pointer": "",
+        "expect": {
+          "present": true
+        },
+        "timeoutMs": 10000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pwh-parent-file",
+      "operation": "verify.effect",
+      "input": {
+        "kind": "file",
+        "taskId": { "$binding": "pwh-parent" },
+        "path": {
+          "$concat": ["folder", "/", "from-parent.txt"]
+        },
+        "equals": "parent-edit"
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "passed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pwh-create",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pwh-written"
+        },
+        "actions": [
+          {
+            "tool": "create_task",
+            "input": {
+              "key": "workspace-child",
+              "nodes": [
+                {
+                  "key": "workspace-child",
+                  "goal": {
+                    "statement": "Work in your parent's folder.",
+                    "details": null
+                  },
+                  "place": "local-computer-sandboxed:parent",
+                  "executionSelection": {
+                    "$binding": "harness",
+                    "pointer": "/selection"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pwh-created",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "pwh-parent" },
+        "timeoutMs": 15000,
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        }
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pwh-parent-waits",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pwh-created"
+        },
+        "actions": [
+          {
+            "say": "The child is working in my folder."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pwh-child-first",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "pwh-parent" },
+        "timeoutMs": 15000,
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        }
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pwh-child-copies",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pwh-child-first"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "cat folder/from-parent.txt > folder/seen.txt"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pwh-child-copied",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "pwh-parent" },
+        "timeoutMs": 15000,
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        }
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pwh-child-writes",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pwh-child-copied"
+        },
+        "actions": [
+          {
+            "tool": "write",
+            "input": {
+              "path": "folder/made.txt",
+              "content": "made-by-child"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pwh-child-written",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "pwh-parent" },
+        "timeoutMs": 15000,
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        }
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pwh-child-read",
+      "operation": "wait",
+      "input": {
+        "kind": "effect",
+        "check": {
+          "kind": "file",
+          "taskId": { "$binding": "pwh-parent" },
+          "path": {
+            "$concat": ["folder", "/", "seen.txt"]
+          },
+          "equals": "parent-edit"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "passed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pwh-child-wrote",
+      "operation": "wait",
+      "input": {
+        "kind": "effect",
+        "check": {
+          "kind": "file",
+          "taskId": { "$binding": "pwh-parent" },
+          "path": {
+            "$concat": ["folder", "/", "made.txt"]
+          },
+          "equals": "made-by-child"
+        },
+        "timeoutMs": 10000
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "passed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pwh-child-finish",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pwh-child-written"
+        },
+        "actions": [
+          {
+            "say": "I read your note and wrote made.txt."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pwh-woken",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "pwh-parent" },
+        "timeoutMs": 15000,
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        }
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pwh-close",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pwh-woken"
+        },
+        "actions": [
+          {
+            "say": "The child is done and so am I."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pwh-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "pwh-parent"
+        },
+        "timeoutMs": 15000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": { "equals": "done" }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    }
+  ]
+}

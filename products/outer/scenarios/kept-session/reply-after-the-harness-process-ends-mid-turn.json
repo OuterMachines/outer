@@ -1,0 +1,285 @@
+{
+  "id": "reply-after-the-harness-process-ends-mid-turn",
+  "lane": "L1",
+  "budgetMs": 30000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment",
+    "No other Task of the Space is mid-turn: the unit ends every child of the Space's worker, which can hold the harness processes of the Space's other Tasks as well as this Task's",
+    "The harness runs processes of its own under the Task's worker (Claude, Codex, OpenCode, Cursor); Pi runs inside the worker and has none"
+  ],
+  "artifacts": {
+    "suite": "kept-session",
+    "shows": "A standing Task's first turn asks the model, and that request is kept unanswered at the model while every process the Task's worker started for its harness is ended from outside. The turn's request asks again in a new harness process without that first request being answered, the reply to it ends the Attempt succeeded with that reply as its result, and the first request is no longer open at the model, as a provider's stream ends when its caller goes away",
+    "cannotAssert": "Which of the worker's children is this Task's session's harness process, which were started ahead for its next session and which belong to the Space's other Tasks, so the unit ends them all"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "rm-outer-api",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.enable",
+        "input": {
+          "path": { "pluginId": "outer-api" },
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "commandId": "rm-outer-api",
+            "reason": "the product enables outer-api by default",
+            "occurredAt": "2026-10-13T00:00:00.000Z",
+            "space": "scenarios"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [{ "pointer": "", "expect": { "equals": 200 } }]
+    },
+    {
+      "id": "rm-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "rm-task",
+            "space": { "$binding": "space" },
+            "roots": true,
+            "trees": [
+              {
+                "key": "rm-task",
+                "goal": {
+                  "statement": "Answer resume-mid-turn-one briefly and wait for the next turn.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed",
+                "standing": true
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [{ "pointer": "", "expect": { "present": true } }]
+    },
+    {
+      "id": "rm-request-one",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "rm-task" },
+        "match": {
+          "messageIncludes": ["resume-mid-turn-one"],
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
+        },
+        "timeoutMs": 12000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "rm-first",
+      "operation": "inspect",
+      "input": { "taskId": { "$binding": "rm-task" } },
+      "retain": "/attempt",
+      "assert": [
+        { "pointer": "/attempt/number", "expect": { "equals": 1 } },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": { "equals": "local-computer-sandboxed" }
+        },
+        { "pointer": "/attempt/endedAt", "expect": { "present": false } }
+      ]
+    },
+    {
+      "id": "rm-place",
+      "operation": "process.list",
+      "input": { "taskId": { "$binding": "rm-task" } },
+      "assert": [{ "pointer": "/processes", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "rm-worker",
+      "operation": "process.list",
+      "input": {
+        "parentPid": { "$binding": "rm-place", "pointer": "/processes/0/pid" }
+      },
+      "assert": [{ "pointer": "/processes", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "rm-rules",
+      "operation": "model.rules",
+      "input": {
+        "rules": [
+          {
+            "id": { "$binding": "harness", "pointer": "/compaction/rule" },
+            "match": {
+              "$binding": "harness",
+              "pointer": "/compaction/request"
+            },
+            "actions": [
+              {
+                "say": { "$binding": "harness", "pointer": "/compaction/reply" }
+              }
+            ]
+          },
+          {
+            "id": "background-scribe",
+            "match": {
+              "messageIncludes": ["Your trigger \"every-30-minutes\" fired"]
+            },
+            "actions": [{ "say": "Nothing new since the last run." }]
+          },
+          {
+            "id": "background-reminder",
+            "match": {
+              "messageIncludes": ["Your trigger \"every-hour\" fired"]
+            },
+            "actions": [{ "say": "Nothing was forgotten." }]
+          },
+          {
+            "id": "background-raises",
+            "match": { "messageIncludes": ["raised a problem"] },
+            "actions": [{ "say": "Noted." }]
+          },
+          {
+            "id": "rm-asked-again",
+            "match": {
+              "messageIncludes": ["resume-mid-turn-one"],
+              "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
+            },
+            "actions": [{ "say": "resume-mid-turn-reply" }]
+          }
+        ]
+      },
+      "assert": [
+        { "pointer": "/configured", "expect": { "equals": 5 } },
+        { "pointer": "/appliesTo", "expect": { "equals": "future_requests" } }
+      ]
+    },
+    {
+      "id": "rm-harness-ended",
+      "operation": "process.interrupt",
+      "input": {
+        "parentPid": { "$binding": "rm-worker", "pointer": "/processes/0/pid" },
+        "signal": "SIGKILL"
+      },
+      "assert": [
+        { "pointer": "/delivered", "expect": { "equals": true } },
+        { "pointer": "/processes", "expect": { "minLength": 1 } }
+      ]
+    },
+    {
+      "id": "rm-replied",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": { "$binding": "rm-task" },
+        "attemptId": { "$binding": "rm-first", "pointer": "/attemptId" },
+        "timeoutMs": 10000
+      },
+      "retain": "/attempt/outcome",
+      "assert": [
+        { "pointer": "/attempt/outcome", "expect": { "equals": "succeeded" } }
+      ]
+    },
+    {
+      "id": "rm-result",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": { "path": { "taskId": { "$binding": "rm-task" } } },
+        "select": "/data/task/attempts"
+      },
+      "retain": "/0/status",
+      "assert": [
+        { "pointer": "/0/status", "expect": { "equals": "completed" } },
+        {
+          "pointer": "/0/settlement/terminalOutcome/summary",
+          "expect": { "equals": "resume-mid-turn-reply" }
+        },
+        { "pointer": "/*/status", "expect": { "noneEquals": "failed" } }
+      ]
+    },
+    {
+      "id": "rm-first-request-ended",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "rm-request-one" },
+        "actions": [{ "say": "resume-mid-turn-unread" }]
+      },
+      "expectError": "operation_failed",
+      "assert": [
+        {
+          "pointer": "/error/message",
+          "expect": { "contains": "no longer pending" }
+        }
+      ]
+    },
+    {
+      "id": "rm-rules-again",
+      "operation": "model.rules",
+      "input": {
+        "rules": [
+          {
+            "id": { "$binding": "harness", "pointer": "/compaction/rule" },
+            "match": {
+              "$binding": "harness",
+              "pointer": "/compaction/request"
+            },
+            "actions": [
+              {
+                "say": { "$binding": "harness", "pointer": "/compaction/reply" }
+              }
+            ]
+          },
+          {
+            "id": "background-scribe",
+            "match": {
+              "messageIncludes": ["Your trigger \"every-30-minutes\" fired"]
+            },
+            "actions": [{ "say": "Nothing new since the last run." }]
+          },
+          {
+            "id": "background-reminder",
+            "match": {
+              "messageIncludes": ["Your trigger \"every-hour\" fired"]
+            },
+            "actions": [{ "say": "Nothing was forgotten." }]
+          },
+          {
+            "id": "background-raises",
+            "match": { "messageIncludes": ["raised a problem"] },
+            "actions": [{ "say": "Noted." }]
+          }
+        ]
+      },
+      "assert": [{ "pointer": "/configured", "expect": { "equals": 4 } }]
+    },
+    {
+      "id": "rm-cancel",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.cancel",
+        "input": {
+          "path": { "taskId": { "$binding": "rm-task" } },
+          "body": { "reason": "The unit is over", "key": "rm-cancel" }
+        },
+        "select": "/ok"
+      },
+      "assert": [{ "pointer": "", "expect": { "equals": true } }]
+    },
+    {
+      "id": "rm-released",
+      "operation": "wait",
+      "input": {
+        "kind": "process",
+        "taskId": { "$binding": "rm-task" },
+        "present": false,
+        "timeoutMs": 8000
+      },
+      "assert": [{ "pointer": "/processes", "expect": { "length": 0 } }]
+    }
+  ]
+}

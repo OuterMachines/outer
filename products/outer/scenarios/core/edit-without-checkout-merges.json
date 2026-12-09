@@ -1,0 +1,859 @@
+{
+  "id": "edit-without-checkout-merges",
+  "lane": "L2",
+  "budgetMs": 300000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "core",
+    "shows": "task_files write, edit and remove change a Task's own branch with no checkout and copy nothing: task_files read shows each change, the Task's folder holds none of it, an edit whose old text is absent and a write into .git are refused, and the merge lands the file in the Space's folder while the removed folder never reaches it",
+    "finding": "A change made without a checkout is kept by the Gateway outside the Task's folder, and the merge commits it with no working copy"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "ewc-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "ewc-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "ewc-task",
+                "goal": {
+                  "statement": "Change files without checking them out. [ewc]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ewc-first",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ewc-task"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ewc-running",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "ewc-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ewc-write",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ewc-first"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "write",
+              "path": "folder/ewc-note.txt",
+              "text": "ewc first line\n"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ewc-written",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ewc-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "Made folder/ewc-note.txt on your own branch of folder/: 15 bytes",
+            "No file was copied"
+          ]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ewc-edit",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ewc-written"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "edit",
+              "path": "folder/ewc-note.txt",
+              "old": "first",
+              "new": "second"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ewc-edited",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ewc-task"
+        },
+        "match": {
+          "messageIncludes": ["Replaced 1 match of old in folder/ewc-note.txt"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ewc-draft",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ewc-edited"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "write",
+              "path": "folder/scenario-b.txt",
+              "text": "scenario-b-draft"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ewc-drafted",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ewc-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "folder/scenario-b.txt on your own branch of folder/: 16 bytes"
+          ]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ewc-finish-draft",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ewc-drafted"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "edit",
+              "path": "folder/scenario-b.txt",
+              "old": "-draft",
+              "new": "-ok"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ewc-finished",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ewc-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "Replaced 1 match of old in folder/scenario-b.txt"
+          ]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ewc-read-there",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ewc-finished"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "read",
+              "path": "folder/scenario-b.txt"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ewc-seen-there",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ewc-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "scenario-b-ok",
+            "own change to it, made without a checkout"
+          ]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ewc-missing-old",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ewc-seen-there"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "edit",
+              "path": "folder/ewc-note.txt",
+              "old": "not in the file",
+              "new": "x"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ewc-refused-old",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ewc-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "old does not appear in folder/ewc-note.txt, so nothing was changed"
+          ]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ewc-scratch",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ewc-refused-old"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "write",
+              "path": "folder/ewc-scratch/note.txt",
+              "text": "scratch\n"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ewc-scratch-made",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ewc-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "Made folder/ewc-scratch/note.txt on your own branch"
+          ]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ewc-remove",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ewc-scratch-made"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "remove",
+              "path": "folder/ewc-scratch"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ewc-removed",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ewc-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "Removed folder/ewc-scratch and everything in it from your own branch"
+          ]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ewc-git",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ewc-removed"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "write",
+              "path": "folder/.git/config",
+              "text": "x"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ewc-git-refused",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ewc-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "is inside .git, which task_files does not change"
+          ]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ewc-merge",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ewc-git-refused"
+        },
+        "actions": {
+          "$binding": "harness",
+          "pointer": "/outer/merge/actions"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ewc-after-merge",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ewc-task"
+        },
+        "match": {
+          "messageIncludes": ["Merged your changes into folder"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ewc-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ewc-after-merge"
+        },
+        "actions": [
+          {
+            "say": "Changed the file."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ewc-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "ewc-task"
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ewc-reader",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "ewc-reader",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "ewc-reader",
+                "goal": {
+                  "statement": "Read the merged file. [ewcr]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ewc-reader-first",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ewc-reader"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ewc-look",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ewc-reader-first"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "read",
+              "path": "folder/ewc-note.txt",
+              "origin": true
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ewc-looked",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ewc-reader"
+        },
+        "match": {
+          "messageIncludes": [
+            "ewc second line",
+            "From the Space's folder as it is now"
+          ]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ewc-look-gone",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ewc-looked"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "list",
+              "path": "folder/ewc-scratch",
+              "origin": true
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ewc-gone",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ewc-reader"
+        },
+        "match": {
+          "messageIncludes": [
+            "folder/ewc-scratch does not exist in this Task's files"
+          ]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ewc-reader-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ewc-gone"
+        },
+        "actions": [
+          {
+            "say": "Read it."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ewc-reader-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "ewc-reader"
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    }
+  ]
+}

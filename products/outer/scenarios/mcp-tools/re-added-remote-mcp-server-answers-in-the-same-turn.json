@@ -1,0 +1,291 @@
+{
+  "id": "re-added-remote-mcp-server-answers-in-the-same-turn",
+  "lane": "L1",
+  "budgetMs": 30000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment",
+    "remote-mcp-call-from-the-place has added the server notes to scenarios"
+  ],
+  "artifacts": {
+    "suite": "mcp-tools",
+    "shows": "A sandboxed Task's call to a remote MCP server the person removed is refused at the egress proxy as remote_mcp_not_granted; once the person adds the server back to their MCP servers, the Task's next call in the same turn reaches the site and answers with its note; the Task ran in the sandbox and ended done"
+  },
+  "requires": ["space", "harness", "mt-enable"],
+  "steps": [
+    {
+      "id": "mt-back",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "mt-back",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "mt-back",
+                "goal": {
+                  "statement": "Read the site's note, then finish. [mt-back]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mt-back-first",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "mt-back"
+        },
+        "match": {
+          "messageIncludes": ["[mt-back]"],
+          "toolName": "codemode"
+        },
+        "timeoutMs": 8000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "mt-back-in-sandbox",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "mt-back"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mt-back-remove",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "gateway.internal.accountSettings.change",
+        "input": {
+          "body": {
+            "files": [
+              {
+                "path": "mcp.json",
+                "content": "{\"mcpServers\":{}}\n"
+              }
+            ]
+          }
+        },
+        "select": "/data/applied"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mt-back-refused-call",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "mt-back-first"
+        },
+        "actions": [
+          {
+            "tool": "codemode",
+            "input": {
+              "code": "text(JSON.stringify(await tools.mcp__outer__mcp_notes_read_note({})))"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mt-back-refused",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "mt-back"
+        },
+        "match": {
+          "messageIncludes": ["[mt-back]", "remote_mcp_not_granted"]
+        },
+        "timeoutMs": 5000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "mt-back-readd",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "gateway.internal.accountSettings.change",
+        "input": {
+          "body": {
+            "files": [
+              {
+                "path": "mcp.json",
+                "content": "{\"mcpServers\": {\"notes\": {\"url\": \"https://mcp.test/mcp\", \"auth\": {\"secret\": \"mcp-site-token\"}}}}\n"
+              }
+            ]
+          }
+        },
+        "select": "/data/applied"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mt-back-call",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "mt-back-refused"
+        },
+        "actions": [
+          {
+            "tool": "codemode",
+            "input": {
+              "code": "text(JSON.stringify(await tools.mcp__outer__mcp_notes_read_note({})))"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mt-back-answered",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "mt-back"
+        },
+        "match": {
+          "messageIncludes": ["[mt-back]", "site-note: hello"]
+        },
+        "timeoutMs": 5000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "mt-back-finish",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "mt-back-answered"
+        },
+        "actions": [
+          {
+            "say": "mt-back-done"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mt-back-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "mt-back"
+        },
+        "timeoutMs": 8000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    }
+  ]
+}

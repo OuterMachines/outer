@@ -1,0 +1,14 @@
+diff --git a/package.json b/package.json
+index 212d0a9..787c7e2 100644
+--- a/package.json
++++ b/package.json
+@@ -157,9 +157,6 @@
+     "xxhash-wasm": "^1.1.0",
+     "zod": "^4.6.7"
+   },
+-  "optionalDependencies": {
+-    "sharp": "^0.35.4"
+-  },
+   "peerDependencies": {
+     "@astrojs/markdown-remark": "^7.3.0"
+   },

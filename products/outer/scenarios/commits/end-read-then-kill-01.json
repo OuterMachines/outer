@@ -1,0 +1,565 @@
+{
+  "id": "end-read-then-kill-01",
+  "lane": "L2",
+  "budgetMs": 210000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "commits",
+    "shows": "An Attempt started by a person's answer ends. The Gateway is killed as soon as that end is read through the inspection route. After the restart the same Attempt still has that end, no model request arrives for it, and its Task is done. A read must not show an end that a kill can take back.",
+    "trials": "One of eight identical trials. While a commit could be read before it was finished, twelve of twelve trials lost the end. Eight trials leave under one chance in a thousand of missing that fault even if it showed in only six trials of ten."
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "kq01-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "kq01-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "kq01-task",
+                "goal": {
+                  "statement": "Ask the person one question, then use the answer.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "kq01-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "kq01-task" },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "kq01-running",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "kq01-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/endedAt",
+          "expect": {
+            "present": false
+          }
+        },
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "present": false
+          }
+        },
+        {
+          "pointer": "/attempt/number",
+          "expect": {
+            "equals": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "kq01-call",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "kq01-request"
+        },
+        "actions": [
+          {
+            "tool": "send_message",
+            "input": {
+              "question": {
+                "prompt": "Choose the proof color.",
+                "fields": [
+                  {
+                    "kind": "choice",
+                    "id": "color",
+                    "label": "Color",
+                    "options": [
+                      {
+                        "id": "blue",
+                        "label": "Baby blue"
+                      },
+                      {
+                        "id": "green",
+                        "label": "Green"
+                      }
+                    ]
+                  }
+                ]
+              },
+              "text": "Please choose the proof color."
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "kq01-pending",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.authorizations",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "kq01-task"
+              }
+            }
+          },
+          "select": "/data"
+        },
+        "pointer": "/pendingCount",
+        "expect": {
+          "equals": 1
+        },
+        "timeoutMs": 15000
+      },
+      "retain": "/items/0/requestId",
+      "assert": [
+        {
+          "pointer": "/items/0/kind",
+          "expect": {
+            "equals": "pending_question"
+          }
+        },
+        {
+          "pointer": "/items/0/requestId",
+          "expect": {
+            "present": true
+          }
+        },
+        {
+          "pointer": "/items/0/taskId",
+          "expect": {
+            "equals": {
+              "$binding": "kq01-task"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "kq01-after-call",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "kq01-task" },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "kq01-end-turn",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "kq01-after-call"
+        },
+        "actions": [
+          {
+            "say": "The question is waiting for your answer."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "kq01-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "kq01-task"
+        },
+        "attemptId": {
+          "$binding": "kq01-running",
+          "pointer": "/attempt/attemptId"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/outcome",
+          "expect": {
+            "equals": "waiting"
+          }
+        },
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "present": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "kq01-answer",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "internal.spaceThread.answerAsk",
+        "input": {
+          "body": {
+            "scope": {
+              "kind": "root",
+              "rootRef": {
+                "kind": "task",
+                "taskId": {
+                  "$binding": "kq01-task"
+                }
+              }
+            },
+            "interactionRequestId": {
+              "$binding": "kq01-pending"
+            },
+            "response": {
+              "values": {
+                "color": ["blue"]
+              }
+            }
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "kq01-cleared",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.authorizations",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "kq01-task"
+              }
+            }
+          },
+          "select": "/data"
+        },
+        "pointer": "/pendingCount",
+        "expect": {
+          "equals": 0
+        },
+        "timeoutMs": 15000
+      },
+      "retain": "/pendingCount",
+      "assert": [
+        {
+          "pointer": "/items",
+          "expect": {
+            "length": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "kq01-request-two",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "kq01-task" },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "capture": [
+        {
+          "as": "kq01-answer-heard",
+          "pointer": "/0/conversation/messages/*/parts/*/text",
+          "pattern": "\"color\":\\[\"blue\"\\]"
+        }
+      ],
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "kq01-second",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "kq01-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/number",
+          "expect": {
+            "equals": 2
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "kq01-gateway",
+      "operation": "env.status",
+      "input": {},
+      "assert": [
+        {
+          "pointer": "/processes/0/state",
+          "expect": {
+            "equals": "running"
+          }
+        }
+      ]
+    },
+    {
+      "id": "kq01-answer-two",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "kq01-request-two"
+        },
+        "actions": [
+          {
+            "say": "Baby blue was chosen."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "kq01-end-read",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "kq01-task"
+        },
+        "attemptId": {
+          "$binding": "kq01-second",
+          "pointer": "/attempt/attemptId"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "kq01-kill",
+      "operation": "process.interrupt",
+      "input": {
+        "processId": {
+          "$binding": "kq01-gateway",
+          "pointer": "/processes/0/processId"
+        },
+        "signal": "SIGKILL"
+      },
+      "assert": [
+        {
+          "pointer": "/delivered",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "kq01-restart",
+      "operation": "env.restart",
+      "input": {
+        "timeoutMs": 60000
+      },
+      "assert": [
+        {
+          "pointer": "/restarted",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "kq01-kept",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "kq01-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/attemptId",
+          "expect": {
+            "equals": {
+              "$binding": "kq01-second",
+              "pointer": "/attempt/attemptId"
+            }
+          }
+        },
+        {
+          "pointer": "/attempt/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        },
+        {
+          "pointer": "/attempt/endedAt",
+          "expect": {
+            "equals": {
+              "$binding": "kq01-end-read",
+              "pointer": "/attempt/endedAt"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "kq01-no-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "kq01-task" },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 3000
+      },
+      "expectError": "deadline_exceeded",
+      "assert": [
+        {
+          "pointer": "/error/code",
+          "expect": {
+            "equals": "deadline_exceeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "kq01-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "kq01-task"
+        },
+        "timeoutMs": 15000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    }
+  ]
+}

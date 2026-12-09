@@ -1,0 +1,210 @@
+{
+  "id": "checkout-holds-the-prewarmed-outputs",
+  "lane": "L1",
+  "budgetMs": 30000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment",
+    "The prewarm-runs-when-the-folder-changes unit has seen a run of pw-shelf's prewarm Task succeed"
+  ],
+  "artifacts": {
+    "suite": "prewarm",
+    "shows": "Files and Folders, prewarm: a later Task's checkout of pw-shelf in the sandbox holds node_modules/dep/index.js as the prewarm built it, though the Folder ignores node_modules, and its checkout answer says the ignored build outputs came from the Folder's prewarm"
+  },
+  "requires": ["space", "harness", "pr-ran"],
+  "steps": [
+    {
+      "id": "pw-checkout-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "pw-checkout-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "pw-checkout-task",
+                "goal": {
+                  "statement": "Work on the Space's files as the messages say. [pw-checkout-task]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pc-first",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pw-checkout-task"
+        },
+        "match": {
+          "messageIncludes": ["[pw-checkout-task]"]
+        },
+        "timeoutMs": 8000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pc-in-sandbox",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "pw-checkout-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pc-checkout",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pc-first"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "checkout",
+              "folders": ["pw-shelf"]
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pc-checked-out",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pw-checkout-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "[pw-checkout-task]",
+            "Checked out pw-shelf/",
+            "came with the ignored build outputs that the Folder's prewarm built"
+          ]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pc-prewarmed-file",
+      "operation": "verify.effect",
+      "input": {
+        "kind": "file",
+        "taskId": {
+          "$binding": "pw-checkout-task"
+        },
+        "path": "pw-shelf/node_modules/dep/index.js",
+        "equals": "module.exports = \"prewarmed\"\n"
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "passed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pc-end",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pc-checked-out"
+        },
+        "actions": [
+          {
+            "say": "Checked."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pc-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "pw-checkout-task"
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/task/lifecycle",
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    }
+  ]
+}

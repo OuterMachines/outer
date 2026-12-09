@@ -1,0 +1,404 @@
+{
+  "id": "rex-refuses-flags-before-a-subcommand",
+  "lane": "L1",
+  "budgetMs": 30000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment",
+    "The attach-rex setup unit has attached Rex on this computer to the Space and its Rex server runs"
+  ],
+  "artifacts": {
+    "suite": "rex-place",
+    "shows": "Under Ask first, rex refuses at once, before any card, a flag put between a command and its subcommand (skill -v setup, api -v call of server.stop, block -v send, block -v call of write, hosts -v remove, block -v stream) and a subcommand named after other words, each saying to put flags after the full command; no card is shown, the Task's first terminal shows none of the text they would have typed, and Rex's server still runs"
+  },
+  "requires": ["space", "harness", "rx-attached"],
+  "setup": "rex-place/attach-rex",
+  "steps": [
+    {
+      "id": "rb-allow",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.plugins.settings.update",
+        "input": {
+          "path": {
+            "pluginId": "rex"
+          },
+          "body": {
+            "space": "scenarios",
+            "settings": {
+              "places": ["rex"],
+              "permission": "allow",
+              "readOnly": false
+            }
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "rb-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "rb-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "rb-task",
+                "goal": {
+                  "statement": "Try flags before a subcommand. [rb]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rb-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "rb-task"
+        },
+        "match": {
+          "messageIncludes": ["[rb]"],
+          "toolName": "codemode"
+        },
+        "timeoutMs": 8000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "rb-title",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "rb-task"
+            }
+          }
+        },
+        "select": "/data/task/title"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rb-short",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "rb-task"
+            }
+          }
+        },
+        "select": "/data/task/shortId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rb-open",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "rb-request"
+        },
+        "actions": [
+          {
+            "tool": "codemode",
+            "input": {
+              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; await call('opened', () => tools.mcp__outer__mcp_rex_rex({ args: [\"run\", \"--label\", \"Tests\", \"--focus=false\", \"--\", \"/bin/zsh\", \"-f\"] })); console.log(out.join('\\n'))"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rb-opened",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "rb-task"
+        },
+        "match": {
+          "messageIncludes": ["opened "]
+        },
+        "timeoutMs": 8000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "rb-ask",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.plugins.settings.update",
+        "input": {
+          "path": {
+            "pluginId": "rex"
+          },
+          "body": {
+            "space": "scenarios",
+            "settings": {
+              "places": ["rex"],
+              "permission": "ask",
+              "readOnly": false
+            }
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "rb-try",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "rb-opened"
+        },
+        "actions": [
+          {
+            "tool": "codemode",
+            "input": {
+              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; await call('skill', () => tools.mcp__outer__mcp_rex_rex({ args: [\"skill\", \"-v\", \"setup\"] })); await call('api', () => tools.mcp__outer__mcp_rex_rex({ args: [\"api\", \"-v\", \"call\", \"--\", \"server.stop\"] })); await call('send', () => tools.mcp__outer__mcp_rex_rex({ args: [\"block\", \"-v\", \"send\", \"--\", \"rex-place-sub\"] })); await call('call', () => tools.mcp__outer__mcp_rex_rex({ args: [\"block\", \"-v\", \"call\", \"--\", \"write\", \"{\\\"data\\\":\\\"rex-place-call\\\"}\"] })); await call('hosts', () => tools.mcp__outer__mcp_rex_rex({ args: [\"hosts\", \"-v\", \"remove\", \"rex-place-host\"] })); await call('stream', () => tools.mcp__outer__mcp_rex_rex({ args: [\"block\", \"-v\", \"stream\"] })); await call('named', () => tools.mcp__outer__mcp_rex_rex({ args: [\"session\", \"rex-place\", \"new\"] })); console.log(out.join('\\n'))"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rb-refused",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "rb-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "-v comes before the rest of the command; put flags after the full command",
+            "new names a command of rex session"
+          ]
+        },
+        "timeoutMs": 8000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "rb-no-card",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.authorizations",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "rb-task"
+            }
+          }
+        },
+        "select": "/data/pendingCount"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "rb-untyped",
+      "operation": "env.rex",
+      "input": {
+        "args": [
+          "capture",
+          "-s",
+          {
+            "$concat": [
+              "Outer: ",
+              {
+                "$binding": "rb-title"
+              },
+              " (",
+              {
+                "$binding": "rb-short"
+              },
+              ")"
+            ]
+          },
+          "-w",
+          "Terminal"
+        ]
+      },
+      "retain": "/exitCode",
+      "assert": [
+        {
+          "pointer": "/exitCode",
+          "expect": {
+            "equals": 0
+          }
+        },
+        {
+          "pointer": "/stdout",
+          "expect": {
+            "matches": "^(?![\\s\\S]*rex-place-(sub|call))"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rb-server-runs",
+      "operation": "env.rex",
+      "input": {
+        "args": ["server", "status", "--json"]
+      },
+      "retain": "/exitCode",
+      "assert": [
+        {
+          "pointer": "/exitCode",
+          "expect": {
+            "equals": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "rb-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "rb-refused"
+        },
+        "actions": [
+          {
+            "say": "rb-done"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rb-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "rb-task"
+        },
+        "timeoutMs": 6000
+      },
+      "retain": "/task/lifecycle",
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    }
+  ]
+}

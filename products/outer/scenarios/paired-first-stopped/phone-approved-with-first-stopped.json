@@ -1,0 +1,142 @@
+{
+  "id": "phone-approved-with-first-stopped",
+  "lane": "L2",
+  "budgetMs": 120000,
+  "prerequisites": [
+    "The paired-first-stopped configure unit has completed; first vouched for second as one of the person's members"
+  ],
+  "artifacts": {
+    "suite": "paired-first-stopped",
+    "shows": "With the first computer stopped, as a Mac is closed, the person makes a client pairing on the second computer and an app pairs with its code there: the second computer, a member, signs the app's grant and vouches for the app's key itself, the app reads that connection as its own, and the first computer starts again"
+  },
+  "requires": ["harness"],
+  "steps": [
+    {
+      "id": "aos-first-knows-second",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "gateway.internal.accountSettings.get",
+        "select": "/data/files",
+        "filter": {
+          "pointer": "/path",
+          "equals": "computers.json"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/0/content",
+          "expect": {
+            "matches": "\"kind\": \"computer\"[\\s\\S]*\"kind\": \"computer\""
+          }
+        }
+      ],
+      "gateway": "first"
+    },
+    {
+      "id": "aos-first-stopped",
+      "operation": "env.gateway-stop",
+      "input": {},
+      "assert": [
+        {
+          "pointer": "/stopped",
+          "expect": {
+            "equals": true
+          }
+        }
+      ],
+      "gateway": "first"
+    },
+    {
+      "id": "aos-pairing",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.devicePairings.create",
+        "input": {
+          "body": {
+            "kind": "client"
+          }
+        },
+        "select": "/data"
+      },
+      "assert": [
+        {
+          "pointer": "/kind",
+          "expect": {
+            "equals": "client"
+          }
+        }
+      ],
+      "gateway": "second"
+    },
+    {
+      "id": "aos-request",
+      "operation": "env.pair-app",
+      "input": {
+        "name": "second-phone",
+        "code": {
+          "$binding": "aos-pairing",
+          "pointer": "/code"
+        },
+        "timeoutMs": 40000
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "paired"
+          }
+        },
+        {
+          "pointer": "/connectionId",
+          "expect": {
+            "present": true
+          }
+        }
+      ],
+      "gateway": "second"
+    },
+    {
+      "id": "aos-app-reads",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "apps.connection.current",
+        "select": "/data/connection"
+      },
+      "assert": [
+        {
+          "pointer": "/id",
+          "expect": {
+            "equals": {
+              "$binding": "aos-request",
+              "pointer": "/connectionId"
+            }
+          }
+        },
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "active"
+          }
+        }
+      ],
+      "app": "second-phone",
+      "gateway": "second"
+    },
+    {
+      "id": "aos-first-restarted",
+      "operation": "env.restart",
+      "input": {
+        "timeoutMs": 60000
+      },
+      "assert": [
+        {
+          "pointer": "/restarted",
+          "expect": {
+            "equals": true
+          }
+        }
+      ],
+      "gateway": "first"
+    }
+  ]
+}

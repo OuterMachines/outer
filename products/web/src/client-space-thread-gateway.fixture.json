@@ -1,0 +1,279 @@
+{
+  "spaces": {
+    "ok": true,
+    "data": {
+      "spaces": [
+        {
+          "id": "test-space:ctx_2igwdmtp4dxsipmno2bk5cnd52vbdrj564v4vo2idilddb7mauqa:main",
+          "ownerPrincipal": {
+            "kind": "context_identity",
+            "contextIdentityId": "ctx_2igwdmtp4dxsipmno2bk5cnd52vbdrj564v4vo2idilddb7mauqa"
+          },
+          "slug": "main",
+          "displayName": "Main",
+          "description": null,
+          "spaceAvatar": null,
+          "spaceColor": null,
+          "workspaceMode": "none",
+          "createdAt": "2026-01-01T00:00:00.000Z",
+          "updatedAt": "2026-01-01T00:00:00.000Z",
+          "permissionAuthorizerId": null,
+          "activeThreadId": null,
+          "workspace": {
+            "kind": "managed"
+          },
+          "sandbox": {
+            "status": "selected",
+            "serviceId": "just-bash",
+            "pluginKey": "scenario-space@outer-plugin-registry",
+            "pluginId": "scenario-space",
+            "providerId": "just-bash",
+            "displayName": "just-bash",
+            "available": true,
+            "reason": null
+          },
+          "workspaceProviderId": null,
+          "places": null,
+          "computerWorkspaceExportId": null,
+          "workflowLearning": {
+            "enabled": true,
+            "source": "default"
+          }
+        },
+        {
+          "id": "space:garden:ctx_2igwdmtp4dxsipmno2bk5cnd52vbdrj564v4vo2idilddb7mauqa",
+          "ownerPrincipal": {
+            "kind": "context_identity",
+            "contextIdentityId": "ctx_2igwdmtp4dxsipmno2bk5cnd52vbdrj564v4vo2idilddb7mauqa"
+          },
+          "slug": "garden",
+          "displayName": "Garden",
+          "description": "Default scenario Space.",
+          "spaceAvatar": null,
+          "spaceColor": null,
+          "workspaceMode": "shared",
+          "createdAt": "2026-01-01T00:00:00.000Z",
+          "updatedAt": "2026-01-01T00:00:00.000Z",
+          "permissionAuthorizerId": null,
+          "activeThreadId": null,
+          "workspace": {
+            "kind": "managed"
+          },
+          "sandbox": {
+            "status": "none",
+            "serviceId": null,
+            "providerId": null,
+            "displayName": null,
+            "available": false,
+            "reason": "No place provider is enabled for this space."
+          },
+          "workspaceProviderId": null,
+          "places": null,
+          "computerWorkspaceExportId": null,
+          "workflowLearning": {
+            "enabled": true,
+            "source": "default"
+          }
+        }
+      ],
+      "consequence": [
+        {
+          "schemaVersion": "space-consequence-rollup.v1",
+          "spaceSlug": "main",
+          "reachable": ["read"],
+          "unreachable": [
+            "mutate",
+            "message_human",
+            "move_money",
+            "external_commitment"
+          ],
+          "highest": "read"
+        },
+        {
+          "schemaVersion": "space-consequence-rollup.v1",
+          "spaceSlug": "garden",
+          "reachable": ["read"],
+          "unreachable": [
+            "mutate",
+            "message_human",
+            "move_money",
+            "external_commitment"
+          ],
+          "highest": "read"
+        }
+      ],
+      "diagnostics": []
+    }
+  },
+  "tree": {
+    "ok": true,
+    "data": {
+      "schemaVersion": "space-refs.v1",
+      "rootRef": {
+        "kind": "personal_root",
+        "treeOwner": {
+          "kind": "context_identity",
+          "contextIdentityId": "ctx_2igwdmtp4dxsipmno2bk5cnd52vbdrj564v4vo2idilddb7mauqa"
+        },
+        "rootSpaceRef": {
+          "spaceId": "test-space:ctx_2igwdmtp4dxsipmno2bk5cnd52vbdrj564v4vo2idilddb7mauqa:main"
+        },
+        "rootMountRef": {
+          "kind": "space_mount",
+          "treeOwner": {
+            "kind": "context_identity",
+            "contextIdentityId": "ctx_2igwdmtp4dxsipmno2bk5cnd52vbdrj564v4vo2idilddb7mauqa"
+          },
+          "mountId": "personal-root-mount:ctx_2igwdmtp4dxsipmno2bk5cnd52vbdrj564v4vo2idilddb7mauqa",
+          "revision": 1
+        }
+      },
+      "root": {
+        "mountRef": {
+          "kind": "space_mount",
+          "treeOwner": {
+            "kind": "context_identity",
+            "contextIdentityId": "ctx_2igwdmtp4dxsipmno2bk5cnd52vbdrj564v4vo2idilddb7mauqa"
+          },
+          "mountId": "personal-root-mount:ctx_2igwdmtp4dxsipmno2bk5cnd52vbdrj564v4vo2idilddb7mauqa",
+          "revision": 1
+        },
+        "spaceRef": {
+          "spaceId": "test-space:ctx_2igwdmtp4dxsipmno2bk5cnd52vbdrj564v4vo2idilddb7mauqa:main"
+        },
+        "position": 0,
+        "presentation": {
+          "label": null,
+          "icon": null,
+          "color": null,
+          "collapsed": false
+        },
+        "children": [
+          {
+            "mountRef": {
+              "kind": "space_mount",
+              "treeOwner": {
+                "kind": "context_identity",
+                "contextIdentityId": "ctx_2igwdmtp4dxsipmno2bk5cnd52vbdrj564v4vo2idilddb7mauqa"
+              },
+              "mountId": "space-mount:ctx_2igwdmtp4dxsipmno2bk5cnd52vbdrj564v4vo2idilddb7mauqa:space:garden:ctx_2igwdmtp4dxsipmno2bk5cnd52vbdrj564v4vo2idilddb7mauqa",
+              "revision": 1
+            },
+            "spaceRef": {
+              "spaceId": "space:garden:ctx_2igwdmtp4dxsipmno2bk5cnd52vbdrj564v4vo2idilddb7mauqa"
+            },
+            "position": 0,
+            "presentation": {
+              "label": null,
+              "icon": null,
+              "color": null,
+              "collapsed": false
+            },
+            "children": []
+          }
+        ]
+      }
+    }
+  },
+  "snapshot": {
+    "ok": true,
+    "data": {
+      "schemaVersion": "space-thread.v1",
+      "completeness": "complete",
+      "snapshotId": "thread-snapshot:b5bc86edb12cb8d969352a8ffe104428276bdd04dac196ce0a7b0758b41edfc6",
+      "scope": {
+        "kind": "space",
+        "treeOwner": {
+          "kind": "context_identity",
+          "contextIdentityId": "ctx_2igwdmtp4dxsipmno2bk5cnd52vbdrj564v4vo2idilddb7mauqa"
+        },
+        "mountRef": {
+          "kind": "space_mount",
+          "treeOwner": {
+            "kind": "context_identity",
+            "contextIdentityId": "ctx_2igwdmtp4dxsipmno2bk5cnd52vbdrj564v4vo2idilddb7mauqa"
+          },
+          "mountId": "space-mount:ctx_2igwdmtp4dxsipmno2bk5cnd52vbdrj564v4vo2idilddb7mauqa:space:garden:ctx_2igwdmtp4dxsipmno2bk5cnd52vbdrj564v4vo2idilddb7mauqa",
+          "revision": 1
+        },
+        "includeDescendants": true
+      },
+      "viewer": {
+        "kind": "context_identity",
+        "contextIdentityId": "ctx_2igwdmtp4dxsipmno2bk5cnd52vbdrj564v4vo2idilddb7mauqa"
+      },
+      "viewerFenceRevision": 1,
+      "generation": 1,
+      "sourceRevision": 1,
+      "cursor": {
+        "revision": 1,
+        "ordinal": 0,
+        "tieBreaker": "space:space:garden:ctx_2igwdmtp4dxsipmno2bk5cnd52vbdrj564v4vo2idilddb7mauqa"
+      },
+      "rows": [],
+      "presenceRows": [],
+      "countClaims": [
+        {
+          "claimId": "unresolved_asks",
+          "count": 0,
+          "rowIds": []
+        },
+        {
+          "claimId": "reply_owed_pending",
+          "count": 0,
+          "rowIds": []
+        },
+        {
+          "claimId": "reply_owed_delivered",
+          "count": 0,
+          "rowIds": []
+        },
+        {
+          "claimId": "named_external_events",
+          "count": 0,
+          "rowIds": []
+        },
+        {
+          "claimId": "silent_settlements",
+          "count": 0,
+          "rowIds": []
+        },
+        {
+          "claimId": "in_flight",
+          "count": 0,
+          "rowIds": []
+        },
+        {
+          "claimId": "returned_mentioned",
+          "count": 0,
+          "rowIds": []
+        },
+        {
+          "claimId": "returned_unmentioned",
+          "count": 0,
+          "rowIds": []
+        },
+        {
+          "claimId": "returned_speech_refused",
+          "count": 0,
+          "rowIds": []
+        },
+        {
+          "claimId": "settled_since_frontier",
+          "count": 0,
+          "rowIds": []
+        }
+      ],
+      "holes": [],
+      "spokenFrontier": {
+        "cursor": null,
+        "lastDeliveryId": null,
+        "unspokenRowIds": []
+      },
+      "viewerOverrides": {
+        "watchedRowIds": [],
+        "mutedRowIds": []
+      }
+    }
+  }
+}

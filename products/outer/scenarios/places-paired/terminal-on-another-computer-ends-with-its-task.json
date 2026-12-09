@@ -1,0 +1,207 @@
+{
+  "id": "terminal-on-another-computer-ends-with-its-task",
+  "lane": "L2",
+  "budgetMs": 200000,
+  "prerequisites": [
+    "The paired configure unit has completed; both Gateways use isolated roots and the same scripted model server",
+    "The paired setup unit has made the shared Space with each computer's own sandbox attached and Pi chosen"
+  ],
+  "artifacts": {
+    "suite": "places-paired",
+    "shows": "A Task on first, whose places include the sandbox of both computers under one name, opens a terminal in second's sandbox; once the Task is cancelled, first's Gateway reaches second's terminals server and ends the terminal, so neither computer's outer terminal ls lists it any more"
+  },
+  "requires": [
+    "harness",
+    "paired-space-id",
+    "paired-first-computer",
+    "paired-second-computer"
+  ],
+  "steps": [
+    {
+      "id": "rt-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "rt-task",
+            "space": { "$binding": "paired-space-id" },
+            "roots": true,
+            "trees": [
+              {
+                "key": "rt-task",
+                "goal": {
+                  "statement": "Leave a terminal on the other computer. [rt]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": {
+                  "$concat": [
+                    "local-computer-sandboxed@",
+                    { "$binding": "paired-first-computer" }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [{ "pointer": "", "expect": { "present": true } }]
+    },
+    {
+      "id": "rt-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "rt-task" },
+        "match": { "messageIncludes": ["[rt]"], "toolName": "codemode" },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "rt-open",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "rt-request" },
+        "actions": [
+          {
+            "tool": "codemode",
+            "input": {
+              "code": {
+                "$concat": [
+                  "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; const id = (text) => (JSON.stringify(text).match(/t-[a-z0-9]{6}/) || [''])[0]; ",
+                  "await call('opened', () => tools.mcp__outer__mcp_terminals_terminal_open({ label: 'rtbox', place: '",
+                  {
+                    "$concat": [
+                      "local-computer-sandboxed@",
+                      { "$binding": "paired-second-computer" }
+                    ]
+                  },
+                  "' })); store('rt', id(out[0])); await call('set', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('rt'), text: 'echo rt-on-$(uname -s) $PWD', keys: ['Enter'] }));",
+                  " console.log(out.join(' | '))"
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "rt-opened",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "rt-task" },
+        "match": {
+          "messageIncludes": [
+            "opened {",
+            "(rtbox) in ",
+            "set {",
+            "rt-on-Darwin",
+            "/gateways/second/"
+          ]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "rt-end-turn",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "rt-opened" },
+        "actions": [{ "say": "rt-first-turn" }]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "rt-listed-on-second",
+      "gateway": "second",
+      "operation": "env.outer",
+      "input": {
+        "args": ["terminal", "ls", "--space", "scenarios"],
+        "timeoutMs": 20000
+      },
+      "assert": [
+        { "pointer": "/exitCode", "expect": { "equals": 0 } },
+        { "pointer": "/stdout", "expect": { "contains": "(rtbox) in " } }
+      ]
+    },
+    {
+      "id": "rt-cancel",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.cancel",
+        "input": {
+          "path": { "taskId": { "$binding": "rt-task" } },
+          "body": {
+            "reason": "End the Task and its terminal",
+            "key": "rt-cancel"
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [{ "pointer": "", "expect": { "equals": true } }]
+    },
+    {
+      "id": "rt-cancelled",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": { "$binding": "rt-task" },
+        "settled": true,
+        "timeoutMs": 20000
+      },
+      "retain": "/task/outcome",
+      "assert": [{ "pointer": "/task/outcome", "expect": { "present": true } }]
+    },
+    {
+      "id": "rt-ending-reached",
+      "operation": "wait",
+      "input": {
+        "kind": "log",
+        "match": "A Task's ending reached the place servers that hold things for it.",
+        "timeoutMs": 45000
+      },
+      "retain": "/lines",
+      "assert": [
+        {
+          "pointer": "/lines/0",
+          "expect": { "contains": "local-computer-sandboxed@" }
+        }
+      ]
+    },
+    {
+      "id": "rt-gone-on-second",
+      "gateway": "second",
+      "operation": "env.outer",
+      "input": {
+        "args": ["terminal", "ls", "--space", "scenarios"],
+        "timeoutMs": 20000
+      },
+      "assert": [
+        { "pointer": "/stdout", "expect": { "matches": "^(?![\\s\\S]*rtbox)" } }
+      ]
+    },
+    {
+      "id": "rt-gone-on-first",
+      "operation": "env.outer",
+      "input": {
+        "args": ["terminal", "ls", "--space", "scenarios"],
+        "timeoutMs": 20000
+      },
+      "assert": [
+        { "pointer": "/stdout", "expect": { "matches": "^(?![\\s\\S]*rtbox)" } }
+      ]
+    }
+  ],
+  "setup": "paired-gateways/prepare-space"
+}

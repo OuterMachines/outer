@@ -1,0 +1,438 @@
+{
+  "id": "open-socket-hears-space-changes-across-a-restart",
+  "lane": "L1",
+  "budgetMs": 30000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "core",
+    "shows": "A person makes a Space and opens it: their open socket is told the Space changed by its settings when they rename it; they then change the Space's thread, which restarts their runtime: the socket is still open and is told the new runtime instance, and a description made after it is told by its settings once"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "sc-space",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.create",
+        "input": {
+          "body": {
+            "slug": "socket-continuity",
+            "displayName": "Socket continuity"
+          }
+        },
+        "select": "/data/space/id"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sc-local-computer",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.enable",
+        "input": {
+          "path": {
+            "pluginId": "local-computer"
+          },
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "commandId": "sc-local-computer",
+            "reason": "isolated scripted model scenario",
+            "occurredAt": "2026-10-20T00:00:00.000Z",
+            "space": "socket-continuity"
+          }
+        },
+        "select": "/data/action"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "enable"
+          }
+        }
+      ]
+    },
+    {
+      "id": "sc-attach-sandbox",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "socket-continuity"
+          },
+          "body": {
+            "kind": "attach_place",
+            "placeId": "local-computer-sandboxed"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "sc-sandbox-default",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "socket-continuity"
+          },
+          "body": {
+            "kind": "set_default_place",
+            "placeId": "local-computer-sandboxed"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "sc-detach-own-computer",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "socket-continuity"
+          },
+          "body": {
+            "kind": "detach_place",
+            "placeId": "local-computer"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "sc-attached",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.get",
+        "input": {
+          "path": {
+            "spaceSlug": "socket-continuity"
+          }
+        },
+        "select": "/data/places"
+      },
+      "assert": [
+        {
+          "pointer": "/*/placeId",
+          "expect": {
+            "equals": [
+              "local-computer-sandboxed",
+              "local-computer-unsafe",
+              "local-computer"
+            ]
+          }
+        },
+        {
+          "pointer": "/*/attached",
+          "expect": {
+            "equals": [true, false, false]
+          }
+        }
+      ]
+    },
+    {
+      "id": "sc-socket",
+      "operation": "socket.open",
+      "input": {
+        "spaceSlug": "socket-continuity"
+      },
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "open"
+          }
+        }
+      ]
+    },
+    {
+      "id": "sc-startup",
+      "operation": "wait",
+      "input": {
+        "kind": "socket",
+        "connectionId": {
+          "$binding": "sc-socket",
+          "pointer": "/connectionId"
+        },
+        "type": "space.startup",
+        "timeoutMs": 5000
+      },
+      "assert": [
+        {
+          "pointer": "/frame/event/properties/spaceId",
+          "expect": {
+            "equals": {
+              "$binding": "sc-space"
+            }
+          }
+        }
+      ],
+      "retain": "/frame/index"
+    },
+    {
+      "id": "sc-rename",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.update",
+        "input": {
+          "path": {
+            "spaceSlug": "socket-continuity"
+          },
+          "body": {
+            "displayName": "Socket continuity renamed"
+          }
+        },
+        "select": "/data/space/id"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": {
+              "$binding": "sc-space"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "sc-settings",
+      "operation": "wait",
+      "input": {
+        "kind": "socket",
+        "connectionId": {
+          "$binding": "sc-socket",
+          "pointer": "/connectionId"
+        },
+        "type": "space.changed",
+        "after": {
+          "$binding": "sc-startup"
+        },
+        "match": {
+          "source": "space-settings",
+          "properties": {
+            "spaceId": {
+              "$binding": "sc-space"
+            }
+          }
+        },
+        "timeoutMs": 5000
+      },
+      "assert": [
+        {
+          "pointer": "/frame/event/source",
+          "expect": {
+            "equals": "space-settings"
+          }
+        }
+      ],
+      "retain": "/frame/index"
+    },
+    {
+      "id": "sc-voice",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.update",
+        "input": {
+          "path": {
+            "spaceSlug": "socket-continuity"
+          },
+          "body": {
+            "speakerIdentity": {
+              "name": "Socket continuity",
+              "avatar": null
+            }
+          }
+        },
+        "select": "/data/space/id"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": {
+              "$binding": "sc-space"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "sc-restarted",
+      "operation": "wait",
+      "input": {
+        "kind": "socket",
+        "connectionId": {
+          "$binding": "sc-socket",
+          "pointer": "/connectionId"
+        },
+        "type": "server.connected",
+        "after": {
+          "$binding": "sc-settings"
+        },
+        "timeoutMs": 5000
+      },
+      "assert": [
+        {
+          "pointer": "/connection/state",
+          "expect": {
+            "equals": "open"
+          }
+        },
+        {
+          "pointer": "/frame/event/properties/runtimeInstanceId",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sc-describe",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.update",
+        "input": {
+          "path": {
+            "spaceSlug": "socket-continuity"
+          },
+          "body": {
+            "description": "socket-continuity-after-restart"
+          }
+        },
+        "select": "/data/space/id"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": {
+              "$binding": "sc-space"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "sc-settings-after",
+      "operation": "wait",
+      "input": {
+        "kind": "socket",
+        "connectionId": {
+          "$binding": "sc-socket",
+          "pointer": "/connectionId"
+        },
+        "type": "space.changed",
+        "after": {
+          "$binding": "sc-settings"
+        },
+        "match": {
+          "source": "space-settings",
+          "properties": {
+            "spaceId": {
+              "$binding": "sc-space"
+            }
+          }
+        },
+        "timeoutMs": 5000
+      },
+      "assert": [
+        {
+          "pointer": "/frame/event/source",
+          "expect": {
+            "equals": "space-settings"
+          }
+        }
+      ],
+      "retain": "/frame/index"
+    },
+    {
+      "id": "sc-settings-once",
+      "operation": "wait",
+      "input": {
+        "kind": "socket",
+        "connectionId": {
+          "$binding": "sc-socket",
+          "pointer": "/connectionId"
+        },
+        "type": "space.changed",
+        "after": {
+          "$binding": "sc-settings-after"
+        },
+        "match": {
+          "source": "space-settings",
+          "properties": {
+            "spaceId": {
+              "$binding": "sc-space"
+            }
+          }
+        },
+        "timeoutMs": 3000
+      },
+      "assert": [
+        {
+          "pointer": "/error/code",
+          "expect": {
+            "equals": "deadline_exceeded"
+          }
+        }
+      ],
+      "expectError": "deadline_exceeded"
+    },
+    {
+      "id": "sc-close",
+      "operation": "socket.close",
+      "input": {
+        "connectionId": {
+          "$binding": "sc-socket",
+          "pointer": "/connectionId"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/closed",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    }
+  ]
+}

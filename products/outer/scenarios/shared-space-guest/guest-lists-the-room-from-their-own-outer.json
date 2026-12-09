@@ -1,0 +1,173 @@
+{
+  "id": "guest-lists-the-room-from-their-own-outer",
+  "lane": "L1",
+  "budgetMs": 30000,
+  "prerequisites": [
+    "guest-joins-with-an-invite has had the guest join guest-room from their own Gateway"
+  ],
+  "artifacts": {
+    "suite": "shared-space-guest",
+    "shows": "On the guest's own Gateway the room is listed among their shared Spaces as a contributor's, connected, with its owner and name; their Spaces list it as another person's Space, connected, and their Space tree mounts it as a remote Space under the room's name."
+  },
+  "requires": ["gj-room", "gj-guest"],
+  "setup": "shared-space-guest/guest-joins-with-an-invite",
+  "steps": [
+    {
+      "id": "gl-owner",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.get",
+        "select": "/data/user/contextIdentity/contextIdentityId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "gl-shared",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.sharedSpaces.list",
+        "select": "/data/spaces"
+      },
+      "gateway": "guest",
+      "retain": "/*/spaceId",
+      "assert": [
+        {
+          "pointer": "/*/spaceId",
+          "expect": {
+            "equals": [
+              {
+                "$binding": "gj-room"
+              }
+            ]
+          }
+        },
+        {
+          "pointer": "/0/role",
+          "expect": {
+            "equals": "contributor"
+          }
+        },
+        {
+          "pointer": "/0/status",
+          "expect": {
+            "equals": "connected"
+          }
+        },
+        {
+          "pointer": "/0/ownerPersonId",
+          "expect": {
+            "equals": {
+              "$binding": "gl-owner"
+            }
+          }
+        },
+        {
+          "pointer": "/0/name",
+          "expect": {
+            "equals": "Guest room"
+          }
+        }
+      ]
+    },
+    {
+      "id": "gl-spaces",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "spaces.list",
+        "select": "/data/spaces",
+        "filter": {
+          "pointer": "/id",
+          "equals": {
+            "$binding": "gj-room"
+          }
+        }
+      },
+      "gateway": "guest",
+      "retain": "/0/sharedRoom",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/slug",
+          "expect": {
+            "equals": "guest-room"
+          }
+        },
+        {
+          "pointer": "/0/sharedRoom/remote",
+          "expect": {
+            "equals": true
+          }
+        },
+        {
+          "pointer": "/0/sharedRoom/ownerPersonId",
+          "expect": {
+            "equals": {
+              "$binding": "gl-owner"
+            }
+          }
+        },
+        {
+          "pointer": "/0/sharedRoom/status",
+          "expect": {
+            "equals": "connected"
+          }
+        }
+      ]
+    },
+    {
+      "id": "gl-tree",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "spaces.personalTree.get",
+        "select": "/data/root/children",
+        "filter": {
+          "pointer": "/spaceRef/spaceId",
+          "equals": {
+            "$binding": "gj-room"
+          }
+        }
+      },
+      "gateway": "guest",
+      "retain": "/0/mountRef/mountId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/mountRef/mountId",
+          "expect": {
+            "equals": {
+              "$concat": [
+                "remote-space:",
+                {
+                  "$binding": "gj-room"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "pointer": "/0/presentation/label",
+          "expect": {
+            "equals": "Guest room"
+          }
+        }
+      ]
+    }
+  ]
+}

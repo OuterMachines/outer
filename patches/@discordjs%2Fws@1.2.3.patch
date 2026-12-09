@@ -1,0 +1,20 @@
+diff --git a/dist/index.mjs b/dist/index.mjs
+--- a/dist/index.mjs
++++ b/dist/index.mjs
+@@ -532,5 +532,5 @@
+ 
+ // src/ws/WebSocketShard.ts
+-var getZlibSync = lazy2(async () => import("zlib-sync").then((mod) => mod.default).catch(() => null));
++var getZlibSync = lazy2(async () => null);
+ var WebSocketShardEvents = /* @__PURE__ */ ((WebSocketShardEvents2) => {
+   WebSocketShardEvents2["Closed"] = "closed";
+diff --git a/dist/index.js b/dist/index.js
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -571,5 +571,5 @@
+ 
+ // src/ws/WebSocketShard.ts
+-var getZlibSync = (0, import_util2.lazy)(async () => import("zlib-sync").then((mod) => mod.default).catch(() => null));
++var getZlibSync = (0, import_util2.lazy)(async () => null);
+ var WebSocketShardEvents = /* @__PURE__ */ ((WebSocketShardEvents2) => {
+   WebSocketShardEvents2["Closed"] = "closed";

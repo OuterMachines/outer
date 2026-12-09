@@ -1,0 +1,35 @@
+name: Set up Bun
+description: Install the pinned runtime, restore Bun's download cache, and install workspace dependencies.
+
+inputs:
+  bun-version:
+    description: Bun version to install.
+    required: true
+  install-platforms:
+    description: Install dependencies for the current platform or every supported OS/CPU pair.
+    required: false
+    default: current
+
+runs:
+  using: composite
+  steps:
+    - uses: oven-sh/setup-bun@v2
+      with:
+        bun-version: ${{ inputs.bun-version }}
+
+    - name: Restore Bun download cache
+      uses: actions/cache@v4
+      with:
+        path: ~/.bun/install/cache
+        key: bun-${{ runner.os }}-${{ runner.arch }}-${{ inputs.bun-version }}-${{ hashFiles('bun.lock') }}
+        restore-keys: |
+          bun-${{ runner.os }}-${{ runner.arch }}-${{ inputs.bun-version }}-
+
+    - name: Install dependencies
+      shell: bash
+      run: |
+        if [[ "${{ inputs.install-platforms }}" == "all" ]]; then
+          bun run --bun setup --frozen-lockfile --os='*' --cpu='*'
+        else
+          bun run --bun setup --frozen-lockfile
+        fi

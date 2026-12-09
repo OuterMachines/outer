@@ -1,0 +1,21 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "lib": ["es2023", "dom", "dom.iterable"],
+    "jsx": "react-jsx",
+    "noEmit": true
+  },
+  "include": [
+    "scripts/build-cache-pruning.ts",
+    "scripts/develop-product.ts",
+    "scripts/development-plugins.ts",
+    "scripts/resolve-development-plugin.ts",
+    "scripts/prepare-development-plugin.ts",
+    "scripts/refresh-model-catalog.ts",
+    "scripts/plugin-preparation-output.ts",
+    "scripts/map-plugin-trace.ts"
+  ],
+  "exclude": ["dist", "node_modules"]
+}

@@ -1,0 +1,184 @@
+{
+  "id": "native-file-effect",
+  "lane": "L2",
+  "budgetMs": 80000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "core",
+    "shows": "The harness's own write tool changes a file in the Task's workspace; the bytes are read from outside before the model is told anything, and its answer leaves the Task done, its change not merged because it did not ask to merge it"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "file-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "file-task",
+            "space": { "$binding": "space" },
+            "roots": true,
+            "trees": [
+              {
+                "key": "file-task",
+                "goal": {
+                  "statement": "Write one file with your own write tool, then finish.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [{ "pointer": "", "expect": { "present": true } }]
+    },
+    {
+      "id": "file-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "file-task" },
+        "match": { "$binding": "harness", "pointer": "/turn" },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "file-running",
+      "operation": "inspect",
+      "input": { "taskId": { "$binding": "file-task" } },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": { "equals": "local-computer-sandboxed" }
+        },
+        { "pointer": "/attempt/endedAt", "expect": { "present": false } },
+        { "pointer": "/task/outcome", "expect": { "present": false } }
+      ]
+    },
+    {
+      "id": "file-write-checkout",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "file-request" },
+        "actions": {
+          "$binding": "harness",
+          "pointer": "/outer/checkout/actions"
+        }
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "file-write-checked-out",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "file-task" },
+        "match": { "$binding": "harness", "pointer": "/turn" },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "file-write",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "file-write-checked-out" },
+        "actions": {
+          "$binding": "harness",
+          "pointer": "/native/writeA/actions"
+        }
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "file-after-write",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "file-task" },
+        "match": { "$binding": "harness", "pointer": "/turn" },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "file-folder",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": { "path": { "taskId": { "$binding": "file-task" } } },
+        "select": "/data/task/folderBindings/primaryFolderId"
+      },
+      "assert": [{ "pointer": "", "expect": { "present": true } }]
+    },
+    {
+      "id": "file-bytes",
+      "operation": "verify.effect",
+      "input": {
+        "kind": "file",
+        "taskId": { "$binding": "file-task" },
+        "path": {
+          "$concat": [
+            "folder",
+            "/",
+            { "$binding": "harness", "pointer": "/native/writeA/path" }
+          ]
+        },
+        "equals": { "$binding": "harness", "pointer": "/native/writeA/content" }
+      },
+      "assert": [{ "pointer": "/status", "expect": { "equals": "passed" } }]
+    },
+    {
+      "id": "file-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "file-after-write" },
+        "actions": [{ "say": "Wrote the file." }]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "file-settled",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": { "$binding": "file-task" },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        { "pointer": "/task/lifecycle", "expect": { "equals": "done" } },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": { "equals": "local-computer-sandboxed" }
+        }
+      ]
+    },
+    {
+      "id": "file-public",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": { "path": { "taskId": { "$binding": "file-task" } } },
+        "select": "/data/task"
+      },
+      "retain": "/status",
+      "assert": [
+        { "pointer": "/status", "expect": { "equals": "done" } },
+        { "pointer": "/attempts", "expect": { "length": 1 } }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,532 @@
+{
+  "id": "attempt-phase-launching-then-working",
+  "lane": "L2",
+  "budgetMs": 100000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "task-view",
+    "step": "execution-core 4A",
+    "shows": "A running Attempt says where it is. On a fresh standing Task the Attempt reads launching in the Task view and in the Task's snapshot, which is what a task.view frame carries, while its place and harness are made ready. When the worker reports that the executor has taken the turn, the person's runtime socket receives task.attempt.phase with working, the model request is held, and both reads say working. An Attempt that has ended has no phase. On the next turn, with the worker warm, the event arrives again for the new Attempt and its view reads working",
+    "cannotAssert": "The field on a task.view frame itself: the driver opens the runtime socket, not the app socket. The snapshot read is built by the same code. That a warm Attempt reads launching: that stretch is about a fifth of a second"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "ph-socket",
+      "operation": "socket.open",
+      "input": {
+        "spaceSlug": "scenarios"
+      },
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "open"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ph-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "ph-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "ph-task",
+                "standing": true,
+                "goal": {
+                  "statement": "Answer once, then wait for the next turn. [phase-first]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ph-launching-view",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "ph-task"
+            }
+          }
+        },
+        "select": "/data/task/attempts"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/status",
+          "expect": {
+            "equals": "running"
+          }
+        },
+        {
+          "pointer": "/0/phase",
+          "expect": {
+            "equals": "launching"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ph-launching-snapshot",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.snapshot",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "ph-task"
+            }
+          }
+        },
+        "select": "/data/snapshot/tasks"
+      },
+      "assert": [
+        {
+          "pointer": "/0/taskId",
+          "expect": {
+            "equals": {
+              "$binding": "ph-task"
+            }
+          }
+        },
+        {
+          "pointer": "/0/status",
+          "expect": {
+            "equals": "running"
+          }
+        },
+        {
+          "pointer": "/0/phase",
+          "expect": {
+            "equals": "launching"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ph-working-event",
+      "operation": "wait",
+      "input": {
+        "kind": "socket",
+        "connectionId": {
+          "$binding": "ph-socket",
+          "pointer": "/connectionId"
+        },
+        "type": "task.attempt.phase",
+        "timeoutMs": 20000
+      },
+      "retain": "/frame/index",
+      "assert": [
+        {
+          "pointer": "/frame/event/type",
+          "expect": {
+            "equals": "task.attempt.phase"
+          }
+        },
+        {
+          "pointer": "/frame/event/properties/phase",
+          "expect": {
+            "equals": "working"
+          }
+        },
+        {
+          "pointer": "/frame/event/properties/taskId",
+          "expect": {
+            "equals": {
+              "$binding": "ph-task"
+            }
+          }
+        },
+        {
+          "pointer": "/frame/event/properties/attemptId",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ph-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": [
+            "Answer once, then wait for the next turn. [phase-first]"
+          ],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ph-working-view",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "ph-task"
+            }
+          }
+        },
+        "select": "/data/task/attempts"
+      },
+      "assert": [
+        {
+          "pointer": "/0/status",
+          "expect": {
+            "equals": "running"
+          }
+        },
+        {
+          "pointer": "/0/phase",
+          "expect": {
+            "equals": "working"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ph-working-snapshot",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.snapshot",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "ph-task"
+            }
+          }
+        },
+        "select": "/data/snapshot/tasks"
+      },
+      "assert": [
+        {
+          "pointer": "/0/taskId",
+          "expect": {
+            "equals": {
+              "$binding": "ph-task"
+            }
+          }
+        },
+        {
+          "pointer": "/0/status",
+          "expect": {
+            "equals": "running"
+          }
+        },
+        {
+          "pointer": "/0/phase",
+          "expect": {
+            "equals": "working"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ph-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ph-request"
+        },
+        "actions": [
+          {
+            "say": "First turn done."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ph-first-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "ph-task"
+              }
+            }
+          },
+          "select": "/data/task/attempts/0/status"
+        },
+        "pointer": "",
+        "expect": {
+          "equals": "completed"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "completed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ph-ended-view",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "ph-task"
+            }
+          }
+        },
+        "select": "/data/task/attempts"
+      },
+      "retain": "/*/attemptId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/phase",
+          "expect": {
+            "present": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "ph-turn",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.turn",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "ph-task"
+            }
+          },
+          "body": {
+            "text": "A second turn on the warm Task. [phase-second]",
+            "key": "ph-turn"
+          }
+        }
+      },
+      "retain": "/ok",
+      "assert": [
+        {
+          "pointer": "/ok",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ph-warm-event",
+      "operation": "wait",
+      "input": {
+        "kind": "socket",
+        "connectionId": {
+          "$binding": "ph-socket",
+          "pointer": "/connectionId"
+        },
+        "type": "task.attempt.phase",
+        "timeoutMs": 20000,
+        "after": {
+          "$binding": "ph-working-event"
+        }
+      },
+      "retain": "/frame/index",
+      "assert": [
+        {
+          "pointer": "/frame/event/type",
+          "expect": {
+            "equals": "task.attempt.phase"
+          }
+        },
+        {
+          "pointer": "/frame/event/properties/phase",
+          "expect": {
+            "equals": "working"
+          }
+        },
+        {
+          "pointer": "/frame/event/properties/taskId",
+          "expect": {
+            "equals": {
+              "$binding": "ph-task"
+            }
+          }
+        },
+        {
+          "pointer": "/frame/event/properties/attemptId",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ph-warm-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["A second turn on the warm Task. [phase-second]"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ph-warm-view",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "ph-task"
+            }
+          }
+        },
+        "select": "/data/task/attempts"
+      },
+      "retain": "/*/attemptId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 2
+          }
+        },
+        {
+          "pointer": "/0/phase",
+          "expect": {
+            "present": false
+          }
+        },
+        {
+          "pointer": "/1/phase",
+          "expect": {
+            "equals": "working"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ph-warm-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ph-warm-request"
+        },
+        "actions": [
+          {
+            "say": "Second turn done."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ph-socket-closed",
+      "operation": "socket.close",
+      "input": {
+        "connectionId": {
+          "$binding": "ph-socket",
+          "pointer": "/connectionId"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/closed",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    }
+  ]
+}

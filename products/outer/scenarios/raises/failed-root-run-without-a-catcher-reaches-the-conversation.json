@@ -1,0 +1,461 @@
+{
+  "id": "failed-root-run-without-a-catcher-reaches-the-conversation",
+  "lane": "L2",
+  "budgetMs": 120000,
+  "prerequisites": ["raises-conversation has run"],
+  "artifacts": {
+    "suite": "raises",
+    "shows": "With the watchdog plugin off, a standing root's failed run has nobody to catch it, so it reaches the person through their conversation straight away, which is woken with it while no card is made"
+  },
+  "requires": ["space", "harness", "rcv-message"],
+  "steps": [
+    {
+      "id": "rl-watchdog",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.list",
+        "input": {
+          "query": {
+            "spaceSlug": "scenarios"
+          }
+        },
+        "select": "/data/task",
+        "filter": {
+          "pointer": "/title",
+          "equals": "Watchdog"
+        }
+      },
+      "retain": "/0/taskId",
+      "assert": [
+        {
+          "pointer": "/0/standing",
+          "expect": {
+            "equals": true
+          }
+        },
+        {
+          "pointer": "/0/declaration/catches",
+          "expect": {
+            "equals": ["problem"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "rl-watchdog-off",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.disable",
+        "input": {
+          "path": {
+            "pluginId": "watchdog"
+          },
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "commandId": "rl-watchdog-off",
+            "reason": "raise check without a catcher",
+            "occurredAt": "2026-10-22T00:00:00.000Z",
+            "space": "scenarios"
+          }
+        },
+        "select": "/data/action"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "disable"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rl-watchdog-gone",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "settled": true,
+        "taskId": {
+          "$binding": "rl-watchdog"
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "equals": "canceled"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rl-helper",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "rl-helper",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "rl-helper",
+                "goal": {
+                  "statement": "Raise check lone helper settles when told.",
+                  "details": null
+                },
+                "place": "local-computer-sandboxed",
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rl-helper-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["Raise check lone helper settles when told."]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "rl-root",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "rl-root",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "rl-root",
+                "title": "Raise check lone root",
+                "goal": {
+                  "statement": "Raise check lone root fails when its helper settles.",
+                  "details": null
+                },
+                "place": "local-computer-sandboxed",
+                "standing": true,
+                "executor": {
+                  "kind": "program",
+                  "language": "code_mode",
+                  "source": "throw new Error(\"raise check failed on purpose\")"
+                },
+                "triggers": [
+                  {
+                    "key": "helper",
+                    "source": {
+                      "kind": "task_settled",
+                      "taskId": {
+                        "$binding": "rl-helper"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rl-helper-asks-to-settle",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "rl-helper-request"
+        },
+        "actions": {
+          "$binding": "harness",
+          "pointer": "/outer/settle/actions"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rl-helper-after-settle",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "rl-helper"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "rl-helper-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "rl-helper-after-settle"
+        },
+        "actions": [
+          {
+            "say": "Done."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rl-helper-settled",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "settled": true,
+        "taskId": {
+          "$binding": "rl-helper"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rl-reaches-conversation",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "rcv-message"
+        },
+        "match": {
+          "messageIncludes": [
+            "\"Raise check lone root\" raised a problem that nothing in the Space handled, and it reached your person through you"
+          ]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "rl-no-card",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.authorizations",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "rcv-message"
+            }
+          }
+        },
+        "select": "/data/items",
+        "filter": {
+          "pointer": "/kind",
+          "equals": "pending_question"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "rl-front-done",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "rl-reaches-conversation"
+        },
+        "actions": [
+          {
+            "say": "Noted."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rl-watchdog-on",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.enable",
+        "input": {
+          "path": {
+            "pluginId": "watchdog"
+          },
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "commandId": "rl-watchdog-on",
+            "reason": "the Space is put back as the unit found it",
+            "occurredAt": "2026-10-22T00:00:00.000Z",
+            "space": "scenarios"
+          }
+        },
+        "select": "/data/action"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "enable"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rl-raises-in-background",
+      "operation": "model.rules",
+      "input": {
+        "rules": [
+          {
+            "id": {
+              "$binding": "harness",
+              "pointer": "/compaction/rule"
+            },
+            "match": {
+              "$binding": "harness",
+              "pointer": "/compaction/request"
+            },
+            "actions": [
+              {
+                "say": {
+                  "$binding": "harness",
+                  "pointer": "/compaction/reply"
+                }
+              }
+            ]
+          },
+          {
+            "id": "background-scribe",
+            "match": {
+              "messageIncludes": ["Your trigger \"every-30-minutes\" fired"]
+            },
+            "actions": [
+              {
+                "say": "Nothing new since the last run."
+              }
+            ]
+          },
+          {
+            "id": "background-reminder",
+            "match": {
+              "messageIncludes": ["Your trigger \"every-hour\" fired"]
+            },
+            "actions": [
+              {
+                "say": "Nothing was forgotten."
+              }
+            ]
+          },
+          {
+            "id": "background-raises",
+            "match": {
+              "messageIncludes": ["raised a problem"]
+            },
+            "actions": [
+              {
+                "say": "Noted."
+              }
+            ]
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/configured",
+          "expect": {
+            "equals": 4
+          }
+        }
+      ]
+    }
+  ]
+}

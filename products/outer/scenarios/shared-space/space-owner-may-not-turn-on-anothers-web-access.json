@@ -1,0 +1,350 @@
+{
+  "id": "space-owner-may-not-turn-on-anothers-web-access",
+  "lane": "L2",
+  "budgetMs": 150000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "shared-space",
+    "shows": "A second person on the computer owns a Space of their own with the computer owner's local-computer-sandboxed attached: they may edit that Space, but turning the sandbox's web access on, or letting people in their Space run work there, is refused with the message a widening of the permission choice gives and the read-back stays off, while writing web access off again, with or without its command network, is accepted",
+    "guards": "A fault that reached main on 2026-10-26 (103712cae9): web access was not counted as a widening, so anyone who could edit a Space turned on the web access, and with it the commands' network, of a place on someone else's computer"
+  },
+  "requires": [],
+  "steps": [
+    {
+      "id": "sow-person",
+      "operation": "env.add-person",
+      "input": {
+        "name": "sow-second"
+      },
+      "assert": [
+        {
+          "pointer": "/person",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sow-space",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.create",
+        "input": {
+          "body": {
+            "slug": "sow-second",
+            "displayName": "Second's Space"
+          }
+        },
+        "timeoutMs": 60000,
+        "select": "/data/space/id"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ],
+      "person": "sow-second"
+    },
+    {
+      "id": "sow-attach-sandbox",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "sow-second"
+          },
+          "body": {
+            "kind": "attach_place",
+            "placeId": "local-computer-sandboxed"
+          }
+        },
+        "timeoutMs": 60000,
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ],
+      "person": "sow-second"
+    },
+    {
+      "id": "sow-sandbox-default",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "sow-second"
+          },
+          "body": {
+            "kind": "set_default_place",
+            "placeId": "local-computer-sandboxed"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ],
+      "person": "sow-second"
+    },
+    {
+      "id": "sow-detach-own",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "sow-second"
+          },
+          "body": {
+            "kind": "detach_place",
+            "placeId": "local-computer"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ],
+      "person": "sow-second"
+    },
+    {
+      "id": "sow-only-sandbox",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.get",
+        "input": {
+          "path": {
+            "spaceSlug": "sow-second"
+          }
+        },
+        "select": "/data/places"
+      },
+      "assert": [
+        {
+          "pointer": "/0/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/0/attached",
+          "expect": {
+            "equals": true
+          }
+        },
+        {
+          "pointer": "/0/permissions/webAccess",
+          "expect": {
+            "equals": {
+              "enabled": false,
+              "commandNetwork": false
+            }
+          }
+        }
+      ],
+      "person": "sow-second"
+    },
+    {
+      "id": "sow-on-refused",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "sow-second"
+          },
+          "body": {
+            "kind": "configure_web_access",
+            "placeId": "local-computer-sandboxed",
+            "enabled": true
+          }
+        },
+        "select": "/status"
+      },
+      "expectError": "operation_failed",
+      "assert": [
+        {
+          "pointer": "/error/refusal/status",
+          "expect": {
+            "equals": 400
+          }
+        },
+        {
+          "pointer": "/error/message",
+          "expect": {
+            "contains": "Only a place's owner may widen its permissions in a Space"
+          }
+        }
+      ],
+      "person": "sow-second"
+    },
+    {
+      "id": "sow-run-refused",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "sow-second"
+          },
+          "body": {
+            "kind": "configure_who_may_run",
+            "placeId": "local-computer-sandboxed",
+            "whoMayRun": "space"
+          }
+        },
+        "select": "/status"
+      },
+      "expectError": "operation_failed",
+      "assert": [
+        {
+          "pointer": "/error/refusal/status",
+          "expect": {
+            "equals": 400
+          }
+        },
+        {
+          "pointer": "/error/message",
+          "expect": {
+            "contains": "Only a place's owner may widen its permissions in a Space"
+          }
+        }
+      ],
+      "person": "sow-second"
+    },
+    {
+      "id": "sow-still-off",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.get",
+        "input": {
+          "path": {
+            "spaceSlug": "sow-second"
+          }
+        },
+        "select": "/data/places"
+      },
+      "assert": [
+        {
+          "pointer": "/0/permissions/webAccess",
+          "expect": {
+            "equals": {
+              "enabled": false,
+              "commandNetwork": false
+            }
+          }
+        },
+        {
+          "pointer": "/0/permissions/whoMayRun",
+          "expect": {
+            "equals": "owner"
+          }
+        }
+      ],
+      "person": "sow-second"
+    },
+    {
+      "id": "sow-off-allowed",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "sow-second"
+          },
+          "body": {
+            "kind": "configure_web_access",
+            "placeId": "local-computer-sandboxed",
+            "enabled": false
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ],
+      "person": "sow-second"
+    },
+    {
+      "id": "sow-network-off-allowed",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "sow-second"
+          },
+          "body": {
+            "kind": "configure_web_access",
+            "placeId": "local-computer-sandboxed",
+            "enabled": false,
+            "commandNetwork": false
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ],
+      "person": "sow-second"
+    },
+    {
+      "id": "sow-reads-off",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.get",
+        "input": {
+          "path": {
+            "spaceSlug": "sow-second"
+          }
+        },
+        "select": "/data/places"
+      },
+      "assert": [
+        {
+          "pointer": "/0/permissions/webAccess",
+          "expect": {
+            "equals": {
+              "enabled": false,
+              "commandNetwork": false
+            }
+          }
+        }
+      ],
+      "person": "sow-second"
+    }
+  ]
+}

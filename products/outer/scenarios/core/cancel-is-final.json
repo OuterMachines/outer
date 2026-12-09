@@ -1,0 +1,159 @@
+{
+  "id": "cancel-is-final",
+  "lane": "L2",
+  "budgetMs": 50000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "core",
+    "shows": "Cancel closes the Task as canceled; a model reply that arrives afterwards changes nothing and no further model request is made"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "cancel-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "cancel-task",
+            "space": { "$binding": "space" },
+            "roots": true,
+            "trees": [
+              {
+                "key": "cancel-task",
+                "goal": {
+                  "statement": "Answer when the scripted reply arrives.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [{ "pointer": "", "expect": { "present": true } }]
+    },
+    {
+      "id": "cancel-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "cancel-task" },
+        "match": { "$binding": "harness", "pointer": "/turn" },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "cancel-running",
+      "operation": "inspect",
+      "input": { "taskId": { "$binding": "cancel-task" } },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": { "equals": "local-computer-sandboxed" }
+        },
+        { "pointer": "/attempt/endedAt", "expect": { "present": false } },
+        { "pointer": "/task/outcome", "expect": { "present": false } }
+      ]
+    },
+    {
+      "id": "cancel-action",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.cancel",
+        "input": {
+          "path": { "taskId": { "$binding": "cancel-task" } },
+          "body": { "reason": "Scenario cancel", "key": "cancel-action" }
+        },
+        "select": "/ok"
+      },
+      "assert": [{ "pointer": "", "expect": { "equals": true } }]
+    },
+    {
+      "id": "cancel-settled",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "settled": true,
+        "taskId": { "$binding": "cancel-task" },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        { "pointer": "/task/outcome", "expect": { "equals": "canceled" } },
+        { "pointer": "/attempt/outcome", "expect": { "equals": "canceled" } }
+      ]
+    },
+    {
+      "id": "cancel-late-reply",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "cancel-request" },
+        "actions": [{ "say": "This reply arrived after the cancel." }]
+      },
+      "acceptError": "operation_failed",
+      "assert": [
+        { "pointer": "/responded", "expect": { "oneOf": [true, null] } },
+        {
+          "pointer": "/error/code",
+          "expect": { "oneOf": [null, "operation_failed"] }
+        }
+      ]
+    },
+    {
+      "id": "cancel-no-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "cancel-task" },
+        "match": { "$binding": "harness", "pointer": "/turn" },
+        "timeoutMs": 300
+      },
+      "expectError": "deadline_exceeded",
+      "assert": [
+        {
+          "pointer": "/error/code",
+          "expect": { "equals": "deadline_exceeded" }
+        }
+      ]
+    },
+    {
+      "id": "cancel-final",
+      "operation": "inspect",
+      "input": {
+        "taskId": { "$binding": "cancel-task" },
+        "attemptId": {
+          "$binding": "cancel-running",
+          "pointer": "/attempt/attemptId"
+        }
+      },
+      "assert": [
+        { "pointer": "/task/outcome", "expect": { "equals": "canceled" } },
+        { "pointer": "/attempt/endedAt", "expect": { "present": true } }
+      ]
+    },
+    {
+      "id": "cancel-public",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": { "path": { "taskId": { "$binding": "cancel-task" } } },
+        "select": "/data/task"
+      },
+      "retain": "/status",
+      "assert": [
+        { "pointer": "/status", "expect": { "equals": "canceled" } },
+        { "pointer": "/attempts", "expect": { "length": 1 } }
+      ]
+    }
+  ]
+}

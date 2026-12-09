@@ -1,0 +1,542 @@
+import { personRef } from "@outer/gate/contracts/context-identity"
+import { forgetDetachedFolderPrewarm } from "#outer/spaces/detached-folder-prewarm"
+import { ConfigureFolderCredentialBindingInputSchema } from "@outer/gate/contracts/folder-credential-binding"
+import { RepositoryRouteCredentialAuthority } from "#outer/folders/repository-route-grant-credentials"
+import {
+  IssueFolderFetchGrantInputSchema,
+  FolderCustodyFetchInputSchema,
+  FolderDiffArtifactInputSchema,
+  SpaceFolderAttachmentInputSchema,
+  SpaceFolderError,
+  SpaceFolderIdSchema,
+  SpaceFolderListInputSchema,
+  SpaceFolderMentionLookupInputSchema,
+  SpaceFolderMentionRenameInputSchema,
+  SpaceFolderReceiptListInputSchema,
+  SpaceFolderRegistrationInputSchema,
+  SpaceFolderRestrictionInputSchema,
+  SpaceFolderRevocationInputSchema,
+  SpaceFolderService,
+  type SpaceFolderServiceApi,
+  SpaceFolderVersionIdSchema,
+  TaskFolderBindingProposalSchema,
+  TaskFolderBindingRequestSchema,
+} from "@outer/gate/contracts/space-folders"
+import type { GatewayAuthContext } from "@outer/gate"
+import { Effect, Exit, Option, Predicate, Scope, Stream } from "effect"
+import { HttpServerResponse } from "effect/http"
+import { isPrivateNetworkRequest } from "#outer/gateway/http/fields"
+import {
+  badRequest,
+  forbidden,
+  headersFor,
+  ok,
+  readJsonBody,
+  unauthorized,
+} from "#outer/gateway/http/responses"
+import { decodeRequest } from "#outer/gateway/http/request-decode"
+import { standingSpaceIdOf } from "#outer/spaces/designations"
+import type {
+  GatewayOperationHandlers,
+  GatewayRouteInput,
+} from "#outer/gateway/http/routes/context"
+import { routeParameter } from "#outer/gateway/http/routes/context"
+
+function spaceIdNamer(personId: string) {
+  return (named: string) =>
+    standingSpaceIdOf(personId, named).pipe(
+      Effect.map(Option.getOrElse(() => named)),
+    )
+}
+
+type SpaceFolderControl = {
+  readonly auth: GatewayAuthContext
+  readonly folders: SpaceFolderServiceApi
+  readonly actor: ReturnType<typeof personRef>
+  readonly spaceIdNamed: ReturnType<typeof spaceIdNamer>
+}
+
+function queriedSpaceId(input: GatewayRouteInput, control: SpaceFolderControl) {
+  const named = input.url.searchParams.get("spaceId")
+  return named === null ? Effect.succeed(null) : control.spaceIdNamed(named)
+}
+
+function missingAuthority(input: GatewayRouteInput) {
+  return unauthorized(
+    input.request,
+    input.options,
+    "Space Folders require authenticated authority",
+  )
+}
+
+function spaceFolderControl<E, R>(
+  input: GatewayRouteInput,
+  run: (
+    control: SpaceFolderControl,
+  ) => Effect.Effect<HttpServerResponse.HttpServerResponse, E, R>,
+) {
+  const { options, request } = input
+  return Effect.gen(function* () {
+    const auth = input.auth
+    if (!auth) return missingAuthority(input)
+    const folders = yield* SpaceFolderService
+    if (auth.authPrincipal === "computer_token") {
+      return unauthorized(
+        request,
+        options,
+        "Space Folder control operations require user authority",
+      )
+    }
+    return yield* run({
+      auth,
+      folders,
+      actor: personRef(auth.personId),
+      spaceIdNamed: spaceIdNamer(auth.personId),
+    })
+  })
+}
+
+function spaceFolderBody(
+  input: GatewayRouteInput,
+  control: SpaceFolderControl,
+) {
+  return Effect.gen(function* () {
+    const read = yield* readJsonBody(input.request)
+    return Predicate.isObject(read) && typeof read.spaceId === "string"
+      ? { ...read, spaceId: yield* control.spaceIdNamed(read.spaceId) }
+      : read
+  })
+}
+
+function serveCustodyFetch(input: GatewayRouteInput, advertise: boolean) {
+  const { options, request, url } = input
+  return Effect.gen(function* () {
+    const auth = input.auth
+    if (!auth) return missingAuthority(input)
+    const folders = yield* SpaceFolderService
+    if (!isPrivateNetworkRequest(request)) {
+      return forbidden(
+        request,
+        options,
+        "Folder custody fetch is available only over a private network.",
+      )
+    }
+    const folderId = yield* decodeRequest(SpaceFolderIdSchema)(
+      routeParameter(input, "folderId"),
+    )
+    const advertisedService = advertise ? url.searchParams.get("service") : null
+    if (advertise && advertisedService !== "git-upload-pack") {
+      return badRequest(
+        request,
+        options,
+        "Only authenticated git-upload-pack fetch operations are supported.",
+      )
+    }
+    const grantToken = request.headers["x-outer-folder-fetch-token"]?.trim()
+    if (!grantToken) {
+      return unauthorized(
+        request,
+        options,
+        "Folder custody fetch requires a short-lived Folder grant",
+      )
+    }
+    const fetchInput = yield* decodeRequest(FolderCustodyFetchInputSchema)({
+      folderId,
+      operation: advertise ? "advertise" : "upload_pack",
+      grantToken,
+    })
+    yield* auth.authPrincipal === "computer_token"
+      ? folders.authorizeComputerFetch(auth.computerId ?? "", fetchInput)
+      : folders.authorizeFetch(personRef(auth.personId), fetchInput)
+    const exchange = yield* Scope.make()
+    return yield* Effect.gen(function* () {
+      const spool = yield* folders.openFetchExchange.pipe(
+        Scope.provide(exchange),
+      )
+      if (!advertise)
+        yield* request.stream.pipe(
+          Stream.mapError(
+            (cause) =>
+              new SpaceFolderError({
+                code: "provider_unavailable",
+                message:
+                  "The Folder custody fetch request body could not be read.",
+                folderId,
+                cause,
+              }),
+          ),
+          Stream.runForEach(spool.append),
+        )
+      const result =
+        auth.authPrincipal === "computer_token"
+          ? yield* folders.serveComputerFetch(
+              auth.computerId ?? "",
+              fetchInput,
+              spool,
+            )
+          : yield* folders.serveFetch(
+              personRef(auth.personId),
+              fetchInput,
+              spool,
+            )
+      const announcement = advertise
+        ? new TextEncoder().encode("001e# service=git-upload-pack\n0000")
+        : new Uint8Array(0)
+      return HttpServerResponse.stream(
+        Stream.concat(Stream.make(announcement), spool.response).pipe(
+          Stream.ensuring(Scope.close(exchange, Exit.void)),
+        ),
+        {
+          status: 200,
+          contentLength: announcement.byteLength + result.byteLength,
+          headers: {
+            ...headersFor(request, options),
+            "cache-control": "no-store",
+            "content-type": advertise
+              ? "application/x-git-upload-pack-advertisement"
+              : result.contentType,
+          },
+        },
+      )
+    }).pipe(Effect.onError(() => Scope.close(exchange, Exit.void)))
+  })
+}
+
+function readFolderId(input: GatewayRouteInput) {
+  return decodeRequest(SpaceFolderIdSchema)(
+    input.url.searchParams.get("folderId"),
+  )
+}
+
+export const spaceFoldersOperations = {
+  "spaceFolders.fetch.advertise": (input) => serveCustodyFetch(input, true),
+  "spaceFolders.fetch.uploadPack": (input) => serveCustodyFetch(input, false),
+  "spaceFolders.listKinds": (input) =>
+    spaceFolderControl(input, ({ folders, actor }) =>
+      Effect.gen(function* () {
+        return ok(input.request, input.options, yield* folders.listKinds(actor))
+      }),
+    ),
+  "spaceFolders.list": (input) =>
+    spaceFolderControl(input, (control) =>
+      Effect.gen(function* () {
+        const { folders, actor } = control
+        const { url } = input
+        const listInput = yield* decodeRequest(SpaceFolderListInputSchema, {
+          onExcessProperty: "error",
+        })({
+          spaceId: yield* queriedSpaceId(input, control),
+          ...(url.searchParams.has("includeRevoked")
+            ? {
+                includeRevoked:
+                  url.searchParams.get("includeRevoked") === "true",
+              }
+            : {}),
+        })
+        return ok(
+          input.request,
+          input.options,
+          yield* folders.list(actor, listInput),
+        )
+      }),
+    ),
+  "spaceFolders.lookupMentions": (input) =>
+    spaceFolderControl(input, ({ folders, actor, spaceIdNamed }) =>
+      Effect.gen(function* () {
+        const { url } = input
+        const lookup = yield* decodeRequest(
+          SpaceFolderMentionLookupInputSchema,
+          { onExcessProperty: "error" },
+        )({
+          handles: url.searchParams.getAll("handle"),
+          ...(url.searchParams.has("spaceId")
+            ? {
+                spaceIds: yield* Effect.forEach(
+                  url.searchParams.getAll("spaceId"),
+                  spaceIdNamed,
+                ),
+              }
+            : {}),
+        })
+        return ok(
+          input.request,
+          input.options,
+          yield* folders.lookupMentions(actor, lookup),
+        )
+      }),
+    ),
+  "spaceFolders.head": (input) =>
+    spaceFolderControl(input, ({ folders, actor }) =>
+      Effect.gen(function* () {
+        const folderId = yield* readFolderId(input)
+        return ok(
+          input.request,
+          input.options,
+          yield* folders.head(actor, folderId),
+        )
+      }),
+    ),
+  "spaceFolders.sharing": (input) =>
+    spaceFolderControl(input, ({ folders, actor }) =>
+      Effect.gen(function* () {
+        const folderId = yield* readFolderId(input)
+        return ok(
+          input.request,
+          input.options,
+          yield* folders.sharing(actor, folderId),
+        )
+      }),
+    ),
+  "spaceFolders.get": (input) =>
+    spaceFolderControl(input, ({ folders, actor }) =>
+      Effect.gen(function* () {
+        const folderId = yield* readFolderId(input)
+        return ok(
+          input.request,
+          input.options,
+          yield* folders.get(actor, folderId),
+        )
+      }),
+    ),
+  "spaceFolders.getVersion": (input) =>
+    spaceFolderControl(input, ({ folders, actor }) =>
+      Effect.gen(function* () {
+        const versionId = yield* decodeRequest(SpaceFolderVersionIdSchema)(
+          input.url.searchParams.get("versionId"),
+        )
+        return ok(
+          input.request,
+          input.options,
+          yield* folders.getVersion(actor, versionId),
+        )
+      }),
+    ),
+  "spaceFolders.getDiffArtifact": (input) =>
+    spaceFolderControl(input, ({ folders, actor }) =>
+      Effect.gen(function* () {
+        const artifact = yield* decodeRequest(FolderDiffArtifactInputSchema, {
+          onExcessProperty: "error",
+        })({
+          folderId: input.url.searchParams.get("folderId"),
+          artifactId: input.url.searchParams.get("artifactId"),
+        })
+        return ok(
+          input.request,
+          input.options,
+          yield* folders.getDiffArtifact(actor, artifact),
+        )
+      }),
+    ),
+  "spaceFolders.listReceipts": (input) =>
+    spaceFolderControl(input, (control) =>
+      Effect.gen(function* () {
+        const { folders, actor } = control
+        const taskId = input.url.searchParams.get("taskId")
+        const receipts = yield* decodeRequest(
+          SpaceFolderReceiptListInputSchema,
+          { onExcessProperty: "error" },
+        )({
+          spaceId: yield* queriedSpaceId(input, control),
+          folderId: input.url.searchParams.get("folderId") ?? undefined,
+          taskRef: taskId ? { kind: "task", taskId } : undefined,
+        })
+        return ok(
+          input.request,
+          input.options,
+          yield* folders.listReceipts(actor, receipts),
+        )
+      }),
+    ),
+  "spaceFolders.configureCredentialBinding": (input) =>
+    spaceFolderControl(input, (control) =>
+      Effect.gen(function* () {
+        const body = yield* spaceFolderBody(input, control)
+        const credentials = yield* Effect.serviceOption(
+          RepositoryRouteCredentialAuthority,
+        )
+        if (Option.isNone(credentials))
+          return yield* Effect.fail(
+            new Error("Folder credential binding authority is unavailable."),
+          )
+        const configure = yield* decodeRequest(
+          ConfigureFolderCredentialBindingInputSchema,
+          { onExcessProperty: "error" },
+        )(body)
+        return ok(
+          input.request,
+          input.options,
+          yield* credentials.value.configure(
+            control.actor,
+            control.auth.personId,
+            configure,
+          ),
+        )
+      }),
+    ),
+  "spaceFolders.register": (input) =>
+    spaceFolderControl(input, (control) =>
+      Effect.gen(function* () {
+        const body = yield* spaceFolderBody(input, control)
+        return ok(
+          input.request,
+          input.options,
+          yield* control.folders.register(
+            control.actor,
+            yield* decodeRequest(SpaceFolderRegistrationInputSchema, {
+              onExcessProperty: "error",
+            })(body),
+          ),
+          201,
+        )
+      }),
+    ),
+  "spaceFolders.attach": (input) =>
+    spaceFolderControl(input, (control) =>
+      Effect.gen(function* () {
+        const body = yield* spaceFolderBody(input, control)
+        return ok(
+          input.request,
+          input.options,
+          yield* control.folders.attach(
+            control.actor,
+            yield* decodeRequest(SpaceFolderAttachmentInputSchema, {
+              onExcessProperty: "error",
+            })(body),
+          ),
+        )
+      }),
+    ),
+  "spaceFolders.detach": (input) =>
+    spaceFolderControl(input, (control) =>
+      Effect.gen(function* () {
+        const body = yield* spaceFolderBody(input, control)
+        const detaching = yield* decodeRequest(
+          SpaceFolderAttachmentInputSchema,
+          { onExcessProperty: "error" },
+        )(body)
+        const detached = yield* control.folders.detach(control.actor, detaching)
+        yield* forgetDetachedFolderPrewarm({
+          actor: control.actor,
+          spaceId: detaching.spaceId,
+          folderId: detaching.folderId,
+        })
+        return ok(input.request, input.options, detached)
+      }),
+    ),
+  "spaceFolders.revoke": (input) =>
+    spaceFolderControl(input, (control) =>
+      Effect.gen(function* () {
+        const body = yield* spaceFolderBody(input, control)
+        return ok(
+          input.request,
+          input.options,
+          yield* control.folders.revoke(
+            control.actor,
+            yield* decodeRequest(SpaceFolderRevocationInputSchema, {
+              onExcessProperty: "error",
+            })(body),
+          ),
+        )
+      }),
+    ),
+  "spaceFolders.renameMention": (input) =>
+    spaceFolderControl(input, (control) =>
+      Effect.gen(function* () {
+        const body = yield* spaceFolderBody(input, control)
+        return ok(
+          input.request,
+          input.options,
+          yield* control.folders.renameMention(
+            control.actor,
+            yield* decodeRequest(SpaceFolderMentionRenameInputSchema, {
+              onExcessProperty: "error",
+            })(body),
+          ),
+        )
+      }),
+    ),
+  "spaceFolders.restrict": (input) =>
+    spaceFolderControl(input, (control) =>
+      Effect.gen(function* () {
+        const body = yield* spaceFolderBody(input, control)
+        return ok(
+          input.request,
+          input.options,
+          yield* control.folders.restrict(
+            control.actor,
+            yield* decodeRequest(SpaceFolderRestrictionInputSchema, {
+              onExcessProperty: "error",
+            })(body),
+          ),
+          201,
+        )
+      }),
+    ),
+  "spaceFolders.liftRestriction": (input) =>
+    spaceFolderControl(input, (control) =>
+      Effect.gen(function* () {
+        const body = yield* spaceFolderBody(input, control)
+        return ok(
+          input.request,
+          input.options,
+          yield* control.folders.liftRestriction(
+            control.actor,
+            yield* decodeRequest(SpaceFolderRestrictionInputSchema, {
+              onExcessProperty: "error",
+            })(body),
+          ),
+        )
+      }),
+    ),
+  "spaceFolders.bindTask": (input) =>
+    spaceFolderControl(input, (control) =>
+      Effect.gen(function* () {
+        const body = yield* spaceFolderBody(input, control)
+        return ok(
+          input.request,
+          input.options,
+          yield* control.folders.bindTask(
+            control.actor,
+            yield* decodeRequest(TaskFolderBindingRequestSchema, {
+              onExcessProperty: "error",
+            })(body),
+          ),
+          201,
+        )
+      }),
+    ),
+  "spaceFolders.proposeTaskBindings": (input) =>
+    spaceFolderControl(input, (control) =>
+      Effect.gen(function* () {
+        const body = yield* spaceFolderBody(input, control)
+        return ok(
+          input.request,
+          input.options,
+          yield* control.folders.proposeTaskBindings(
+            control.actor,
+            yield* decodeRequest(TaskFolderBindingProposalSchema, {
+              onExcessProperty: "error",
+            })(body),
+          ),
+          201,
+        )
+      }),
+    ),
+  "spaceFolders.issueFetchGrant": (input) =>
+    spaceFolderControl(input, (control) =>
+      Effect.gen(function* () {
+        const body = yield* spaceFolderBody(input, control)
+        return ok(
+          input.request,
+          input.options,
+          yield* control.folders.issueFetchGrant(
+            control.actor,
+            yield* decodeRequest(IssueFolderFetchGrantInputSchema, {
+              onExcessProperty: "error",
+            })(body),
+          ),
+          201,
+        )
+      }),
+    ),
+} satisfies GatewayOperationHandlers

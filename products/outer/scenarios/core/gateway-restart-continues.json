@@ -1,0 +1,269 @@
+{
+  "id": "gateway-restart-continues",
+  "lane": "L2",
+  "budgetMs": 140000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "core",
+    "shows": "The Gateway process is killed while a model request is pending and started again on the same storage. Without the person doing anything, the work asks the model again once, and the Task asks with update_task settle to settle and settles with its answer; the request from before the kill changes nothing. Whether the Attempt that was cut off continues, or ends and a second Attempt takes over, is a value in the harness file, and the runner prints which happened",
+    "reports": [
+      {
+        "step": "restart-path",
+        "pointer": "/attempt/number",
+        "label": "Attempt that asked the model after the restart"
+      },
+      {
+        "step": "restart-cut-off-attempt",
+        "pointer": "/attempt/outcome",
+        "label": "Outcome of the Attempt the kill cut off"
+      }
+    ],
+    "owner": "step 3.5 (resume), for Claude: its harness file allows either path because the cut-off Attempt was not continued in one run of four on main; the other harnesses require the same Attempt, and Claude returns to that when the cause is fixed"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "restart-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "restart-task",
+            "space": { "$binding": "space" },
+            "roots": true,
+            "trees": [
+              {
+                "key": "restart-task",
+                "goal": {
+                  "statement": "Answer when the scripted reply arrives.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [{ "pointer": "", "expect": { "present": true } }]
+    },
+    {
+      "id": "restart-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "restart-task" },
+        "match": { "$binding": "harness", "pointer": "/turn" },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "restart-running",
+      "operation": "inspect",
+      "input": { "taskId": { "$binding": "restart-task" } },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": { "equals": "local-computer-sandboxed" }
+        },
+        { "pointer": "/attempt/endedAt", "expect": { "present": false } },
+        { "pointer": "/task/outcome", "expect": { "present": false } },
+        { "pointer": "/attempt/number", "expect": { "equals": 1 } }
+      ]
+    },
+    {
+      "id": "restart-gateway",
+      "operation": "env.status",
+      "input": {},
+      "assert": [
+        { "pointer": "/processes/0/role", "expect": { "equals": "gateway" } },
+        { "pointer": "/processes/0/state", "expect": { "equals": "running" } }
+      ]
+    },
+    {
+      "id": "restart-kill",
+      "operation": "process.interrupt",
+      "input": {
+        "processId": {
+          "$binding": "restart-gateway",
+          "pointer": "/processes/0/processId"
+        },
+        "signal": "SIGKILL"
+      },
+      "assert": [{ "pointer": "/delivered", "expect": { "equals": true } }]
+    },
+    {
+      "id": "restart-start",
+      "operation": "env.restart",
+      "input": { "timeoutMs": 60000 },
+      "retain": "/restarted",
+      "assert": [
+        { "pointer": "/restarted", "expect": { "equals": true } },
+        { "pointer": "/commandReplay", "expect": { "equals": false } }
+      ]
+    },
+    {
+      "id": "restart-request-again",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "restart-task" },
+        "match": { "$binding": "harness", "pointer": "/turn" },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "restart-path",
+      "operation": "inspect",
+      "input": { "taskId": { "$binding": "restart-task" } },
+      "assert": [
+        {
+          "pointer": "/attempt/number",
+          "expect": {
+            "oneOf": [
+              { "$binding": "harness", "pointer": "/restart/attempts/0" },
+              { "$binding": "harness", "pointer": "/restart/attempts/1" }
+            ]
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": { "equals": "local-computer-sandboxed" }
+        },
+        { "pointer": "/attempt/endedAt", "expect": { "present": false } },
+        { "pointer": "/task/outcome", "expect": { "present": false } }
+      ]
+    },
+    {
+      "id": "restart-asks-to-settle",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "restart-request-again" },
+        "actions": { "$binding": "harness", "pointer": "/outer/settle/actions" }
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "restart-after-settle",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "restart-task" },
+        "match": { "$binding": "harness", "pointer": "/turn" },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "restart-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "restart-after-settle" },
+        "actions": [{ "say": "Continued after the restart." }]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "restart-settled",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "settled": true,
+        "taskId": { "$binding": "restart-task" },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        { "pointer": "/task/outcome", "expect": { "equals": "succeeded" } },
+        {
+          "pointer": "/attempt/number",
+          "expect": {
+            "oneOf": [
+              { "$binding": "harness", "pointer": "/restart/attempts/0" },
+              { "$binding": "harness", "pointer": "/restart/attempts/1" }
+            ]
+          }
+        },
+        { "pointer": "/attempt/outcome", "expect": { "equals": "succeeded" } }
+      ]
+    },
+    {
+      "id": "restart-public",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": { "path": { "taskId": { "$binding": "restart-task" } } },
+        "select": "/data/task"
+      },
+      "retain": "/status",
+      "assert": [
+        { "pointer": "/status", "expect": { "equals": "settled" } },
+        {
+          "pointer": "/settlement/terminalOutcome/summary",
+          "expect": { "equals": "Continued after the restart." }
+        }
+      ]
+    },
+    {
+      "id": "restart-late-reply",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "restart-request" },
+        "actions": [
+          { "say": "This reply answers the request from before the kill." }
+        ]
+      },
+      "acceptError": "operation_failed",
+      "assert": [
+        { "pointer": "/responded", "expect": { "oneOf": [true, null] } },
+        {
+          "pointer": "/error/code",
+          "expect": { "oneOf": [null, "operation_failed"] }
+        }
+      ]
+    },
+    {
+      "id": "restart-no-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "restart-task" },
+        "match": { "$binding": "harness", "pointer": "/turn" },
+        "timeoutMs": 300
+      },
+      "expectError": "deadline_exceeded",
+      "assert": [
+        {
+          "pointer": "/error/code",
+          "expect": { "equals": "deadline_exceeded" }
+        }
+      ]
+    },
+    {
+      "id": "restart-cut-off-attempt",
+      "operation": "inspect",
+      "input": {
+        "taskId": { "$binding": "restart-task" },
+        "attemptId": {
+          "$binding": "restart-running",
+          "pointer": "/attempt/attemptId"
+        }
+      },
+      "assert": [
+        { "pointer": "/attempt/endedAt", "expect": { "present": true } },
+        { "pointer": "/task/outcome", "expect": { "equals": "succeeded" } }
+      ]
+    }
+  ]
+}

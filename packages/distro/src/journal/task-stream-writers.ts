@@ -1,0 +1,48 @@
+export const TASK_HOLDER_ONLY_KINDS: ReadonlySet<string> = new Set([
+  "command.delivered",
+  "command.requested",
+  "conversation.harness-head",
+  "conversation.model-call",
+  "conversation.tool-call",
+  "conversation.tool-call-hook",
+  "conversation.tool-intent",
+  "message.delivered",
+  "message.sent",
+  "password.used",
+  "private-network.connection",
+  "task.admitted",
+  "task.attempt-progressed",
+  "task.attempted",
+  "task.command",
+  "task.command.applied",
+  "task.depended",
+  "task.dependency-dropped",
+  "task.goal.revised",
+  "task.graph-revised",
+  "task.raise.closed",
+  "task.raise.counted",
+  "task.raise.stepped",
+  "task.raised",
+  "task.read",
+  "task.request.applied",
+  "task.requested",
+  "task.return.acknowledged",
+  "task.revised",
+  "task.settled",
+  "task.triggered",
+  "task.updated",
+  "task.webhook.configured",
+  "task.webhook.connection-revealed",
+  "task.webhook.credentials-rotated",
+])
+
+export const TASK_ADDRESSED_KINDS: ReadonlySet<string> = new Set([
+  "conversation.turn",
+  "task.command.addressed",
+  "message.part.reacted",
+  "message.reacted",
+  "task.returned",
+])
+
+export const taskKindHolderOnly = (kind: string) =>
+  !TASK_ADDRESSED_KINDS.has(kind)

@@ -1,0 +1,157 @@
+{
+  "id": "standing-tasks-timing",
+  "lane": "L1",
+  "budgetMs": 30000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "latency",
+    "shows": "The ten standing Tasks of this suite are all still alive at its end, so the reading is also given by Task: the warm median of the first Task, taken with one Task alive, beside the warm median of the tenth, taken with ten alive, and the cold start of the first, second and tenth. The runner's configure never finishes the person's setup and no one visits the Space, so no visit or start warms it: the first Task's cold start includes starting the Space's worker, which a person who has just finished onboarding does not wait for. The runner prints the five figures; none is asserted. A harness whose turns get slower as standing Tasks pile up shows it here",
+    "reports": [
+      {
+        "step": "standing-warm-first",
+        "pointer": "/elapsedMs/p50",
+        "label": "Warm median in ms, first standing Task (one alive)"
+      },
+      {
+        "step": "standing-warm-tenth",
+        "pointer": "/elapsedMs/p50",
+        "label": "Warm median in ms, tenth standing Task (ten alive)"
+      },
+      {
+        "step": "standing-cold-first",
+        "pointer": "/elapsedMs/p50",
+        "label": "Cold start in ms, first Task, in a Space never visited by a person whose setup is not finished"
+      },
+      {
+        "step": "standing-cold-second",
+        "pointer": "/elapsedMs/p50",
+        "label": "Cold start in ms, second Task"
+      },
+      {
+        "step": "standing-cold-tenth",
+        "pointer": "/elapsedMs/p50",
+        "label": "Cold start in ms, tenth Task"
+      }
+    ]
+  },
+  "requires": ["harness"],
+  "steps": [
+    {
+      "id": "standing-warm-first",
+      "operation": "env.timing",
+      "input": {
+        "series": "warm-task-01",
+        "settleMs": 0
+      },
+      "retain": "/elapsedMs",
+      "assert": [
+        {
+          "pointer": "/series",
+          "expect": {
+            "equals": "warm-task-01"
+          }
+        },
+        {
+          "pointer": "/elapsedMs/p50",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "standing-warm-tenth",
+      "operation": "env.timing",
+      "input": {
+        "series": "warm-task-10",
+        "settleMs": 0
+      },
+      "retain": "/elapsedMs",
+      "assert": [
+        {
+          "pointer": "/series",
+          "expect": {
+            "equals": "warm-task-10"
+          }
+        },
+        {
+          "pointer": "/elapsedMs/p50",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "standing-cold-first",
+      "operation": "env.timing",
+      "input": {
+        "series": "cold-task-01",
+        "settleMs": 0
+      },
+      "retain": "/elapsedMs",
+      "assert": [
+        {
+          "pointer": "/series",
+          "expect": {
+            "equals": "cold-task-01"
+          }
+        },
+        {
+          "pointer": "/elapsedMs/p50",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "standing-cold-second",
+      "operation": "env.timing",
+      "input": {
+        "series": "cold-task-02",
+        "settleMs": 0
+      },
+      "retain": "/elapsedMs",
+      "assert": [
+        {
+          "pointer": "/series",
+          "expect": {
+            "equals": "cold-task-02"
+          }
+        },
+        {
+          "pointer": "/elapsedMs/p50",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "standing-cold-tenth",
+      "operation": "env.timing",
+      "input": {
+        "series": "cold-task-10",
+        "settleMs": 0
+      },
+      "retain": "/elapsedMs",
+      "assert": [
+        {
+          "pointer": "/series",
+          "expect": {
+            "equals": "cold-task-10"
+          }
+        },
+        {
+          "pointer": "/elapsedMs/p50",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    }
+  ]
+}

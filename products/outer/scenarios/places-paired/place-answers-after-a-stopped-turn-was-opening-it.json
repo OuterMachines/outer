@@ -1,0 +1,623 @@
+{
+  "id": "place-answers-after-a-stopped-turn-was-opening-it",
+  "lane": "L2",
+  "budgetMs": 300000,
+  "prerequisites": [
+    "The paired configure unit has completed; both Gateways use isolated roots and the same scripted model server",
+    "The paired setup unit has made the shared Space with each computer's own sandbox attached and Pi chosen"
+  ],
+  "artifacts": {
+    "suite": "places-paired",
+    "shows": "A turn of a Pi Task on first is stopped while its call is opening second's sandbox with the Task's files over a slow link; the Task's next turn calls that place and is answered"
+  },
+  "requires": [
+    "paired-space-id",
+    "paired-first-computer",
+    "paired-second-computer",
+    "harness"
+  ],
+  "setup": "paired-gateways/prepare-space",
+  "steps": [
+    {
+      "id": "po-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "po-task",
+            "space": {
+              "$binding": "paired-space-id"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "po-task",
+                "goal": {
+                  "statement": "Open the other computer's place over a slow link, then again after the turn is stopped. [po]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": {
+                  "$concat": [
+                    "local-computer-sandboxed@",
+                    { "$binding": "paired-first-computer" }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "po-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "po-task"
+        },
+        "match": {
+          "messageIncludes": ["[po]"],
+          "toolName": "bash"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "po-there-checkout",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "po-request"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "checkout",
+              "folders": "all",
+              "place": {
+                "$concat": [
+                  "local-computer-sandboxed@",
+                  {
+                    "$binding": "paired-second-computer"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "po-there-checked-out",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "po-task"
+        },
+        "match": {
+          "messageIncludes": ["is not on the disk your working copy is kept on"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "po-own-checkout",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "po-there-checked-out"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "checkout",
+              "folders": "all",
+              "place": {
+                "$concat": [
+                  "local-computer-sandboxed@",
+                  {
+                    "$binding": "paired-first-computer"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "po-own-checked-out",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "po-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "a working copy of your own branch of the Space's folder as it is now"
+          ]
+        },
+        "timeoutMs": 15000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "po-make",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "po-own-checked-out"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "head -c 8388608 /dev/urandom > folder/opening.bin && echo po-made-$(wc -c < folder/opening.bin | tr -d ' ')",
+              "place": {
+                "$concat": [
+                  "local-computer-sandboxed@",
+                  {
+                    "$binding": "paired-first-computer"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "po-made",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "po-task"
+        },
+        "match": {
+          "messageIncludes": ["po-made-8388608"]
+        },
+        "timeoutMs": 15000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "po-slow",
+      "operation": "env.link",
+      "input": {
+        "bytesPerSecond": 100000
+      },
+      "retain": "/relays/0/bytesPerSecond",
+      "assert": [
+        {
+          "pointer": "/relays/*/bytesPerSecond",
+          "expect": {
+            "everyEquals": 100000
+          }
+        }
+      ]
+    },
+    {
+      "id": "po-ready",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "po-made"
+        },
+        "actions": [
+          {
+            "say": "po-ready"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "po-restart",
+      "operation": "env.restart",
+      "gateway": "first",
+      "input": {
+        "timeoutMs": 60000
+      },
+      "assert": [
+        {
+          "pointer": "/restarted",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "po-turn",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.turn",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "po-task"
+            }
+          },
+          "body": {
+            "key": "po-turn",
+            "text": "Open the place there. [po-open]"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "oneOf": [200, 202]
+          }
+        }
+      ]
+    },
+    {
+      "id": "po-open",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "po-task"
+        },
+        "match": {
+          "messageIncludes": ["[po-open]"]
+        },
+        "timeoutMs": 45000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "po-opening",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "po-open"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "echo po-opening-ran",
+              "place": {
+                "$concat": [
+                  "local-computer-sandboxed@",
+                  {
+                    "$binding": "paired-second-computer"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "po-still-opening",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "po-task"
+              }
+            }
+          },
+          "select": "/data/task/taskId"
+        },
+        "pointer": "",
+        "expect": {
+          "equals": {
+            "$binding": "po-task"
+          }
+        },
+        "steadyForMs": 8000,
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": {
+              "$binding": "po-task"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "po-stop",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.stop",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "po-task"
+            }
+          },
+          "body": {}
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "po-fast",
+      "operation": "env.link",
+      "input": {
+        "bytesPerSecond": 0
+      },
+      "retain": "/relays/0/bytesPerSecond",
+      "assert": [
+        {
+          "pointer": "/relays/*/bytesPerSecond",
+          "expect": {
+            "everyEquals": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "po-again",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.turn",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "po-task"
+            }
+          },
+          "body": {
+            "key": "po-again",
+            "text": "Call it again. [po-again]"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "oneOf": [200, 202]
+          }
+        }
+      ]
+    },
+    {
+      "id": "po-asked-again",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "po-task"
+        },
+        "match": {
+          "messageIncludes": ["[po-again]"]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "po-call-again",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "po-asked-again"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "echo po-answered-$((40+2))",
+              "place": {
+                "$concat": [
+                  "local-computer-sandboxed@",
+                  {
+                    "$binding": "paired-second-computer"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "po-answered",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "po-task"
+        },
+        "match": {
+          "messageIncludes": ["po-answered-42"]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "po-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "po-answered"
+        },
+        "actions": [
+          {
+            "say": "po-done"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "po-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "po-task"
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/task/lifecycle",
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    }
+  ]
+}

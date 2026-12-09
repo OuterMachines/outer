@@ -1,0 +1,9 @@
+# Minimal permanent state a lead keeps per owner
+
+Regardless of whether a lead keeps files (`leadKeepsFiles`) or how much recent feed history it serves (`leadHistoryRevisions`), a lead must retain the following state for each owner it serves:
+
+1. **Feed head cursor:** the newest revision number, the active term (`term`, `lead`, `from`, `fromChain`), the chain digest at the newest revision, and the chain digest at the oldest served revision (`oldest`) so a computer behind `oldest` can verify peer-supplied history against the lead's chain digest.
+2. **Author log positions:** for each computer of the owner, its newest accepted or set-aside `(sequence, recordId)` so `append` enforces author log ordering and prevents log conflicts or replay.
+3. **Current object table:** the newest value, version id, and revision for every live object key (`task/<id>/holder`, `task/<id>/carry`, `folder/<id>/head`, `space/<id>/rules`, `computer/<id>/status`, `computer/<id>/services`, `lead-connection/<id>/statement`, `lead/handoff`, etc.) so `write` conditional checks and `read` stay authoritative.
+4. **Verification keys and membership state:** the signed member records / active computer keys and revocations required to authenticate hellos, verify record and write signatures, and refuse removed computers.
+5. **History and snapshots.** The lead retains enough history to serve its current snapshot, including every record, set-aside and term, the current write for each object and the entry at the snapshot cursor. The history setting limits the normal watch stream. It does not delete older entries. A computer behind the window first requests every missing revision through `oldest` from a peer. It verifies the complete chain against the lead’s digest before installing it. If that fails, the computer asks the lead directly for its snapshot. Folder and carry files stay on the computers that hold them when `leadKeepsFiles` is `false`.

@@ -1,0 +1,296 @@
+{
+  "id": "outer-database-call-recorded-once",
+  "lane": "L2",
+  "budgetMs": 100000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "conformance",
+    "shows": "A create_task call the model makes is one tool call in its Task's transcript on every harness, though Outer records it with its result and the harness reports it too",
+    "guards": "A fault on main d0de9fcb33 and before: on OpenCode and Cursor, which call Outer's tool server without their own call id, each create_task, search_tasks or other call to an Outer tool that records its own result showed twice, once under the id Outer made for the call and once under the harness's"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "dbo-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "dbo-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "dbo-task",
+                "goal": {
+                  "statement": "Make one child, then finish. [dbo-root]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "dbo-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "dbo-task"
+        },
+        "match": {
+          "messageIncludes": ["[dbo-root]"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "dbo-running",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "dbo-task"
+        }
+      },
+      "retain": "/attempt/placeId",
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "dbo-creates",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "dbo-request"
+        },
+        "actions": {
+          "$binding": "harness",
+          "pointer": "/outer/createTask/actions"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "dbo-created",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "dbo-task"
+        },
+        "match": {
+          "messageIncludes": ["[dbo-root]"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "dbo-one-call",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.transcript",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "dbo-task"
+            }
+          }
+        },
+        "select": "/data/items"
+      },
+      "retain": "/*/kind",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 2
+          }
+        },
+        {
+          "pointer": "/0/kind",
+          "expect": {
+            "equals": "turn"
+          }
+        },
+        {
+          "pointer": "/1/kind",
+          "expect": {
+            "equals": "tool_call"
+          }
+        },
+        {
+          "pointer": "/1/name",
+          "expect": {
+            "equals": "create_task"
+          }
+        },
+        {
+          "pointer": "/1/disposition",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "dbo-child-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": [
+            {
+              "$binding": "harness",
+              "pointer": "/outer/createTask/goal"
+            }
+          ],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "dbo-child-answers",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "dbo-child-request"
+        },
+        "actions": [
+          {
+            "say": "The child result."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "dbo-finishes",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "dbo-created"
+        },
+        "actions": [
+          {
+            "say": "The child is working."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "dbo-cancel",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.cancel",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "dbo-task"
+            }
+          },
+          "body": {
+            "reason": "The unit is over",
+            "key": "dbo-cancel"
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    }
+  ]
+}

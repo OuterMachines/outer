@@ -1,0 +1,240 @@
+{
+  "id": "message-at-once-after-pairing-reaches-the-model",
+  "lane": "L2",
+  "budgetMs": 150000,
+  "prerequisites": [
+    "The paired configure unit and paired-space have completed: Main is the Space scenarios on first, with its conversation",
+    "first and second hear each other again before third pairs: a Space made on first is listed on second"
+  ],
+  "artifacts": {
+    "suite": "paired-gateways",
+    "shows": "A person pairs a fresh computer to computers that already hold Main and its conversation, and the first message they send from it to Main, the moment pairing finishes, is taken and reaches the model exactly once, on a computer that holds the conversation, instead of being refused while the new computer receives the Space or taken where nothing runs it.",
+    "order": "the last unit: it adds the computer third to the environment"
+  },
+  "requires": ["paired-space-id", "harness"],
+  "setup": "paired-gateways/prepare-space",
+  "steps": [
+    {
+      "id": "at-once-probe-space",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.create",
+        "input": {
+          "body": {
+            "slug": "at-once-probe",
+            "displayName": "At once probe"
+          }
+        },
+        "select": "/data/space/id"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "at-once-second-hears-first",
+      "operation": "wait",
+      "gateway": "second",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "spaces.list",
+          "select": "/data/spaces/*/slug"
+        },
+        "pointer": "",
+        "expect": {
+          "contains": "at-once-probe"
+        },
+        "timeoutMs": 90000,
+        "retryStatuses": [400, 404, 409, 503]
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "contains": "at-once-probe"
+          }
+        }
+      ]
+    },
+    {
+      "id": "at-once-pair-third",
+      "operation": "env.pair",
+      "input": {
+        "name": "third",
+        "timeoutMs": 120000
+      },
+      "assert": [
+        {
+          "pointer": "/paired",
+          "expect": {
+            "equals": true
+          }
+        },
+        {
+          "pointer": "/gateway",
+          "expect": {
+            "equals": "third"
+          }
+        }
+      ]
+    },
+    {
+      "id": "at-once-message",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "turns.submit",
+        "input": {
+          "body": {
+            "idempotencyKey": "at-once-message",
+            "to": {
+              "kind": "main"
+            },
+            "submission": {
+              "kind": "prompt",
+              "parts": [
+                {
+                  "kind": "text",
+                  "text": "Sent from the new computer at once: paired-at-once-amber."
+                }
+              ]
+            },
+            "requestedAt": "2026-11-15T00:00:00.000Z"
+          }
+        },
+        "select": "/data/outcome"
+      },
+      "retain": "",
+      "assert": [
+        {
+          "pointer": "/kind",
+          "expect": {
+            "equals": "task_steered"
+          }
+        },
+        {
+          "pointer": "/spaceId",
+          "expect": {
+            "equals": {
+              "$binding": "paired-space-id"
+            }
+          }
+        }
+      ],
+      "gateway": "third"
+    },
+    {
+      "id": "at-once-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "at-once-message",
+          "pointer": "/rootId"
+        },
+        "match": {
+          "messageIncludes": ["paired-at-once-amber"]
+        },
+        "timeoutMs": 60000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "at-once-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "at-once-request"
+        },
+        "actions": [
+          {
+            "say": "Answered from the paired computers."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "at-once-up-to-date",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "at-once-message",
+                "pointer": "/rootId"
+              }
+            }
+          },
+          "select": "/data/task/status"
+        },
+        "pointer": "",
+        "expect": {
+          "equals": "up_to_date"
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "up_to_date"
+          }
+        }
+      ]
+    },
+    {
+      "id": "at-once-reached-once-on-the-holder",
+      "operation": "model.requests",
+      "input": {
+        "match": {
+          "messageIncludes": ["paired-at-once-amber"]
+        },
+        "occurrencesOf": ["paired-at-once-amber"]
+      },
+      "assert": [
+        {
+          "pointer": "/count",
+          "expect": {
+            "equals": 1
+          }
+        },
+        {
+          "pointer": "/requests/0/occurrences/0/count",
+          "expect": {
+            "equals": 1
+          }
+        },
+        {
+          "pointer": "/requests/*/gateway",
+          "expect": {
+            "noneEquals": "third"
+          }
+        }
+      ]
+    }
+  ]
+}

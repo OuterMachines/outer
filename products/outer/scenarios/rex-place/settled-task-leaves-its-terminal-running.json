@@ -1,0 +1,404 @@
+{
+  "id": "settled-task-leaves-its-terminal-running",
+  "lane": "L1",
+  "budgetMs": 30000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment",
+    "The attach-rex setup unit has attached Rex on this computer to the Space and its Rex server runs"
+  ],
+  "artifacts": {
+    "suite": "rex-place",
+    "shows": "A Task settles while a program still runs in a terminal of its Rex session: the settle is not refused and the Task succeeds, and afterwards the test's own Rex server still holds the session with the program running and its output on screen, for the person to close"
+  },
+  "requires": ["space", "harness", "rx-attached"],
+  "setup": "rex-place/attach-rex",
+  "steps": [
+    {
+      "id": "rp-allow",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.plugins.settings.update",
+        "input": {
+          "path": {
+            "pluginId": "rex"
+          },
+          "body": {
+            "space": "scenarios",
+            "settings": {
+              "places": ["rex"],
+              "permission": "allow",
+              "readOnly": false
+            }
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "rp-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "rp-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "rp-task",
+                "goal": {
+                  "statement": "Start a server in Rex, then finish. [rp]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rp-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "rp-task"
+        },
+        "match": {
+          "messageIncludes": ["[rp]"],
+          "toolName": "codemode"
+        },
+        "timeoutMs": 8000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "rp-title",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "rp-task"
+            }
+          }
+        },
+        "select": "/data/task/title"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rp-short",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "rp-task"
+            }
+          }
+        },
+        "select": "/data/task/shortId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rp-start",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "rp-request"
+        },
+        "actions": [
+          {
+            "tool": "codemode",
+            "input": {
+              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; await call('opened', () => tools.mcp__outer__mcp_rex_rex({ args: [\"run\", \"--label\", \"Server\", \"--focus=false\", \"--\", \"sh\", \"-c\", \"echo rex-place-serving; sleep 600\"] })); console.log(out.join('\\n'))"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rp-started",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "rp-task"
+        },
+        "match": {
+          "messageIncludes": ["opened "]
+        },
+        "timeoutMs": 8000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "rp-settle",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "rp-started"
+        },
+        "actions": {
+          "$binding": "harness",
+          "pointer": "/outer/settle/actions"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rp-after",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "rp-task"
+        },
+        "match": {
+          "messageIncludes": ["[rp]"]
+        },
+        "timeoutMs": 8000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "rp-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "rp-after"
+        },
+        "actions": [
+          {
+            "say": "rp-done"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rp-settled",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "settled": true,
+        "taskId": {
+          "$binding": "rp-task"
+        },
+        "timeoutMs": 6000
+      },
+      "retain": "/task/outcome",
+      "assert": [
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rp-still-running",
+      "operation": "env.rex",
+      "input": {
+        "args": [
+          "block",
+          "call",
+          "-s",
+          {
+            "$concat": [
+              "Outer: ",
+              {
+                "$binding": "rp-title"
+              },
+              " (",
+              {
+                "$binding": "rp-short"
+              },
+              ")"
+            ]
+          },
+          "-b",
+          "Server",
+          "process"
+        ]
+      },
+      "retain": "/exitCode",
+      "assert": [
+        {
+          "pointer": "/exitCode",
+          "expect": {
+            "equals": 0
+          }
+        },
+        {
+          "pointer": "/json/last_exit",
+          "expect": {
+            "equals": null
+          }
+        },
+        {
+          "pointer": "/json/child/argv0",
+          "expect": {
+            "equals": "sh"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rp-screen",
+      "operation": "env.rex",
+      "input": {
+        "args": [
+          "capture",
+          "-s",
+          {
+            "$concat": [
+              "Outer: ",
+              {
+                "$binding": "rp-title"
+              },
+              " (",
+              {
+                "$binding": "rp-short"
+              },
+              ")"
+            ]
+          },
+          "-b",
+          "Server",
+          "--trim"
+        ]
+      },
+      "retain": "/exitCode",
+      "assert": [
+        {
+          "pointer": "/stdout",
+          "expect": {
+            "contains": "rex-place-serving"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rp-person-closes",
+      "operation": "env.rex",
+      "input": {
+        "args": [
+          "kill",
+          {
+            "$concat": [
+              "Outer: ",
+              {
+                "$binding": "rp-title"
+              },
+              " (",
+              {
+                "$binding": "rp-short"
+              },
+              ")"
+            ]
+          }
+        ]
+      },
+      "retain": "/exitCode",
+      "assert": [
+        {
+          "pointer": "/exitCode",
+          "expect": {
+            "equals": 0
+          }
+        }
+      ]
+    }
+  ]
+}

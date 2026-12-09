@@ -1,0 +1,153 @@
+{
+  "id": "outer-tool-effect",
+  "lane": "L2",
+  "budgetMs": 80000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "core",
+    "shows": "The model calls Outer's send_message; the Task's public transcript then holds a message with the text sent, from the Attempt that sent it, and the send_message tool call"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "tool-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "tool-task",
+            "space": { "$binding": "space" },
+            "roots": true,
+            "trees": [
+              {
+                "key": "tool-task",
+                "goal": {
+                  "statement": "Send one message with send_message, then finish.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [{ "pointer": "", "expect": { "present": true } }]
+    },
+    {
+      "id": "tool-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "tool-task" },
+        "match": { "$binding": "harness", "pointer": "/turn" },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "tool-running",
+      "operation": "inspect",
+      "input": { "taskId": { "$binding": "tool-task" } },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": { "equals": "local-computer-sandboxed" }
+        },
+        { "pointer": "/attempt/endedAt", "expect": { "present": false } },
+        { "pointer": "/task/outcome", "expect": { "present": false } }
+      ]
+    },
+    {
+      "id": "tool-call",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "tool-request" },
+        "actions": {
+          "$binding": "harness",
+          "pointer": "/outer/message/actions"
+        }
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "tool-after-call",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "tool-task" },
+        "match": { "$binding": "harness", "pointer": "/turn" },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "tool-transcript",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.transcript",
+          "input": { "path": { "taskId": { "$binding": "tool-task" } } },
+          "select": "/data/items"
+        },
+        "pointer": "/2/name",
+        "expect": { "equals": "send_message" },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/kind",
+      "assert": [
+        { "pointer": "/*/kind", "expect": { "contains": "message" } },
+        {
+          "pointer": "/*/text",
+          "expect": {
+            "contains": {
+              "$binding": "harness",
+              "pointer": "/outer/message/text"
+            }
+          }
+        },
+        {
+          "pointer": "/*/attemptId",
+          "expect": {
+            "contains": {
+              "$binding": "tool-running",
+              "pointer": "/attempt/attemptId"
+            }
+          }
+        },
+        { "pointer": "/*/name", "expect": { "contains": "send_message" } }
+      ]
+    },
+    {
+      "id": "tool-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "tool-after-call" },
+        "actions": [{ "say": "Sent the message." }]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "tool-settled",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": { "$binding": "tool-task" },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        { "pointer": "/task/lifecycle", "expect": { "equals": "done" } }
+      ]
+    }
+  ]
+}

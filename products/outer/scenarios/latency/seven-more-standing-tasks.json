@@ -1,0 +1,1506 @@
+{
+  "id": "seven-more-standing-tasks",
+  "lane": "L2",
+  "budgetMs": 300000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "latency",
+    "shows": "Seven further standing Tasks each complete a cold turn in the sandbox and remain alive, bringing the first two standing Tasks to nine before the tenth Task is measured"
+  },
+  "requires": ["space", "harness", "warm-ended-11-02"],
+  "steps": [
+    {
+      "id": "warm-task-03",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "warm-task-03",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "warm-task-03",
+                "goal": {
+                  "statement": "Answer each turn briefly and wait for the next one.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed",
+                "standing": true
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId",
+        "correlationId": "warm-task-03"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "warm-request-1-03",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "warm-task-03" },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "warm-attempt-1-03",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "warm-task-03"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/endedAt",
+          "expect": {
+            "present": false
+          }
+        },
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "present": false
+          }
+        },
+        {
+          "pointer": "/attempt/number",
+          "expect": {
+            "equals": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "warm-cold-03",
+      "operation": "env.latency",
+      "input": {
+        "correlationId": "warm-task-03",
+        "requestId": {
+          "$binding": "warm-request-1-03"
+        },
+        "taskId": {
+          "$binding": "warm-task-03"
+        },
+        "series": "cold"
+      },
+      "retain": "/worker/identities/0/processId",
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "observed"
+          }
+        },
+        {
+          "pointer": "/elapsedMs",
+          "expect": {
+            "present": true
+          }
+        },
+        {
+          "pointer": "/worker/state",
+          "expect": {
+            "equals": "first_observed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "warm-cold-own-03",
+      "operation": "env.latency",
+      "input": {
+        "correlationId": "warm-task-03",
+        "requestId": {
+          "$binding": "warm-request-1-03"
+        },
+        "taskId": {
+          "$binding": "warm-task-03"
+        },
+        "series": "cold-task-03"
+      },
+      "retain": "/worker/identities/0/processId",
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "observed"
+          }
+        },
+        {
+          "pointer": "/elapsedMs",
+          "expect": {
+            "present": true
+          }
+        },
+        {
+          "pointer": "/worker/state",
+          "expect": {
+            "equals": "first_observed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "warm-answer-1-03",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "warm-request-1-03"
+        },
+        "actions": [
+          {
+            "say": "Turn 1 done."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "warm-ended-1-03",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "warm-task-03"
+        },
+        "attemptId": {
+          "$binding": "warm-attempt-1-03",
+          "pointer": "/attempt/attemptId"
+        },
+        "timeoutMs": 10000
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "warm-task-04",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "warm-task-04",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "warm-task-04",
+                "goal": {
+                  "statement": "Answer each turn briefly and wait for the next one.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed",
+                "standing": true
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId",
+        "correlationId": "warm-task-04"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "warm-request-1-04",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "warm-task-04" },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "warm-attempt-1-04",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "warm-task-04"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/endedAt",
+          "expect": {
+            "present": false
+          }
+        },
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "present": false
+          }
+        },
+        {
+          "pointer": "/attempt/number",
+          "expect": {
+            "equals": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "warm-cold-04",
+      "operation": "env.latency",
+      "input": {
+        "correlationId": "warm-task-04",
+        "requestId": {
+          "$binding": "warm-request-1-04"
+        },
+        "taskId": {
+          "$binding": "warm-task-04"
+        },
+        "series": "cold"
+      },
+      "retain": "/worker/identities/0/processId",
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "observed"
+          }
+        },
+        {
+          "pointer": "/elapsedMs",
+          "expect": {
+            "present": true
+          }
+        },
+        {
+          "pointer": "/worker/state",
+          "expect": {
+            "equals": "first_observed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "warm-cold-own-04",
+      "operation": "env.latency",
+      "input": {
+        "correlationId": "warm-task-04",
+        "requestId": {
+          "$binding": "warm-request-1-04"
+        },
+        "taskId": {
+          "$binding": "warm-task-04"
+        },
+        "series": "cold-task-04"
+      },
+      "retain": "/worker/identities/0/processId",
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "observed"
+          }
+        },
+        {
+          "pointer": "/elapsedMs",
+          "expect": {
+            "present": true
+          }
+        },
+        {
+          "pointer": "/worker/state",
+          "expect": {
+            "equals": "first_observed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "warm-answer-1-04",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "warm-request-1-04"
+        },
+        "actions": [
+          {
+            "say": "Turn 1 done."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "warm-ended-1-04",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "warm-task-04"
+        },
+        "attemptId": {
+          "$binding": "warm-attempt-1-04",
+          "pointer": "/attempt/attemptId"
+        },
+        "timeoutMs": 10000
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "warm-task-05",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "warm-task-05",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "warm-task-05",
+                "goal": {
+                  "statement": "Answer each turn briefly and wait for the next one.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed",
+                "standing": true
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId",
+        "correlationId": "warm-task-05"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "warm-request-1-05",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "warm-task-05" },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "warm-attempt-1-05",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "warm-task-05"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/endedAt",
+          "expect": {
+            "present": false
+          }
+        },
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "present": false
+          }
+        },
+        {
+          "pointer": "/attempt/number",
+          "expect": {
+            "equals": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "warm-cold-05",
+      "operation": "env.latency",
+      "input": {
+        "correlationId": "warm-task-05",
+        "requestId": {
+          "$binding": "warm-request-1-05"
+        },
+        "taskId": {
+          "$binding": "warm-task-05"
+        },
+        "series": "cold"
+      },
+      "retain": "/worker/identities/0/processId",
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "observed"
+          }
+        },
+        {
+          "pointer": "/elapsedMs",
+          "expect": {
+            "present": true
+          }
+        },
+        {
+          "pointer": "/worker/state",
+          "expect": {
+            "equals": "first_observed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "warm-cold-own-05",
+      "operation": "env.latency",
+      "input": {
+        "correlationId": "warm-task-05",
+        "requestId": {
+          "$binding": "warm-request-1-05"
+        },
+        "taskId": {
+          "$binding": "warm-task-05"
+        },
+        "series": "cold-task-05"
+      },
+      "retain": "/worker/identities/0/processId",
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "observed"
+          }
+        },
+        {
+          "pointer": "/elapsedMs",
+          "expect": {
+            "present": true
+          }
+        },
+        {
+          "pointer": "/worker/state",
+          "expect": {
+            "equals": "first_observed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "warm-answer-1-05",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "warm-request-1-05"
+        },
+        "actions": [
+          {
+            "say": "Turn 1 done."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "warm-ended-1-05",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "warm-task-05"
+        },
+        "attemptId": {
+          "$binding": "warm-attempt-1-05",
+          "pointer": "/attempt/attemptId"
+        },
+        "timeoutMs": 10000
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "warm-task-06",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "warm-task-06",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "warm-task-06",
+                "goal": {
+                  "statement": "Answer each turn briefly and wait for the next one.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed",
+                "standing": true
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId",
+        "correlationId": "warm-task-06"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "warm-request-1-06",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "warm-task-06" },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "warm-attempt-1-06",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "warm-task-06"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/endedAt",
+          "expect": {
+            "present": false
+          }
+        },
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "present": false
+          }
+        },
+        {
+          "pointer": "/attempt/number",
+          "expect": {
+            "equals": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "warm-cold-06",
+      "operation": "env.latency",
+      "input": {
+        "correlationId": "warm-task-06",
+        "requestId": {
+          "$binding": "warm-request-1-06"
+        },
+        "taskId": {
+          "$binding": "warm-task-06"
+        },
+        "series": "cold"
+      },
+      "retain": "/worker/identities/0/processId",
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "observed"
+          }
+        },
+        {
+          "pointer": "/elapsedMs",
+          "expect": {
+            "present": true
+          }
+        },
+        {
+          "pointer": "/worker/state",
+          "expect": {
+            "equals": "first_observed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "warm-cold-own-06",
+      "operation": "env.latency",
+      "input": {
+        "correlationId": "warm-task-06",
+        "requestId": {
+          "$binding": "warm-request-1-06"
+        },
+        "taskId": {
+          "$binding": "warm-task-06"
+        },
+        "series": "cold-task-06"
+      },
+      "retain": "/worker/identities/0/processId",
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "observed"
+          }
+        },
+        {
+          "pointer": "/elapsedMs",
+          "expect": {
+            "present": true
+          }
+        },
+        {
+          "pointer": "/worker/state",
+          "expect": {
+            "equals": "first_observed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "warm-answer-1-06",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "warm-request-1-06"
+        },
+        "actions": [
+          {
+            "say": "Turn 1 done."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "warm-ended-1-06",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "warm-task-06"
+        },
+        "attemptId": {
+          "$binding": "warm-attempt-1-06",
+          "pointer": "/attempt/attemptId"
+        },
+        "timeoutMs": 10000
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "warm-task-07",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "warm-task-07",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "warm-task-07",
+                "goal": {
+                  "statement": "Answer each turn briefly and wait for the next one.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed",
+                "standing": true
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId",
+        "correlationId": "warm-task-07"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "warm-request-1-07",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "warm-task-07" },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "warm-attempt-1-07",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "warm-task-07"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/endedAt",
+          "expect": {
+            "present": false
+          }
+        },
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "present": false
+          }
+        },
+        {
+          "pointer": "/attempt/number",
+          "expect": {
+            "equals": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "warm-cold-07",
+      "operation": "env.latency",
+      "input": {
+        "correlationId": "warm-task-07",
+        "requestId": {
+          "$binding": "warm-request-1-07"
+        },
+        "taskId": {
+          "$binding": "warm-task-07"
+        },
+        "series": "cold"
+      },
+      "retain": "/worker/identities/0/processId",
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "observed"
+          }
+        },
+        {
+          "pointer": "/elapsedMs",
+          "expect": {
+            "present": true
+          }
+        },
+        {
+          "pointer": "/worker/state",
+          "expect": {
+            "equals": "first_observed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "warm-cold-own-07",
+      "operation": "env.latency",
+      "input": {
+        "correlationId": "warm-task-07",
+        "requestId": {
+          "$binding": "warm-request-1-07"
+        },
+        "taskId": {
+          "$binding": "warm-task-07"
+        },
+        "series": "cold-task-07"
+      },
+      "retain": "/worker/identities/0/processId",
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "observed"
+          }
+        },
+        {
+          "pointer": "/elapsedMs",
+          "expect": {
+            "present": true
+          }
+        },
+        {
+          "pointer": "/worker/state",
+          "expect": {
+            "equals": "first_observed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "warm-answer-1-07",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "warm-request-1-07"
+        },
+        "actions": [
+          {
+            "say": "Turn 1 done."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "warm-ended-1-07",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "warm-task-07"
+        },
+        "attemptId": {
+          "$binding": "warm-attempt-1-07",
+          "pointer": "/attempt/attemptId"
+        },
+        "timeoutMs": 10000
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "warm-task-08",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "warm-task-08",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "warm-task-08",
+                "goal": {
+                  "statement": "Answer each turn briefly and wait for the next one.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed",
+                "standing": true
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId",
+        "correlationId": "warm-task-08"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "warm-request-1-08",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "warm-task-08" },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "warm-attempt-1-08",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "warm-task-08"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/endedAt",
+          "expect": {
+            "present": false
+          }
+        },
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "present": false
+          }
+        },
+        {
+          "pointer": "/attempt/number",
+          "expect": {
+            "equals": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "warm-cold-08",
+      "operation": "env.latency",
+      "input": {
+        "correlationId": "warm-task-08",
+        "requestId": {
+          "$binding": "warm-request-1-08"
+        },
+        "taskId": {
+          "$binding": "warm-task-08"
+        },
+        "series": "cold"
+      },
+      "retain": "/worker/identities/0/processId",
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "observed"
+          }
+        },
+        {
+          "pointer": "/elapsedMs",
+          "expect": {
+            "present": true
+          }
+        },
+        {
+          "pointer": "/worker/state",
+          "expect": {
+            "equals": "first_observed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "warm-cold-own-08",
+      "operation": "env.latency",
+      "input": {
+        "correlationId": "warm-task-08",
+        "requestId": {
+          "$binding": "warm-request-1-08"
+        },
+        "taskId": {
+          "$binding": "warm-task-08"
+        },
+        "series": "cold-task-08"
+      },
+      "retain": "/worker/identities/0/processId",
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "observed"
+          }
+        },
+        {
+          "pointer": "/elapsedMs",
+          "expect": {
+            "present": true
+          }
+        },
+        {
+          "pointer": "/worker/state",
+          "expect": {
+            "equals": "first_observed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "warm-answer-1-08",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "warm-request-1-08"
+        },
+        "actions": [
+          {
+            "say": "Turn 1 done."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "warm-ended-1-08",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "warm-task-08"
+        },
+        "attemptId": {
+          "$binding": "warm-attempt-1-08",
+          "pointer": "/attempt/attemptId"
+        },
+        "timeoutMs": 10000
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "warm-task-09",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "warm-task-09",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "warm-task-09",
+                "goal": {
+                  "statement": "Answer each turn briefly and wait for the next one.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed",
+                "standing": true
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId",
+        "correlationId": "warm-task-09"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "warm-request-1-09",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "warm-task-09" },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "warm-attempt-1-09",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "warm-task-09"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/endedAt",
+          "expect": {
+            "present": false
+          }
+        },
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "present": false
+          }
+        },
+        {
+          "pointer": "/attempt/number",
+          "expect": {
+            "equals": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "warm-cold-09",
+      "operation": "env.latency",
+      "input": {
+        "correlationId": "warm-task-09",
+        "requestId": {
+          "$binding": "warm-request-1-09"
+        },
+        "taskId": {
+          "$binding": "warm-task-09"
+        },
+        "series": "cold"
+      },
+      "retain": "/worker/identities/0/processId",
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "observed"
+          }
+        },
+        {
+          "pointer": "/elapsedMs",
+          "expect": {
+            "present": true
+          }
+        },
+        {
+          "pointer": "/worker/state",
+          "expect": {
+            "equals": "first_observed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "warm-cold-own-09",
+      "operation": "env.latency",
+      "input": {
+        "correlationId": "warm-task-09",
+        "requestId": {
+          "$binding": "warm-request-1-09"
+        },
+        "taskId": {
+          "$binding": "warm-task-09"
+        },
+        "series": "cold-task-09"
+      },
+      "retain": "/worker/identities/0/processId",
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "observed"
+          }
+        },
+        {
+          "pointer": "/elapsedMs",
+          "expect": {
+            "present": true
+          }
+        },
+        {
+          "pointer": "/worker/state",
+          "expect": {
+            "equals": "first_observed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "warm-answer-1-09",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "warm-request-1-09"
+        },
+        "actions": [
+          {
+            "say": "Turn 1 done."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "warm-ended-1-09",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "warm-task-09"
+        },
+        "attemptId": {
+          "$binding": "warm-attempt-1-09",
+          "pointer": "/attempt/attemptId"
+        },
+        "timeoutMs": 10000
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    }
+  ]
+}

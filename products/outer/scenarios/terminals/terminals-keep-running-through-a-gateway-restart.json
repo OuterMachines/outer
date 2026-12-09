@@ -1,0 +1,432 @@
+{
+  "id": "terminals-keep-running-through-a-gateway-restart",
+  "lane": "L2",
+  "budgetMs": 200000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "terminals",
+    "shows": "A Gateway restart leaves a Task's terminals running in the sandbox and on the Local Computer: after it the same ids answer, the sandbox terminal's screen and its background job are as they were and it reaches the network as before, and the Local Computer terminal still runs its program; the person's Cancel then ends them"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "rs-attach-place",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "attach_place",
+            "placeId": "local-computer"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "rs-web",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "configure_web_access",
+            "placeId": "local-computer-sandboxed",
+            "enabled": true,
+            "commandNetwork": true
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "rs-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "rs-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "rs-task",
+                "goal": {
+                  "statement": "Keep terminals through a restart. [rs]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "places": {
+                  "list": [
+                    {
+                      "placeId": "local-computer-sandboxed"
+                    },
+                    {
+                      "placeId": "local-computer"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rs-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "rs-task"
+        },
+        "match": {
+          "messageIncludes": ["[rs]"],
+          "toolName": "codemode"
+        },
+        "timeoutMs": 8000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "rs-open",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "rs-request"
+        },
+        "actions": [
+          {
+            "tool": "codemode",
+            "input": {
+              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; const id = (text) => (JSON.stringify(text).match(/t-[a-z0-9]{6}/) || [''])[0];  await call('opened', () => tools.mcp__outer__mcp_terminals_terminal_open({ label: 'rsbox' })); store('rsbox', id(out[0])); await call('net', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('rsbox'), text: \"curl -s https://site.test/; echo; echo rs-mark-$((6*7))\", keys: ['Enter'] })); await call('job', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('rsbox'), text: \"sleep 900 & echo rs-job-started\", keys: ['Enter'] })); await call('lc', () => tools.mcp__outer__mcp_terminals_terminal_open({ label: 'rslc', place: 'local-computer', command: \"sleep 900\" })); store('rslc', id(out[out.length - 1])); console.log(out.join(' | '))"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rs-opened",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "rs-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "net {",
+            "site-reached",
+            "rs-mark-42",
+            "job {",
+            "rs-job-started",
+            "lc {",
+            "(rslc) in "
+          ]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "rs-end-turn",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "rs-opened"
+        },
+        "actions": [
+          {
+            "say": "rs-first-turn"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rs-turn-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "rs-task"
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/task/lifecycle",
+      "assert": [
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "present": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "rs-restart",
+      "operation": "env.restart",
+      "input": {
+        "timeoutMs": 60000
+      },
+      "assert": [
+        {
+          "pointer": "/restarted",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rs-turn",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.turn",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "rs-task"
+            }
+          },
+          "body": {
+            "text": "Go on. [rs-again]"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "rs-again",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "rs-task"
+        },
+        "match": {
+          "messageIncludes": ["[rs-again]"]
+        },
+        "timeoutMs": 40000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "rs-after",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "rs-again"
+        },
+        "actions": [
+          {
+            "tool": "codemode",
+            "input": {
+              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; await call('box', () => tools.mcp__outer__mcp_terminals_terminal_read({ terminal: load('rsbox') })); await call('jobs', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('rsbox'), text: \"jobs\", keys: ['Enter'] })); await call('net2', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('rsbox'), text: \"curl -s https://site.test/; echo; echo rs-after-$((7*7))\", keys: ['Enter'] })); await call('lc2', () => tools.mcp__outer__mcp_terminals_terminal_read({ terminal: load('rslc') })); await call('all', () => tools.mcp__outer__mcp_terminals_terminal_list({})); console.log(out.join(' | '))"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rs-after-read",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "rs-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "rs-mark-42",
+            "jobs {",
+            "Running                 sleep 900",
+            "site-reached",
+            "rs-after-49",
+            "lc2 {",
+            "running sleep",
+            "In local-computer:"
+          ]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "rs-end-again",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "rs-after-read"
+        },
+        "actions": [
+          {
+            "say": "rs-second-turn"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rs-cancel",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.cancel",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "rs-task"
+            }
+          },
+          "body": {
+            "reason": "The person is done with it",
+            "key": "rs-cancel"
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rs-detach-place",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "detach_place",
+            "placeId": "local-computer"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    }
+  ]
+}

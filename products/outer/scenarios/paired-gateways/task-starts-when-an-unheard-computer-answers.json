@@ -1,0 +1,440 @@
+{
+  "id": "task-starts-when-an-unheard-computer-answers",
+  "lane": "L2",
+  "budgetMs": 300000,
+  "prerequisites": [
+    "The paired configure unit and the prepare-space setup have completed; both Gateways use isolated roots and the same scripted model server"
+  ],
+  "artifacts": {
+    "suite": "paired-gateways",
+    "shows": "After a first Task has run in second's sandbox, a Task made on first for that sandbox while the two cannot reach each other reaches the model at once, thinking on first, the Space's manager computer; its command in second's sandbox does not run while the link is cut, and once the link is back the same command runs there",
+    "guards": "Before 2026-11-14 the request to run such a Task was sent the moment the other computer answered, was refused because first had to hear its paired computers again before acting for the Task, and was not sent again when first had: the Task read \"Waiting on <computer>\" until the queued request's own backoff came due, minutes later"
+  },
+  "requires": ["paired-space-id", "paired-second-computer", "harness"],
+  "setup": "paired-gateways/prepare-space",
+  "steps": [
+    {
+      "id": "uca-second-offers-arrive",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "users.me.spaces.executionSettings.get",
+          "input": {
+            "path": {
+              "spaceSlug": "scenarios"
+            }
+          },
+          "select": "/data/places",
+          "filter": {
+            "pointer": "/computer/computerId",
+            "equals": {
+              "$binding": "paired-second-computer"
+            }
+          }
+        },
+        "pointer": "/0/placeId",
+        "expect": {
+          "equals": "local-computer-sandboxed"
+        },
+        "timeoutMs": 25000,
+        "retryStatuses": [404, 409, 503]
+      },
+      "assert": [
+        {
+          "pointer": "/0/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "uca-first-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "uca-first-task",
+            "space": {
+              "$binding": "paired-space-id"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "uca-first-task",
+                "goal": {
+                  "statement": "uca first runs on second while the two reach each other.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": {
+                  "$concat": [
+                    "local-computer-sandboxed@",
+                    {
+                      "$binding": "paired-second-computer"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "uca-first-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "uca-first-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "uca first runs on second while the two reach each other."
+          ],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 60000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ],
+      "gateway": "second"
+    },
+    {
+      "id": "uca-first-answers",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "uca-first-request"
+        },
+        "actions": [
+          {
+            "say": "uca first ran on second."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "uca-cut",
+      "operation": "env.link",
+      "input": {
+        "state": "cut"
+      },
+      "retain": "/state",
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "cut"
+          }
+        }
+      ]
+    },
+    {
+      "id": "uca-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "uca-task",
+            "space": {
+              "$binding": "paired-space-id"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "uca-task",
+                "goal": {
+                  "statement": "uca runs on second once second answers again.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": {
+                  "$concat": [
+                    "local-computer-sandboxed@",
+                    {
+                      "$binding": "paired-second-computer"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "uca-request-while-cut",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "uca-task"
+        },
+        "match": {
+          "messageIncludes": ["uca runs on second once second answers again."],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "uca-call-while-cut",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "uca-request-while-cut"
+        },
+        "actions": [
+          {
+            "shell": "echo uca-call-$((6*7))"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "uca-request-after-call",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "uca-task"
+        },
+        "match": {
+          "messageIncludes": ["uca runs on second once second answers again."],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 90000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "uca-call-did-not-run",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "uca-task"
+        },
+        "match": {
+          "messageIncludes": ["uca-call-42"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 3000
+      },
+      "assert": [
+        {
+          "pointer": "/error/code",
+          "expect": {
+            "equals": "deadline_exceeded"
+          }
+        }
+      ],
+      "expectError": "deadline_exceeded"
+    },
+    {
+      "id": "uca-restored",
+      "operation": "env.link",
+      "input": {
+        "state": "restored"
+      },
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "restored"
+          }
+        }
+      ]
+    },
+    {
+      "id": "uca-call-again",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "uca-request-after-call"
+        },
+        "actions": [
+          {
+            "shell": "echo uca-call-$((6*7))"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "uca-request-ran",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "uca-task"
+        },
+        "match": {
+          "messageIncludes": ["uca-call-42"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 90000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "uca-answers",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "uca-request-ran"
+        },
+        "actions": [
+          {
+            "say": "uca ran on second."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "uca-placed-on-second",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "uca-task"
+              }
+            }
+          },
+          "select": "/data/task/attempts/0"
+        },
+        "pointer": "/status",
+        "expect": {
+          "equals": "completed"
+        },
+        "timeoutMs": 60000,
+        "retryStatuses": [404, 409, 503]
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "completed"
+          }
+        },
+        {
+          "pointer": "/place/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,73 @@
+{
+  "$schema": "https://json.schemastore.org/package.json",
+  "name": "@outermachines/flauxde",
+  "version": "0.1.3",
+  "private": true,
+  "type": "module",
+  "description": "A fake model server for testing coding agents: it speaks Anthropic Messages, OpenAI Responses and Chat Completions, and every reply is scripted.",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/OuterMachines/flauxde.git"
+  },
+  "homepage": "https://github.com/OuterMachines/flauxde#readme",
+  "bugs": {
+    "url": "https://github.com/OuterMachines/flauxde/issues"
+  },
+  "keywords": [
+    "anthropic",
+    "openai",
+    "mock",
+    "fake",
+    "testing",
+    "coding-agents",
+    "claude-code",
+    "codex",
+    "opencode"
+  ],
+  "bin": {
+    "flauxde": "./src/cli.ts"
+  },
+  "imports": {
+    "#flauxde/manifest": "./package.json",
+    "#flauxde/*": "./src/*.ts"
+  },
+  "exports": {
+    ".": {
+      "types": "./src/client.ts",
+      "development": "./src/client.ts",
+      "default": "./src/client.ts"
+    },
+    "./server": {
+      "types": "./src/server.ts",
+      "development": "./src/server.ts",
+      "default": "./src/server.ts"
+    },
+    "./transcription": {
+      "types": "./src/transcription.ts",
+      "development": "./src/transcription.ts",
+      "default": "./src/transcription.ts"
+    },
+    "./cursor-agent": {
+      "types": "./src/cursor-agent.ts",
+      "development": "./src/cursor-agent.ts",
+      "default": "./src/cursor-agent.ts"
+    },
+    "./realtime-call": {
+      "types": "./src/realtime-call.ts",
+      "development": "./src/realtime-call.ts",
+      "default": "./src/realtime-call.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "effect-tsgo tsrs --noEmit"
+  },
+  "dependencies": {
+    "@effect/platform-bun": "catalog:",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@anthropic-ai/sdk": "catalog:",
+    "openai": "7.19.0"
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "paths": {
+      "#terminals/*": ["./src/*.ts"],
+      "#terminals-manifest": ["./package.json"],
+      "#terminals-scenarios/*": ["./scenarios/*.ts"]
+    },
+    "types": ["bun"]
+  },
+  "include": ["src/**/*.ts", "scenarios/**/*.ts", "vitest.config.ts"]
+}

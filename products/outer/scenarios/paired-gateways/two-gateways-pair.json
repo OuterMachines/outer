@@ -1,0 +1,152 @@
+{
+  "id": "two-gateways-pair",
+  "lane": "L1",
+  "budgetMs": 30000,
+  "prerequisites": [
+    "The paired configure unit has completed; both Gateways use isolated roots and the same scripted model server"
+  ],
+  "artifacts": {
+    "suite": "paired-gateways",
+    "shows": "Both public pairing rosters list the distinct other computer as an active computer of this person."
+  },
+  "requires": ["harness"],
+  "steps": [
+    {
+      "id": "first-pair-info",
+      "operation": "api.get",
+      "input": {
+        "path": "/gateway/v1/computers/pair/info",
+        "select": "/data/data"
+      },
+      "assert": [
+        {
+          "pointer": "/computer/identity/computerId",
+          "expect": {
+            "present": true
+          }
+        },
+        {
+          "pointer": "/contextIdentityId",
+          "expect": {
+            "present": true
+          }
+        }
+      ],
+      "gateway": "first"
+    },
+    {
+      "id": "second-pair-info",
+      "operation": "api.get",
+      "input": {
+        "path": "/gateway/v1/computers/pair/info",
+        "select": "/data/data"
+      },
+      "assert": [
+        {
+          "pointer": "/computer/identity/computerId",
+          "expect": {
+            "present": true
+          }
+        },
+        {
+          "pointer": "/contextIdentityId",
+          "expect": {
+            "present": true
+          }
+        },
+        {
+          "pointer": "/contextIdentityId",
+          "expect": {
+            "equals": {
+              "$binding": "first-pair-info",
+              "pointer": "/contextIdentityId"
+            }
+          }
+        }
+      ],
+      "gateway": "second"
+    },
+    {
+      "id": "first-roster",
+      "operation": "api.get",
+      "input": {
+        "path": "/gateway/v1/computers/pair",
+        "select": "/data/data"
+      },
+      "assert": [
+        {
+          "pointer": "/computers/*/computer/identity/computerId",
+          "expect": {
+            "noneEquals": {
+              "$binding": "first-pair-info",
+              "pointer": "/computer/identity/computerId"
+            }
+          }
+        },
+        {
+          "pointer": "/computers",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/computers/0/status",
+          "expect": {
+            "equals": "active"
+          }
+        },
+        {
+          "pointer": "/computers/0/computer/identity/computerId",
+          "expect": {
+            "equals": {
+              "$binding": "second-pair-info",
+              "pointer": "/computer/identity/computerId"
+            }
+          }
+        }
+      ],
+      "gateway": "first"
+    },
+    {
+      "id": "second-roster",
+      "operation": "api.get",
+      "input": {
+        "path": "/gateway/v1/computers/pair",
+        "select": "/data/data"
+      },
+      "assert": [
+        {
+          "pointer": "/computers/*/computer/identity/computerId",
+          "expect": {
+            "noneEquals": {
+              "$binding": "second-pair-info",
+              "pointer": "/computer/identity/computerId"
+            }
+          }
+        },
+        {
+          "pointer": "/computers",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/computers/0/status",
+          "expect": {
+            "equals": "active"
+          }
+        },
+        {
+          "pointer": "/computers/0/computer/identity/computerId",
+          "expect": {
+            "equals": {
+              "$binding": "first-pair-info",
+              "pointer": "/computer/identity/computerId"
+            }
+          }
+        }
+      ],
+      "gateway": "second"
+    }
+  ]
+}

@@ -1,0 +1,265 @@
+{
+  "id": "budget-ends-attempt",
+  "lane": "L2",
+  "budgetMs": 90000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "core",
+    "shows": "A time budget that runs out while the model request is still pending ends the Attempt failed and closes the Task failed with failure class budget_exhausted; a model reply that arrives afterwards changes nothing and nothing asks the model again"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "budget-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "budget-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "budget-task",
+                "goal": {
+                  "statement": "Answer when the scripted reply arrives.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed",
+                "budgets": {
+                  "time": 5
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "budget-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "budget-task" },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "budget-running",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "budget-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/endedAt",
+          "expect": {
+            "present": false
+          }
+        },
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "present": false
+          }
+        },
+        {
+          "pointer": "/attempt/number",
+          "expect": {
+            "equals": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "budget-failed",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "settled": true,
+        "taskId": {
+          "$binding": "budget-task"
+        },
+        "timeoutMs": 45000
+      },
+      "assert": [
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "equals": "failed"
+          }
+        },
+        {
+          "pointer": "/attempt/outcome",
+          "expect": {
+            "equals": "failed"
+          }
+        },
+        {
+          "pointer": "/attempt/attemptId",
+          "expect": {
+            "equals": {
+              "$binding": "budget-running",
+              "pointer": "/attempt/attemptId"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "budget-public",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "budget-task"
+            }
+          }
+        },
+        "select": "/data/task"
+      },
+      "retain": "/status",
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "failed"
+          }
+        },
+        {
+          "pointer": "/settlement/failureClass",
+          "expect": {
+            "equals": "budget_exhausted"
+          }
+        },
+        {
+          "pointer": "/settlement/terminalOutcome/kind",
+          "expect": {
+            "equals": "failed"
+          }
+        },
+        {
+          "pointer": "/attempts",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "budget-late-reply",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "budget-request"
+        },
+        "actions": [
+          {
+            "say": "This reply arrived after the budget ran out."
+          }
+        ]
+      },
+      "acceptError": "operation_failed",
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "oneOf": [true, null]
+          }
+        },
+        {
+          "pointer": "/error/code",
+          "expect": {
+            "oneOf": [null, "operation_failed"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "budget-no-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "budget-task" },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 300
+      },
+      "expectError": "deadline_exceeded",
+      "assert": [
+        {
+          "pointer": "/error/code",
+          "expect": {
+            "equals": "deadline_exceeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "budget-final",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "budget-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "equals": "failed"
+          }
+        },
+        {
+          "pointer": "/attempt/outcome",
+          "expect": {
+            "equals": "failed"
+          }
+        }
+      ]
+    }
+  ]
+}

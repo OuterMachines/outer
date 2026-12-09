@@ -1,0 +1,196 @@
+{
+  "id": "program-checks-its-draft-and-drafts-again",
+  "lane": "L1",
+  "budgetMs": 30000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "programs",
+    "shows": "A program has its draft checked by a program child; the failed check wakes it, and it writes the next draft and has that checked, keeping its count between Attempts; it settles once a check passes"
+  },
+  "requires": ["space"],
+  "steps": [
+    {
+      "id": "draft-full-access",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "configure_place_permissions",
+            "placeId": "local-computer-sandboxed",
+            "choice": "full_access",
+            "commandRules": []
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "draft-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "draft-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "draft-task",
+                "goal": {
+                  "statement": "Draft until a check passes.",
+                  "details": null
+                },
+                "executor": {
+                  "kind": "program",
+                  "language": "code_mode",
+                  "source": "const CHECK = \"case \\\"$OUTER_TASK_INPUT\\\" in\\n  *\\\"Draft 2\\\"*) printf 'The second draft stands.' ;;\\n  *) printf 'Draft again.'; exit 1 ;;\\nesac\";\nconst drafts = (load(\"drafts\") ?? 0) + 1;\nstore(\"drafts\", drafts);\nconst heard = input.dependencyResults.at(-1);\nif (heard !== undefined && heard.outcome === \"succeeded\") return \"Draft \" + (drafts - 1) + \" passed its check\";\nconst made = await tools.tool.tool.create_task({ nodes: [{ key: \"check-\" + drafts, goal: { statement: \"Pass only the second draft.\", details: \"Draft \" + drafts }, executor: { kind: \"program\", language: \"shell\", source: CHECK }, place: \"local-computer-sandboxed\" }] });\nif (!made.ok) throw new Error(JSON.stringify(made.error));\nreturn \"Draft \" + drafts + \" is being checked\";"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "draft-terminal",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "settled": true,
+        "taskId": {
+          "$binding": "draft-task"
+        },
+        "timeoutMs": 28000
+      },
+      "assert": [
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "draft-result",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "draft-task"
+            }
+          }
+        },
+        "select": "/data/task/settlement/terminalOutcome/summary"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "Draft 2 passed its check"
+          }
+        }
+      ]
+    },
+    {
+      "id": "draft-attempts",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "draft-task"
+            }
+          }
+        },
+        "select": "/data/task/attempts"
+      },
+      "retain": "/*/attemptId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 3
+          }
+        },
+        {
+          "pointer": "/0/settlement/terminalOutcome/summary",
+          "expect": {
+            "equals": "Draft 1 is being checked"
+          }
+        },
+        {
+          "pointer": "/1/dependencyResults",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/1/settlement/terminalOutcome/summary",
+          "expect": {
+            "equals": "Draft 2 is being checked"
+          }
+        },
+        {
+          "pointer": "/2/dependencyResults",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "draft-checks",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "draft-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/dependencies/taskIds",
+          "expect": {
+            "length": 2
+          }
+        }
+      ]
+    }
+  ]
+}

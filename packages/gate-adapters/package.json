@@ -1,0 +1,71 @@
+{
+  "$schema": "https://json.schemastore.org/package.json",
+  "name": "@outer/gate-adapters",
+  "version": "0.10.0",
+  "type": "module",
+  "description": "Concrete Gateway SDK adapters for databases, analytics, and observability.",
+  "license": "Apache-2.0",
+  "scripts": {
+    "typecheck": "effect-tsgo tsrs --noEmit",
+    "build": "bun -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && effect-tsgo tsrs --declaration"
+  },
+  "exports": {
+    "./sqlite": {
+      "types": "./src/sqlite.ts",
+      "development": "./src/sqlite.ts",
+      "default": "./dist/sqlite.js"
+    },
+    "./opentelemetry": {
+      "types": "./src/opentelemetry.ts",
+      "development": "./src/opentelemetry.ts",
+      "default": "./dist/opentelemetry.js"
+    }
+  },
+  "files": [
+    "LICENSE",
+    "NOTICE",
+    "dist"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "exports": {
+      "./sqlite": {
+        "types": "./dist/sqlite.d.ts",
+        "default": "./dist/sqlite.js"
+      },
+      "./opentelemetry": {
+        "types": "./dist/opentelemetry.d.ts",
+        "default": "./dist/opentelemetry.js"
+      }
+    }
+  },
+  "dependencies": {
+    "@outer/effect-drizzle-sqlite": "workspace:*",
+    "@outer/effect-sqlite-bun": "workspace:*",
+    "@outer/gate": "workspace:*",
+    "@effect/platform-bun": "catalog:",
+    "@effect/opentelemetry": "catalog:",
+    "@opentelemetry/api": "^1.9.0",
+    "@opentelemetry/api-logs": "^0.223.2",
+    "@opentelemetry/exporter-trace-otlp-http": "^0.223.2",
+    "@opentelemetry/resources": "^2.12.1",
+    "@opentelemetry/sdk-logs": "^0.223.2",
+    "@opentelemetry/sdk-trace-base": "^2.12.1",
+    "@opentelemetry/sdk-trace-node": "^2.12.1",
+    "@opentelemetry/sdk-trace-web": "^2.12.1",
+    "@opentelemetry/semantic-conventions": "^1.40.0",
+    "drizzle-orm": "catalog:",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "typescript": "catalog:"
+  },
+  "imports": {
+    "#gate-adapters/*": {
+      "types": "./src/*.ts",
+      "development": "./src/*.ts",
+      "default": "./dist/*.js"
+    }
+  }
+}

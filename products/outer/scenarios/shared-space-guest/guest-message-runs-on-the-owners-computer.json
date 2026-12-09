@@ -1,0 +1,321 @@
+{
+  "id": "guest-message-runs-on-the-owners-computer",
+  "lane": "L2",
+  "budgetMs": 90000,
+  "prerequisites": [
+    "guest-joins-with-an-invite has had the guest join guest-room from their own Gateway, which made the room one conversation for both people"
+  ],
+  "artifacts": {
+    "suite": "shared-space-guest",
+    "shows": "A message the guest types into the room on their own Gateway lands in the room's one conversation and reaches the model from the owner's computer, naming the guest as its sender. The agent's answer reaches the guest's transcript and the owner's alike, the turn's Attempt ran in the owner's sandbox, and the guest's Gateway holds no Task of the room."
+  },
+  "requires": ["harness", "gj-room", "gj-guest"],
+  "setup": "shared-space-guest/guest-joins-with-an-invite",
+  "steps": [
+    {
+      "id": "gm-tree",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "spaces.personalTree.get",
+        "select": "/data/root/children",
+        "filter": {
+          "pointer": "/spaceRef/spaceId",
+          "equals": {
+            "$binding": "gj-room"
+          }
+        }
+      },
+      "gateway": "guest",
+      "retain": "/0/mountRef",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "gm-thread",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "internal.spaceThread.snapshot",
+        "input": {
+          "body": {
+            "scope": {
+              "kind": "space",
+              "treeOwner": {
+                "$binding": "gm-tree",
+                "pointer": "/treeOwner"
+              },
+              "mountRef": {
+                "$binding": "gm-tree"
+              },
+              "includeDescendants": true
+            }
+          }
+        },
+        "select": "/data/groupConversation"
+      },
+      "gateway": "guest",
+      "assert": [
+        {
+          "pointer": "/rootRef/taskId",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "gm-guest-says",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "turns.submit",
+        "input": {
+          "body": {
+            "idempotencyKey": "gm-guest-says",
+            "to": {
+              "kind": "space",
+              "spaceId": {
+                "$binding": "gj-room"
+              }
+            },
+            "submission": {
+              "kind": "prompt",
+              "parts": [
+                {
+                  "kind": "text",
+                  "text": "Thanks for having me. [gm-guest]"
+                }
+              ]
+            },
+            "requestedAt": "2026-11-09T00:00:00.000Z"
+          }
+        },
+        "select": "/data/outcome"
+      },
+      "gateway": "guest",
+      "assert": [
+        {
+          "pointer": "/kind",
+          "expect": {
+            "equals": "task_steered"
+          }
+        },
+        {
+          "pointer": "/taskId",
+          "expect": {
+            "equals": {
+              "$binding": "gm-thread",
+              "pointer": "/rootRef/taskId"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "gm-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": [
+            "[gm-guest]",
+            {
+              "$concat": [
+                "From: \"Robin\" (id ",
+                {
+                  "$binding": "gj-guest",
+                  "pointer": "/contextIdentity/contextIdentityId"
+                },
+                ")"
+              ]
+            }
+          ],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/gateway",
+          "expect": {
+            "equals": "first"
+          }
+        },
+        {
+          "pointer": "/0/taskId",
+          "expect": {
+            "equals": {
+              "$binding": "gm-thread",
+              "pointer": "/rootRef/taskId"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "gm-agent-answers",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "gm-request",
+          "pointer": "/requestId"
+        },
+        "actions": [
+          {
+            "tool": "send_message",
+            "input": {
+              "text": "Welcome, guest. [gm-agent]"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "gm-turn-ends",
+      "operation": "model.respond",
+      "input": {
+        "taskId": {
+          "$binding": "gm-thread",
+          "pointer": "/rootRef/taskId"
+        },
+        "actions": [
+          {
+            "say": "Answered the guest."
+          }
+        ],
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "gm-guest-transcript",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.transcript",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "gm-thread",
+              "pointer": "/rootRef/taskId"
+            }
+          }
+        },
+        "select": "/data/items/*/summary"
+      },
+      "gateway": "guest",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "contains": "Said: Thanks for having me. [gm-guest]"
+          }
+        },
+        {
+          "pointer": "",
+          "expect": {
+            "contains": "Sent: Welcome, guest. [gm-agent]"
+          }
+        }
+      ],
+      "retain": "/0"
+    },
+    {
+      "id": "gm-owner-transcript",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.transcript",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "gm-thread",
+              "pointer": "/rootRef/taskId"
+            }
+          }
+        },
+        "select": "/data/items/*/summary"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "contains": "Said: Thanks for having me. [gm-guest]"
+          }
+        },
+        {
+          "pointer": "",
+          "expect": {
+            "contains": "Sent: Welcome, guest. [gm-agent]"
+          }
+        }
+      ],
+      "retain": "/0"
+    },
+    {
+      "id": "gm-ran-in-the-sandbox",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "gm-thread",
+          "pointer": "/rootRef/taskId"
+        }
+      },
+      "retain": "/attempt/placeId",
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "gm-guest-holds-none",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.list",
+        "select": "/data/task/*/spaceRef/spaceId"
+      },
+      "gateway": "guest",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "noneEquals": {
+              "$binding": "gj-room"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,513 @@
+{
+  "id": "joined-place-and-its-process-outlive-a-restart",
+  "lane": "L2",
+  "budgetMs": 230000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment",
+    "The join-a-runner setup unit has joined the runner ci-1 to the Space as the place widgets run 4242"
+  ],
+  "artifacts": {
+    "suite": "joined-places",
+    "shows": "A Task leaves a process running on the joined CI runner; after a Gateway restart the runner reconnects with its credential, the place is running in the Space's settings again, and a new Task's command there finds the process still alive"
+  },
+  "requires": ["space", "harness", "js-place", "js-token"],
+  "setup": "joined-places/join-a-runner",
+  "steps": [
+    {
+      "id": "jg-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "jg-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "jg-task",
+                "goal": {
+                  "statement": "Start a process on the joined machine. [jg]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "places": {
+                  "list": [
+                    {
+                      "placeId": "local-computer-sandboxed"
+                    },
+                    {
+                      "placeId": {
+                        "$binding": "js-place"
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "jg-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "jg-task"
+        },
+        "match": {
+          "messageIncludes": ["[jg]"],
+          "toolName": "bash"
+        },
+        "timeoutMs": 8000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "jg-start",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "jg-request"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "nohup sleep 3171 >/dev/null 2>&1 & echo $! > ../jg-sleeper.pid; echo jg-$(echo started)-$(cat ../jg-sleeper.pid)",
+              "place": {
+                "$binding": "js-place"
+              }
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "jg-started",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "jg-task"
+        },
+        "match": {
+          "messageIncludes": ["jg-started-"]
+        },
+        "timeoutMs": 15000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "jg-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "jg-started"
+        },
+        "actions": [
+          {
+            "say": "jg-done"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "jg-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "jg-task"
+        },
+        "timeoutMs": 6000
+      },
+      "retain": "/task/lifecycle",
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    },
+    {
+      "id": "jg-restart",
+      "operation": "env.restart",
+      "input": {
+        "timeoutMs": 60000
+      },
+      "retain": "/restarted",
+      "assert": [
+        {
+          "pointer": "/restarted",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "jg-back",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "users.me.spaces.placeTokens.list",
+          "input": {
+            "path": {
+              "spaceSlug": "scenarios"
+            }
+          },
+          "select": "/data/tokens",
+          "filter": {
+            "pointer": "/tokenId",
+            "equals": {
+              "$binding": "js-token",
+              "pointer": "/token/tokenId"
+            }
+          }
+        },
+        "pointer": "/0/placesRunning",
+        "expect": {
+          "equals": 1
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/placesRunning",
+      "assert": [
+        {
+          "pointer": "/0/placesRunning",
+          "expect": {
+            "equals": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "jg-settings",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "users.me.spaces.executionSettings.get",
+          "input": {
+            "path": {
+              "spaceSlug": "scenarios"
+            }
+          },
+          "select": "/data/places",
+          "filter": {
+            "pointer": "/placeId",
+            "equals": {
+              "$binding": "js-place"
+            }
+          }
+        },
+        "pointer": "/0/joined/state",
+        "expect": {
+          "equals": "running"
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/joined/state",
+      "assert": [
+        {
+          "pointer": "/0/joined/state",
+          "expect": {
+            "equals": "running"
+          }
+        }
+      ]
+    },
+    {
+      "id": "jg-runner",
+      "operation": "env.place-runner",
+      "input": {
+        "runner": "ci-1"
+      },
+      "retain": "/state",
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "running"
+          }
+        },
+        {
+          "pointer": "/exitCode",
+          "expect": {
+            "equals": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "jg-reader",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "jg-reader",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "jg-reader",
+                "goal": {
+                  "statement": "Check the process on the joined machine. [jgr]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "places": {
+                  "list": [
+                    {
+                      "placeId": "local-computer-sandboxed"
+                    },
+                    {
+                      "placeId": {
+                        "$binding": "js-place"
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "jg-reader-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "jg-reader"
+        },
+        "match": {
+          "messageIncludes": ["[jgr]"],
+          "toolName": "bash"
+        },
+        "timeoutMs": 8000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "jg-check",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "jg-reader-request"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "kill -0 \"$(cat ../jg-sleeper.pid)\" && echo jg-still-$(echo alive)",
+              "place": {
+                "$binding": "js-place"
+              }
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "jg-alive",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "jg-reader"
+        },
+        "match": {
+          "messageIncludes": ["jg-still-alive"]
+        },
+        "timeoutMs": 15000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "jg-stop",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "jg-alive"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "kill \"$(cat ../jg-sleeper.pid)\" && rm ../jg-sleeper.pid && echo jg-$(echo stopped)",
+              "place": {
+                "$binding": "js-place"
+              }
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "jg-stopped",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "jg-reader"
+        },
+        "match": {
+          "messageIncludes": ["jg-stopped"]
+        },
+        "timeoutMs": 8000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "jg-reader-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "jg-stopped"
+        },
+        "actions": [
+          {
+            "say": "jg-checked"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "jg-reader-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "jg-reader"
+        },
+        "timeoutMs": 6000
+      },
+      "retain": "/task/lifecycle",
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    }
+  ]
+}

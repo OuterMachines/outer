@@ -1,0 +1,331 @@
+{
+  "id": "gateway-restart-does-not-rerun-shell-command",
+  "lane": "L2",
+  "budgetMs": 190000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "programs",
+    "shows": "After a Gateway kill and restart a shell program's command is not run again: the cut-off Attempt ends crashed, the woken Attempt is refused the command, and the Task settles failed with the interrupted text."
+  },
+  "requires": ["space"],
+  "steps": [
+    {
+      "id": "cut-full-access",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "configure_place_permissions",
+            "placeId": "local-computer-sandboxed",
+            "choice": "full_access",
+            "commandRules": []
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "cut-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "cut-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "cut-task",
+                "goal": {
+                  "statement": "Mark once, hold, then report.",
+                  "details": null
+                },
+                "executor": {
+                  "kind": "program",
+                  "language": "shell",
+                  "source": "printf x >> temporary/runs.txt; sleep 12; printf 'held through'"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cut-folder",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "cut-task"
+              }
+            }
+          },
+          "select": "/data/task/folderBindings/primaryFolderId"
+        },
+        "pointer": "",
+        "expect": {
+          "present": true
+        },
+        "timeoutMs": 10000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cut-command-started",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.inspection.history",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "cut-task"
+              }
+            }
+          },
+          "select": "/data/items"
+        },
+        "pointer": "/0/kind",
+        "expect": {
+          "equals": "conversation.tool-intent"
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "/0/kind",
+          "expect": {
+            "equals": "conversation.tool-intent"
+          }
+        }
+      ]
+    },
+    {
+      "id": "cut-marked-once",
+      "operation": "wait",
+      "input": {
+        "kind": "effect",
+        "check": {
+          "kind": "file",
+          "taskId": {
+            "$binding": "cut-task"
+          },
+          "path": {
+            "$concat": ["temporary", "/", "runs.txt"]
+          },
+          "equals": "x"
+        },
+        "timeoutMs": 15000
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "passed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "cut-before",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "cut-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/number",
+          "expect": {
+            "equals": 1
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "cut-gateway",
+      "operation": "env.status",
+      "input": {},
+      "assert": [
+        {
+          "pointer": "/processes/0/state",
+          "expect": {
+            "equals": "running"
+          }
+        }
+      ]
+    },
+    {
+      "id": "cut-kill",
+      "operation": "process.interrupt",
+      "input": {
+        "processId": {
+          "$binding": "cut-gateway",
+          "pointer": "/processes/0/processId"
+        },
+        "signal": "SIGKILL"
+      },
+      "assert": [
+        {
+          "pointer": "/delivered",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cut-restart",
+      "operation": "env.restart",
+      "input": {
+        "timeoutMs": 60000
+      },
+      "assert": [
+        {
+          "pointer": "/restarted",
+          "expect": {
+            "equals": true
+          }
+        },
+        {
+          "pointer": "/commandReplay",
+          "expect": {
+            "equals": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "cut-crashed",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "cut-task"
+        },
+        "attemptId": {
+          "$binding": "cut-before",
+          "pointer": "/attempt/attemptId"
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/outcome",
+          "expect": {
+            "equals": "crashed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "cut-terminal",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "settled": true,
+        "taskId": {
+          "$binding": "cut-task"
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "equals": "failed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "cut-view",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "cut-task"
+            }
+          }
+        },
+        "select": "/data/task"
+      },
+      "retain": "/status",
+      "assert": [
+        {
+          "pointer": "/attempts",
+          "expect": {
+            "length": 2
+          }
+        },
+        {
+          "pointer": "/attempts/0/condition",
+          "expect": {
+            "equals": "crashed"
+          }
+        },
+        {
+          "pointer": "/attempts/1/status",
+          "expect": {
+            "equals": "failed"
+          }
+        },
+        {
+          "pointer": "/settlement/terminalOutcome/summary",
+          "expect": {
+            "equals": "This call was cut off by a crash and may have run; it is not run again. Check whether it took effect before relying on it or asking for it again."
+          }
+        }
+      ]
+    }
+  ]
+}

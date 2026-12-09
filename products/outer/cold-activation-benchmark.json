@@ -1,0 +1,17 @@
+{
+  "schemaVersion": "outer.cold-activation-benchmark.v1",
+  "distributionFile": "products/outer/distribution.json",
+  "distributionRoot": ".",
+  "providers": [
+    {
+      "pluginId": "local-computer",
+      "providerId": "local-computer",
+      "artifactRoot": "capabilities/plugins/local-computer"
+    },
+    {
+      "pluginId": "just-bash",
+      "providerId": "just-bash",
+      "artifactRoot": "capabilities/plugins/just-bash"
+    }
+  ]
+}

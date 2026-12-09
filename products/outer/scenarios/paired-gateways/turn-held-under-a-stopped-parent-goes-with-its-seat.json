@@ -1,0 +1,818 @@
+{
+  "id": "turn-held-under-a-stopped-parent-goes-with-its-seat",
+  "lane": "L2",
+  "budgetMs": 300000,
+  "prerequisites": [
+    "The paired configure unit and the prepare-space setup have completed in a fresh environment"
+  ],
+  "artifacts": {
+    "suite": "paired-gateways",
+    "shows": "A turn queued for a child under a stopped parent follows the Task when first hands the lead to second. Resuming the parent there runs the turn on second once. Handing the lead back and reconnecting both computers does not run the turn again.",
+    "guards": "On 2026-12-06 a turn queued on a Task held under a stopped parent, or behind a gate, stayed in the queue of the computer that handed the Task over: the computer taking the seat never queued it, so the turn never ran and the person's message was lost with nothing shown",
+    "order": "a fresh environment of its own: it moves the Space's Tasks between the two computers"
+  },
+  "requires": [
+    "paired-space-id",
+    "paired-first-computer",
+    "paired-second-computer",
+    "harness"
+  ],
+  "setup": "paired-gateways/prepare-space",
+  "freshEnvironment": true,
+  "steps": [
+    {
+      "id": "hq-rules",
+      "operation": "model.rules",
+      "input": {
+        "rules": [
+          {
+            "id": {
+              "$binding": "harness",
+              "pointer": "/compaction/rule"
+            },
+            "match": {
+              "$binding": "harness",
+              "pointer": "/compaction/request"
+            },
+            "actions": [
+              {
+                "say": {
+                  "$binding": "harness",
+                  "pointer": "/compaction/reply"
+                }
+              }
+            ]
+          },
+          {
+            "id": "greeting",
+            "match": {
+              "messageIncludes": ["space-first-started"]
+            },
+            "actions": [
+              {
+                "say": "Hello."
+              }
+            ]
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/configured",
+          "expect": {
+            "equals": 2
+          }
+        }
+      ]
+    },
+    {
+      "id": "hq-tree",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "hq-tree",
+            "space": {
+              "$binding": "paired-space-id"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "hq-parent",
+                "goal": {
+                  "statement": "Parent waits for its child. [hq-parent]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "children": [
+                  {
+                    "key": "hq-child",
+                    "goal": {
+                      "statement": "Child waits for word. [hq-child]",
+                      "details": null
+                    },
+                    "executionSelection": {
+                      "$binding": "harness",
+                      "pointer": "/selection"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "select": "/data/created"
+      },
+      "retain": "",
+      "assert": [
+        {
+          "pointer": "/1/taskId",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "hq-child-req",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "hq-tree",
+          "pointer": "/1/taskId"
+        },
+        "match": {
+          "messageIncludes": ["[hq-child]"]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "hq-child-ans",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "hq-child-req"
+        },
+        "actions": [
+          {
+            "say": "Child waits."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "hq-parent-req",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "hq-tree",
+          "pointer": "/0/taskId"
+        },
+        "match": {
+          "messageIncludes": ["[hq-parent]"]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "hq-parent-stop",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.stop",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "hq-tree",
+              "pointer": "/0/taskId"
+            }
+          },
+          "body": {
+            "reason": "Hold the child",
+            "key": "hq-parent-stop"
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "hq-stopped",
+      "operation": "wait",
+      "input": {
+        "kind": "log",
+        "match": "tm-nothing-logs-this",
+        "timeoutMs": 3000
+      },
+      "expectError": "deadline_exceeded",
+      "assert": [
+        {
+          "pointer": "/error",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "hq-child-turn",
+      "gateway": "first",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.turn",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "hq-tree",
+              "pointer": "/1/taskId"
+            }
+          },
+          "body": {
+            "text": "While your parent is stopped hq-held-turn",
+            "key": "hq-child-turn"
+          }
+        },
+        "select": "/data"
+      },
+      "retain": "",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "hq-queued",
+      "operation": "wait",
+      "input": {
+        "kind": "log",
+        "match": "tm-nothing-logs-this",
+        "timeoutMs": 2000
+      },
+      "expectError": "deadline_exceeded",
+      "assert": [
+        {
+          "pointer": "/error",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "hq-second-leads",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.moduleMutations.apply",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "mutations": [
+              {
+                "type": "runtime.managerComputers.set",
+                "managerComputers": [
+                  {
+                    "kind": "computer",
+                    "computer": {
+                      "$binding": "paired-second-computer"
+                    }
+                  },
+                  {
+                    "kind": "computer",
+                    "computer": {
+                      "$binding": "paired-first-computer"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "hq-first-releases",
+      "gateway": "first",
+      "operation": "env.desktop",
+      "input": {
+        "call": "claims-release"
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": 200
+          }
+        },
+        {
+          "pointer": "/answer/data/leads/0/outcome",
+          "expect": {
+            "equals": "moved"
+          }
+        },
+        {
+          "pointer": "/answer/data/leads/0/to",
+          "expect": {
+            "equals": {
+              "$binding": "paired-second-computer"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "hq-first-sleeps",
+      "gateway": "first",
+      "operation": "env.freeze",
+      "input": {
+        "state": "frozen"
+      },
+      "assert": [
+        {
+          "pointer": "/frozen",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "hq-moved",
+      "gateway": "second",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "computers.pair.overview",
+          "select": "/data/leadConnection"
+        },
+        "pointer": "/state",
+        "expect": {
+          "equals": "leading"
+        },
+        "timeoutMs": 15000,
+        "retryStatuses": [404, 409, 503]
+      },
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "leading"
+          }
+        },
+        {
+          "pointer": "/lead",
+          "expect": {
+            "equals": {
+              "$binding": "paired-second-computer"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "hq-settled-there",
+      "gateway": "second",
+      "operation": "model.requests",
+      "input": {
+        "taskId": {
+          "$binding": "hq-tree",
+          "pointer": "/1/taskId"
+        },
+        "match": {
+          "messageIncludes": ["hq-held-turn"]
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/count",
+          "expect": {
+            "equals": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "hq-parent-resume",
+      "gateway": "second",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.turn",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "hq-tree",
+              "pointer": "/0/taskId"
+            }
+          },
+          "body": {
+            "text": "Carry on hq-resume",
+            "key": "hq-parent-resume"
+          }
+        },
+        "select": "/data"
+      },
+      "retain": "",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "hq-child-turn-reached",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "hq-tree",
+          "pointer": "/1/taskId"
+        },
+        "match": {
+          "messageIncludes": ["hq-held-turn"]
+        },
+        "timeoutMs": 90000
+      },
+      "retain": "/0",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/gateway",
+          "expect": {
+            "equals": "second"
+          }
+        }
+      ]
+    },
+    {
+      "id": "hq-child-turn-reached-holder",
+      "gateway": "second",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.inspection.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "hq-tree",
+                "pointer": "/1/taskId"
+              }
+            }
+          },
+          "select": "/data/holder"
+        },
+        "pointer": "/computer",
+        "expect": {
+          "equals": {
+            "$binding": "paired-second-computer"
+          }
+        },
+        "timeoutMs": 90000,
+        "retryStatuses": [404, 409, 503]
+      },
+      "assert": [
+        {
+          "pointer": "/computer",
+          "expect": {
+            "equals": {
+              "$binding": "paired-second-computer"
+            }
+          }
+        },
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "available"
+          }
+        }
+      ]
+    },
+    {
+      "id": "hq-child-answered",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "hq-child-turn-reached",
+          "pointer": "/requestId"
+        },
+        "actions": [
+          {
+            "say": "Child heard it."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "hq-child-quiet",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "hq-tree",
+          "pointer": "/1/taskId"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 5000
+      },
+      "expectError": "deadline_exceeded",
+      "assert": [
+        {
+          "pointer": "/error",
+          "expect": {
+            "present": true
+          }
+        }
+      ],
+      "gateway": "second"
+    },
+    {
+      "id": "hq-first-leads",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.moduleMutations.apply",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "mutations": [
+              {
+                "type": "runtime.managerComputers.set",
+                "managerComputers": [
+                  {
+                    "kind": "computer",
+                    "computer": {
+                      "$binding": "paired-first-computer"
+                    }
+                  },
+                  {
+                    "kind": "computer",
+                    "computer": {
+                      "$binding": "paired-second-computer"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ],
+      "gateway": "second"
+    },
+    {
+      "id": "hq-first-wakes",
+      "gateway": "first",
+      "operation": "env.freeze",
+      "input": {
+        "state": "thawed"
+      },
+      "assert": [
+        {
+          "pointer": "/frozen",
+          "expect": {
+            "equals": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "hq-first-returns",
+      "gateway": "first",
+      "operation": "env.desktop",
+      "input": {
+        "call": "claims-back"
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": 200
+          }
+        },
+        {
+          "pointer": "/answer/data/resumed",
+          "expect": {
+            "atLeast": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "hq-moved-back",
+      "gateway": "second",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "computers.pair.overview",
+          "select": "/data/leadConnection"
+        },
+        "pointer": "/state",
+        "expect": {
+          "equals": "following"
+        },
+        "timeoutMs": 60000,
+        "retryStatuses": [404, 409, 503]
+      },
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "following"
+          }
+        },
+        {
+          "pointer": "/lead",
+          "expect": {
+            "equals": {
+              "$binding": "paired-first-computer"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "hq-second-releases",
+      "gateway": "second",
+      "operation": "env.desktop",
+      "input": {
+        "call": "claims-release"
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "hq-second-returns",
+      "gateway": "second",
+      "operation": "env.desktop",
+      "input": {
+        "call": "claims-back"
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": 200
+          }
+        },
+        {
+          "pointer": "/answer/data/resumed",
+          "expect": {
+            "atLeast": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "hq-reconnected",
+      "gateway": "second",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "computers.pair.overview",
+          "select": "/data/leadConnection"
+        },
+        "pointer": "/state",
+        "expect": {
+          "equals": "following"
+        },
+        "timeoutMs": 60000,
+        "retryStatuses": [404, 409, 503]
+      },
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "following"
+          }
+        },
+        {
+          "pointer": "/lead",
+          "expect": {
+            "equals": {
+              "$binding": "paired-first-computer"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "hq-back-settles",
+      "gateway": "first",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "computers.pair.overview",
+          "select": "/data/leadConnection/state"
+        },
+        "pointer": "",
+        "expect": {
+          "equals": "leading"
+        },
+        "timeoutMs": 30000,
+        "retryStatuses": [404, 409, 503],
+        "steadyForMs": 10000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "leading"
+          }
+        }
+      ]
+    },
+    {
+      "id": "hq-child-once",
+      "operation": "model.requests",
+      "input": {
+        "taskId": {
+          "$binding": "hq-tree",
+          "pointer": "/1/taskId"
+        },
+        "match": {
+          "messageIncludes": ["hq-held-turn"]
+        }
+      },
+      "retain": "/count",
+      "assert": [
+        {
+          "pointer": "/count",
+          "expect": {
+            "equals": 1
+          }
+        }
+      ]
+    }
+  ]
+}

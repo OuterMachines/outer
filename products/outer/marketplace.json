@@ -1,0 +1,186 @@
+{
+  "schemaVersion": 1,
+  "displayName": "Outer",
+  "bundles": [
+    {
+      "path": "capabilities/plugins/cron"
+    },
+    {
+      "path": "capabilities/plugins/git"
+    },
+    {
+      "path": "capabilities/plugins/jujutsu"
+    },
+    {
+      "path": "capabilities/plugins/anthropic"
+    },
+    {
+      "path": "capabilities/plugins/claude"
+    },
+    {
+      "path": "capabilities/plugins/codex"
+    },
+    {
+      "path": "capabilities/plugins/cursor"
+    },
+    {
+      "path": "capabilities/plugins/docker"
+    },
+    {
+      "path": "capabilities/plugins/network"
+    },
+    {
+      "path": "capabilities/plugins/tailscale"
+    },
+    {
+      "path": "capabilities/plugins/tailscale-for-agents"
+    },
+    {
+      "path": "capabilities/plugins/openai"
+    },
+    {
+      "path": "capabilities/plugins/opencode"
+    },
+    {
+      "path": "capabilities/plugins/opencode-zen"
+    },
+    {
+      "path": "capabilities/plugins/pi"
+    },
+    {
+      "path": "capabilities/plugins/code-mode"
+    },
+    {
+      "path": "capabilities/plugins/computer-use"
+    },
+    {
+      "path": "capabilities/plugins/browse"
+    },
+    {
+      "path": "capabilities/plugins/vm-desktop"
+    },
+    {
+      "path": "capabilities/plugins/hex"
+    },
+    {
+      "path": "capabilities/plugins/passwords"
+    },
+    {
+      "path": "capabilities/plugins/local-computer"
+    },
+    {
+      "path": "capabilities/plugins/just-bash"
+    },
+    {
+      "path": "capabilities/plugins/workflows"
+    },
+    {
+      "path": "capabilities/plugins/place-apple-virtualization"
+    },
+    {
+      "path": "capabilities/plugins/place-apple-macos"
+    },
+    {
+      "path": "capabilities/plugins/place-firecracker"
+    },
+    {
+      "path": "capabilities/plugins/search-ranking"
+    },
+    {
+      "path": "capabilities/plugins/fleet-computer-exe"
+    },
+    {
+      "path": "capabilities/plugins/outer-api"
+    },
+    {
+      "path": "capabilities/plugins/outer-docs"
+    },
+    {
+      "path": "capabilities/plugins/coordinator"
+    },
+    {
+      "path": "capabilities/plugins/auto-approve"
+    },
+    {
+      "path": "capabilities/plugins/memory"
+    },
+    {
+      "path": "capabilities/plugins/transcription"
+    },
+    {
+      "path": "capabilities/plugins/images"
+    },
+    {
+      "path": "capabilities/plugins/documents"
+    },
+    {
+      "path": "capabilities/plugins/reminder"
+    },
+    {
+      "path": "capabilities/plugins/watchdog"
+    },
+    {
+      "path": "capabilities/plugins/browser"
+    },
+    {
+      "path": "capabilities/plugins/terminals"
+    },
+    {
+      "path": "capabilities/plugins/telegram"
+    },
+    {
+      "path": "capabilities/plugins/linq"
+    },
+    {
+      "path": "capabilities/plugins/imessage"
+    },
+    {
+      "path": "capabilities/plugins/discord"
+    },
+    {
+      "path": "capabilities/plugins/slack"
+    },
+    {
+      "path": "capabilities/plugins/github"
+    },
+    {
+      "path": "capabilities/plugins/model-prices"
+    },
+    {
+      "path": "capabilities/plugins/simulator"
+    },
+    {
+      "path": "capabilities/plugins/rex"
+    },
+    {
+      "path": "capabilities/plugins/google"
+    },
+    {
+      "path": "capabilities/plugins/gmail"
+    },
+    {
+      "path": "capabilities/plugins/calendar"
+    },
+    {
+      "path": "capabilities/plugins/drive"
+    },
+    {
+      "path": "capabilities/plugins/docs"
+    },
+    {
+      "path": "capabilities/plugins/sheets"
+    },
+    {
+      "path": "capabilities/plugins/slides"
+    },
+    {
+      "path": "capabilities/plugins/chat"
+    },
+    {
+      "path": "capabilities/plugins/tasks"
+    },
+    {
+      "path": "capabilities/plugins/contacts"
+    }
+  ]
+}

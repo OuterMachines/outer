@@ -1,0 +1,14 @@
+diff --git a/build/src/run/ios/appleDevice/installOnDeviceAsync.js b/build/src/run/ios/appleDevice/installOnDeviceAsync.js
+index c77f8f0d4a79d982569bb418bb1517cd1391bfde..79aaf87af1f0e5383ff02dcf85de449b8d4be8dc 100644
+--- a/build/src/run/ios/appleDevice/installOnDeviceAsync.js
++++ b/build/src/run/ios/appleDevice/installOnDeviceAsync.js
+@@ -102,6 +102,9 @@ function getAppDeltaDirectory(bundleId) {
+     return deltaFolder;
+ }
+ async function installOnDeviceAsync(props) {
++    if (process.versions.bun && _devicectl.hasDevicectlEverBeenInstalled()) {
++        return await _devicectl.installAndLaunchAppAsync(props);
++    }
+     const { bundle, bundleIdentifier, appDeltaDirectory, udid, deviceName } = props;
+     let indicator;
+     try {

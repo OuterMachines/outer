@@ -1,0 +1,23 @@
+<!doctype html>
+<html
+  data-outer-desktop-booting="true"
+  data-outer-platform="desktop"
+  data-outer-theme-appearance="system"
+>
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="color-scheme" content="light dark" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="script-src 'self' 'wasm-unsafe-eval' blob: http://127.0.0.1:* http://localhost:*; style-src 'self' 'unsafe-inline';"
+    />
+    <title>Outer</title>
+  </head>
+  <body data-outer-platform="desktop">
+    <div id="root"></div>
+    <script
+      type="module"
+      src="/client-fixture/renderer/entry.tsx"
+    ></script>
+  </body>
+</html>

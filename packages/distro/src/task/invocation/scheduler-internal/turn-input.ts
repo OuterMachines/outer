@@ -1,0 +1,83 @@
+import type { TaskTurn } from "@outer/gate/contracts/task"
+import {
+  dependencyResultSection,
+  type DependencyResultReaders,
+  steeringNote,
+} from "@outer/invocation-kernel/scheduler/internal/attempt-input"
+import {
+  attachedFileLines,
+  type TurnAttachedFile,
+} from "#outer/conversation/turn-attachments"
+import { recordValue } from "#outer/task/invocation/scheduler-internal/coerce"
+import type { TaskDependencyResult } from "@outer/invocation-kernel/scheduler/internal/task-dependencies"
+import { Effect, Predicate } from "effect"
+import type { ConsumedInput } from "#outer/execution-core/ports"
+import {
+  forwardedTurnLines,
+  turnMessageIdLines,
+  turnText,
+} from "#outer/conversation/turn-text"
+
+type ConsumedTurn = {
+  readonly turn: TaskTurn
+  readonly attached: ReadonlyArray<TurnAttachedFile>
+}
+
+export function consumedTurnLine(consumed: ConsumedTurn) {
+  const text = turnText(consumed.turn.submission)
+  const commandKey = recordValue(
+    recordValue(consumed.turn.metadata).steering,
+  ).commandKey
+  const said =
+    Predicate.isString(commandKey) && commandKey.startsWith("folder-rebase:")
+      ? steeringNote({ commandKey, text, from: consumed.turn.origin.from })
+      : text
+  return [
+    ...forwardedTurnLines(consumed.turn),
+    said,
+    ...attachedFileLines(consumed.attached),
+    ...turnMessageIdLines(consumed.turn),
+  ].join("\n")
+}
+
+export function consumedTurnText<E, E2, E4>(input: {
+  readonly consumed: ReadonlyArray<ConsumedInput>
+  readonly readers: DependencyResultReaders
+  readonly turn: (turnId: string) => Effect.Effect<ConsumedTurn | undefined, E2>
+  readonly results: (
+    refs: ReadonlyArray<string>,
+  ) => Effect.Effect<ReadonlyArray<TaskDependencyResult>, E>
+  readonly events: (
+    refs: ReadonlyArray<string>,
+  ) => Effect.Effect<ReadonlyArray<string>, E4>
+}) {
+  return Effect.gen(function* () {
+    const turns = yield* Effect.forEach(
+      input.consumed.flatMap((entry) =>
+        entry.kind === "turn" || entry.kind === "answer" ? [entry.ref] : [],
+      ),
+      input.turn,
+    )
+    const parts: Array<string> = turns
+      .flatMap((consumed) => (consumed === undefined ? [] : [consumed]))
+      .sort((left, right) => left.turn.sequence - right.turn.sequence)
+      .map(consumedTurnLine)
+    parts.push(
+      ...(yield* input.events(
+        input.consumed.flatMap((entry) =>
+          entry.kind === "event" ? [entry.ref] : [],
+        ),
+      )),
+    )
+    const settled = yield* input.results(
+      input.consumed.flatMap((entry) =>
+        entry.kind === "result" ? [entry.ref] : [],
+      ),
+    )
+    if (settled.length > 0)
+      parts.push(
+        dependencyResultSection({ results: settled, readers: input.readers }),
+      )
+    return parts.length === 0 ? undefined : parts.join("\n\n")
+  })
+}

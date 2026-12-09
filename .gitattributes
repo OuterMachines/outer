@@ -1,0 +1,9 @@
+patches/*.patch -whitespace
+capabilities/plugins/*/bundle.json linguist-generated=true
+capabilities/plugins/*/contributions.json linguist-generated=true
+capabilities/plugins/*/integrity.json linguist-generated=true
+capabilities/skills/*/bundle.json linguist-generated=true
+capabilities/skills/*/integrity.json linguist-generated=true
+packages/distro/src/gateway/http/openapi.json linguist-generated=true
+packages/sdk/src/gate/gen/** linguist-generated=true
+products/docs/src/generated/** linguist-generated=true

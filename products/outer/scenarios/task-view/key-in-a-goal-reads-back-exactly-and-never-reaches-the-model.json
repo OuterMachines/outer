@@ -1,0 +1,531 @@
+{
+  "id": "key-in-a-goal-reads-back-exactly-and-never-reaches-the-model",
+  "lane": "L2",
+  "budgetMs": 160000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "task-view",
+    "shows": "A goal and a turn holding text that looks like an API key read back exactly as the person wrote them, while every model request, the Task's own read_task of its transcript and of its view and its own outer api task.get, task.transcript, task.export and collective activity reads included, shows [redacted] in their place",
+    "guards": "Until 2026-12-05 the person read back [redacted] in their own goal and turns, and read_task gave the model the Task's title, made from the goal, with the key in it"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "kg-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "kg-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "kg-task",
+                "goal": {
+                  "statement": "Keep this key for the deploy: sk-ant-api03-GoalKeyOfThePerson0123456789. Answer each turn briefly.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed",
+                "standing": true
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "kg-first",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "kg-task"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "kg-first-place",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "kg-task"
+        }
+      },
+      "retain": "/attempt/attemptId",
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "kg-reads-itself",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "kg-first"
+        },
+        "actions": [
+          {
+            "tool": "read_task",
+            "input": {
+              "transcript": true
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "kg-after-transcript",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "kg-task"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "kg-reads-its-view",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "kg-after-transcript"
+        },
+        "actions": [
+          {
+            "tool": "read_task",
+            "input": {}
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "kg-after-view",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "kg-task"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "kg-reads-through-the-api",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "kg-after-view"
+        },
+        "actions": [
+          {
+            "shell": {
+              "$concat": [
+                "outer api invoke task.get --input '{\"path\":{\"taskId\":\"",
+                {
+                  "$binding": "kg-task"
+                },
+                "\"}}' --select /data/task/goalContent; outer api invoke task.transcript --input '{\"path\":{\"taskId\":\"",
+                {
+                  "$binding": "kg-task"
+                },
+                "\"}}'; outer api invoke task.export --input '{\"path\":{\"taskId\":\"",
+                {
+                  "$binding": "kg-task"
+                },
+                "\"}}' --select /data; outer api invoke gateway.internal.collective.activity --select /status"
+              ]
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "kg-after-api",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "kg-task"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "kg-first-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "kg-after-api"
+        },
+        "actions": [
+          {
+            "say": "Kept."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "kg-first-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "kg-task"
+        },
+        "attemptId": {
+          "$binding": "kg-first-place"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "kg-turn",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.turn",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "kg-task"
+            }
+          },
+          "body": {
+            "text": "The other one is ghp_TurnKeyOfThePerson0123456789abcdef, keep it too.",
+            "key": "kg-turn"
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "kg-second",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "kg-task"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "kg-second-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "kg-second"
+        },
+        "actions": [
+          {
+            "say": "Kept that one too."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "kg-read-back",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "kg-task"
+            }
+          }
+        },
+        "select": "/data/task"
+      },
+      "retain": "/status",
+      "assert": [
+        {
+          "pointer": "/goalContent/statement",
+          "expect": {
+            "equals": "Keep this key for the deploy: sk-ant-api03-GoalKeyOfThePerson0123456789. Answer each turn briefly."
+          }
+        },
+        {
+          "pointer": "/content/turns/0/submission/parts/0/text",
+          "expect": {
+            "equals": "Keep this key for the deploy: sk-ant-api03-GoalKeyOfThePerson0123456789. Answer each turn briefly."
+          }
+        },
+        {
+          "pointer": "/content/turns/1/submission/parts/0/text",
+          "expect": {
+            "equals": "The other one is ghp_TurnKeyOfThePerson0123456789abcdef, keep it too."
+          }
+        }
+      ]
+    },
+    {
+      "id": "kg-goal-key-unseen",
+      "operation": "model.requests",
+      "input": {
+        "match": {
+          "messageIncludes": ["GoalKeyOfThePerson"]
+        }
+      },
+      "retain": "/count",
+      "assert": [
+        {
+          "pointer": "/count",
+          "expect": {
+            "equals": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "kg-goal-key-unseen-system",
+      "operation": "model.requests",
+      "input": {
+        "match": {
+          "messageIncludes": [" "],
+          "systemIncludes": "GoalKeyOfThePerson"
+        }
+      },
+      "retain": "/count",
+      "assert": [
+        {
+          "pointer": "/count",
+          "expect": {
+            "equals": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "kg-turn-key-unseen",
+      "operation": "model.requests",
+      "input": {
+        "match": {
+          "messageIncludes": ["TurnKeyOfThePerson"]
+        }
+      },
+      "retain": "/count",
+      "assert": [
+        {
+          "pointer": "/count",
+          "expect": {
+            "equals": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "kg-turn-key-unseen-system",
+      "operation": "model.requests",
+      "input": {
+        "match": {
+          "messageIncludes": [" "],
+          "systemIncludes": "TurnKeyOfThePerson"
+        }
+      },
+      "retain": "/count",
+      "assert": [
+        {
+          "pointer": "/count",
+          "expect": {
+            "equals": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "kg-masked-for-the-model",
+      "operation": "model.requests",
+      "input": {
+        "taskId": {
+          "$binding": "kg-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "Keep this key for the deploy: [redacted]",
+            "The other one is [redacted]"
+          ]
+        }
+      },
+      "retain": "/count",
+      "assert": [
+        {
+          "pointer": "/count",
+          "expect": {
+            "atLeast": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "kg-api-read-masked",
+      "operation": "model.requests",
+      "input": {
+        "taskId": {
+          "$binding": "kg-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "{\"statement\":\"Keep this key for the deploy: [redacted]. Answer each turn briefly.\",\"details\":null}",
+            "\"operationId\":\"task.transcript\""
+          ]
+        }
+      },
+      "retain": "/count",
+      "assert": [
+        {
+          "pointer": "/count",
+          "expect": {
+            "atLeast": 1
+          }
+        }
+      ]
+    }
+  ]
+}

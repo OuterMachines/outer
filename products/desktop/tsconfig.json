@@ -1,0 +1,33 @@
+{
+  "compilerOptions": {
+    "target": "ESNext",
+    "module": "ESNext",
+    "allowJs": true,
+    "skipLibCheck": true,
+    "esModuleInterop": true,
+    "strict": false,
+    "noImplicitAny": true,
+    "strictNullChecks": true,
+    "sourceMap": true,
+    "outDir": "dist",
+    "rootDir": "../..",
+    "moduleResolution": "bundler",
+    "customConditions": ["development"],
+    "resolveJsonModule": true,
+    "jsx": "react-jsx",
+    "paths": {
+      "@/*": ["./src/*"],
+      "@main/*": ["./src/main/*"]
+    }
+  },
+  "include": [
+    "client-fixture/**/*.ts",
+    "client-fixture/**/*.tsx",
+    "src/main",
+    "src/shared",
+    "src/renderer/client-route-directive-source.ts",
+    "src/renderer/client-appearance-environment-source.ts",
+    "src/renderer/client-local-state-host.ts",
+    "src/renderer/types/**/*.d.ts"
+  ]
+}

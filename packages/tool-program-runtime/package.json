@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json.schemastore.org/package.json",
+  "name": "@outer/tool-program-runtime",
+  "version": "0.10.0",
+  "type": "module",
+  "license": "Apache-2.0",
+  "description": "Host-neutral Tool Program preparation, QuickJS execution, supervision, discovery, and boundary runtime.",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "development": "./src/index.ts",
+      "default": "./dist/index.js"
+    },
+    "./code-mode-runtime": {
+      "types": "./src/code-mode-runtime.ts",
+      "development": "./src/code-mode-runtime.ts",
+      "default": "./dist/code-mode-runtime.js"
+    },
+    "./private-fault-service": {
+      "types": "./src/private-fault-service.ts",
+      "development": "./src/private-fault-service.ts",
+      "default": "./dist/private-fault-service.js"
+    },
+    "./bridge-registry": {
+      "types": "./src/bridge-registry.ts",
+      "development": "./src/bridge-registry.ts",
+      "default": "./dist/bridge-registry.js"
+    },
+    "./runtime-factory": {
+      "types": "./src/runtime-factory.ts",
+      "development": "./src/runtime-factory.ts",
+      "default": "./dist/runtime-factory.js"
+    },
+    "./task-values": {
+      "types": "./src/task-values.ts",
+      "development": "./src/task-values.ts",
+      "default": "./dist/task-values.js"
+    },
+    "./program-replay": {
+      "types": "./src/program-replay.ts",
+      "development": "./src/program-replay.ts",
+      "default": "./dist/program-replay.js"
+    }
+  },
+  "scripts": {
+    "build": "effect-tsgo tsrs --declaration",
+    "typecheck": "effect-tsgo tsrs --noEmit"
+  },
+  "dependencies": {
+    "@outer/services": "workspace:*",
+    "@outermachines/cryo": "workspace:*",
+    "effect": "catalog:",
+    "typescript": "catalog:"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:"
+  }
+}

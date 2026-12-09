@@ -1,0 +1,17 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "paths": {
+      "#cryo/*": ["./src/*.ts"],
+      "#cryo-manifest": ["./package.json"],
+      "#cryo-wasm": ["./assets/cryo.wasm"]
+    },
+    "types": ["bun"]
+  },
+  "include": [
+    "src/**/*.ts",
+    "scripts/**/*.ts",
+    "scenarios/**/*.ts",
+    "vitest.config.ts"
+  ]
+}

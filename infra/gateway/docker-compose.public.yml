@@ -1,0 +1,31 @@
+services:
+  gateway:
+    environment:
+      OUTER_GATEWAY_PUBLIC_BASE_URL: ${OUTER_GATEWAY_PUBLIC_BASE_URL:?set OUTER_GATEWAY_PUBLIC_BASE_URL to the public https origin}
+      OUTER_GATEWAY_FRONT_ENTRANCES: '[{"listen":"unix:/run/outer-front/gateway.sock","scheme":"https"}]'
+      OUTER_GATEWAY_FRONT_TOKEN: ${OUTER_GATEWAY_FRONT_TOKEN:?set OUTER_GATEWAY_FRONT_TOKEN to a random token only Caddy and the Gateway hold}
+    volumes:
+      - front-entrance:/run/outer-front
+
+  caddy:
+    image: caddy:2-alpine@sha256:d8542f48d34a9cf4e4c11a478865229840e87e4c96ea3f439101f31a5d35f75f
+    depends_on:
+      gateway:
+        condition: service_healthy
+    environment:
+      OUTER_GATEWAY_DNS_NAME: ${OUTER_GATEWAY_DNS_NAME:?set OUTER_GATEWAY_DNS_NAME to the public DNS name}
+      OUTER_GATEWAY_FRONT_TOKEN: ${OUTER_GATEWAY_FRONT_TOKEN:?set OUTER_GATEWAY_FRONT_TOKEN to a random token only Caddy and the Gateway hold}
+    networks:
+      - outer-outbound
+    ports:
+      - "${OUTER_PUBLIC_CADDY_BIND:-0.0.0.0}:${OUTER_PUBLIC_CADDY_HTTPS_PORT:-443}:443"
+    volumes:
+      - ${OUTER_CADDYFILE:-./Caddyfile.webhooks-only}:/etc/caddy/Caddyfile:ro
+      - front-entrance:/run/outer-front
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  front-entrance:
+  caddy-data:
+  caddy-config:

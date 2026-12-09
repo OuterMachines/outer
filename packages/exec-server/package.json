@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json.schemastore.org/package.json",
+  "name": "@outer/exec-server",
+  "version": "0.10.0",
+  "private": true,
+  "type": "module",
+  "description": "Outer's actions through the visor agent client: Task places, place copies, guest pack copies, setup sections and worker loss.",
+  "license": "Apache-2.0",
+  "imports": {
+    "#exec-server/*": "./src/*.ts"
+  },
+  "scripts": {
+    "typecheck": "bun x --bun effect-tsgo tsrs --noEmit",
+    "build": "bun x --bun effect-tsgo tsrs -b tsconfig.json --clean --declaration --declarationMap && bun x --bun effect-tsgo tsrs -p tsconfig.build.json --declaration --declarationMap"
+  },
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "development": "./src/index.ts",
+      "default": "./dist/index.js"
+    },
+    "./worker-loss": {
+      "types": "./src/worker-loss.ts",
+      "development": "./src/worker-loss.ts",
+      "default": "./dist/worker-loss.js"
+    },
+    "./egress-environment": {
+      "types": "./src/egress-environment.ts",
+      "development": "./src/egress-environment.ts",
+      "default": "./dist/egress-environment.js"
+    },
+    "./vm-setup-sections": {
+      "types": "./src/vm-setup-sections.ts",
+      "development": "./src/vm-setup-sections.ts",
+      "default": "./dist/vm-setup-sections.js"
+    },
+    "./host": {
+      "types": "./src/host.ts",
+      "development": "./src/host.ts",
+      "default": "./dist/host.js"
+    }
+  },
+  "dependencies": {
+    "@outer/gate": "workspace:*",
+    "@outer/process-environment": "workspace:*",
+    "@outer/services": "workspace:*",
+    "@outer/utils": "workspace:*",
+    "@outermachines/visor": "workspace:*",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "typescript": "catalog:"
+  }
+}

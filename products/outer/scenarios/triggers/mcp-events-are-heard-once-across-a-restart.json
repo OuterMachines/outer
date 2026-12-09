@@ -1,0 +1,263 @@
+{
+  "id": "mcp-events-are-heard-once-across-a-restart",
+  "lane": "L2",
+  "budgetMs": 178000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment, which serves the stand-in site events.test"
+  ],
+  "artifacts": {
+    "suite": "mcp-events",
+    "shows": "Events the server holds while the Gateway is asleep and then restarts reach each listener once after the restart, resumed from the recorded cursor, and no event heard before the restart runs again"
+  },
+  "requires": [
+    "space",
+    "harness",
+    "sp-push",
+    "sp-poll",
+    "sp-answer-2",
+    "sq-answer-2"
+  ],
+  "steps": [
+    {
+      "id": "sr-asleep",
+      "operation": "env.freeze",
+      "input": {
+        "state": "frozen"
+      },
+      "retain": "/frozen",
+      "assert": [
+        {
+          "pointer": "/frozen",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sr-emit-push",
+      "operation": "env.mcp-events",
+      "input": {
+        "hostname": "events.test",
+        "emit": {
+          "name": "note.posted",
+          "channel": "sp",
+          "eventId": "sp-3",
+          "data": {
+            "text": "pushed while asleep"
+          }
+        }
+      },
+      "retain": "/seq",
+      "assert": [
+        {
+          "pointer": "/seq",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sr-emit-poll",
+      "operation": "env.mcp-events",
+      "input": {
+        "hostname": "events.test",
+        "emit": {
+          "name": "note.flagged",
+          "channel": "sq",
+          "eventId": "sq-3",
+          "data": {
+            "text": "flagged while asleep"
+          }
+        }
+      },
+      "retain": "/seq",
+      "assert": [
+        {
+          "pointer": "/seq",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sr-restart",
+      "operation": "env.restart",
+      "input": {
+        "timeoutMs": 60000
+      },
+      "retain": "/restarted",
+      "assert": [
+        {
+          "pointer": "/restarted",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sr-push-run",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["[sp-push]", "\"eventId\":\"sp-3\""]
+        },
+        "timeoutMs": 40000,
+        "taskId": {
+          "$binding": "sp-push"
+        }
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sr-push-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "sr-push-run"
+        },
+        "actions": [
+          {
+            "say": "Handled sp-3."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sr-poll-run",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["[sp-poll]", "\"eventId\":\"sq-3\""]
+        },
+        "timeoutMs": 40000,
+        "taskId": {
+          "$binding": "sp-poll"
+        }
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sr-poll-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "sr-poll-run"
+        },
+        "actions": [
+          {
+            "say": "Handled sq-3."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sr-no-repeat",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["Your trigger \"sp-"]
+        },
+        "timeoutMs": 8000,
+        "taskId": {
+          "$binding": "sp-push"
+        }
+      },
+      "expectError": "deadline_exceeded",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sr-push-runs",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "sp-push"
+            }
+          }
+        },
+        "select": "/data/task"
+      },
+      "retain": "/status",
+      "assert": [
+        {
+          "pointer": "/attempts",
+          "expect": {
+            "length": 3
+          }
+        }
+      ]
+    },
+    {
+      "id": "sr-poll-runs",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "sp-poll"
+            }
+          }
+        },
+        "select": "/data/task"
+      },
+      "retain": "/status",
+      "assert": [
+        {
+          "pointer": "/attempts",
+          "expect": {
+            "length": 3
+          }
+        }
+      ]
+    }
+  ]
+}

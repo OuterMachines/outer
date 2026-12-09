@@ -1,0 +1,12 @@
+diff --git a/package.json b/package.json
+index 5b71e4d..ce0a68e 100644
+--- a/package.json
++++ b/package.json
+@@ -33,7 +33,6 @@
+     "@cloudflare/workers-types": "5.20261207.1",
+     "@cspotcode/source-map-support": "0.8.1",
+     "@types/ws": "8.5.10",
+-    "sharp": "0.35.5",
+     "undici": "7.30.2",
+     "workerd": "1.20261207.1",
+     "ws": "8.23.1",

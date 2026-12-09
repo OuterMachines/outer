@@ -1,0 +1,669 @@
+{
+  "id": "child-crashed-on-second-wakes-its-parent-on-first",
+  "lane": "L2",
+  "budgetMs": 300000,
+  "prerequisites": [
+    "The paired configure unit and the prepare-space setup have completed; both Gateways use isolated roots and the same scripted model server"
+  ],
+  "artifacts": {
+    "suite": "paired-gateways",
+    "shows": "Task B on first creates a child whose place is second's sandbox; the child's harness thinks on first, the Space's manager computer, with second's sandbox as its default place, and its worker there is killed three times, each kill after the previous worker is gone and a new one has started, until its Attempt ends crashed; second reads the child's Attempt as crashed too, and B is woken on first in its second Attempt with the crash",
+    "guards": "On 2026-11-17 a child Task whose Attempt crashed on Jack's Linux computer left its parent on his Mac unwoken for 56 minutes until he cancelled the child: a crash on another computer reached the parent's computer but did not wake the parent"
+  },
+  "requires": [
+    "paired-space-id",
+    "paired-first-computer",
+    "paired-second-computer",
+    "harness"
+  ],
+  "steps": [
+    {
+      "id": "xcp-second-offers-arrive",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "users.me.spaces.executionSettings.get",
+          "input": {
+            "path": {
+              "spaceSlug": "scenarios"
+            }
+          },
+          "select": "/data/places",
+          "filter": {
+            "pointer": "/computer/computerId",
+            "equals": {
+              "$binding": "paired-second-computer"
+            }
+          }
+        },
+        "pointer": "/0/placeId",
+        "expect": {
+          "equals": "local-computer-sandboxed"
+        },
+        "timeoutMs": 25000,
+        "retryStatuses": [404, 409, 503]
+      },
+      "assert": [
+        {
+          "pointer": "/0/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "xcp-b",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "xcp-b",
+            "space": {
+              "$binding": "paired-space-id"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "xcp-b",
+                "goal": {
+                  "statement": "xcp B on first hands work to second.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": {
+                  "$concat": [
+                    "local-computer-sandboxed@",
+                    { "$binding": "paired-first-computer" }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "xcp-b-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "xcp-b"
+        },
+        "match": {
+          "messageIncludes": ["xcp B on first hands work to second."],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "xcp-b-creates",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "xcp-b-request"
+        },
+        "actions": [
+          {
+            "tool": "create_task",
+            "input": {
+              "nodes": [
+                {
+                  "key": "remote",
+                  "goal": {
+                    "statement": "xcp child runs on second for B.",
+                    "details": null
+                  },
+                  "executionSelection": {
+                    "$binding": "harness",
+                    "pointer": "/selection"
+                  },
+                  "place": {
+                    "$concat": [
+                      "local-computer-sandboxed@",
+                      { "$binding": "paired-second-computer" }
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "xcp-b-after-create",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "xcp-b"
+        },
+        "match": {
+          "messageIncludes": ["xcp B on first hands work to second."],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "xcp-b-depends",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "xcp-b"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/dependencies/taskIds",
+          "expect": {
+            "length": 1
+          }
+        }
+      ],
+      "retain": "/dependencies/taskIds/0"
+    },
+    {
+      "id": "xcp-b-ends-turn",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "xcp-b-after-create"
+        },
+        "actions": [
+          {
+            "say": "Waiting for the remote child."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "xcp-child-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "xcp-b-depends"
+        },
+        "match": {
+          "messageIncludes": ["xcp child runs on second for B."],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ],
+      "gateway": "second"
+    },
+    {
+      "id": "xcp-child-running",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "xcp-b-depends"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/computerId",
+          "expect": {
+            "equals": {
+              "$binding": "paired-first-computer"
+            }
+          }
+        }
+      ],
+      "gateway": "second"
+    },
+    {
+      "id": "xcp-worker-1",
+      "operation": "process.list",
+      "input": {
+        "taskId": {
+          "$binding": "xcp-b-depends"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/processes",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "xcp-kill-1",
+      "operation": "process.interrupt",
+      "input": {
+        "processId": {
+          "$binding": "xcp-worker-1",
+          "pointer": "/processes/0/processId"
+        },
+        "signal": "SIGKILL"
+      },
+      "assert": [
+        {
+          "pointer": "/delivered",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "xcp-worker-1-gone",
+      "operation": "wait",
+      "input": {
+        "kind": "process",
+        "processId": {
+          "$binding": "xcp-worker-1",
+          "pointer": "/processes/0/processId"
+        },
+        "timeoutMs": 10000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "xcp-worker-1-replaced",
+      "operation": "wait",
+      "input": {
+        "kind": "process",
+        "taskId": {
+          "$binding": "xcp-b-depends"
+        },
+        "present": true,
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "xcp-resumed-1",
+      "operation": "wait",
+      "gateway": "second",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "xcp-b-depends"
+        },
+        "match": {
+          "messageIncludes": ["xcp child runs on second for B.", "cut off"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "xcp-worker-2",
+      "operation": "process.list",
+      "input": {
+        "taskId": {
+          "$binding": "xcp-b-depends"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/processes",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "xcp-kill-2",
+      "operation": "process.interrupt",
+      "input": {
+        "processId": {
+          "$binding": "xcp-worker-2",
+          "pointer": "/processes/0/processId"
+        },
+        "signal": "SIGKILL"
+      },
+      "assert": [
+        {
+          "pointer": "/delivered",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "xcp-worker-2-gone",
+      "operation": "wait",
+      "input": {
+        "kind": "process",
+        "processId": {
+          "$binding": "xcp-worker-2",
+          "pointer": "/processes/0/processId"
+        },
+        "timeoutMs": 10000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "xcp-worker-2-replaced",
+      "operation": "wait",
+      "input": {
+        "kind": "process",
+        "taskId": {
+          "$binding": "xcp-b-depends"
+        },
+        "present": true,
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "xcp-resumed-2",
+      "operation": "wait",
+      "gateway": "second",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "xcp-b-depends"
+        },
+        "match": {
+          "messageIncludes": ["xcp child runs on second for B.", "cut off"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "xcp-worker-3",
+      "operation": "process.list",
+      "input": {
+        "taskId": {
+          "$binding": "xcp-b-depends"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/processes",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "xcp-kill-3",
+      "operation": "process.interrupt",
+      "input": {
+        "processId": {
+          "$binding": "xcp-worker-3",
+          "pointer": "/processes/0/processId"
+        },
+        "signal": "SIGKILL"
+      },
+      "assert": [
+        {
+          "pointer": "/delivered",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "xcp-child-crashed",
+      "operation": "wait",
+      "gateway": "second",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "xcp-b-depends"
+              }
+            }
+          },
+          "select": "/data/task/attempts/0/condition"
+        },
+        "pointer": "",
+        "expect": {
+          "equals": "crashed"
+        },
+        "timeoutMs": 15000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "xcp-first-sees-crash",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "xcp-b-depends"
+              }
+            }
+          },
+          "select": "/data/task/attempts/0/condition"
+        },
+        "pointer": "",
+        "expect": {
+          "equals": "crashed"
+        },
+        "timeoutMs": 15000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "xcp-b-woken",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "xcp-b"
+        },
+        "match": {
+          "messageIncludes": [
+            "xcp B on first hands work to second.",
+            "did not settle: its Attempt crashed"
+          ],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 45000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "xcp-b-woken-here",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "xcp-b"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/number",
+          "expect": {
+            "equals": 2
+          }
+        },
+        {
+          "pointer": "/attempt/computerId",
+          "expect": {
+            "equals": {
+              "$binding": "paired-first-computer"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "xcp-b-answers",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "xcp-b-woken"
+        },
+        "actions": [
+          {
+            "say": "B heard the crash."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    }
+  ],
+  "setup": "paired-gateways/prepare-space"
+}

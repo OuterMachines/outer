@@ -1,0 +1,486 @@
+{
+  "id": "organization-policy-stops-only-its-spaces",
+  "lane": "L1",
+  "budgetMs": 30000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "shows": "A collective's admin sets its policy and it is in force at the next read; someone who is not an admin, a key this build does not know and a rule only the desktop app honors are refused; a policy this computer cannot enforce stops that collective's Spaces and no others, and a later policy lifts it."
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "mp-main",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "gateway.internal.bots.designate",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "main": true,
+            "look": {
+              "agentName": "Scenarios",
+              "avatar": null,
+              "color": null
+            }
+          }
+        },
+        "select": "/data/setupFinished"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mp-person",
+      "operation": "env.add-person",
+      "input": {
+        "name": "mp-outsider"
+      },
+      "assert": [
+        {
+          "pointer": "/person",
+          "expect": {
+            "equals": "mp-outsider"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mp-org",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "gateway.internal.collectives.create",
+        "input": {
+          "body": {
+            "schemaVersion": "collective-management.v1",
+            "commandId": "mp-org",
+            "display": {
+              "displayName": "Example Corp"
+            }
+          }
+        },
+        "select": "/data/collective"
+      },
+      "assert": [
+        {
+          "pointer": "/kind",
+          "expect": {
+            "equals": "collective"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mp-space",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "gateway.internal.collective.instantiate",
+        "input": {
+          "body": {
+            "commandId": "mp-space",
+            "owner": {
+              "$binding": "mp-org"
+            },
+            "spaceSlug": "org-space",
+            "displayName": "Org Space"
+          }
+        },
+        "select": "/data/spaceId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mp-outsider-refused",
+      "operation": "api.invoke",
+      "person": "mp-outsider",
+      "input": {
+        "operationId": "gateway.internal.collectives.policy.set",
+        "input": {
+          "path": {
+            "collectiveContextId": {
+              "$binding": "mp-org",
+              "pointer": "/collectiveContextId"
+            }
+          },
+          "body": {
+            "schemaVersion": "collective-management.v1",
+            "commandId": "mp-outsider",
+            "policy": {
+              "schemaVersion": 1,
+              "organization": {
+                "name": "Example Corp"
+              },
+              "limits": {
+                "permissions": {
+                  "maxChoice": "approve_for_me"
+                }
+              }
+            }
+          }
+        }
+      },
+      "expectRefusal": "refused",
+      "assert": [
+        {
+          "pointer": "/error/refusal/code",
+          "expect": {
+            "equals": "refused"
+          }
+        },
+        {
+          "pointer": "/error/refusal/status",
+          "expect": {
+            "equals": 403
+          }
+        }
+      ]
+    },
+    {
+      "id": "mp-unknown-key-refused",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "gateway.internal.collectives.policy.set",
+        "input": {
+          "path": {
+            "collectiveContextId": {
+              "$binding": "mp-org",
+              "pointer": "/collectiveContextId"
+            }
+          },
+          "body": {
+            "schemaVersion": "collective-management.v1",
+            "commandId": "mp-unknown",
+            "policy": {
+              "schemaVersion": 1,
+              "organization": {
+                "name": "Example Corp"
+              },
+              "limits": {
+                "permissions": {
+                  "maxChoice": "approve_for_me"
+                }
+              },
+              "surprise": true
+            }
+          }
+        }
+      },
+      "expectRefusal": "invalid",
+      "assert": [
+        {
+          "pointer": "/error/refusal/code",
+          "expect": {
+            "equals": "invalid"
+          }
+        },
+        {
+          "pointer": "/error/refusal/status",
+          "expect": {
+            "equals": 400
+          }
+        }
+      ]
+    },
+    {
+      "id": "mp-desktop-rule-refused",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "gateway.internal.collectives.policy.set",
+        "input": {
+          "path": {
+            "collectiveContextId": {
+              "$binding": "mp-org",
+              "pointer": "/collectiveContextId"
+            }
+          },
+          "body": {
+            "schemaVersion": "collective-management.v1",
+            "commandId": "mp-desktop",
+            "policy": {
+              "schemaVersion": 1,
+              "organization": {
+                "name": "Example Corp"
+              },
+              "limits": {
+                "telemetry": false
+              }
+            }
+          }
+        }
+      },
+      "expectRefusal": "invalid",
+      "assert": [
+        {
+          "pointer": "/error/refusal/code",
+          "expect": {
+            "equals": "invalid"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mp-set",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "gateway.internal.collectives.policy.set",
+        "input": {
+          "path": {
+            "collectiveContextId": {
+              "$binding": "mp-org",
+              "pointer": "/collectiveContextId"
+            }
+          },
+          "body": {
+            "schemaVersion": "collective-management.v1",
+            "commandId": "mp-set",
+            "policy": {
+              "schemaVersion": 1,
+              "organization": {
+                "name": "Example Corp"
+              },
+              "limits": {
+                "permissions": {
+                  "maxChoice": "approve_for_me"
+                }
+              }
+            }
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "mp-in-force",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "gateway.internal.managedPolicy.get",
+        "input": {},
+        "select": "/data/collectives/0"
+      },
+      "assert": [
+        {
+          "pointer": "/organization",
+          "expect": {
+            "equals": "Example Corp"
+          }
+        },
+        {
+          "pointer": "/blocked",
+          "expect": {
+            "equals": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "mp-needs-newer",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "gateway.internal.collectives.policy.set",
+        "input": {
+          "path": {
+            "collectiveContextId": {
+              "$binding": "mp-org",
+              "pointer": "/collectiveContextId"
+            }
+          },
+          "body": {
+            "schemaVersion": "collective-management.v1",
+            "commandId": "mp-newer",
+            "policy": {
+              "schemaVersion": 1,
+              "organization": {
+                "name": "Example Corp"
+              },
+              "limits": {
+                "permissions": {
+                  "maxChoice": "approve_for_me"
+                }
+              },
+              "minimumOuterVersion": "99.0.0"
+            }
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "mp-stopped",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "gateway.internal.managedPolicy.get",
+        "input": {},
+        "select": "/data/collectives/0/blocked"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "matches": "needs Outer 99.0.0 or newer"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mp-its-space-refused",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "mp-org-task",
+            "space": {
+              "$binding": "mp-space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "mp-org-task",
+                "goal": {
+                  "statement": "In the org Space.",
+                  "details": null
+                }
+              }
+            ]
+          }
+        }
+      },
+      "expectRefusal": "refused",
+      "assert": [
+        {
+          "pointer": "/error/message",
+          "expect": {
+            "matches": "needs Outer 99.0.0 or newer"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mp-personal-carries-on",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "mp-own-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "mp-own-task",
+                "goal": {
+                  "statement": "In the person's own Space.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mp-lifted",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "gateway.internal.collectives.policy.set",
+        "input": {
+          "path": {
+            "collectiveContextId": {
+              "$binding": "mp-org",
+              "pointer": "/collectiveContextId"
+            }
+          },
+          "body": {
+            "schemaVersion": "collective-management.v1",
+            "commandId": "mp-lifted",
+            "policy": {
+              "schemaVersion": 1,
+              "organization": {
+                "name": "Example Corp"
+              },
+              "limits": {
+                "permissions": {
+                  "maxChoice": "approve_for_me"
+                }
+              }
+            }
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "mp-back-in-force",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "gateway.internal.managedPolicy.get",
+        "input": {},
+        "select": "/data/collectives/0/blocked"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": null
+          }
+        }
+      ]
+    }
+  ]
+}

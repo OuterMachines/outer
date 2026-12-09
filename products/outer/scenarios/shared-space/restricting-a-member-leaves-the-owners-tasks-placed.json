@@ -1,0 +1,434 @@
+{
+  "id": "restricting-a-member-leaves-the-owners-tasks-placed",
+  "lane": "L2",
+  "budgetMs": 170000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment",
+    "member-reads-the-shared-space has made the second person a member of scenarios",
+    "member-work-waits-for-a-place-that-runs-it has let people in scenarios run work in the owner's sandbox"
+  ],
+  "artifacts": {
+    "suite": "shared-space",
+    "shows": "In the shared Space, the owner attaches a Folder and restricts the member from it; the owner's next Task is placed in the sandbox with the Folder bound and ends its turn done, and the member's next Task is placed in the sandbox without it and ends its turn done",
+    "guards": "Restricting a member from a Folder attached to a shared Space made every Task in the Space fail placement, the owner's included, with could not bind its own copy of the Space folder: the attachment's registration kept the restrictions it was made under, so any later restriction left it stale for everyone"
+  },
+  "requires": ["space", "harness", "sap-person", "msp-first", "mw-opened"],
+  "steps": [
+    {
+      "id": "rr-shelf",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "spaceFolders.register",
+        "input": {
+          "body": {
+            "spaceId": {
+              "$binding": "space"
+            },
+            "displayName": "rr shelf",
+            "mentionHandle": "rr-shelf",
+            "boundaryRequirement": null,
+            "family": "materializable_file_tree",
+            "kindId": "outer.native.managed-file-tree",
+            "descriptorSchemaVersion": "managed-file-tree-descriptor.v1",
+            "descriptor": {},
+            "credentialBinding": null
+          }
+        },
+        "select": "/data/folderId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rr-attach",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "spaceFolders.attach",
+        "input": {
+          "body": {
+            "folderId": {
+              "$binding": "rr-shelf"
+            },
+            "spaceId": {
+              "$binding": "space"
+            }
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "rr-restrict",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "spaceFolders.restrict",
+        "input": {
+          "body": {
+            "folderId": {
+              "$binding": "rr-shelf"
+            },
+            "subject": {
+              "kind": "principal",
+              "principal": {
+                "$binding": "sap-person"
+              }
+            }
+          }
+        },
+        "select": "/data"
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "active"
+          }
+        },
+        {
+          "pointer": "/folderId",
+          "expect": {
+            "equals": {
+              "$binding": "rr-shelf"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "rr-owner-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "rr-owner-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "rr-owner-task",
+                "goal": {
+                  "statement": "Answer once, then finish. [rr-owner]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rr-owner-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["[rr-owner]"]
+        },
+        "timeoutMs": 40000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rr-owner-running",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "rr-owner-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rr-owner-bound",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "rr-owner-task"
+            }
+          }
+        },
+        "select": "/data/task/folderBindings/bindings/*/folderId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "contains": {
+              "$binding": "rr-shelf"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "rr-owner-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "rr-owner-request"
+        },
+        "actions": [
+          {
+            "say": "rr-owner-finished"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rr-owner-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "rr-owner-task"
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rr-member-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "rr-member-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "rr-member-task",
+                "goal": {
+                  "statement": "Answer once, then finish. [rr-member]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ],
+      "person": "second"
+    },
+    {
+      "id": "rr-member-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["[rr-member]"]
+        },
+        "timeoutMs": 40000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rr-member-running",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "rr-member-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ],
+      "person": "second"
+    },
+    {
+      "id": "rr-member-unbound",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "rr-member-task"
+            }
+          }
+        },
+        "select": "/data/task/folderBindings/bindings/*/folderId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "noneEquals": {
+              "$binding": "rr-shelf"
+            }
+          }
+        },
+        {
+          "pointer": "",
+          "expect": {
+            "minLength": 1
+          }
+        }
+      ],
+      "person": "second"
+    },
+    {
+      "id": "rr-member-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "rr-member-request"
+        },
+        "actions": [
+          {
+            "say": "rr-member-finished"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rr-member-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "rr-member-task"
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rr-quiet",
+      "operation": "model.pending",
+      "input": {
+        "match": {
+          "messageIncludes": ["[rr-"]
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/count",
+          "expect": {
+            "equals": 0
+          }
+        }
+      ]
+    }
+  ]
+}

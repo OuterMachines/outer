@@ -1,0 +1,699 @@
+{
+  "id": "tailscale-admits-the-devices-it-is-told-to",
+  "lane": "L1",
+  "budgetMs": 30000,
+  "prerequisites": [
+    "The paired configure unit has completed: first and second are paired, started with networkOptions and the scripted tailnet"
+  ],
+  "artifacts": {
+    "suite": "network-options",
+    "shows": "Network options, the Tailscale option: turned on, it waits for the person with Tailscale's sign-in link and no address; signed in, it is ready with an https address on the tailnet. With Only my devices, the person's phone on the tailnet reaches this computer there and another person's device is turned away; with Anyone my tailnet allows, applied on the same helper, the other person's device reaches it too, and back on Only my devices it is turned away again. Signing out leaves the option on and waiting with a fresh link"
+  },
+  "steps": [
+    {
+      "id": "adm-computer",
+      "operation": "api.get",
+      "input": {
+        "path": "/gateway/v1/computers/pair/info",
+        "select": "/data/data/computer/identity/computerId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "adm-off",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.networkOptions.get",
+        "input": {
+          "path": {
+            "computerId": {
+              "$binding": "adm-computer"
+            }
+          }
+        },
+        "select": "/data/options",
+        "filter": {
+          "pointer": "/optionId",
+          "equals": "tailscale"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/0/on",
+          "expect": {
+            "equals": false
+          }
+        },
+        {
+          "pointer": "/0/state",
+          "expect": {
+            "equals": "off"
+          }
+        },
+        {
+          "pointer": "/0/addresses",
+          "expect": {
+            "length": 0
+          }
+        }
+      ],
+      "retain": "/0/state"
+    },
+    {
+      "id": "adm-on",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.networkOptions.change",
+        "input": {
+          "path": {
+            "computerId": {
+              "$binding": "adm-computer"
+            },
+            "optionId": "tailscale"
+          },
+          "body": {
+            "on": true
+          }
+        },
+        "select": "/data/options",
+        "filter": {
+          "pointer": "/optionId",
+          "equals": "tailscale"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/0/on",
+          "expect": {
+            "equals": true
+          }
+        }
+      ],
+      "retain": "/0/state"
+    },
+    {
+      "id": "adm-waits",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "users.me.networkOptions.get",
+          "input": {
+            "path": {
+              "computerId": {
+                "$binding": "adm-computer"
+              }
+            }
+          },
+          "select": "/data/options",
+          "filter": {
+            "pointer": "/optionId",
+            "equals": "tailscale"
+          }
+        },
+        "pointer": "/0/state",
+        "expect": {
+          "equals": "needs_you"
+        },
+        "timeoutMs": 8000
+      },
+      "assert": [
+        {
+          "pointer": "/0/state",
+          "expect": {
+            "equals": "needs_you"
+          }
+        }
+      ],
+      "retain": "/0/state"
+    },
+    {
+      "id": "adm-link",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.networkOptions.get",
+        "input": {
+          "path": {
+            "computerId": {
+              "$binding": "adm-computer"
+            }
+          }
+        },
+        "select": "/data/options",
+        "filter": {
+          "pointer": "/optionId",
+          "equals": "tailscale"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/0/link",
+          "expect": {
+            "matches": "^https://login\\.scripted-tailnet\\.test/a/[a-f0-9]+$"
+          }
+        },
+        {
+          "pointer": "/0/message",
+          "expect": {
+            "contains": "sign in to Tailscale"
+          }
+        },
+        {
+          "pointer": "/0/addresses",
+          "expect": {
+            "length": 0
+          }
+        }
+      ],
+      "retain": "/0/link"
+    },
+    {
+      "id": "adm-sign-in",
+      "operation": "env.tailnet",
+      "input": {
+        "signIn": true
+      },
+      "assert": [
+        {
+          "pointer": "/device/signedIn",
+          "expect": {
+            "equals": true
+          }
+        },
+        {
+          "pointer": "/liveHelpers",
+          "expect": {
+            "equals": 1
+          }
+        }
+      ],
+      "retain": "/device/dnsName"
+    },
+    {
+      "id": "adm-ready",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "users.me.networkOptions.get",
+          "input": {
+            "path": {
+              "computerId": {
+                "$binding": "adm-computer"
+              }
+            }
+          },
+          "select": "/data/options",
+          "filter": {
+            "pointer": "/optionId",
+            "equals": "tailscale"
+          }
+        },
+        "pointer": "/0/state",
+        "expect": {
+          "equals": "ready"
+        },
+        "timeoutMs": 10000
+      },
+      "assert": [
+        {
+          "pointer": "/0/state",
+          "expect": {
+            "equals": "ready"
+          }
+        }
+      ],
+      "retain": "/0/state"
+    },
+    {
+      "id": "adm-address",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.networkOptions.get",
+        "input": {
+          "path": {
+            "computerId": {
+              "$binding": "adm-computer"
+            }
+          }
+        },
+        "select": "/data/options",
+        "filter": {
+          "pointer": "/optionId",
+          "equals": "tailscale"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/0/addresses/0/url",
+          "expect": {
+            "matches": "^https://[a-z0-9-]+\\.scripted-tailnet\\.ts\\.net$"
+          }
+        },
+        {
+          "pointer": "/0/addresses/0/url",
+          "expect": {
+            "equals": {
+              "$concat": [
+                "https://",
+                {
+                  "$binding": "adm-sign-in"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "pointer": "/0/addresses/0/encrypted",
+          "expect": {
+            "equals": true
+          }
+        },
+        {
+          "pointer": "/0/renewBy",
+          "expect": {
+            "present": true
+          }
+        },
+        {
+          "pointer": "/0/settings/0/key",
+          "expect": {
+            "equals": "admit"
+          }
+        },
+        {
+          "pointer": "/0/settings/0/value",
+          "expect": {
+            "equals": "same-user"
+          }
+        },
+        {
+          "pointer": "/0/actions/*/id",
+          "expect": {
+            "contains": "sign-out"
+          }
+        }
+      ],
+      "retain": "/0/addresses/0/url"
+    },
+    {
+      "id": "adm-helpers",
+      "operation": "env.tailnet",
+      "input": {},
+      "assert": [
+        {
+          "pointer": "/liveHelpers",
+          "expect": {
+            "equals": 1
+          }
+        },
+        {
+          "pointer": "/device/admit",
+          "expect": {
+            "equals": "same-user"
+          }
+        }
+      ],
+      "retain": "/helpers"
+    },
+    {
+      "id": "adm-phone",
+      "operation": "env.request",
+      "input": {
+        "method": "GET",
+        "path": "/gateway/v1/computers/pair/info",
+        "address": {
+          "$binding": "adm-address"
+        },
+        "via": "phone"
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": 200
+          }
+        },
+        {
+          "pointer": "/via",
+          "expect": {
+            "equals": "phone"
+          }
+        },
+        {
+          "pointer": "/body/data/computer/identity/computerId",
+          "expect": {
+            "equals": {
+              "$binding": "adm-computer"
+            }
+          }
+        }
+      ],
+      "retain": "/status"
+    },
+    {
+      "id": "adm-stranger-out",
+      "operation": "env.request",
+      "input": {
+        "method": "GET",
+        "path": "/gateway/v1/computers/pair/info",
+        "address": {
+          "$binding": "adm-address"
+        },
+        "via": "stranger"
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": 403
+          }
+        },
+        {
+          "pointer": "/via",
+          "expect": {
+            "equals": "stranger"
+          }
+        },
+        {
+          "pointer": "/body",
+          "expect": {
+            "contains": "does not accept connections from this device"
+          }
+        }
+      ],
+      "retain": "/status"
+    },
+    {
+      "id": "adm-anyone",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.networkOptions.change",
+        "input": {
+          "path": {
+            "computerId": {
+              "$binding": "adm-computer"
+            },
+            "optionId": "tailscale"
+          },
+          "body": {
+            "settings": {
+              "admit": "tailnet"
+            }
+          }
+        },
+        "select": "/data/options",
+        "filter": {
+          "pointer": "/optionId",
+          "equals": "tailscale"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/0/settings/0/value",
+          "expect": {
+            "equals": "tailnet"
+          }
+        },
+        {
+          "pointer": "/0/state",
+          "expect": {
+            "equals": "ready"
+          }
+        }
+      ],
+      "retain": "/0/state"
+    },
+    {
+      "id": "adm-stranger-in",
+      "operation": "env.request",
+      "input": {
+        "method": "GET",
+        "path": "/gateway/v1/computers/pair/info",
+        "address": {
+          "$binding": "adm-address"
+        },
+        "via": "stranger"
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": 200
+          }
+        },
+        {
+          "pointer": "/via",
+          "expect": {
+            "equals": "stranger"
+          }
+        },
+        {
+          "pointer": "/body/data/computer/identity/computerId",
+          "expect": {
+            "equals": {
+              "$binding": "adm-computer"
+            }
+          }
+        }
+      ],
+      "retain": "/status"
+    },
+    {
+      "id": "adm-same-helper",
+      "operation": "env.tailnet",
+      "input": {},
+      "assert": [
+        {
+          "pointer": "/helpers",
+          "expect": {
+            "equals": {
+              "$binding": "adm-helpers"
+            }
+          }
+        },
+        {
+          "pointer": "/device/admit",
+          "expect": {
+            "equals": "tailnet"
+          }
+        }
+      ],
+      "retain": "/liveHelpers"
+    },
+    {
+      "id": "adm-mine",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.networkOptions.change",
+        "input": {
+          "path": {
+            "computerId": {
+              "$binding": "adm-computer"
+            },
+            "optionId": "tailscale"
+          },
+          "body": {
+            "settings": {
+              "admit": "same-user"
+            }
+          }
+        },
+        "select": "/data/options",
+        "filter": {
+          "pointer": "/optionId",
+          "equals": "tailscale"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/0/settings/0/value",
+          "expect": {
+            "equals": "same-user"
+          }
+        }
+      ],
+      "retain": "/0/state"
+    },
+    {
+      "id": "adm-stranger-out-again",
+      "operation": "env.request",
+      "input": {
+        "method": "GET",
+        "path": "/gateway/v1/computers/pair/info",
+        "address": {
+          "$binding": "adm-address"
+        },
+        "via": "stranger"
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": 403
+          }
+        },
+        {
+          "pointer": "/via",
+          "expect": {
+            "equals": "stranger"
+          }
+        },
+        {
+          "pointer": "/body",
+          "expect": {
+            "contains": "does not accept connections from this device"
+          }
+        }
+      ],
+      "retain": "/status"
+    },
+    {
+      "id": "adm-sign-out",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.networkOptions.change",
+        "input": {
+          "path": {
+            "computerId": {
+              "$binding": "adm-computer"
+            },
+            "optionId": "tailscale"
+          },
+          "body": {
+            "action": "sign-out"
+          }
+        },
+        "select": "/data/options",
+        "filter": {
+          "pointer": "/optionId",
+          "equals": "tailscale"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/0/on",
+          "expect": {
+            "equals": true
+          }
+        }
+      ],
+      "retain": "/0/state"
+    },
+    {
+      "id": "adm-signed-out",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "users.me.networkOptions.get",
+          "input": {
+            "path": {
+              "computerId": {
+                "$binding": "adm-computer"
+              }
+            }
+          },
+          "select": "/data/options",
+          "filter": {
+            "pointer": "/optionId",
+            "equals": "tailscale"
+          }
+        },
+        "pointer": "/0/state",
+        "expect": {
+          "equals": "needs_you"
+        },
+        "timeoutMs": 8000
+      },
+      "assert": [
+        {
+          "pointer": "/0/state",
+          "expect": {
+            "equals": "needs_you"
+          }
+        }
+      ],
+      "retain": "/0/state"
+    },
+    {
+      "id": "adm-fresh-link",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.networkOptions.get",
+        "input": {
+          "path": {
+            "computerId": {
+              "$binding": "adm-computer"
+            }
+          }
+        },
+        "select": "/data/options",
+        "filter": {
+          "pointer": "/optionId",
+          "equals": "tailscale"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/0/on",
+          "expect": {
+            "equals": true
+          }
+        },
+        {
+          "pointer": "/0/link",
+          "expect": {
+            "matches": "^https://login\\.scripted-tailnet\\.test/a/[a-f0-9]+$"
+          }
+        },
+        {
+          "pointer": "/0/addresses",
+          "expect": {
+            "length": 0
+          }
+        }
+      ],
+      "retain": "/0/link"
+    },
+    {
+      "id": "adm-turned-off",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.networkOptions.change",
+        "input": {
+          "path": {
+            "computerId": {
+              "$binding": "adm-computer"
+            },
+            "optionId": "tailscale"
+          },
+          "body": {
+            "on": false
+          }
+        },
+        "select": "/data/options",
+        "filter": {
+          "pointer": "/optionId",
+          "equals": "tailscale"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/0/on",
+          "expect": {
+            "equals": false
+          }
+        }
+      ],
+      "retain": "/0/state"
+    }
+  ]
+}

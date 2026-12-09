@@ -1,0 +1,330 @@
+{
+  "id": "member-work-waits-for-a-place-that-runs-it",
+  "lane": "L2",
+  "budgetMs": 140000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment",
+    "member-reads-the-shared-space has made the second person a member of scenarios"
+  ],
+  "artifacts": {
+    "suite": "shared-space",
+    "shows": "In the shared Space, whose only place is the owner's sandbox, the member's new Task is made but waits, with a reason that names the fix, because every place runs only its owner's work by default; the member's own settings call to let people in the Space run work on the owner's sandbox is refused, because only the place's owner may widen it, with a message that says to ask them for it as a rules change, and the read-back stays owner, and once the owner sets it to space the waiting Task reaches the model in the sandbox and ends its turn done"
+  },
+  "requires": ["space", "harness", "sap-person", "msp-first"],
+  "steps": [
+    {
+      "id": "mw-default-owner",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.get",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          }
+        },
+        "select": "/data/places"
+      },
+      "assert": [
+        {
+          "pointer": "/0/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/0/permissions/whoMayRun",
+          "expect": {
+            "equals": "owner"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mw-task",
+      "operation": "api.invoke",
+      "person": "second",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "mw-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "mw-task",
+                "goal": {
+                  "statement": "Answer once, then finish. [mw-member]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mw-waiting",
+      "operation": "wait",
+      "person": "second",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "mw-task"
+              }
+            }
+          },
+          "select": "/data/task/attempts/0/waiting"
+        },
+        "pointer": "/reason",
+        "expect": {
+          "equals": "owner"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/statement",
+          "expect": {
+            "contains": "runs only the work of the person it belongs to"
+          }
+        },
+        {
+          "pointer": "/statement",
+          "expect": {
+            "contains": "Attach a computer of your own to this Space"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mw-no-request",
+      "operation": "model.pending",
+      "input": {
+        "taskId": {
+          "$binding": "mw-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/count",
+          "expect": {
+            "equals": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "mw-member-refused",
+      "operation": "api.invoke",
+      "person": "second",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": {
+              "$binding": "space"
+            }
+          },
+          "body": {
+            "kind": "configure_who_may_run",
+            "placeId": "local-computer-sandboxed",
+            "whoMayRun": "space"
+          }
+        },
+        "select": "/status"
+      },
+      "expectError": "operation_failed",
+      "assert": [
+        {
+          "pointer": "/error/refusal/status",
+          "expect": {
+            "equals": 400
+          }
+        },
+        {
+          "pointer": "/error/message",
+          "expect": {
+            "contains": "Only a place's owner may widen its permissions in a Space"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mw-still-owner",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.get",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          }
+        },
+        "select": "/data/places/0/permissions/whoMayRun"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "owner"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mw-opened",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "configure_who_may_run",
+            "placeId": "local-computer-sandboxed",
+            "whoMayRun": "space"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "mw-reads-space",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.get",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          }
+        },
+        "select": "/data/places/0/permissions/whoMayRun"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "space"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mw-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "mw-task"
+        },
+        "match": {
+          "messageIncludes": ["[mw-member]"]
+        },
+        "timeoutMs": 40000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "mw-running",
+      "operation": "inspect",
+      "person": "second",
+      "input": {
+        "taskId": {
+          "$binding": "mw-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mw-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "mw-request"
+        },
+        "actions": [
+          {
+            "say": "mw-member-finished"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mw-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "mw-task"
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    }
+  ]
+}

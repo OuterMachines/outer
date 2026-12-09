@@ -1,0 +1,176 @@
+{
+  "id": "guest-knows-nothing-of-the-owners-main",
+  "lane": "L1",
+  "budgetMs": 30000,
+  "prerequisites": [
+    "guest-joins-with-an-invite has made scenarios the owner's Main and had the guest join guest-room from their own Gateway"
+  ],
+  "artifacts": {
+    "suite": "shared-space-guest",
+    "shows": "The guest's own Gateway knows nothing of the owner's Main: it lists no Space of the owner's but the room, and asked for Main's capabilities it answers exactly as for a Space it never heard of. Asked through the room for a Task of the owner's Main, the owner's computer answers exactly as for a Task it never made."
+  },
+  "requires": ["space", "gj-room", "gj-guest"],
+  "setup": "shared-space-guest/guest-joins-with-an-invite",
+  "steps": [
+    {
+      "id": "gp-spaces",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "spaces.list",
+        "select": "/data/spaces/*/id"
+      },
+      "gateway": "guest",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "noneEquals": {
+              "$binding": "space"
+            }
+          }
+        },
+        {
+          "pointer": "",
+          "expect": {
+            "contains": {
+              "$binding": "gj-room"
+            }
+          }
+        },
+        {
+          "pointer": "",
+          "expect": {
+            "length": 2
+          }
+        }
+      ]
+    },
+    {
+      "id": "gp-unheard-capabilities",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.capabilities.get",
+        "input": {
+          "path": {
+            "spaceSlug": "00000000-0000-4000-8000-000000000000"
+          }
+        },
+        "select": "/data/callableInventory/revision"
+      },
+      "gateway": "guest",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "gp-main-capabilities",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.capabilities.get",
+        "input": {
+          "path": {
+            "spaceSlug": {
+              "$binding": "space"
+            }
+          }
+        },
+        "select": "/data/callableInventory/revision"
+      },
+      "gateway": "guest",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": {
+              "$binding": "gp-unheard-capabilities"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "gp-main-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.list",
+        "input": {
+          "query": {
+            "spaceSlug": "scenarios"
+          }
+        },
+        "select": "/data/task/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "gp-unheard-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": "task:admit-submission:sha256:0000000000000000000000000000000000000000000000000000000000000000"
+          },
+          "query": {
+            "spaceSlug": "guest-room"
+          }
+        },
+        "select": "/data/task/taskId"
+      },
+      "gateway": "guest",
+      "retain": "/error/refusal",
+      "expectError": "operation_failed",
+      "assert": [
+        {
+          "pointer": "/error/refusal/status",
+          "expect": {
+            "equals": 404
+          }
+        }
+      ]
+    },
+    {
+      "id": "gp-main-task-through-the-room",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "gp-main-task"
+            }
+          },
+          "query": {
+            "spaceSlug": "guest-room"
+          }
+        },
+        "select": "/data/task/taskId"
+      },
+      "gateway": "guest",
+      "retain": "/error/refusal",
+      "expectError": "operation_failed",
+      "assert": [
+        {
+          "pointer": "/error/refusal",
+          "expect": {
+            "equals": {
+              "$binding": "gp-unheard-task"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

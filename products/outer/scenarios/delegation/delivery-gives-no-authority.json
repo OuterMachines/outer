@@ -1,0 +1,394 @@
+{
+  "id": "delivery-gives-no-authority",
+  "lane": "L2",
+  "budgetMs": 100000,
+  "prerequisites": [
+    "The harness's configure unit has run: the Space scenarios, the harness, its provider and local-computer, the sandboxed local place, the model hold"
+  ],
+  "artifacts": {
+    "suite": "delegation",
+    "shows": "A trigger's delivery that runs as the Task, on a root no person has typed on, cannot create a Task in another Space: refused not_space_conversation",
+    "step": "execution-core 4A",
+    "staysRefused": true
+  },
+  "requires": ["space", "harness", "ds-harbour"],
+  "steps": [
+    {
+      "id": "dg-helper",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "dg-helper",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "dg-helper",
+                "goal": {
+                  "statement": "Settle so the trigger fires.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "dg-helper-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "dg-helper" },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "dg-root",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "dg-root",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "dg-root",
+                "goal": {
+                  "statement": "When the helper settles, try to create work in Harbour.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed",
+                "standing": true,
+                "triggers": [
+                  {
+                    "key": "helper-settled",
+                    "source": {
+                      "kind": "task_settled",
+                      "taskId": {
+                        "$binding": "dg-helper"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "dg-waits-for-delivery",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "dg-root"
+        }
+      },
+      "retain": "/task/taskId",
+      "assert": [
+        {
+          "pointer": "/attempt",
+          "expect": {
+            "present": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "dg-helper-asks-to-settle",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "dg-helper-request" },
+        "actions": { "$binding": "harness", "pointer": "/outer/settle/actions" }
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "dg-helper-after-settle",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "dg-helper" },
+        "match": { "$binding": "harness", "pointer": "/turn" },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "dg-helper-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "dg-helper-after-settle"
+        },
+        "actions": [
+          {
+            "say": "Settled."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "dg-helper-settled",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "settled": true,
+        "taskId": {
+          "$binding": "dg-helper"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/task/outcome",
+      "assert": [
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "dg-delivery-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "dg-root" },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "dg-delivery-attempt",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "dg-root"
+        }
+      },
+      "retain": "/attempt/attemptId",
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/attemptId",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "dg-create",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "dg-delivery-request"
+        },
+        "actions": [
+          {
+            "tool": "create_task",
+            "input": {
+              "key": "dg-create",
+              "space": {
+                "$binding": "ds-harbour"
+              },
+              "roots": true,
+              "nodes": [
+                {
+                  "key": "dg-never",
+                  "goal": {
+                    "statement": "Never created.",
+                    "details": null
+                  },
+                  "place": "local-computer-sandboxed"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "dg-refused",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "dg-root" },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages",
+          "expect": {
+            "length": 3
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "equals": "not_space_conversation: Subtree commands are offered only to a Space conversation turn or to a turn typed inside a root Task."
+          }
+        }
+      ]
+    },
+    {
+      "id": "dg-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "dg-refused"
+        },
+        "actions": [
+          {
+            "say": "Refused."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "dg-delivery-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "dg-root"
+        },
+        "attemptId": {
+          "$binding": "dg-delivery-attempt"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/attempt/outcome",
+      "assert": [
+        {
+          "pointer": "/attempt/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "dg-quiet",
+      "operation": "model.pending",
+      "input": {
+        "taskId": { "$binding": "dg-root" },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/count",
+          "expect": {
+            "equals": 0
+          }
+        }
+      ]
+    }
+  ]
+}

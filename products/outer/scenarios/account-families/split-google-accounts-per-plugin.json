@@ -1,0 +1,471 @@
+{
+  "id": "split-google-accounts-per-plugin",
+  "lane": "L1",
+  "budgetMs": 30000,
+  "prerequisites": [
+    "one-google-sign-in-serves-gmail-and-calendar has completed in this environment",
+    "The environment serves the Google stand-ins accounts.google.com, oauth2.googleapis.com, gmailmcp.googleapis.com and calendarmcp.googleapis.com"
+  ],
+  "artifacts": {
+    "suite": "account-families",
+    "shows": "A second Google account, person-2@google.test, signed in from Calendar, joins the person's Google accounts, and Gmail lists both. Each plugin's account is its own setting in the Space: choosing person-1 for Gmail and person-2 for Calendar leaves the Space's settings showing Gmail on person-1 and Calendar on person-2, and a sandboxed Task's calls reach Gmail's server as person-1 and Calendar's as person-2, each token added at the proxy"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "gs-next",
+      "operation": "env.google",
+      "input": {
+        "signInAs": "person-2"
+      },
+      "retain": "/state/nextConsent/signInAs",
+      "assert": [
+        {
+          "pointer": "/state/nextConsent/signInAs",
+          "expect": {
+            "equals": "person-2@google.test"
+          }
+        }
+      ]
+    },
+    {
+      "id": "gs-sign-in",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.plugins.accounts.change",
+        "input": {
+          "path": {
+            "pluginId": "calendar"
+          },
+          "body": {
+            "action": "sign_in",
+            "kindId": "google"
+          }
+        },
+        "select": "/data/signIn/step"
+      },
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "authorize"
+          }
+        },
+        {
+          "pointer": "/url",
+          "expect": {
+            "contains": "https://accounts.google.com/o/oauth2/v2/auth?"
+          }
+        }
+      ]
+    },
+    {
+      "id": "gs-consent",
+      "operation": "env.browse",
+      "input": {
+        "url": {
+          "$binding": "gs-sign-in",
+          "pointer": "/url"
+        }
+      },
+      "retain": "/title",
+      "assert": [
+        {
+          "pointer": "/title",
+          "expect": {
+            "equals": "Back to Outer"
+          }
+        }
+      ]
+    },
+    {
+      "id": "gs-signed-in",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.plugins.accounts.change",
+        "input": {
+          "path": {
+            "pluginId": "calendar"
+          },
+          "body": {
+            "action": "sign_in_continue",
+            "loginId": {
+              "$binding": "gs-sign-in",
+              "pointer": "/loginId"
+            }
+          }
+        },
+        "select": "/data"
+      },
+      "retain": "/accountId",
+      "assert": [
+        {
+          "pointer": "/signIn/step/state",
+          "expect": {
+            "equals": "success"
+          }
+        },
+        {
+          "pointer": "/accountId",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "gs-gmail-lists-both",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.plugins.list",
+        "select": "/data/plugins",
+        "filter": {
+          "pointer": "/pluginId",
+          "equals": "gmail"
+        }
+      },
+      "retain": "/0/pluginId",
+      "assert": [
+        {
+          "pointer": "/0/accounts/accounts",
+          "expect": {
+            "length": 2
+          }
+        },
+        {
+          "pointer": "/0/accounts/accounts/*/identity",
+          "expect": {
+            "contains": "person-2@google.test"
+          }
+        }
+      ]
+    },
+    {
+      "id": "gs-family",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.plugins.accounts.change",
+        "input": {
+          "path": {
+            "pluginId": "gmail"
+          },
+          "body": {
+            "action": "choose_for_space",
+            "space": "scenarios",
+            "accountId": {
+              "$binding": "ga-signed-in"
+            }
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "gs-split",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.plugins.accounts.change",
+        "input": {
+          "path": {
+            "pluginId": "calendar"
+          },
+          "body": {
+            "action": "choose_for_space",
+            "space": "scenarios",
+            "accountId": {
+              "$binding": "gs-signed-in"
+            }
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "gs-gmail-row",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.plugins.space.get",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          }
+        },
+        "select": "/data/plugins",
+        "filter": {
+          "pointer": "/pluginId",
+          "equals": "gmail"
+        }
+      },
+      "retain": "/0/account/login",
+      "assert": [
+        {
+          "pointer": "/0/account/login",
+          "expect": {
+            "equals": "person-1@google.test"
+          }
+        }
+      ]
+    },
+    {
+      "id": "gs-calendar-row",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.plugins.space.get",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          }
+        },
+        "select": "/data/plugins",
+        "filter": {
+          "pointer": "/pluginId",
+          "equals": "calendar"
+        }
+      },
+      "retain": "/0/account/login",
+      "assert": [
+        {
+          "pointer": "/0/account/login",
+          "expect": {
+            "equals": "person-2@google.test"
+          }
+        },
+        {
+          "pointer": "/0/account/using/identity",
+          "expect": {
+            "equals": "person-2@google.test"
+          }
+        }
+      ]
+    },
+    {
+      "id": "gs-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "gs-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "gs-task",
+                "goal": {
+                  "statement": "Call Gmail and Calendar, then finish. [gs-task]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "places": {
+                  "list": [
+                    {
+                      "placeId": "local-computer-sandboxed"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "gs-task-first",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "gs-task"
+        },
+        "match": {
+          "messageIncludes": ["[gs-task]"],
+          "toolName": "codemode"
+        },
+        "timeoutMs": 8000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "gs-task-call",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "gs-task-first"
+        },
+        "actions": [
+          {
+            "tool": "codemode",
+            "input": {
+              "code": "text(JSON.stringify(await tools.mcp__outer__mcp_gmail_search_threads({}))); text(JSON.stringify(await tools.mcp__outer__mcp_calendar_list_events({})))"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "gs-task-answered",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "gs-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "[gs-task]",
+            "gmail search_threads as person-1@google.test",
+            "calendar list_events as person-2@google.test"
+          ]
+        },
+        "timeoutMs": 8000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "gs-gmail-call",
+      "operation": "env.site-requests",
+      "input": {
+        "hostname": "gmailmcp.googleapis.com"
+      },
+      "retain": "/0/path",
+      "assert": [
+        {
+          "pointer": "/*/tool",
+          "expect": {
+            "contains": "search_threads"
+          }
+        },
+        {
+          "pointer": "/*/authorization",
+          "expect": {
+            "contains": "google:person-1@google.test"
+          }
+        }
+      ]
+    },
+    {
+      "id": "gs-calendar-call",
+      "operation": "env.site-requests",
+      "input": {
+        "hostname": "calendarmcp.googleapis.com"
+      },
+      "retain": "/0/path",
+      "assert": [
+        {
+          "pointer": "/*/tool",
+          "expect": {
+            "contains": "list_events"
+          }
+        },
+        {
+          "pointer": "/*/authorization",
+          "expect": {
+            "contains": "google:person-2@google.test"
+          }
+        }
+      ]
+    },
+    {
+      "id": "gs-task-end",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "gs-task-answered"
+        },
+        "actions": [
+          {
+            "say": "gs-task-done"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "gs-task-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "gs-task"
+        },
+        "timeoutMs": 6000
+      },
+      "retain": "/task/lifecycle",
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,284 @@
+{
+  "id": "restart-keeps-a-running-command-and-its-output",
+  "lane": "L2",
+  "budgetMs": 212500,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "local-places",
+    "shows": "A Pi bash command still running in this computer's sandbox when the Gateway restarts goes on running, and the Attempt the new Gateway picks up is told once that it went on, with its whole output, each line exactly once"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "lk-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "lk-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "lk-task",
+                "goal": {
+                  "statement": "Run the command, then finish.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "lk-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "lk-task"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "lk-command",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "lk-request"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "for i in $(seq 1 40); do echo kept-line-$i; sleep 0.25; done; echo kept-done"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "lk-pause1",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "lk-task"
+        },
+        "match": {
+          "messageIncludes": ["lk-no-such-request"]
+        },
+        "timeoutMs": 2500
+      },
+      "expectError": "deadline_exceeded",
+      "assert": [
+        {
+          "pointer": "/error/code",
+          "expect": {
+            "equals": "deadline_exceeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "lk-running",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "lk-task"
+        }
+      },
+      "retain": "/attempt/placeId",
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "lk-restart",
+      "operation": "env.restart",
+      "input": {
+        "timeoutMs": 60000
+      },
+      "assert": [
+        {
+          "pointer": "/restarted",
+          "expect": {
+            "equals": true
+          }
+        },
+        {
+          "pointer": "/commandReplay",
+          "expect": {
+            "equals": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "lk-picked-up",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "lk-task"
+        },
+        "match": {
+          "messageIncludes": ["This run was cut off", "kept-done\n"]
+        },
+        "timeoutMs": 60000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "lk-whole-once",
+      "operation": "model.pending",
+      "input": {
+        "taskId": {
+          "$binding": "lk-task"
+        },
+        "occurrencesOf": [
+          "kept-line-1\n",
+          "kept-line-20\n",
+          "kept-line-40\n",
+          "kept-done\n",
+          "went on in local-computer-sandboxed"
+        ]
+      },
+      "retain": "/requests/0/occurrences",
+      "assert": [
+        {
+          "pointer": "/count",
+          "expect": {
+            "equals": 1
+          }
+        },
+        {
+          "pointer": "/requests/0/occurrences/0/count",
+          "expect": {
+            "equals": 1
+          }
+        },
+        {
+          "pointer": "/requests/0/occurrences/1/count",
+          "expect": {
+            "equals": 1
+          }
+        },
+        {
+          "pointer": "/requests/0/occurrences/2/count",
+          "expect": {
+            "equals": 1
+          }
+        },
+        {
+          "pointer": "/requests/0/occurrences/3/count",
+          "expect": {
+            "equals": 1
+          }
+        },
+        {
+          "pointer": "/requests/0/occurrences/4/count",
+          "expect": {
+            "equals": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "lk-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "lk-picked-up"
+        },
+        "actions": [
+          {
+            "say": "restart-kept-the-command"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "lk-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "lk-task"
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    }
+  ]
+}

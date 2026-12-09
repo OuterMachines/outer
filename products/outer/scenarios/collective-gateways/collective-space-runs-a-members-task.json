@@ -1,0 +1,539 @@
+{
+  "id": "collective-space-runs-a-members-task",
+  "lane": "L2",
+  "budgetMs": 120000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "shows": "A collective's admin sets up its Space as an owner sets up theirs, its people find it in their Space list, and a member's Task in it reaches the model in the sandbox."
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "cs-main",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "gateway.internal.bots.designate",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "main": true,
+            "look": {
+              "agentName": "Scenarios",
+              "avatar": null,
+              "color": null
+            }
+          }
+        },
+        "select": "/data/setupFinished"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cs-person",
+      "operation": "env.add-person",
+      "input": {
+        "name": "cs-member"
+      },
+      "retain": "/contextIdentity",
+      "assert": [
+        {
+          "pointer": "/person",
+          "expect": {
+            "equals": "cs-member"
+          }
+        }
+      ]
+    },
+    {
+      "id": "cs-org",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "gateway.internal.collectives.create",
+        "input": {
+          "body": {
+            "schemaVersion": "collective-management.v1",
+            "commandId": "cs-org",
+            "display": {
+              "displayName": "Example Corp"
+            }
+          }
+        },
+        "select": "/data/collective"
+      },
+      "assert": [
+        {
+          "pointer": "/kind",
+          "expect": {
+            "equals": "collective"
+          }
+        }
+      ]
+    },
+    {
+      "id": "cs-space",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "gateway.internal.collective.instantiate",
+        "input": {
+          "body": {
+            "commandId": "cs-space",
+            "owner": {
+              "$binding": "cs-org"
+            },
+            "spaceSlug": "cs-org-space",
+            "displayName": "Org Space"
+          }
+        },
+        "select": "/data/spaceId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cs-invite",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "gateway.internal.collectives.invite",
+        "input": {
+          "path": {
+            "collectiveContextId": {
+              "$binding": "cs-org",
+              "pointer": "/collectiveContextId"
+            }
+          },
+          "body": {
+            "schemaVersion": "collective-management.v1",
+            "commandId": "cs-invite",
+            "invitee": {
+              "$binding": "cs-person"
+            }
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "cs-invited",
+      "operation": "api.invoke",
+      "person": "cs-member",
+      "input": {
+        "operationId": "gateway.internal.collectives.list",
+        "input": {},
+        "select": "/data/invitations/0/invite/inviteId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cs-accept",
+      "operation": "api.invoke",
+      "person": "cs-member",
+      "input": {
+        "operationId": "gateway.internal.collectives.answerInvite",
+        "input": {
+          "path": {
+            "collectiveContextId": {
+              "$binding": "cs-org",
+              "pointer": "/collectiveContextId"
+            },
+            "inviteId": {
+              "$binding": "cs-invited"
+            }
+          },
+          "body": {
+            "schemaVersion": "collective-management.v1",
+            "commandId": "cs-accept",
+            "answer": "accepted"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "cs-listed",
+      "operation": "api.invoke",
+      "person": "cs-member",
+      "input": {
+        "operationId": "spaces.list",
+        "input": {},
+        "select": "/data/spaces/*/id"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "contains": {
+              "$binding": "cs-space"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "cs-local",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.enable",
+        "input": {
+          "path": {
+            "pluginId": "local-computer"
+          },
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "commandId": "cs-local",
+            "reason": "isolated scripted model scenario",
+            "occurredAt": "2026-10-12T00:00:00.000Z",
+            "space": {
+              "$binding": "cs-space"
+            }
+          }
+        },
+        "select": "/data/action"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cs-attach",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": {
+              "$binding": "cs-space"
+            }
+          },
+          "body": {
+            "kind": "attach_place",
+            "placeId": "local-computer-sandboxed"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "cs-asks",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": {
+              "$binding": "cs-space"
+            }
+          },
+          "body": {
+            "kind": "configure_place_permissions",
+            "placeId": "local-computer-sandboxed",
+            "choice": "ask_for_approval",
+            "commandRules": []
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "cs-default",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": {
+              "$binding": "cs-space"
+            }
+          },
+          "body": {
+            "kind": "set_default_place",
+            "placeId": "local-computer-sandboxed"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "cs-anthropic",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.enable",
+        "input": {
+          "path": {
+            "pluginId": "anthropic"
+          },
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "commandId": "cs-anthropic",
+            "reason": "isolated scripted model scenario",
+            "occurredAt": "2026-10-12T00:00:00.000Z",
+            "space": {
+              "$binding": "cs-space"
+            }
+          }
+        },
+        "select": "/data/action"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cs-pi",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.enable",
+        "input": {
+          "path": {
+            "pluginId": "pi"
+          },
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "commandId": "cs-pi",
+            "reason": "isolated scripted model scenario",
+            "occurredAt": "2026-10-12T00:00:00.000Z",
+            "space": {
+              "$binding": "cs-space"
+            }
+          }
+        },
+        "select": "/data/action"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cs-choice",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": {
+              "$binding": "cs-space"
+            }
+          },
+          "body": {
+            "kind": "select_execution",
+            "choiceId": "[\"pi\",\"pi-model\",\"anthropic:claude-haiku-4-5\"]"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "cs-open",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": {
+              "$binding": "cs-space"
+            }
+          },
+          "body": {
+            "kind": "configure_who_may_run",
+            "placeId": "local-computer-sandboxed",
+            "whoMayRun": "space"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "cs-task",
+      "operation": "api.invoke",
+      "person": "cs-member",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "cs-task",
+            "space": {
+              "$binding": "cs-space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "cs-task",
+                "goal": {
+                  "statement": "Answer once, then finish. [org-space]",
+                  "details": null
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cs-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "cs-task"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 40000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "cs-running",
+      "operation": "inspect",
+      "person": "cs-member",
+      "input": {
+        "taskId": {
+          "$binding": "cs-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "cs-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "cs-request"
+        },
+        "actions": [
+          {
+            "say": "cs-task-result"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,221 @@
+{
+  "id": "send-file-by-tool-reference",
+  "lane": "L2",
+  "budgetMs": 100000,
+  "prerequisites": [
+    "The harness's configure unit has run: the Space scenarios and the sandboxed local place"
+  ],
+  "artifacts": {
+    "suite": "programs",
+    "shows": "A program in the sandbox sends a file it made under .outer/files/tool-files as the file reference a tool returns ({type: file, its absolute path, mimeType, bytes}) and by its relative path, and both messages carry the file bytes"
+  },
+  "requires": ["space"],
+  "steps": [
+    {
+      "id": "sf-full-access",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "configure_place_permissions",
+            "placeId": "local-computer-sandboxed",
+            "choice": "full_access",
+            "commandRules": []
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "sf-sends",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "sf-sends",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "sf-sends",
+                "goal": {
+                  "statement": "Send a tool's file by its reference and by its path.",
+                  "details": null
+                },
+                "executor": {
+                  "kind": "program",
+                  "language": "code_mode",
+                  "source": "const sha = \"0f\".repeat(32);\nconst rel = `.outer/files/tool-files/${sha}.png`;\nconst reference = `/tmp/outer-task-folders/as-the-tool-gave-it/${rel}`;\nawait tools.tool.tool.task_files({ action: \"checkout\", folders: [] });\nawait run(`mkdir -p .outer/files/tool-files && printf 'tool-file-bytes' > ${rel}`);\nawait tools.tool.tool.send_message({ text: \"by reference\", files: [{ type: \"file\", path: reference, mimeType: \"image/png\", bytes: 15 }] });\nawait tools.tool.tool.send_message({ text: \"by path\", files: [{ path: rel }] });\nreturn \"both sent\";\n"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sf-sends-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "settled": true,
+        "taskId": {
+          "$binding": "sf-sends"
+        },
+        "timeoutMs": 60000
+      },
+      "retain": "/task/outcome",
+      "assert": [
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sf-sends-where",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "sf-sends"
+            }
+          }
+        },
+        "select": "/data/task/attempts/0/place/placeId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "sf-sends-ending",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "sf-sends"
+            }
+          }
+        },
+        "select": "/data/task/settlement/terminalOutcome"
+      },
+      "assert": [
+        {
+          "pointer": "/kind",
+          "expect": {
+            "equals": "succeeded"
+          }
+        },
+        {
+          "pointer": "/summary",
+          "expect": {
+            "contains": "both sent"
+          }
+        }
+      ]
+    },
+    {
+      "id": "sf-sends-messages",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.transcript",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "sf-sends"
+            }
+          }
+        },
+        "select": "/data/items/*/summary"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "contains": "Sent: by reference"
+          }
+        },
+        {
+          "pointer": "",
+          "expect": {
+            "contains": "Sent: by path"
+          }
+        }
+      ]
+    },
+    {
+      "id": "sf-bytes",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.messageFile",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "sf-sends"
+            },
+            "sha256": "sha256:c5c20a8663bf4f6dca3f2749fca9995cbd4300f0326c559aaf9ff63afb65b52e"
+          }
+        },
+        "select": "/data"
+      },
+      "retain": "/name",
+      "assert": [
+        {
+          "pointer": "/dataBase64",
+          "expect": {
+            "equals": "dG9vbC1maWxlLWJ5dGVz"
+          }
+        },
+        {
+          "pointer": "/name",
+          "expect": {
+            "equals": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f.png"
+          }
+        },
+        {
+          "pointer": "/mediaType",
+          "expect": {
+            "equals": "image/png"
+          }
+        }
+      ]
+    }
+  ]
+}

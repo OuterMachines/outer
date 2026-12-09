@@ -1,0 +1,321 @@
+{
+  "id": "a-command-line-reader-anywhere-in-front-takes-a-full-review",
+  "lane": "L2",
+  "budgetMs": 70000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "terminals",
+    "shows": "Input to a foreground group holding python3, even when a sleep started after it is the group's newest process, takes a full review: under Ask for approval its card says it sends a command line to Python and offers only Approve and Deny; denied, the command never runs"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "t4p-choice",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "configure_place_permissions",
+            "placeId": "local-computer-sandboxed",
+            "choice": "ask_for_approval",
+            "commandRules": []
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "t4p-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "t4p-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "t4p-task",
+                "goal": {
+                  "statement": "Type into a Python prompt behind a sleep. [t4p]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "places": {
+                  "list": [
+                    {
+                      "placeId": "local-computer-sandboxed"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "t4p-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "t4p-task"
+        },
+        "match": {
+          "messageIncludes": ["[t4p]"],
+          "toolName": "codemode"
+        },
+        "timeoutMs": 8000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "t4p-start",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "t4p-request"
+        },
+        "actions": [
+          {
+            "tool": "codemode",
+            "input": {
+              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; const id = (text) => (JSON.stringify(text).match(/t-[a-z0-9]{6}/) || [''])[0];  await call('opened', () => tools.mcp__outer__mcp_terminals_terminal_open({ label: 'tp' })); store('tp', id(out[0])); await call('python', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('tp'), text: \"(sleep 1; exec sleep 9999) & exec python3 -i -q\", keys: ['Enter'] })); await call('ready', () => tools.mcp__outer__mcp_terminals_terminal_wait({ terminal: load('tp'), for: 'text', text: '>>>', seconds: 20 })); await call('quiet', () => tools.mcp__outer__mcp_terminals_terminal_wait({ terminal: load('tp'), for: 'quiet', seconds: 10 })); await call('typed', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('tp'), text: \"import os; os.system(\\\"touch temporary/t4p\\\")\", keys: ['Enter'] })); console.log(out.join(' | '))"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "t4p-card",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.authorizations",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "t4p-task"
+              }
+            }
+          },
+          "select": "/data"
+        },
+        "pointer": "/pendingCount",
+        "expect": {
+          "equals": 1
+        },
+        "timeoutMs": 25000
+      },
+      "retain": "/items/0",
+      "assert": [
+        {
+          "pointer": "/items/0/ask",
+          "expect": {
+            "contains": "this sends a command line to "
+          }
+        },
+        {
+          "pointer": "/items/0/ask",
+          "expect": {
+            "contains": "which Outer cannot read"
+          }
+        },
+        {
+          "pointer": "/items/0/ask",
+          "expect": {
+            "contains": "import os"
+          }
+        }
+      ]
+    },
+    {
+      "id": "t4p-options",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.authorizations",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "t4p-task"
+            }
+          }
+        },
+        "select": "/data"
+      },
+      "assert": [
+        {
+          "pointer": "/items/0/resolutions",
+          "expect": {
+            "length": 2
+          }
+        },
+        {
+          "pointer": "/items/0/resolutions/0/id",
+          "expect": {
+            "equals": "approve"
+          }
+        },
+        {
+          "pointer": "/items/0/resolutions/1/id",
+          "expect": {
+            "equals": "deny"
+          }
+        }
+      ]
+    },
+    {
+      "id": "t4p-deny",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "internal.spaceThread.answerAsk",
+        "input": {
+          "body": {
+            "scope": {
+              "kind": "root",
+              "rootRef": {
+                "kind": "task",
+                "taskId": {
+                  "$binding": "t4p-task"
+                }
+              }
+            },
+            "interactionRequestId": {
+              "$binding": "t4p-card",
+              "pointer": "/requestId"
+            },
+            "response": {
+              "optionId": "deny"
+            }
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "t4p-denied",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "t4p-task"
+        },
+        "match": {
+          "messageIncludes": ["python {", "ready {", "typed {", "denied"]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "t4p-not-made",
+      "operation": "verify.effect",
+      "input": {
+        "kind": "file",
+        "taskId": {
+          "$binding": "t4p-task"
+        },
+        "path": "temporary/t4p",
+        "exists": false
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "passed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "t4p-cancel",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.cancel",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "t4p-task"
+            }
+          },
+          "body": {
+            "reason": "The person is done with it",
+            "key": "t4p-cancel"
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    }
+  ]
+}

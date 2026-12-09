@@ -1,0 +1,3 @@
+CREATE INDEX `outer_records_claim_idx` ON `outer_records` (`scope_kind`,`scope_identity_id`,`record_family`,`record_ref`,`claim`) WHERE "outer_records"."claim" IS NOT NULL;--> statement-breakpoint
+CREATE INDEX `outer_records_set_aside_idx` ON `outer_records` (`scope_kind`,`scope_identity_id`,`record_ref`) WHERE "outer_records"."state" = 'set_aside';--> statement-breakpoint
+DROP TABLE `outer_computer_update_asks`;

@@ -1,0 +1,429 @@
+{
+  "id": "root-with-a-waiting-child-wakes-on-its-own-trigger",
+  "lane": "L2",
+  "budgetMs": 160000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "triggers",
+    "shows": "A root Task makes a child that waits on a weekday cron trigger, adds its own schedule wait with update_task add_trigger and ends its turn: its trigger fires and wakes it in a second Attempt with the child still waiting, and the wait closes. Until 2026-11-29 the event was queued behind the child's unsettled dependency and the root never woke."
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "rw-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "rw-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "rw-task",
+                "goal": {
+                  "statement": "Set up a weekday check, then wait a little. [rw-root]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rw-first",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "rw-task"
+        },
+        "match": {
+          "messageIncludes": ["[rw-root]"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "rw-running",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "rw-task"
+        }
+      },
+      "retain": "/attempt/placeId",
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rw-makes-child",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "rw-first"
+        },
+        "actions": [
+          {
+            "tool": "create_task",
+            "input": {
+              "nodes": [
+                {
+                  "key": "weekday",
+                  "title": "Weekday check",
+                  "goal": {
+                    "statement": "Check the build. [rw-child]",
+                    "details": null
+                  },
+                  "place": "local-computer-sandboxed",
+                  "triggers": [
+                    {
+                      "key": "weekday-morning",
+                      "source": {
+                        "kind": "schedule",
+                        "schedule": {
+                          "kind": "cron",
+                          "expression": "0 8 * * 1-5"
+                        },
+                        "timezone": "America/New_York"
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rw-made",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "rw-task"
+        },
+        "match": {
+          "messageIncludes": ["[rw-root]", "Created 1 Task: weekday"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "rw-child",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "rw-task"
+        }
+      },
+      "retain": "/dependencies/taskIds",
+      "assert": [
+        {
+          "pointer": "/dependencies/taskIds",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "rw-adds-wait",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "rw-made"
+        },
+        "actions": [
+          {
+            "tool": "update_task",
+            "input": {
+              "action": "add_trigger",
+              "trigger": {
+                "key": "soon",
+                "source": {
+                  "kind": "schedule",
+                  "schedule": {
+                    "kind": "interval",
+                    "everyMs": 15000
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rw-added",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "rw-task"
+        },
+        "match": {
+          "messageIncludes": ["[rw-root]", "Added trigger soon"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "rw-ends-turn",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "rw-added"
+        },
+        "actions": [
+          {
+            "say": "Waiting a little."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rw-waiting",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "rw-task"
+              }
+            }
+          },
+          "select": "/data/task"
+        },
+        "pointer": "/triggers/0/key",
+        "expect": {
+          "equals": "soon"
+        },
+        "timeoutMs": 15000
+      },
+      "retain": "/status",
+      "assert": [
+        {
+          "pointer": "/attempts",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "rw-woken",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "rw-task"
+        },
+        "match": {
+          "messageIncludes": ["[rw-root]", "Your trigger \"soon\" fired"]
+        },
+        "timeoutMs": 45000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "rw-closed",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "rw-task"
+            }
+          }
+        },
+        "select": "/data/task"
+      },
+      "retain": "/status",
+      "assert": [
+        {
+          "pointer": "/triggers",
+          "expect": {
+            "present": false
+          }
+        },
+        {
+          "pointer": "/attempts",
+          "expect": {
+            "length": 2
+          }
+        }
+      ]
+    },
+    {
+      "id": "rw-child-still-waits",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "rw-child",
+              "pointer": "/0"
+            }
+          }
+        },
+        "select": "/data/task"
+      },
+      "retain": "/status",
+      "assert": [
+        {
+          "pointer": "/triggers/0/key",
+          "expect": {
+            "equals": "weekday-morning"
+          }
+        },
+        {
+          "pointer": "/attempts",
+          "expect": {
+            "length": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "rw-done",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "rw-woken"
+        },
+        "actions": [
+          {
+            "say": "The wait is over."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rw-cancel",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.cancel",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "rw-task"
+            }
+          },
+          "body": {
+            "reason": "The unit is over",
+            "key": "rw-cancel"
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    }
+  ]
+}

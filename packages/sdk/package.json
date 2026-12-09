@@ -1,0 +1,191 @@
+{
+  "$schema": "https://json.schemastore.org/package.json",
+  "name": "@outer/sdk",
+  "version": "0.10.0",
+  "type": "module",
+  "license": "Apache-2.0",
+  "scripts": {
+    "typecheck": "effect-tsgo tsrs --noEmit",
+    "build": "bun --conditions=development ./scripts/build.ts"
+  },
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "development": "./src/index.ts",
+      "default": "./dist/index.js"
+    },
+    "./apps": {
+      "types": "./src/apps/index.ts",
+      "development": "./src/apps/index.ts",
+      "default": "./dist/apps/index.js"
+    },
+    "./apps/substrate": {
+      "types": "./src/apps/substrate.ts",
+      "development": "./src/apps/substrate.ts",
+      "default": "./dist/apps/substrate.js"
+    },
+    "./react": {
+      "types": "./src/react/index.ts",
+      "development": "./src/react/index.ts",
+      "default": "./dist/react/index.js"
+    },
+    "./gate": {
+      "types": "./src/gate/index.ts",
+      "development": "./src/gate/index.ts",
+      "default": "./dist/gate/index.js"
+    },
+    "./gate/client": {
+      "types": "./src/gate/client.ts",
+      "development": "./src/gate/client.ts",
+      "default": "./dist/gate/client.js"
+    },
+    "./gate/server": {
+      "types": "./src/gate/server.ts",
+      "development": "./src/gate/server.ts",
+      "default": "./dist/gate/server.js"
+    },
+    "./gate/transport": {
+      "types": "./src/gate/transport.ts",
+      "development": "./src/gate/transport.ts",
+      "default": "./dist/gate/transport.js"
+    },
+    "./space.schema.json": "./schemas/space.schema.json"
+  },
+  "files": [
+    "LICENSE",
+    "NOTICE",
+    "dist",
+    "schemas",
+    "src"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "development": "./dist/index.js",
+        "default": "./dist/index.js"
+      },
+      "./apps": {
+        "types": "./dist/apps/index.d.ts",
+        "development": "./dist/apps/index.js",
+        "default": "./dist/apps/index.js"
+      },
+      "./apps/substrate": {
+        "types": "./dist/apps/substrate.d.ts",
+        "default": "./dist/apps/substrate.js"
+      },
+      "./react": {
+        "types": "./dist/react/index.d.ts",
+        "development": "./dist/react/index.js",
+        "default": "./dist/react/index.js"
+      },
+      "./gate": {
+        "types": "./dist/gate/index.d.ts",
+        "development": "./dist/gate/index.js",
+        "default": "./dist/gate/index.js"
+      },
+      "./gate/client": {
+        "types": "./dist/gate/client.d.ts",
+        "development": "./dist/gate/client.js",
+        "default": "./dist/gate/client.js"
+      },
+      "./gate/server": {
+        "types": "./dist/gate/server.d.ts",
+        "development": "./dist/gate/server.js",
+        "default": "./dist/gate/server.js"
+      },
+      "./gate/transport": {
+        "types": "./dist/gate/transport.d.ts",
+        "development": "./dist/gate/transport.js",
+        "default": "./dist/gate/transport.js"
+      },
+      "./space.schema.json": "./schemas/space.schema.json"
+    }
+  },
+  "dependencies": {
+    "@outer/gate": "workspace:*",
+    "@outer/utils": "workspace:*",
+    "effect": "catalog:",
+    "@outer/process-environment": "workspace:*",
+    "@noble/hashes": "catalog:"
+  },
+  "devDependencies": {
+    "@hey-api/openapi-ts": "0.90.10",
+    "@types/bun": "catalog:",
+    "@types/node": "catalog:",
+    "@types/react": "catalog:",
+    "react": "catalog:",
+    "typescript": "catalog:"
+  },
+  "imports": {
+    "#task-command.js": {
+      "types": "./src/apps/task-command.ts",
+      "development": "./src/apps/task-command.ts",
+      "default": "./dist/apps/task-command.js"
+    },
+    "#prompt-selection.js": {
+      "types": "./src/gate/prompt-selection.ts",
+      "development": "./src/gate/prompt-selection.ts",
+      "default": "./dist/gate/prompt-selection.js"
+    },
+    "#outer.js": {
+      "types": "./src/apps/outer.ts",
+      "development": "./src/apps/outer.ts",
+      "default": "./dist/apps/outer.js"
+    },
+    "#internal.js": {
+      "types": "./src/apps/internal.ts",
+      "development": "./src/apps/internal.ts",
+      "default": "./dist/apps/internal.js"
+    },
+    "#socket.js": {
+      "types": "./src/apps/socket.ts",
+      "development": "./src/apps/socket.ts",
+      "default": "./dist/apps/socket.js"
+    },
+    "#stores.js": {
+      "types": "./src/apps/stores.ts",
+      "development": "./src/apps/stores.ts",
+      "default": "./dist/apps/stores.js"
+    },
+    "#types.js": {
+      "types": "./src/apps/types.ts",
+      "development": "./src/apps/types.ts",
+      "default": "./dist/apps/types.js"
+    },
+    "#fleet-session.js": {
+      "types": "./src/apps/fleet-session.ts",
+      "development": "./src/apps/fleet-session.ts",
+      "default": "./dist/apps/fleet-session.js"
+    },
+    "#fleet-endpoint.js": {
+      "types": "./src/apps/fleet-endpoint.ts",
+      "development": "./src/apps/fleet-endpoint.ts",
+      "default": "./dist/apps/fleet-endpoint.js"
+    },
+    "#runtime-socket.js": {
+      "types": "./src/gate/runtime-socket.ts",
+      "development": "./src/gate/runtime-socket.ts",
+      "default": "./dist/gate/runtime-socket.js"
+    },
+    "#gate/*": {
+      "types": "./src/gate/*.ts",
+      "development": "./src/gate/*.ts",
+      "default": "./dist/gate/*.js"
+    },
+    "#session-lifetime.js": {
+      "types": "./src/apps/session-lifetime.ts",
+      "development": "./src/apps/session-lifetime.ts",
+      "default": "./dist/apps/session-lifetime.js"
+    }
+  },
+  "peerDependencies": {
+    "react": ">=18"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    }
+  }
+}

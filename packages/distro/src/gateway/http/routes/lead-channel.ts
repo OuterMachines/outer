@@ -1,0 +1,193 @@
+import {
+  LEAD_CHANNEL_CLOSE,
+  LEAD_CHANNEL_HELLO_WITHIN_MILLIS,
+  LEAD_CHANNEL_SILENT_AFTER_MILLIS,
+} from "@outer/gate/contracts/lead-channel"
+import { ComputerAuthContextSchema } from "@outer/gate/contracts/users-auth"
+import { GatewaySocketUpgrade } from "@outer/gate/http"
+import {
+  Cause,
+  Clock,
+  Deferred,
+  Duration,
+  Effect,
+  Exit,
+  Option,
+  Queue,
+  Schema,
+} from "effect"
+import { HttpServerResponse } from "effect/http"
+import { Socket } from "effect/socket"
+import { unauthorized } from "#outer/gateway/http/responses"
+import type {
+  GatewayNonApiHandlers,
+  GatewayRouteContext,
+} from "#outer/gateway/http/routes/context"
+import { socketUpgradeResponse } from "#outer/gateway/http/socket-auth"
+import { OuterComputerPairingRepository } from "#outer/computers/pairing-repository"
+import {
+  LeadChannels,
+  type LeadChannelClose,
+  type LeadChannelLeg,
+} from "#outer/lead/lead-channels"
+import { runSocketRaw } from "@outer/utils/socket"
+
+const BEFORE_HELLO_MOST = 8
+const BEFORE_HELLO_BYTES_MOST = 16 * 1024
+
+type Arrived = { joined: boolean }
+
+const closeOf = (
+  exit: Exit.Exit<void, Socket.SocketError>,
+): LeadChannelClose => {
+  if (Exit.isSuccess(exit)) return LEAD_CHANNEL_CLOSE.ended
+  const failure = Cause.findErrorOption(exit.cause)
+  if (
+    Option.isSome(failure) &&
+    Socket.isSocketError(failure.value) &&
+    failure.value.reason._tag === "SocketCloseError"
+  )
+    return {
+      code: failure.value.reason.code,
+      reason: failure.value.reason.closeReason ?? "",
+    }
+  return { code: 1006, reason: "the connection dropped" }
+}
+
+function openLeadChannel(context: GatewayRouteContext) {
+  const { request, options } = context
+  return Effect.gen(function* () {
+    const decoded = yield* Schema.decodeUnknownEffect(
+      ComputerAuthContextSchema,
+    )(context.auth).pipe(Effect.option)
+    if (Option.isNone(decoded))
+      return unauthorized(
+        request,
+        options,
+        "A channel through the lead is opened only by a paired computer.",
+      )
+    const auth = decoded.value
+    const pair = yield* (yield* OuterComputerPairingRepository)
+      .getPairedComputerByPairId(auth.computerPairId)
+      .pipe(Effect.orElseSucceed(() => null))
+    if (
+      pair === null ||
+      pair.status !== "active" ||
+      pair.revokedAt !== null ||
+      pair.peer.computerId !== auth.computerId
+    )
+      return unauthorized(
+        request,
+        options,
+        "A channel through the lead is opened only by an active paired computer.",
+      )
+    const channels = yield* LeadChannels
+    const upgraded = yield* Effect.orDie((yield* GatewaySocketUpgrade).upgrade)
+    const { write } = yield* upgraded.socket.writer
+    const frames = yield* Queue.unbounded<Uint8Array>()
+    const ended = yield* Deferred.make<LeadChannelClose>()
+    const heard = { at: yield* Clock.currentTimeMillis }
+    const arrived: Arrived = { joined: false }
+    const leg: LeadChannelLeg = {
+      send: (message) =>
+        write(message).pipe(
+          Effect.ignore,
+          Effect.andThen(
+            Effect.suspend(() =>
+              upgraded.backpressure.dropped()
+                ? Deferred.succeed(ended, {
+                    code: 1011,
+                    reason: "transport backpressure dropped a channel frame",
+                  }).pipe(Effect.asVoid)
+                : Effect.void,
+            ),
+          ),
+        ),
+      buffered: upgraded.backpressure.buffered,
+      close: (close) =>
+        write(new Socket.CloseEvent(close.code, close.reason)).pipe(
+          Effect.ignore,
+        ),
+    }
+    const reading = runSocketRaw(upgraded.socket, (message) => {
+      if (typeof message === "string") {
+        Deferred.doneUnsafe(ended, Effect.succeed(LEAD_CHANNEL_CLOSE.protocol))
+        return
+      }
+      if (
+        !arrived.joined &&
+        (Queue.sizeUnsafe(frames) >= BEFORE_HELLO_MOST ||
+          message.byteLength > BEFORE_HELLO_BYTES_MOST)
+      ) {
+        Deferred.doneUnsafe(ended, Effect.succeed(LEAD_CHANNEL_CLOSE.protocol))
+        return
+      }
+      Queue.offerUnsafe(frames, message)
+    }).pipe(
+      Effect.exit,
+      Effect.flatMap((exit) => Deferred.succeed(ended, closeOf(exit))),
+    )
+    const serve = Effect.gen(function* () {
+      const first = yield* Effect.raceFirst(
+        Queue.take(frames).pipe(Effect.map(Option.some)),
+        Deferred.await(ended).pipe(Effect.as(Option.none<Uint8Array>())),
+      ).pipe(
+        Effect.timeoutOption(Duration.millis(LEAD_CHANNEL_HELLO_WITHIN_MILLIS)),
+        Effect.map(Option.flatten),
+      )
+      if (Option.isNone(first)) {
+        yield* leg.close(LEAD_CHANNEL_CLOSE.protocol)
+        return
+      }
+      const arrival = yield* channels.arrive({
+        computer: auth.computerId,
+        first: first.value,
+        leg,
+      })
+      if (arrival === null) return
+      arrived.joined = true
+      const pump = Effect.forever(
+        Effect.uninterruptibleMask((restore) =>
+          restore(Queue.take(frames)).pipe(
+            Effect.flatMap((message) =>
+              Effect.gen(function* () {
+                heard.at = yield* Clock.currentTimeMillis
+                yield* channels.forward(arrival, message)
+              }),
+            ),
+          ),
+        ),
+      )
+      const watchdog = Effect.forever(
+        Effect.gen(function* () {
+          yield* Effect.sleep(Duration.seconds(5))
+          const now = yield* Clock.currentTimeMillis
+          if (now - heard.at <= LEAD_CHANNEL_SILENT_AFTER_MILLIS) return
+          yield* leg.close(LEAD_CHANNEL_CLOSE.silent)
+          yield* Deferred.succeed(ended, LEAD_CHANNEL_CLOSE.silent)
+        }),
+      )
+      const close = yield* Effect.raceFirst(
+        Effect.all([pump, watchdog], {
+          concurrency: "unbounded",
+          discard: true,
+        }).pipe(Effect.as(LEAD_CHANNEL_CLOSE.protocol)),
+        Deferred.await(ended),
+      )
+      for (const message of yield* Queue.clear(frames))
+        yield* channels.forward(arrival, message)
+      yield* channels.left(arrival, close)
+    })
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        yield* Effect.forkScoped(reading)
+        yield* serve
+      }),
+    )
+    return HttpServerResponse.empty(socketUpgradeResponse({}))
+  })
+}
+
+export const leadChannelNonApiRoutes = {
+  "lead.channel": openLeadChannel,
+} satisfies GatewayNonApiHandlers

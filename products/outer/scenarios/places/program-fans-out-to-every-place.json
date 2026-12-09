@@ -1,0 +1,108 @@
+{
+  "id": "program-fans-out-to-every-place",
+  "lane": "L1",
+  "budgetMs": 30000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment",
+    "The places setup unit has attached the Apple Linux VM beside the sandbox, which stays the default, and the VM's setup is ready"
+  ],
+  "artifacts": {
+    "suite": "places",
+    "shows": "A Code Mode program runs one command in the sandbox and one in the Linux VM at once with Promise.all and settles with both outputs, Darwin from the sandbox and Linux from the VM, in one Attempt in the sandbox"
+  },
+  "requires": ["space", "pv-warm-result"],
+  "setup": "places/attach-the-linux-vm",
+  "steps": [
+    {
+      "id": "pf-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "pf-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "pf-task",
+                "goal": {
+                  "statement": "Run uname in both places at once. [pf]",
+                  "details": null
+                },
+                "executor": {
+                  "kind": "program",
+                  "language": "code_mode",
+                  "source": "const [here, there] = await Promise.all([run('echo places-fan-$(uname -s)', { place: 'local-computer-sandboxed' }), run('echo places-fan-$(uname -s)', { place: 'apple-virtualization-linux' })]); return here.stdout.trim() + ' ' + there.stdout.trim()"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-settled",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "settled": true,
+        "taskId": {
+          "$binding": "pf-task"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/task/outcome",
+      "assert": [
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-result",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "pf-task"
+            }
+          }
+        },
+        "select": "/data/task"
+      },
+      "retain": "/settlement/terminalOutcome/summary",
+      "assert": [
+        {
+          "pointer": "/settlement/terminalOutcome/summary",
+          "expect": {
+            "equals": "places-fan-Darwin places-fan-Linux"
+          }
+        },
+        {
+          "pointer": "/attempts/*/place/placeId",
+          "expect": {
+            "equals": ["local-computer-sandboxed"]
+          }
+        }
+      ]
+    }
+  ]
+}

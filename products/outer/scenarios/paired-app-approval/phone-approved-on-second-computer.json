@@ -1,0 +1,77 @@
+{
+  "id": "phone-approved-on-second-computer",
+  "lane": "L2",
+  "budgetMs": 60000,
+  "prerequisites": [
+    "The paired configure unit has completed; second was paired to first, which vouched for it as one of the person's members"
+  ],
+  "artifacts": {
+    "suite": "paired-app-approval",
+    "shows": "The person makes a client pairing on the second computer and an app pairs with its code there: the second computer, one of the person's members, signs the app's grant and vouches for its key, the pairing reads on the second computer as used by that app, and the app reads that connection as its own"
+  },
+  "requires": ["harness"],
+  "steps": [
+    {
+      "id": "pas-pairing",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.devicePairings.create",
+        "input": { "body": { "kind": "client" } },
+        "select": "/data"
+      },
+      "assert": [{ "pointer": "/kind", "expect": { "equals": "client" } }],
+      "gateway": "second"
+    },
+    {
+      "id": "pas-request",
+      "operation": "env.pair-app",
+      "input": {
+        "name": "second-phone",
+        "code": { "$binding": "pas-pairing", "pointer": "/code" },
+        "timeoutMs": 40000
+      },
+      "assert": [
+        { "pointer": "/status", "expect": { "equals": "paired" } },
+        { "pointer": "/connectionId", "expect": { "present": true } }
+      ],
+      "gateway": "second"
+    },
+    {
+      "id": "pas-used",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.devicePairings.get",
+        "input": {
+          "path": {
+            "pairingId": { "$binding": "pas-pairing", "pointer": "/pairingId" }
+          }
+        },
+        "select": "/data"
+      },
+      "assert": [
+        { "pointer": "/status", "expect": { "equals": "used" } },
+        { "pointer": "/added/kind", "expect": { "equals": "client" } }
+      ],
+      "gateway": "second"
+    },
+    {
+      "id": "pas-app-reads",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "apps.connection.current",
+        "select": "/data/connection"
+      },
+      "assert": [
+        {
+          "pointer": "/id",
+          "expect": {
+            "equals": { "$binding": "pas-request", "pointer": "/connectionId" }
+          }
+        },
+        { "pointer": "/status", "expect": { "equals": "active" } }
+      ],
+      "app": "second-phone",
+      "gateway": "second"
+    }
+  ]
+}

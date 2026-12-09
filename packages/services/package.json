@@ -1,0 +1,496 @@
+{
+  "$schema": "https://json.schemastore.org/package.json",
+  "name": "@outer/services",
+  "version": "0.10.0",
+  "type": "module",
+  "description": "Shared runtime service contracts for Outer host and plugins.",
+  "license": "Apache-2.0",
+  "imports": {
+    "#services/*": {
+      "types": "./src/*.ts",
+      "development": "./src/*.ts",
+      "default": "./dist/*.js"
+    }
+  },
+  "scripts": {
+    "typecheck": "effect-tsgo tsrs --noEmit",
+    "generate:protocol-docs": "bun --conditions=development ./scripts/generate-protocol-docs.ts ../../products/docs",
+    "build": "bun -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && effect-tsgo tsrs --declaration --declarationMap"
+  },
+  "exports": {
+    "./private-network": {
+      "types": "./src/private-network.ts",
+      "development": "./src/private-network.ts",
+      "default": "./dist/private-network.js"
+    },
+    "./network-option": {
+      "types": "./src/network-option.ts",
+      "development": "./src/network-option.ts",
+      "default": "./dist/network-option.js"
+    },
+    "./interaction": {
+      "types": "./src/interaction/index.ts",
+      "development": "./src/interaction/index.ts",
+      "default": "./dist/interaction/index.js"
+    },
+    "./mcp": {
+      "types": "./src/mcp/index.ts",
+      "development": "./src/mcp/index.ts",
+      "default": "./dist/mcp/index.js"
+    },
+    "./sandbox": {
+      "types": "./src/sandbox/index.ts",
+      "development": "./src/sandbox/index.ts",
+      "default": "./dist/sandbox/index.js"
+    },
+    "./sandbox/plugin-runtime": {
+      "types": "./src/sandbox/plugin-runtime.ts",
+      "development": "./src/sandbox/plugin-runtime.ts",
+      "default": "./dist/sandbox/plugin-runtime.js"
+    },
+    "./sandbox/runner": {
+      "types": "./src/sandbox/runner.ts",
+      "development": "./src/sandbox/runner.ts",
+      "default": "./dist/sandbox/runner.js"
+    },
+    "./composer": {
+      "types": "./src/composer/index.ts",
+      "development": "./src/composer/index.ts",
+      "default": "./dist/composer/index.js"
+    },
+    "./processor": {
+      "types": "./src/processor/index.ts",
+      "development": "./src/processor/index.ts",
+      "default": "./dist/processor/index.js"
+    },
+    "./evidence-search": {
+      "types": "./src/evidence-search/index.ts",
+      "development": "./src/evidence-search/index.ts",
+      "default": "./dist/evidence-search/index.js"
+    },
+    "./runtime-executable": {
+      "types": "./src/runtime-executable/index.ts",
+      "development": "./src/runtime-executable/index.ts",
+      "default": "./dist/runtime-executable/index.js"
+    },
+    "./runtime-executable/admission": {
+      "types": "./src/runtime-executable/admission.ts",
+      "development": "./src/runtime-executable/admission.ts",
+      "default": "./dist/runtime-executable/admission.js"
+    },
+    "./runtime-executable/types": {
+      "types": "./src/runtime-executable/types.ts",
+      "development": "./src/runtime-executable/types.ts",
+      "default": "./dist/runtime-executable/types.js"
+    },
+    "./runtime-executable/service": {
+      "types": "./src/runtime-executable/service.ts",
+      "development": "./src/runtime-executable/service.ts",
+      "default": "./dist/runtime-executable/service.js"
+    },
+    "./runtime-executable/runtime-target": {
+      "types": "./src/runtime-executable/runtime-target.ts",
+      "development": "./src/runtime-executable/runtime-target.ts",
+      "default": "./dist/runtime-executable/runtime-target.js"
+    },
+    "./renderer-public-config": {
+      "types": "./src/renderer-public-config.ts",
+      "development": "./src/renderer-public-config.ts",
+      "default": "./dist/renderer-public-config.js"
+    },
+    "./model": {
+      "types": "./src/model/index.ts",
+      "development": "./src/model/index.ts",
+      "default": "./dist/model/index.js"
+    },
+    "./model-graph": {
+      "types": "./src/model-graph/index.ts",
+      "development": "./src/model-graph/index.ts",
+      "default": "./dist/model-graph/index.js"
+    },
+    "./provider-auth": {
+      "types": "./src/provider-auth/index.ts",
+      "development": "./src/provider-auth/index.ts",
+      "default": "./dist/provider-auth/index.js"
+    },
+    "./provider-storage": {
+      "types": "./src/provider-storage/index.ts",
+      "development": "./src/provider-storage/index.ts",
+      "default": "./dist/provider-storage/index.js"
+    },
+    "./folder-kind": {
+      "types": "./src/folder-kind/index.ts",
+      "development": "./src/folder-kind/index.ts",
+      "default": "./dist/folder-kind/index.js"
+    },
+    "./folder-kind/commit-files": {
+      "types": "./src/folder-kind/commit-files.ts",
+      "development": "./src/folder-kind/commit-files.ts",
+      "default": "./dist/folder-kind/commit-files.js"
+    },
+    "./folder-kind/copy-tree": {
+      "types": "./src/folder-kind/copy-tree.ts",
+      "development": "./src/folder-kind/copy-tree.ts",
+      "default": "./dist/folder-kind/copy-tree.js"
+    },
+    "./secret-store": {
+      "types": "./src/secret-store/index.ts",
+      "development": "./src/secret-store/index.ts",
+      "default": "./dist/secret-store/index.js"
+    },
+    "./scheduler": {
+      "types": "./src/scheduler/index.ts",
+      "development": "./src/scheduler/index.ts",
+      "default": "./dist/scheduler/index.js"
+    },
+    "./telemetry-sink": {
+      "types": "./src/telemetry-sink/index.ts",
+      "development": "./src/telemetry-sink/index.ts",
+      "default": "./dist/telemetry-sink/index.js"
+    },
+    "./execution-surface": {
+      "types": "./src/execution-surface/index.ts",
+      "development": "./src/execution-surface/index.ts",
+      "default": "./dist/execution-surface/index.js"
+    },
+    "./execution-host": {
+      "types": "./src/execution-host/index.ts",
+      "development": "./src/execution-host/index.ts",
+      "default": "./dist/execution-host/index.js"
+    },
+    "./place": {
+      "types": "./src/place/index.ts",
+      "development": "./src/place/index.ts",
+      "default": "./dist/place/index.js"
+    },
+    "./host-process": {
+      "types": "./src/host-process/index.ts",
+      "development": "./src/host-process/index.ts",
+      "default": "./dist/host-process/index.js"
+    },
+    "./transcription": {
+      "types": "./src/transcription/index.ts",
+      "development": "./src/transcription/index.ts",
+      "default": "./dist/transcription/index.js"
+    },
+    "./image": {
+      "types": "./src/image/index.ts",
+      "development": "./src/image/index.ts",
+      "default": "./dist/image/index.js"
+    },
+    "./trigger": {
+      "types": "./src/trigger/index.ts",
+      "development": "./src/trigger/index.ts",
+      "default": "./dist/trigger/index.js"
+    },
+    "./retention": {
+      "types": "./src/retention/service.ts",
+      "development": "./src/retention/service.ts",
+      "default": "./dist/retention/service.js"
+    },
+    "./resource-accounting": {
+      "types": "./src/resource-accounting/index.ts",
+      "development": "./src/resource-accounting/index.ts",
+      "default": "./dist/resource-accounting/index.js"
+    },
+    "./workspace": {
+      "types": "./src/workspace/index.ts",
+      "development": "./src/workspace/index.ts",
+      "default": "./dist/workspace/index.js"
+    },
+    "./execution-surface/runtime": {
+      "types": "./src/execution-surface/runtime.ts",
+      "development": "./src/execution-surface/runtime.ts",
+      "default": "./dist/execution-surface/runtime.js"
+    },
+    "./execution-surface/openapi": {
+      "types": "./src/execution-surface/openapi.ts",
+      "development": "./src/execution-surface/openapi.ts",
+      "default": "./dist/execution-surface/openapi.js"
+    },
+    "./object-store": {
+      "types": "./src/object-store/index.ts",
+      "development": "./src/object-store/index.ts",
+      "default": "./dist/object-store/index.js"
+    },
+    "./streaming-hash": {
+      "types": "./src/streaming-hash/index.ts",
+      "development": "./src/streaming-hash/index.ts",
+      "default": "./dist/streaming-hash/index.js"
+    },
+    "./clone-tree": {
+      "types": "./src/clone-tree.ts",
+      "development": "./src/clone-tree.ts",
+      "default": "./dist/clone-tree.js"
+    },
+    "./folder-content": {
+      "types": "./src/folder-content/index.ts",
+      "development": "./src/folder-content/index.ts",
+      "default": "./dist/folder-content/index.js"
+    },
+    "./protocol": {
+      "types": "./src/protocol/index.ts",
+      "development": "./src/protocol/index.ts",
+      "default": "./dist/protocol/index.js"
+    },
+    "./protocols": {
+      "types": "./src/protocols/index.ts",
+      "development": "./src/protocols/index.ts",
+      "default": "./dist/protocols/index.js"
+    },
+    "./tool": {
+      "types": "./src/tool/index.ts",
+      "development": "./src/tool/index.ts",
+      "default": "./dist/tool/index.js"
+    },
+    "./tool-ui": {
+      "types": "./src/tool-ui/index.ts",
+      "development": "./src/tool-ui/index.ts",
+      "default": "./dist/tool-ui/index.js"
+    },
+    "./ui-document": {
+      "types": "./src/ui-document/index.ts",
+      "development": "./src/ui-document/index.ts",
+      "default": "./dist/ui-document/index.js"
+    },
+    "./presentation-cell": {
+      "types": "./src/presentation-cell/index.ts",
+      "development": "./src/presentation-cell/index.ts",
+      "default": "./dist/presentation-cell/index.js"
+    },
+    "./presentation": {
+      "types": "./src/presentation/index.ts",
+      "development": "./src/presentation/index.ts",
+      "default": "./dist/presentation/index.js"
+    },
+    "./effort/execution-selection": {
+      "types": "./src/effort/execution-selection.ts",
+      "development": "./src/effort/execution-selection.ts",
+      "default": "./dist/effort/execution-selection.js"
+    },
+    "./sandbox/task-copy-entry": {
+      "types": "./src/sandbox/task-copy-entry.ts",
+      "development": "./src/sandbox/task-copy-entry.ts",
+      "default": "./dist/sandbox/task-copy-entry.js"
+    }
+  },
+  "files": [
+    "LICENSE",
+    "NOTICE",
+    "dist"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "exports": {
+      "./private-network": {
+        "types": "./dist/private-network.d.ts",
+        "default": "./dist/private-network.js"
+      },
+      "./network-option": {
+        "types": "./dist/network-option.d.ts",
+        "default": "./dist/network-option.js"
+      },
+      "./interaction": {
+        "types": "./dist/interaction/index.d.ts",
+        "default": "./dist/interaction/index.js"
+      },
+      "./mcp": {
+        "types": "./dist/mcp/index.d.ts",
+        "default": "./dist/mcp/index.js"
+      },
+      "./sandbox": {
+        "types": "./dist/sandbox/index.d.ts",
+        "default": "./dist/sandbox/index.js"
+      },
+      "./sandbox/plugin-runtime": {
+        "types": "./dist/sandbox/plugin-runtime.d.ts",
+        "default": "./dist/sandbox/plugin-runtime.js"
+      },
+      "./sandbox/runner": {
+        "types": "./dist/sandbox/runner.d.ts",
+        "default": "./dist/sandbox/runner.js"
+      },
+      "./composer": {
+        "types": "./dist/composer/index.d.ts",
+        "default": "./dist/composer/index.js"
+      },
+      "./processor": {
+        "types": "./dist/processor/index.d.ts",
+        "default": "./dist/processor/index.js"
+      },
+      "./evidence-search": {
+        "types": "./dist/evidence-search/index.d.ts",
+        "default": "./dist/evidence-search/index.js"
+      },
+      "./runtime-executable": {
+        "types": "./dist/runtime-executable/index.d.ts",
+        "default": "./dist/runtime-executable/index.js"
+      },
+      "./runtime-executable/admission": {
+        "types": "./dist/runtime-executable/admission.d.ts",
+        "default": "./dist/runtime-executable/admission.js"
+      },
+      "./runtime-executable/types": {
+        "types": "./dist/runtime-executable/types.d.ts",
+        "default": "./dist/runtime-executable/types.js"
+      },
+      "./runtime-executable/service": {
+        "types": "./dist/runtime-executable/service.d.ts",
+        "default": "./dist/runtime-executable/service.js"
+      },
+      "./runtime-executable/runtime-target": {
+        "types": "./dist/runtime-executable/runtime-target.d.ts",
+        "default": "./dist/runtime-executable/runtime-target.js"
+      },
+      "./model": {
+        "types": "./dist/model/index.d.ts",
+        "default": "./dist/model/index.js"
+      },
+      "./model-graph": {
+        "types": "./dist/model-graph/index.d.ts",
+        "default": "./dist/model-graph/index.js"
+      },
+      "./provider-auth": {
+        "types": "./dist/provider-auth/index.d.ts",
+        "default": "./dist/provider-auth/index.js"
+      },
+      "./provider-storage": {
+        "types": "./dist/provider-storage/index.d.ts",
+        "default": "./dist/provider-storage/index.js"
+      },
+      "./folder-kind": {
+        "types": "./dist/folder-kind/index.d.ts",
+        "default": "./dist/folder-kind/index.js"
+      },
+      "./folder-kind/commit-files": {
+        "types": "./dist/folder-kind/commit-files.d.ts",
+        "default": "./dist/folder-kind/commit-files.js"
+      },
+      "./folder-kind/copy-tree": {
+        "types": "./dist/folder-kind/copy-tree.d.ts",
+        "default": "./dist/folder-kind/copy-tree.js"
+      },
+      "./secret-store": {
+        "types": "./dist/secret-store/index.d.ts",
+        "default": "./dist/secret-store/index.js"
+      },
+      "./scheduler": {
+        "types": "./dist/scheduler/index.d.ts",
+        "default": "./dist/scheduler/index.js"
+      },
+      "./telemetry-sink": {
+        "types": "./dist/telemetry-sink/index.d.ts",
+        "default": "./dist/telemetry-sink/index.js"
+      },
+      "./execution-surface": {
+        "types": "./dist/execution-surface/index.d.ts",
+        "default": "./dist/execution-surface/index.js"
+      },
+      "./execution-host": {
+        "types": "./dist/execution-host/index.d.ts",
+        "default": "./dist/execution-host/index.js"
+      },
+      "./transcription": {
+        "types": "./dist/transcription/index.d.ts",
+        "default": "./dist/transcription/index.js"
+      },
+      "./image": {
+        "types": "./dist/image/index.d.ts",
+        "default": "./dist/image/index.js"
+      },
+      "./trigger": {
+        "types": "./dist/trigger/index.d.ts",
+        "default": "./dist/trigger/index.js"
+      },
+      "./retention": {
+        "types": "./dist/retention/service.d.ts",
+        "default": "./dist/retention/service.js"
+      },
+      "./resource-accounting": {
+        "types": "./dist/resource-accounting/index.d.ts",
+        "default": "./dist/resource-accounting/index.js"
+      },
+      "./workspace": {
+        "types": "./dist/workspace/index.d.ts",
+        "default": "./dist/workspace/index.js"
+      },
+      "./execution-surface/runtime": {
+        "types": "./dist/execution-surface/runtime.d.ts",
+        "default": "./dist/execution-surface/runtime.js"
+      },
+      "./execution-surface/openapi": {
+        "types": "./dist/execution-surface/openapi.d.ts",
+        "default": "./dist/execution-surface/openapi.js"
+      },
+      "./object-store": {
+        "types": "./dist/object-store/index.d.ts",
+        "default": "./dist/object-store/index.js"
+      },
+      "./streaming-hash": {
+        "types": "./dist/streaming-hash/index.d.ts",
+        "default": "./dist/streaming-hash/index.js"
+      },
+      "./clone-tree": {
+        "types": "./dist/clone-tree.d.ts",
+        "default": "./dist/clone-tree.js"
+      },
+      "./folder-content": {
+        "types": "./dist/folder-content/index.d.ts",
+        "default": "./dist/folder-content/index.js"
+      },
+      "./protocol": {
+        "types": "./dist/protocol/index.d.ts",
+        "default": "./dist/protocol/index.js"
+      },
+      "./protocols": {
+        "types": "./dist/protocols/index.d.ts",
+        "default": "./dist/protocols/index.js"
+      },
+      "./tool": {
+        "types": "./dist/tool/index.d.ts",
+        "default": "./dist/tool/index.js"
+      },
+      "./tool-ui": {
+        "types": "./dist/tool-ui/index.d.ts",
+        "default": "./dist/tool-ui/index.js"
+      },
+      "./ui-document": {
+        "types": "./dist/ui-document/index.d.ts",
+        "default": "./dist/ui-document/index.js"
+      },
+      "./presentation-cell": {
+        "types": "./dist/presentation-cell/index.d.ts",
+        "default": "./dist/presentation-cell/index.js"
+      },
+      "./presentation": {
+        "types": "./dist/presentation/index.d.ts",
+        "default": "./dist/presentation/index.js"
+      },
+      "./effort/execution-selection": {
+        "types": "./dist/effort/execution-selection.d.ts",
+        "default": "./dist/effort/execution-selection.js"
+      },
+      "./sandbox/task-copy-entry": {
+        "types": "./dist/sandbox/task-copy-entry.d.ts",
+        "default": "./dist/sandbox/task-copy-entry.js"
+      }
+    }
+  },
+  "dependencies": {
+    "@effect/platform-bun": "catalog:",
+    "@outer/gate": "workspace:*",
+    "@outer/invocation-runtime-protocol": "workspace:*",
+    "@outer/process-environment": "workspace:*",
+    "@outer/processor": "workspace:*",
+    "@outer/settlement": "workspace:*",
+    "@outer/transcript": "workspace:*",
+    "@outer/utils": "workspace:*",
+    "@outermachines/visor": "workspace:*",
+    "effect": "catalog:",
+    "re2js": "catalog:"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "typescript": "catalog:"
+  }
+}

@@ -1,0 +1,320 @@
+{
+  "id": "scripted-folder-gets-a-prewarm-task",
+  "lane": "L1",
+  "budgetMs": 30000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "prewarm",
+    "shows": "Files and Folders, prewarm: a Folder the person attaches by hand gets .outer/prewarm.sh merged into it, and the Space then holds a standing prewarm Task for it in the sandbox, titled Prewarm pw-shelf in local-computer-sandboxed@<computer>"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "pf-shelf",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "spaceFolders.register",
+        "input": {
+          "body": {
+            "spaceId": {
+              "$binding": "space"
+            },
+            "displayName": "pw-shelf",
+            "mentionHandle": "pw-shelf",
+            "boundaryRequirement": null,
+            "family": "materializable_file_tree",
+            "kindId": "outer.native.managed-file-tree",
+            "descriptorSchemaVersion": "managed-file-tree-descriptor.v1",
+            "descriptor": {},
+            "credentialBinding": null
+          }
+        },
+        "select": "/data/folderId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-attach",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "spaceFolders.attach",
+        "input": {
+          "body": {
+            "folderId": {
+              "$binding": "pf-shelf"
+            },
+            "spaceId": {
+              "$binding": "space"
+            }
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-seed",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "pf-seed",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "pf-seed",
+                "goal": {
+                  "statement": "Work on the Space's files as the messages say. [pf-seed]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-seed-first",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pf-seed"
+        },
+        "match": {
+          "messageIncludes": ["[pf-seed]"]
+        },
+        "timeoutMs": 8000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-seed-write",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pf-seed-first"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "write",
+              "path": "pw-shelf/.gitignore",
+              "text": "node_modules/\n.cache/\n"
+            }
+          },
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "write",
+              "path": "pw-shelf/README.md",
+              "text": "shelf\n"
+            }
+          },
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "write",
+              "path": "pw-shelf/.outer/prewarm.sh",
+              "text": "#!/usr/bin/env bash\nset -euo pipefail\nmkdir -p node_modules/dep .cache\nprintf 'module.exports = \"prewarmed\"\\n' > node_modules/dep/index.js\necho run >> .cache/runs\n"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-seed-wrote",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pf-seed"
+        },
+        "match": {
+          "messageIncludes": [
+            "[pf-seed]",
+            "pw-shelf/.outer/prewarm.sh",
+            "merge lands it"
+          ]
+        },
+        "timeoutMs": 5000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-seed-merge",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pf-seed-wrote"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "merge"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-seed-merged",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pf-seed"
+        },
+        "match": {
+          "messageIncludes": ["[pf-seed]", "Merged your changes into pw-shelf"]
+        },
+        "timeoutMs": 5000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-seed-end",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pf-seed-merged"
+        },
+        "actions": [
+          {
+            "say": "Seeded."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-prewarm-task",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.list",
+          "input": {
+            "query": {
+              "spaceSlug": "scenarios"
+            }
+          },
+          "select": "/data/task",
+          "filter": {
+            "pointer": "/declaration/plugin",
+            "equals": "outer.prewarm"
+          }
+        },
+        "pointer": "/0/title",
+        "expect": {
+          "present": true
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/taskId",
+      "assert": [
+        {
+          "pointer": "/0/title",
+          "expect": {
+            "matches": "^Prewarm pw-shelf in local-computer-sandboxed@"
+          }
+        },
+        {
+          "pointer": "/0/declaration/place/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/1",
+          "expect": {
+            "present": false
+          }
+        }
+      ]
+    }
+  ]
+}

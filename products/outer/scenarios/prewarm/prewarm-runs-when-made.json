@@ -1,0 +1,52 @@
+{
+  "id": "prewarm-runs-when-made",
+  "lane": "L1",
+  "budgetMs": 15000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment",
+    "The scripted-folder-gets-a-prewarm-task unit has made the Folder pw-shelf with .outer/prewarm.sh and its prewarm Task"
+  ],
+  "artifacts": {
+    "suite": "prewarm",
+    "shows": "Files and Folders, prewarm: a new prewarm Task runs once as soon as it is made, with no further change to pw-shelf, and that run succeeds in the sandbox"
+  },
+  "requires": ["space", "harness", "pf-prewarm-task"],
+  "steps": [
+    {
+      "id": "pm-ran",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "pf-prewarm-task"
+              }
+            }
+          },
+          "select": "/data/task/attempts",
+          "filter": {
+            "pointer": "/status",
+            "equals": "completed"
+          }
+        },
+        "pointer": "/0/status",
+        "expect": {
+          "equals": "completed"
+        },
+        "timeoutMs": 12000
+      },
+      "retain": "/0/status",
+      "assert": [
+        {
+          "pointer": "/0/place/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    }
+  ]
+}

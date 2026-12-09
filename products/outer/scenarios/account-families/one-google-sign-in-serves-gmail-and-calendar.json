@@ -1,0 +1,453 @@
+{
+  "id": "one-google-sign-in-serves-gmail-and-calendar",
+  "lane": "L1",
+  "budgetMs": 30000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment",
+    "The environment serves the Google stand-ins accounts.google.com, oauth2.googleapis.com, gmailmcp.googleapis.com and calendarmcp.googleapis.com"
+  ],
+  "artifacts": {
+    "suite": "account-families",
+    "shows": "Turning on Gmail and Google Calendar in a Space asks first: without the person's yes to their Google accounts it is refused with accounts_not_allowed. With it, and the person's own OAuth client saved on the Google plugin, one sign-in started from Gmail sends Google one consent request holding both Gmail's and Calendar's scopes; person-1@google.test becomes the person's one Google account, which Calendar's page lists as the default of the Google family, and both of Google's MCP servers are connected with that account's token"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "ga-install-gmail",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.install",
+        "input": {
+          "path": {
+            "pluginId": "gmail"
+          },
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "commandId": "ga-install-gmail",
+            "reason": "isolated scripted model scenario",
+            "occurredAt": "2026-11-29T00:00:00.000Z"
+          }
+        },
+        "timeoutMs": 20000,
+        "select": "/data/action"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "install"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ga-install-calendar",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.install",
+        "input": {
+          "path": {
+            "pluginId": "calendar"
+          },
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "commandId": "ga-install-calendar",
+            "reason": "isolated scripted model scenario",
+            "occurredAt": "2026-11-29T00:00:00.000Z"
+          }
+        },
+        "timeoutMs": 20000,
+        "select": "/data/action"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "install"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ga-gmail-unallowed",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.enable",
+        "input": {
+          "path": {
+            "pluginId": "gmail"
+          },
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "commandId": "ga-gmail-unallowed",
+            "reason": "isolated scripted model scenario",
+            "occurredAt": "2026-11-29T00:00:00.000Z",
+            "space": "scenarios"
+          }
+        },
+        "timeoutMs": 20000,
+        "select": "/data/action"
+      },
+      "expectRefusal": "accounts_not_allowed",
+      "assert": [
+        {
+          "pointer": "/error/refusal/status",
+          "expect": {
+            "equals": 409
+          }
+        }
+      ]
+    },
+    {
+      "id": "ga-enable-gmail",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.enable",
+        "input": {
+          "path": {
+            "pluginId": "gmail"
+          },
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "commandId": "ga-enable-gmail",
+            "reason": "isolated scripted model scenario",
+            "occurredAt": "2026-11-29T00:00:00.000Z",
+            "space": "scenarios",
+            "grants": {
+              "accounts": ["google"]
+            }
+          }
+        },
+        "timeoutMs": 20000,
+        "select": "/data/action"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "enable"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ga-enable-calendar",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.enable",
+        "input": {
+          "path": {
+            "pluginId": "calendar"
+          },
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "commandId": "ga-enable-calendar",
+            "reason": "isolated scripted model scenario",
+            "occurredAt": "2026-11-29T00:00:00.000Z",
+            "space": "scenarios",
+            "grants": {
+              "accounts": ["google"]
+            }
+          }
+        },
+        "timeoutMs": 20000,
+        "select": "/data/action"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "enable"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ga-client",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.plugins.settings.update",
+        "input": {
+          "path": {
+            "pluginId": "google"
+          },
+          "body": {
+            "settings": {
+              "clientId": "outer-fake-google-client-journey.apps.googleusercontent.com",
+              "clientSecret": "outer-fake-google-secret-journey"
+            }
+          }
+        },
+        "select": "/data/settings/clientSecret/secret"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "plugin-setting.google.clientSecret"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ga-sign-in",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.plugins.accounts.change",
+        "input": {
+          "path": {
+            "pluginId": "gmail"
+          },
+          "body": {
+            "action": "sign_in",
+            "kindId": "google"
+          }
+        },
+        "select": "/data/signIn/step"
+      },
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "authorize"
+          }
+        },
+        {
+          "pointer": "/url",
+          "expect": {
+            "contains": "https://accounts.google.com/o/oauth2/v2/auth?"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ga-consent",
+      "operation": "env.browse",
+      "input": {
+        "url": {
+          "$binding": "ga-sign-in",
+          "pointer": "/url"
+        }
+      },
+      "retain": "/title",
+      "assert": [
+        {
+          "pointer": "/title",
+          "expect": {
+            "equals": "Back to Outer"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ga-signed-in",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.plugins.accounts.change",
+        "input": {
+          "path": {
+            "pluginId": "gmail"
+          },
+          "body": {
+            "action": "sign_in_continue",
+            "loginId": {
+              "$binding": "ga-sign-in",
+              "pointer": "/loginId"
+            }
+          }
+        },
+        "select": "/data"
+      },
+      "retain": "/accountId",
+      "assert": [
+        {
+          "pointer": "/signIn/step/state",
+          "expect": {
+            "equals": "success"
+          }
+        },
+        {
+          "pointer": "/accountId",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ga-consents",
+      "operation": "env.google",
+      "input": {},
+      "retain": "/state/consents/0/account",
+      "assert": [
+        {
+          "pointer": "/state/consents",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/state/consents/0/account",
+          "expect": {
+            "equals": "person-1@google.test"
+          }
+        },
+        {
+          "pointer": "/state/consents/0/requestedScopes",
+          "expect": {
+            "contains": "https://www.googleapis.com/auth/gmail.modify"
+          }
+        },
+        {
+          "pointer": "/state/consents/0/requestedScopes",
+          "expect": {
+            "contains": "https://www.googleapis.com/auth/calendar.events"
+          }
+        },
+        {
+          "pointer": "/state/consents/0/grantedScopes",
+          "expect": {
+            "contains": "https://www.googleapis.com/auth/calendar.calendarlist.readonly"
+          }
+        },
+        {
+          "pointer": "/state/consents/0/includeGrantedScopes",
+          "expect": {
+            "equals": true
+          }
+        },
+        {
+          "pointer": "/state/consents/0/redirectHost",
+          "expect": {
+            "equals": "127.0.0.1"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ga-calendar-lists-it",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.plugins.list",
+        "select": "/data/plugins",
+        "filter": {
+          "pointer": "/pluginId",
+          "equals": "calendar"
+        }
+      },
+      "retain": "/0/pluginId",
+      "assert": [
+        {
+          "pointer": "/0/accounts/accounts",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/accounts/accounts/0/identity",
+          "expect": {
+            "equals": "person-1@google.test"
+          }
+        },
+        {
+          "pointer": "/0/accounts/accounts/0/family",
+          "expect": {
+            "equals": "google"
+          }
+        },
+        {
+          "pointer": "/0/accounts/accounts/0/default",
+          "expect": {
+            "equals": true
+          }
+        },
+        {
+          "pointer": "/0/accounts/kinds/0/owner/pluginId",
+          "expect": {
+            "equals": "google"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ga-ready",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "gateway.internal.mcp.capabilities",
+          "input": {
+            "body": {
+              "spaceSlug": "scenarios"
+            }
+          },
+          "select": "/data/servers"
+        },
+        "pointer": "/*/serverId",
+        "expect": {
+          "contains": "calendar"
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/serverId",
+      "assert": [
+        {
+          "pointer": "/*/serverId",
+          "expect": {
+            "contains": "gmail"
+          }
+        },
+        {
+          "pointer": "/*/serverId",
+          "expect": {
+            "contains": "calendar"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ga-gmail-heard",
+      "operation": "env.site-requests",
+      "input": {
+        "hostname": "gmailmcp.googleapis.com"
+      },
+      "retain": "/0/path",
+      "assert": [
+        {
+          "pointer": "/*/mcpMethod",
+          "expect": {
+            "contains": "tools/list"
+          }
+        },
+        {
+          "pointer": "/*/authorization",
+          "expect": {
+            "everyEquals": "google:person-1@google.test"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ga-calendar-heard",
+      "operation": "env.site-requests",
+      "input": {
+        "hostname": "calendarmcp.googleapis.com"
+      },
+      "retain": "/0/path",
+      "assert": [
+        {
+          "pointer": "/*/mcpMethod",
+          "expect": {
+            "contains": "tools/list"
+          }
+        },
+        {
+          "pointer": "/*/authorization",
+          "expect": {
+            "everyEquals": "google:person-1@google.test"
+          }
+        }
+      ]
+    }
+  ]
+}

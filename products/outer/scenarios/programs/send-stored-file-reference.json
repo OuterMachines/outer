@@ -1,0 +1,190 @@
+{
+  "id": "send-stored-file-reference",
+  "lane": "L2",
+  "budgetMs": 100000,
+  "prerequisites": [
+    "The harness's configure unit has run: the Space scenarios and the sandboxed local place"
+  ],
+  "artifacts": {
+    "suite": "programs",
+    "shows": "A program that stores a tool file reference with store() and attaches it to send_message with {value} is refused as stored_value_is_a_file, naming the path to attach instead, and sends nothing"
+  },
+  "requires": ["space"],
+  "steps": [
+    {
+      "id": "sv-full-access",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "configure_place_permissions",
+            "placeId": "local-computer-sandboxed",
+            "choice": "full_access",
+            "commandRules": []
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "sv-stores",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "sv-stores",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "sv-stores",
+                "goal": {
+                  "statement": "Attach a stored file reference.",
+                  "details": null
+                },
+                "executor": {
+                  "kind": "program",
+                  "language": "code_mode",
+                  "source": "const reference = `/tmp/outer-task-folders/as-the-tool-gave-it/.outer/files/tool-files/${\"0f\".repeat(32)}.png`;\nawait store(\"shot\", { type: \"file\", path: reference, mimeType: \"image/png\" });\nconst sent = await tools.tool.tool.send_message({ text: \"by value\", files: [{ value: \"shot\" }] });\nreturn sent.ok ? \"value sent\" : sent.error.message;\n"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sv-stores-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "settled": true,
+        "taskId": {
+          "$binding": "sv-stores"
+        },
+        "timeoutMs": 60000
+      },
+      "retain": "/task/outcome",
+      "assert": [
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sv-stores-where",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "sv-stores"
+            }
+          }
+        },
+        "select": "/data/task/attempts/0/place/placeId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "sv-stores-ending",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "sv-stores"
+            }
+          }
+        },
+        "select": "/data/task/settlement/terminalOutcome"
+      },
+      "assert": [
+        {
+          "pointer": "/kind",
+          "expect": {
+            "equals": "failed"
+          }
+        },
+        {
+          "pointer": "/summary",
+          "expect": {
+            "contains": "stored_value_is_a_file"
+          }
+        },
+        {
+          "pointer": "/summary",
+          "expect": {
+            "contains": "Attach the file itself with"
+          }
+        },
+        {
+          "pointer": "/summary",
+          "expect": {
+            "contains": ".outer/files/tool-files/0f0f"
+          }
+        }
+      ]
+    },
+    {
+      "id": "sv-stores-messages",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.transcript",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "sv-stores"
+            }
+          }
+        },
+        "select": "/data/items/*/summary"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "noneEquals": "Sent: by value"
+          }
+        }
+      ]
+    }
+  ]
+}

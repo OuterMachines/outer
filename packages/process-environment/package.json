@@ -1,0 +1,167 @@
+{
+  "name": "@outer/process-environment",
+  "version": "0.10.0",
+  "type": "module",
+  "description": "Named environment projection authority and closed process adapters.",
+  "license": "Apache-2.0",
+  "imports": {
+    "#process-environment/*": {
+      "types": "./src/*.ts",
+      "development": "./src/*.ts",
+      "default": "./dist/*.js"
+    }
+  },
+  "scripts": {
+    "build": "effect-tsgo tsrs --declaration --declarationMap",
+    "typecheck": "effect-tsgo tsrs --noEmit",
+    "check:spawn-sites": "bun --conditions=development scripts/check-spawn-sites.ts"
+  },
+  "exports": {
+    ".": {
+      "types": "./src/environment.ts",
+      "development": "./src/environment.ts",
+      "default": "./dist/environment.js"
+    },
+    "./host": {
+      "types": "./src/host.ts",
+      "development": "./src/host.ts",
+      "default": "./dist/host.js"
+    },
+    "./process": {
+      "types": "./src/process.ts",
+      "development": "./src/process.ts",
+      "default": "./dist/process.js"
+    },
+    "./native": {
+      "types": "./src/native.ts",
+      "development": "./src/native.ts",
+      "default": "./dist/native.js"
+    },
+    "./schemas": {
+      "types": "./src/schemas.ts",
+      "development": "./src/schemas.ts",
+      "default": "./dist/schemas.js"
+    },
+    "./runtime-pack-child": {
+      "types": "./src/runtime-pack-child.ts",
+      "development": "./src/runtime-pack-child.ts",
+      "default": "./dist/runtime-pack-child.js"
+    },
+    "./seatbelt": {
+      "types": "./src/seatbelt.ts",
+      "development": "./src/seatbelt.ts",
+      "default": "./dist/seatbelt.js"
+    },
+    "./frame": {
+      "types": "./src/frame.ts",
+      "development": "./src/frame.ts",
+      "default": "./dist/frame.js"
+    },
+    "./process-tree": {
+      "types": "./src/process-tree.ts",
+      "development": "./src/process-tree.ts",
+      "default": "./dist/process-tree.js"
+    },
+    "./process-sample": {
+      "types": "./src/process-sample.ts",
+      "development": "./src/process-sample.ts",
+      "default": "./dist/process-sample.js"
+    },
+    "./process-group": {
+      "types": "./src/process-group.ts",
+      "development": "./src/process-group.ts",
+      "default": "./dist/process-group.js"
+    },
+    "./spawner": {
+      "types": "./src/spawner.ts",
+      "development": "./src/spawner.ts",
+      "default": "./dist/spawner.js"
+    }
+  },
+  "files": [
+    "LICENSE",
+    "NOTICE",
+    "dist",
+    "src/environment.ts",
+    "src/environment-policy.ts",
+    "src/host.ts",
+    "src/process.ts",
+    "src/native.ts",
+    "src/schemas.ts",
+    "src/runtime-pack-child.ts",
+    "src/seatbelt.ts",
+    "src/frame.ts",
+    "src/process-tree.ts",
+    "src/process-sample.ts",
+    "src/process-group.ts",
+    "src/spawner.ts"
+  ],
+  "dependencies": {
+    "@outer/utils": "workspace:*",
+    "@effect/platform-bun": "catalog:",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@types/bun": "catalog:",
+    "@types/node": "catalog:",
+    "typescript": "catalog:"
+  },
+  "publishConfig": {
+    "imports": {
+      "#process-environment/*": {
+        "types": "./dist/*.d.ts",
+        "default": "./dist/*.js"
+      }
+    },
+    "exports": {
+      ".": {
+        "types": "./dist/environment.d.ts",
+        "default": "./dist/environment.js"
+      },
+      "./host": {
+        "types": "./dist/host.d.ts",
+        "default": "./dist/host.js"
+      },
+      "./process": {
+        "types": "./dist/process.d.ts",
+        "default": "./dist/process.js"
+      },
+      "./native": {
+        "types": "./dist/native.d.ts",
+        "default": "./dist/native.js"
+      },
+      "./schemas": {
+        "types": "./dist/schemas.d.ts",
+        "default": "./dist/schemas.js"
+      },
+      "./runtime-pack-child": {
+        "types": "./dist/runtime-pack-child.d.ts",
+        "default": "./dist/runtime-pack-child.js"
+      },
+      "./seatbelt": {
+        "types": "./dist/seatbelt.d.ts",
+        "default": "./dist/seatbelt.js"
+      },
+      "./frame": {
+        "types": "./dist/frame.d.ts",
+        "default": "./dist/frame.js"
+      },
+      "./process-tree": {
+        "types": "./dist/process-tree.d.ts",
+        "default": "./dist/process-tree.js"
+      },
+      "./process-sample": {
+        "types": "./dist/process-sample.d.ts",
+        "default": "./dist/process-sample.js"
+      },
+      "./process-group": {
+        "types": "./dist/process-group.d.ts",
+        "default": "./dist/process-group.js"
+      },
+      "./spawner": {
+        "types": "./dist/spawner.d.ts",
+        "default": "./dist/spawner.js"
+      }
+    }
+  }
+}

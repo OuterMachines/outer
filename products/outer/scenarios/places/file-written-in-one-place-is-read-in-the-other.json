@@ -1,0 +1,428 @@
+{
+  "id": "file-written-in-one-place-is-read-in-the-other",
+  "lane": "L2",
+  "budgetMs": 75000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment",
+    "The places setup unit has attached the Apple Linux VM beside the sandbox, which stays the default, and the VM's setup is ready"
+  ],
+  "artifacts": {
+    "suite": "places",
+    "shows": "A file a Pi Task writes with its write tool in the Linux VM is read by its next bash call in the sandbox, and a file it writes in the sandbox is read by a bash call in the VM; both files are in the Task's own folder on the Mac"
+  },
+  "requires": ["space", "harness", "pv-warm-result"],
+  "setup": "places/attach-the-linux-vm",
+  "steps": [
+    {
+      "id": "fw-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "fw-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "fw-task",
+                "goal": {
+                  "statement": "Write a file in each place and read it in the other. [fw]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "fw-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "fw-task"
+        },
+        "match": {
+          "messageIncludes": ["[fw]"],
+          "toolName": "bash"
+        },
+        "timeoutMs": 15000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "fw-write-there-checkout",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "fw-request" },
+        "actions": {
+          "$binding": "harness",
+          "pointer": "/outer/checkout/actions"
+        }
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "fw-write-there-checked-out",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "fw-task" },
+        "match": { "messageIncludes": ["[fw]"], "toolName": "bash" },
+        "timeoutMs": 15000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "fw-vm-checkout",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "fw-write-there-checked-out" },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "checkout",
+              "folders": "all",
+              "place": "apple-virtualization-linux"
+            }
+          }
+        ]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "fw-vm-checked-out",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "fw-task" },
+        "match": { "messageIncludes": ["[fw]"], "toolName": "bash" },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "fw-write-there",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "fw-vm-checked-out" },
+        "actions": [
+          {
+            "tool": "write",
+            "input": {
+              "path": "folder/places-from-vm.txt",
+              "content": "written-in-the-vm",
+              "place": "apple-virtualization-linux"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "fw-wrote-there",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "fw-task"
+        },
+        "match": {
+          "messageIncludes": ["places-from-vm.txt"]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "fw-read-here",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "fw-wrote-there"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "printf '%s-%s' \"$(cat folder/places-from-vm.txt)\" \"$(uname -s)\""
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "fw-heard-here",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "fw-task"
+        },
+        "match": {
+          "messageIncludes": ["written-in-the-vm-Darwin"]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "fw-write-here",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "fw-heard-here"
+        },
+        "actions": [
+          {
+            "tool": "write",
+            "input": {
+              "path": "folder/places-from-sandbox.txt",
+              "content": "written-in-the-sandbox"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "fw-wrote-here",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "fw-task"
+        },
+        "match": {
+          "messageIncludes": ["places-from-sandbox.txt"]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "fw-read-there",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "fw-wrote-here"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "printf '%s-%s' \"$(cat folder/places-from-sandbox.txt)\" \"$(uname -s)\"",
+              "place": "apple-virtualization-linux"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "fw-heard-there",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "fw-task"
+        },
+        "match": {
+          "messageIncludes": ["written-in-the-sandbox-Linux"]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "fw-vm-file-on-the-mac",
+      "operation": "verify.effect",
+      "input": {
+        "kind": "file",
+        "taskId": {
+          "$binding": "fw-task"
+        },
+        "path": "folder/places-from-vm.txt",
+        "equals": "written-in-the-vm"
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "passed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "fw-sandbox-file-on-the-mac",
+      "operation": "verify.effect",
+      "input": {
+        "kind": "file",
+        "taskId": {
+          "$binding": "fw-task"
+        },
+        "path": "folder/places-from-sandbox.txt",
+        "equals": "written-in-the-sandbox"
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "passed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "fw-in-sandbox",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "fw-task"
+        }
+      },
+      "retain": "/attempt/placeId",
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "fw-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "fw-heard-there"
+        },
+        "actions": [
+          {
+            "say": "fw-done"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "fw-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "fw-task"
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/task/lifecycle",
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json.schemastore.org/package.json",
+  "name": "@outermachines/cryo",
+  "version": "0.1.1",
+  "type": "module",
+  "license": "Apache-2.0",
+  "description": "Confined, resumable QuickJS-NG WebAssembly sandbox for coding agents: freeze live execution to compact bytes at any await and resume anywhere.",
+  "bin": {
+    "cryo": "./src/cli.ts"
+  },
+  "imports": {
+    "#cryo/*": "./src/*.ts",
+    "#cryo-manifest": "./package.json",
+    "#cryo-wasm": "./assets/cryo.wasm"
+  },
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "development": "./src/index.ts",
+      "default": "./src/index.ts"
+    },
+    "./library": {
+      "types": "./src/library.ts",
+      "development": "./src/library.ts",
+      "default": "./src/library.ts"
+    },
+    "./effect": {
+      "types": "./src/effect.ts",
+      "development": "./src/effect.ts",
+      "default": "./src/effect.ts"
+    },
+    "./*": {
+      "types": "./src/*.ts",
+      "development": "./src/*.ts",
+      "default": "./src/*.ts"
+    },
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "build:wasm": "bun scripts/build-wasm.ts",
+    "typecheck": "effect-tsgo tsrs --noEmit",
+    "test": "bun x --bun vitest run --config vitest.config.ts",
+    "compile": "bun build --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --no-compile-autoload-tsconfig --no-compile-autoload-package-json src/cli.ts src/worker-entry.ts --outfile dist/cryo"
+  },
+  "dependencies": {
+    "effect": "catalog:",
+    "typescript": "catalog:"
+  },
+  "devDependencies": {
+    "@effect/tsgo": "catalog:",
+    "@effect/vitest": "catalog:",
+    "@types/bun": "catalog:",
+    "vitest": "catalog:"
+  }
+}

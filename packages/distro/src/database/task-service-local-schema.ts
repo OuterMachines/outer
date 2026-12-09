@@ -1,0 +1,50 @@
+import { index, primaryKey, sqliteTable, text } from "drizzle-orm/sqlite-core"
+
+export const outerTaskProviderStorageKv = sqliteTable(
+  "outer_task_provider_storage_kv",
+  {
+    providerId: text("provider_id").notNull(),
+    pluginId: text("plugin_id").notNull(),
+    serviceId: text("service_id").notNull(),
+    personId: text("person_id").notNull(),
+    profileId: text("profile_id").notNull().default(""),
+    spaceId: text("space_id").notNull(),
+    taskId: text("task_id").notNull(),
+    scope: text("scope").notNull(),
+    namespace: text("namespace").notNull(),
+    authorityScope: text("authority_scope").notNull(),
+    key: text("key").notNull(),
+    valueJson: text("value_json").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [
+    primaryKey({
+      columns: [
+        table.providerId,
+        table.pluginId,
+        table.serviceId,
+        table.personId,
+        table.profileId,
+        table.spaceId,
+        table.taskId,
+        table.scope,
+        table.namespace,
+        table.authorityScope,
+        table.key,
+      ],
+    }),
+    index("outer_task_provider_storage_kv_list_idx").on(
+      table.providerId,
+      table.pluginId,
+      table.serviceId,
+      table.personId,
+      table.profileId,
+      table.spaceId,
+      table.taskId,
+      table.scope,
+      table.namespace,
+      table.authorityScope,
+      table.key,
+    ),
+  ],
+)

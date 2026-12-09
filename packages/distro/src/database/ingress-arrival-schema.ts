@@ -1,0 +1,60 @@
+import {
+  index,
+  integer,
+  sqliteTable,
+  text,
+  uniqueIndex,
+} from "drizzle-orm/sqlite-core"
+
+export const outerIngressArrivals = sqliteTable(
+  "outer_ingress_arrivals",
+  {
+    arrivalId: text("arrival_id").primaryKey(),
+    ownerPrincipalRef: text("owner_principal_ref").notNull(),
+    sourceInstanceRef: text("source_instance_ref").notNull(),
+    bindingScopeRef: text("binding_scope_ref").notNull(),
+    surfaceFingerprint: text("surface_fingerprint").notNull(),
+    event: text("event").notNull(),
+    identityNamespace: text("identity_namespace").notNull(),
+    externalEventId: text("external_event_id").notNull(),
+    revisionId: text("revision_id").notNull(),
+    sourceRevisionFingerprint: text("source_revision_fingerprint").notNull(),
+    arrivalOrdinal: integer("arrival_ordinal").notNull().unique(),
+    contentFingerprint: text("content_fingerprint").notNull(),
+    payloadDigest: text("payload_digest").notNull(),
+    subject: text("subject"),
+    receivedAt: text("received_at").notNull(),
+    deliveredAt: text("delivered_at"),
+    arrivalJson: text("arrival_json").notNull(),
+  },
+  (table) => [
+    uniqueIndex("outer_ingress_arrival_scoped_identity_uq").on(
+      table.ownerPrincipalRef,
+      table.sourceInstanceRef,
+      table.bindingScopeRef,
+      table.surfaceFingerprint,
+      table.event,
+      table.identityNamespace,
+      table.externalEventId,
+      table.revisionId,
+    ),
+    uniqueIndex("outer_ingress_arrival_source_revision_uq").on(
+      table.ownerPrincipalRef,
+      table.sourceInstanceRef,
+      table.bindingScopeRef,
+      table.surfaceFingerprint,
+      table.event,
+      table.identityNamespace,
+      table.externalEventId,
+      table.sourceRevisionFingerprint,
+    ),
+    index("outer_ingress_arrival_undelivered_idx").on(
+      table.deliveredAt,
+      table.arrivalOrdinal,
+    ),
+    index("outer_ingress_arrival_received_idx").on(
+      table.ownerPrincipalRef,
+      table.receivedAt,
+    ),
+  ],
+)

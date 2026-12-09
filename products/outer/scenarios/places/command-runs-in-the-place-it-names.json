@@ -1,0 +1,291 @@
+{
+  "id": "command-runs-in-the-place-it-names",
+  "lane": "L1",
+  "budgetMs": 30000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment",
+    "The places setup unit has attached the Apple Linux VM beside the sandbox, which stays the default, and the VM's setup is ready"
+  ],
+  "artifacts": {
+    "suite": "places",
+    "shows": "A Pi Task's bash call that names no place runs in the default place, the Mac's sandbox, and prints Darwin; its next bash call naming apple-virtualization-linux runs in the Linux VM and prints Linux; the transcript shows each call with the place it named and what it printed, and the Task's Attempt ran in the sandbox"
+  },
+  "requires": ["space", "harness", "pv-warm-result"],
+  "setup": "places/attach-the-linux-vm",
+  "steps": [
+    {
+      "id": "cr-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "cr-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "cr-task",
+                "goal": {
+                  "statement": "Run uname in each place. [cr]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cr-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "cr-task"
+        },
+        "match": {
+          "messageIncludes": ["[cr]"],
+          "toolName": "bash"
+        },
+        "timeoutMs": 15000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "cr-here",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "cr-request"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "echo places-here-$(uname -s)"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cr-heard-here",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "cr-task"
+        },
+        "match": {
+          "messageIncludes": ["places-here-Darwin"]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "cr-there",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "cr-heard-here"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "echo places-there-$(uname -s)",
+              "place": "apple-virtualization-linux"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cr-heard-there",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "cr-task"
+        },
+        "match": {
+          "messageIncludes": ["places-there-Linux"]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "cr-shown",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.transcript",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "cr-task"
+              }
+            }
+          },
+          "select": "/data/items",
+          "filter": {
+            "pointer": "/name",
+            "equals": "bash"
+          }
+        },
+        "pointer": "/1/outputs/result",
+        "expect": {
+          "present": true
+        },
+        "timeoutMs": 8000
+      },
+      "retain": "/0/status",
+      "assert": [
+        {
+          "pointer": "/0/inputs/place",
+          "expect": {
+            "equals": null
+          }
+        },
+        {
+          "pointer": "/0/outputs/result",
+          "expect": {
+            "equals": "places-here-Darwin\n"
+          }
+        },
+        {
+          "pointer": "/1/inputs/place",
+          "expect": {
+            "equals": "apple-virtualization-linux"
+          }
+        },
+        {
+          "pointer": "/1/outputs/result",
+          "expect": {
+            "equals": "places-there-Linux\n"
+          }
+        }
+      ]
+    },
+    {
+      "id": "cr-in-sandbox",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "cr-task"
+        }
+      },
+      "retain": "/attempt/placeId",
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "cr-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "cr-heard-there"
+        },
+        "actions": [
+          {
+            "say": "cr-done"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cr-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "cr-task"
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/task/lifecycle",
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    }
+  ]
+}

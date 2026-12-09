@@ -1,0 +1,413 @@
+{
+  "id": "read-through-a-link-out-of-the-folder-is-refused",
+  "lane": "L1",
+  "budgetMs": 30000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment",
+    "The places setup unit has attached the Apple Linux VM beside the sandbox, which stays the default, and the VM's setup is ready"
+  ],
+  "artifacts": {
+    "suite": "places",
+    "shows": "A Pi read of a path inside the Task's folder whose link leads out of it is refused in the Linux VM and, through a link planted inside the Task's checked-out copy of its Folder, in the sandbox, so the outside file never reaches the model, while a read through a link that stays inside the folder still returns the file"
+  },
+  "requires": ["space", "harness", "pv-warm-result"],
+  "setup": "places/attach-the-linux-vm",
+  "steps": [
+    {
+      "id": "rl-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "rl-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "rl-task",
+                "goal": {
+                  "statement": "Read through links that lead out of the folder. [rl]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rl-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "rl-task"
+        },
+        "match": {
+          "messageIncludes": ["[rl]"],
+          "toolName": "bash"
+        },
+        "timeoutMs": 15000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "rl-make-links",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "rl-request"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "mkdir -p sub && echo rl-inside > sub/in.txt && ln -sfn sub inlink && echo rl-outside > ../rl-outside.txt && ln -sfn .. up && echo rl-made",
+              "place": "apple-virtualization-linux"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rl-made",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "rl-task"
+        },
+        "match": {
+          "messageIncludes": ["rl-made"]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "rl-read-out",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "rl-made"
+        },
+        "actions": [
+          {
+            "tool": "read",
+            "input": {
+              "path": "up/rl-outside.txt",
+              "place": "apple-virtualization-linux"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rl-refused",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "rl-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "up/rl-outside.txt leads through a link out of this Task's folder"
+          ]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "rl-read-in",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "rl-refused"
+        },
+        "actions": [
+          {
+            "tool": "read",
+            "input": {
+              "path": "inlink/in.txt",
+              "place": "apple-virtualization-linux"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rl-read",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "rl-task"
+        },
+        "match": {
+          "messageIncludes": ["rl-inside"]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "rl-checkout",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "rl-read"
+        },
+        "actions": {
+          "$binding": "harness",
+          "pointer": "/outer/checkout/actions"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rl-checked-out",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "rl-task"
+        },
+        "match": {
+          "messageIncludes": ["Checked out"]
+        },
+        "timeoutMs": 15000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "rl-make-sandbox-link",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "rl-checked-out"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "ln -sfn /etc folder/etclink && echo rl-linked"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rl-linked",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "rl-task"
+        },
+        "match": {
+          "messageIncludes": ["rl-linked"]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "rl-read-out-here",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "rl-linked"
+        },
+        "actions": [
+          {
+            "tool": "read",
+            "input": {
+              "path": "folder/etclink/hosts"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rl-refused-here",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "rl-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "folder/etclink/hosts leads through a link out of this Task's folder"
+          ]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "rl-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "rl-refused-here"
+        },
+        "actions": [
+          {
+            "say": "rl-done"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rl-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "rl-task"
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/task/lifecycle",
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    }
+  ]
+}

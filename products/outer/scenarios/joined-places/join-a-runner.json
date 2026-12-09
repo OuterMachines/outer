@@ -1,0 +1,138 @@
+{
+  "id": "join-a-runner",
+  "lane": "L1",
+  "budgetMs": 30000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "joined-places",
+    "shows": "The Space's owner makes a join token for this computer's loopback address, and a CI runner Outer did not start joins with it over the Gateway's TLS join port, its job's variables as labels: the runner says it joined as widgets run 4242 and the Space's joined places list it running"
+  },
+  "requires": ["space"],
+  "steps": [
+    {
+      "id": "js-token",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.placeTokens.create",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "address": "127.0.0.1"
+          }
+        },
+        "select": "/data"
+      },
+      "assert": [
+        {
+          "pointer": "/token/state",
+          "expect": {
+            "equals": "live"
+          }
+        },
+        {
+          "pointer": "/token/address",
+          "expect": {
+            "matches": "^127\\.0\\.0\\.1:[0-9]+$"
+          }
+        },
+        {
+          "pointer": "/token/usesAllowed",
+          "expect": {
+            "equals": null
+          }
+        },
+        {
+          "pointer": "/secret",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "js-runner",
+      "operation": "env.place-runner",
+      "input": {
+        "runner": "ci-1",
+        "start": {
+          "token": {
+            "$binding": "js-token",
+            "pointer": "/secret"
+          },
+          "variables": {
+            "GITHUB_REPOSITORY": "acme/widgets",
+            "GITHUB_RUN_ID": "4242",
+            "GITHUB_REF": "refs/heads/main",
+            "GITHUB_SHA": "abc123"
+          },
+          "timeout": "30m"
+        }
+      },
+      "retain": "/state",
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "running"
+          }
+        },
+        {
+          "pointer": "/joinedAs",
+          "expect": {
+            "equals": "widgets run 4242"
+          }
+        },
+        {
+          "pointer": "/refused",
+          "expect": {
+            "equals": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "js-place",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "users.me.spaces.joinedPlaces.list",
+          "input": {
+            "path": {
+              "spaceSlug": "scenarios"
+            }
+          },
+          "select": "/data/places",
+          "filter": {
+            "pointer": "/labels/GITHUB_RUN_ID",
+            "equals": "4242"
+          }
+        },
+        "pointer": "/0/state",
+        "expect": {
+          "equals": "running"
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/placeId",
+      "assert": [
+        {
+          "pointer": "/0/name",
+          "expect": {
+            "equals": "widgets run 4242"
+          }
+        },
+        {
+          "pointer": "/0/placeId",
+          "expect": {
+            "matches": "^joined-widgets-run-4242-"
+          }
+        }
+      ]
+    }
+  ]
+}

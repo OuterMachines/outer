@@ -1,0 +1,270 @@
+{
+  "id": "compaction-next-turn-works",
+  "lane": "L2",
+  "budgetMs": 80000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "conformance",
+    "shows": "A harness whose context is full compacts on its own and the next turn still works. The first reply states a usage that fills the harness's window; the harness asks the model for a summary once, at the moment it chooses, and a standing rule answers it; the second turn's request carries that summary and the turn's text, its Attempt succeeds, and the Task's history holds the compacted conversation head. The harness file gives the usage that fills its window, how much the first reply must say for there to be something to summarize, and how to recognise its summary request",
+    "cannotAssert": "That the harness dropped the earlier messages from its own memory: only its requests to the model are visible from outside"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "compact-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "compact-task",
+            "space": { "$binding": "space" },
+            "roots": true,
+            "trees": [
+              {
+                "key": "compact-task",
+                "goal": {
+                  "statement": "Answer each turn briefly and wait for the next one.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed",
+                "standing": true
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [{ "pointer": "", "expect": { "present": true } }]
+    },
+    {
+      "id": "compact-request-one",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "compact-task" },
+        "match": { "$binding": "harness", "pointer": "/turn" },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "compact-first",
+      "operation": "inspect",
+      "input": { "taskId": { "$binding": "compact-task" } },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": { "equals": "local-computer-sandboxed" }
+        },
+        { "pointer": "/attempt/endedAt", "expect": { "present": false } },
+        { "pointer": "/task/outcome", "expect": { "present": false } },
+        { "pointer": "/attempt/number", "expect": { "equals": 1 } }
+      ]
+    },
+    {
+      "id": "compact-none-before",
+      "operation": "model.requests",
+      "input": {
+        "taskId": { "$binding": "compact-task" },
+        "match": { "$binding": "harness", "pointer": "/compaction/request" }
+      },
+      "assert": [{ "pointer": "/count", "expect": { "equals": 0 } }]
+    },
+    {
+      "id": "compact-answer-one",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "compact-request-one" },
+        "actions": [
+          {
+            "usage": { "$binding": "harness", "pointer": "/compaction/usage" }
+          },
+          {
+            "say": {
+              "$concat": [
+                { "$binding": "harness", "pointer": "/compaction/filler" },
+                { "$binding": "harness", "pointer": "/compaction/filler" },
+                { "$binding": "harness", "pointer": "/compaction/filler" },
+                { "$binding": "harness", "pointer": "/compaction/filler" },
+                { "$binding": "harness", "pointer": "/compaction/filler" },
+                { "$binding": "harness", "pointer": "/compaction/filler" },
+                { "$binding": "harness", "pointer": "/compaction/filler" },
+                { "$binding": "harness", "pointer": "/compaction/filler" },
+                { "$binding": "harness", "pointer": "/compaction/filler" },
+                { "$binding": "harness", "pointer": "/compaction/filler" },
+                { "$binding": "harness", "pointer": "/compaction/filler" },
+                { "$binding": "harness", "pointer": "/compaction/filler" },
+                { "$binding": "harness", "pointer": "/compaction/filler" },
+                { "$binding": "harness", "pointer": "/compaction/filler" },
+                { "$binding": "harness", "pointer": "/compaction/filler" },
+                { "$binding": "harness", "pointer": "/compaction/filler" },
+                { "$binding": "harness", "pointer": "/compaction/filler" },
+                { "$binding": "harness", "pointer": "/compaction/filler" },
+                { "$binding": "harness", "pointer": "/compaction/filler" },
+                { "$binding": "harness", "pointer": "/compaction/filler" },
+                { "$binding": "harness", "pointer": "/compaction/filler" },
+                { "$binding": "harness", "pointer": "/compaction/filler" },
+                { "$binding": "harness", "pointer": "/compaction/filler" },
+                { "$binding": "harness", "pointer": "/compaction/filler" },
+                { "$binding": "harness", "pointer": "/compaction/filler" },
+                { "$binding": "harness", "pointer": "/compaction/filler" },
+                { "$binding": "harness", "pointer": "/compaction/filler" },
+                { "$binding": "harness", "pointer": "/compaction/filler" },
+                { "$binding": "harness", "pointer": "/compaction/filler" },
+                { "$binding": "harness", "pointer": "/compaction/filler" },
+                { "$binding": "harness", "pointer": "/compaction/filler" },
+                { "$binding": "harness", "pointer": "/compaction/filler" }
+              ]
+            }
+          }
+        ]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "compact-ended-one",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": { "$binding": "compact-task" },
+        "attemptId": {
+          "$binding": "compact-first",
+          "pointer": "/attempt/attemptId"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        { "pointer": "/attempt/outcome", "expect": { "equals": "succeeded" } },
+        { "pointer": "/task/outcome", "expect": { "present": false } }
+      ]
+    },
+    {
+      "id": "compact-turn",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.turn",
+        "input": {
+          "path": { "taskId": { "$binding": "compact-task" } },
+          "body": {
+            "text": "Answer a second turn after the summary.",
+            "key": "compact-turn"
+          }
+        }
+      },
+      "retain": "/ok",
+      "assert": [{ "pointer": "/ok", "expect": { "equals": true } }]
+    },
+    {
+      "id": "compact-request-two",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": [
+            "Answer a second turn after the summary.",
+            { "$binding": "harness", "pointer": "/compaction/summary" }
+          ],
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "compact-summary-asked",
+      "operation": "model.requests",
+      "input": {
+        "taskId": { "$binding": "compact-task" },
+        "match": { "$binding": "harness", "pointer": "/compaction/request" }
+      },
+      "assert": [
+        { "pointer": "/count", "expect": { "equals": 1 } },
+        { "pointer": "/requests/0/state", "expect": { "equals": "answered" } },
+        {
+          "pointer": "/requests/0/matchedRuleId",
+          "expect": {
+            "equals": { "$binding": "harness", "pointer": "/compaction/rule" }
+          }
+        }
+      ]
+    },
+    {
+      "id": "compact-second",
+      "operation": "inspect",
+      "input": { "taskId": { "$binding": "compact-task" } },
+      "assert": [
+        { "pointer": "/attempt/number", "expect": { "equals": 2 } },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": { "equals": "local-computer-sandboxed" }
+        },
+        { "pointer": "/attempt/endedAt", "expect": { "present": false } }
+      ]
+    },
+    {
+      "id": "compact-answer-two",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "compact-request-two" },
+        "actions": [{ "say": "Second turn done." }]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "compact-ended-two",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": { "$binding": "compact-task" },
+        "attemptId": {
+          "$binding": "compact-second",
+          "pointer": "/attempt/attemptId"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        { "pointer": "/attempt/outcome", "expect": { "equals": "succeeded" } },
+        { "pointer": "/task/outcome", "expect": { "present": false } }
+      ]
+    },
+    {
+      "id": "compact-recorded",
+      "operation": "inspect",
+      "input": {
+        "taskId": { "$binding": "compact-task" },
+        "view": "history",
+        "limit": 100
+      },
+      "retain": "/items/*/kind",
+      "assert": [
+        {
+          "pointer": "/items/*/kind",
+          "expect": { "contains": "conversation.harness-head" }
+        }
+      ]
+    },
+    {
+      "id": "compact-turns",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": { "path": { "taskId": { "$binding": "compact-task" } } },
+        "select": "/data/task"
+      },
+      "retain": "/status",
+      "assert": [
+        { "pointer": "/content/turns", "expect": { "length": 2 } },
+        { "pointer": "/settlement", "expect": { "present": false } }
+      ]
+    }
+  ]
+}

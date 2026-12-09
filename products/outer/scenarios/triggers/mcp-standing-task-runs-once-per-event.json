@@ -1,0 +1,531 @@
+{
+  "id": "mcp-standing-task-runs-once-per-event",
+  "lane": "L2",
+  "budgetMs": 160000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment, which serves the stand-in site events.test"
+  ],
+  "artifacts": {
+    "suite": "mcp-events",
+    "shows": "Two standing Tasks hold MCP event triggers, one an event the server offers by push and one it offers only by poll: each event runs its listener once with its payload, by push over events/stream and by poll over events/poll"
+  },
+  "requires": ["space", "harness", "me-learned"],
+  "steps": [
+    {
+      "id": "sp-push",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "sp-push",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "sp-push",
+                "goal": {
+                  "statement": "Answer each pushed note. [sp-push]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed",
+                "standing": true,
+                "triggers": [
+                  {
+                    "key": "sp-push",
+                    "source": {
+                      "kind": "source",
+                      "bundle": "outer",
+                      "event": "mcp.event",
+                      "mcp": {
+                        "server": "events",
+                        "event": "note.posted",
+                        "arguments": {
+                          "channel": "sp"
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sp-poll",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "sp-poll",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "sp-poll",
+                "goal": {
+                  "statement": "Answer each flagged note. [sp-poll]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed",
+                "standing": true,
+                "triggers": [
+                  {
+                    "key": "sp-poll",
+                    "source": {
+                      "kind": "source",
+                      "bundle": "outer",
+                      "event": "mcp.event",
+                      "mcp": {
+                        "server": "events",
+                        "event": "note.flagged",
+                        "arguments": {
+                          "channel": "sq"
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sp-push-listening",
+      "operation": "wait",
+      "input": {
+        "kind": "log",
+        "match": "listens by push for trigger sp-push",
+        "timeoutMs": 20000
+      },
+      "retain": "/cursor",
+      "assert": [
+        {
+          "pointer": "/lines",
+          "expect": {
+            "minLength": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "sp-poll-listening",
+      "operation": "wait",
+      "input": {
+        "kind": "log",
+        "match": "listens by poll for trigger sp-poll",
+        "timeoutMs": 20000
+      },
+      "retain": "/cursor",
+      "assert": [
+        {
+          "pointer": "/lines",
+          "expect": {
+            "minLength": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "sp-emit-1",
+      "operation": "env.mcp-events",
+      "input": {
+        "hostname": "events.test",
+        "emit": {
+          "name": "note.posted",
+          "channel": "sp",
+          "eventId": "sp-1",
+          "data": {
+            "text": "pushed one"
+          }
+        }
+      },
+      "retain": "/seq",
+      "assert": [
+        {
+          "pointer": "/seq",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sp-run-1",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": [
+            "[sp-push]",
+            "Your trigger \"sp-push\" fired",
+            "\"eventId\":\"sp-1\""
+          ]
+        },
+        "timeoutMs": 20000,
+        "taskId": {
+          "$binding": "sp-push"
+        }
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sp-answer-1",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "sp-run-1"
+        },
+        "actions": [
+          {
+            "say": "Handled sp-1."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sp-emit-2",
+      "operation": "env.mcp-events",
+      "input": {
+        "hostname": "events.test",
+        "emit": {
+          "name": "note.posted",
+          "channel": "sp",
+          "eventId": "sp-2",
+          "data": {
+            "text": "pushed two"
+          }
+        }
+      },
+      "retain": "/seq",
+      "assert": [
+        {
+          "pointer": "/seq",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sp-run-2",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["[sp-push]", "\"eventId\":\"sp-2\""]
+        },
+        "timeoutMs": 20000,
+        "taskId": {
+          "$binding": "sp-push"
+        }
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sp-answer-2",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "sp-run-2"
+        },
+        "actions": [
+          {
+            "say": "Handled sp-2."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sq-emit-1",
+      "operation": "env.mcp-events",
+      "input": {
+        "hostname": "events.test",
+        "emit": {
+          "name": "note.flagged",
+          "channel": "sq",
+          "eventId": "sq-1",
+          "data": {
+            "text": "flagged one"
+          }
+        }
+      },
+      "retain": "/seq",
+      "assert": [
+        {
+          "pointer": "/seq",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sq-run-1",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": [
+            "[sp-poll]",
+            "Your trigger \"sp-poll\" fired",
+            "\"eventId\":\"sq-1\""
+          ]
+        },
+        "timeoutMs": 25000,
+        "taskId": {
+          "$binding": "sp-poll"
+        }
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sq-answer-1",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "sq-run-1"
+        },
+        "actions": [
+          {
+            "say": "Handled sq-1."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sq-emit-2",
+      "operation": "env.mcp-events",
+      "input": {
+        "hostname": "events.test",
+        "emit": {
+          "name": "note.flagged",
+          "channel": "sq",
+          "eventId": "sq-2",
+          "data": {
+            "text": "flagged two"
+          }
+        }
+      },
+      "retain": "/seq",
+      "assert": [
+        {
+          "pointer": "/seq",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sq-run-2",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["[sp-poll]", "\"eventId\":\"sq-2\""]
+        },
+        "timeoutMs": 25000,
+        "taskId": {
+          "$binding": "sp-poll"
+        }
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sq-answer-2",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "sq-run-2"
+        },
+        "actions": [
+          {
+            "say": "Handled sq-2."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sp-push-runs",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "sp-push"
+            }
+          }
+        },
+        "select": "/data/task"
+      },
+      "retain": "/status",
+      "assert": [
+        {
+          "pointer": "/attempts",
+          "expect": {
+            "length": 2
+          }
+        },
+        {
+          "pointer": "/triggers/0/source/mcp/from",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sp-poll-runs",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "sp-poll"
+            }
+          }
+        },
+        "select": "/data/task"
+      },
+      "retain": "/status",
+      "assert": [
+        {
+          "pointer": "/attempts",
+          "expect": {
+            "length": 2
+          }
+        },
+        {
+          "pointer": "/triggers/0/key",
+          "expect": {
+            "equals": "sp-poll"
+          }
+        }
+      ]
+    },
+    {
+      "id": "sp-asked",
+      "operation": "env.site-requests",
+      "input": {
+        "hostname": "events.test"
+      },
+      "retain": "/0/hostname",
+      "assert": [
+        {
+          "pointer": "/*/mcpMethod",
+          "expect": {
+            "contains": "events/stream"
+          }
+        },
+        {
+          "pointer": "/*/mcpMethod",
+          "expect": {
+            "contains": "events/poll"
+          }
+        }
+      ]
+    }
+  ]
+}

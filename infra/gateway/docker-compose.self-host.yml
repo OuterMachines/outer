@@ -1,0 +1,83 @@
+name: outer-gateway-self-host
+
+services:
+  init:
+    image: ${OUTER_GATEWAY_IMAGE:?OUTER_GATEWAY_IMAGE must be digest-pinned}
+    entrypoint: ["/usr/local/bin/outer-gateway-init"]
+    user: "0:0"
+    network_mode: none
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /var/lib/outer
+    volumes:
+      - outer-selfhost-configuration:/etc/outer
+
+  gateway:
+    image: ${OUTER_GATEWAY_IMAGE:?OUTER_GATEWAY_IMAGE must be digest-pinned}
+    user: "10001:10001"
+    depends_on:
+      init:
+        condition: service_completed_successfully
+    env_file:
+      - ${OUTER_GATEWAY_ENV_FILE:-./gateway.self-host.env.template}
+    environment:
+      OUTER_BOOT_ENV_CONTRACT: self-host
+      OUTER_GATEWAY_HOST: 0.0.0.0
+      OUTER_GATEWAY_PORT: "4040"
+      OUTER_RUNTIME_ROOT: /var/lib/outer
+      OUTER_SHARED_DATA_DIR: /var/lib/outer/data
+      OUTER_GATEWAY_SQLITE_PATH: /var/lib/outer/gateway.sqlite
+      OUTER_SECRET_STORE_BACKEND: wrapped-encrypted-file
+      OUTER_GATEWAY_RELEASE_ROOT: /opt/outer/release
+      OUTER_GATEWAY_IMAGE: ${OUTER_GATEWAY_IMAGE:?OUTER_GATEWAY_IMAGE must be digest-pinned}
+      OUTER_GATEWAY_EXECUTABLE_TARGET: ${OUTER_GATEWAY_EXECUTABLE_TARGET:?OUTER_GATEWAY_EXECUTABLE_TARGET is required}
+      OUTER_GATEWAY_EXECUTABLE_SHA256: ${OUTER_GATEWAY_EXECUTABLE_SHA256:?OUTER_GATEWAY_EXECUTABLE_SHA256 is required}
+      OUTER_GATEWAY_RELEASE_MANIFEST_SHA256: ${OUTER_GATEWAY_RELEASE_MANIFEST_SHA256:?OUTER_GATEWAY_RELEASE_MANIFEST_SHA256 is required}
+      OUTER_GATEWAY_BUILTIN_BUNDLE_CATALOG_SHA256: ${OUTER_GATEWAY_BUILTIN_BUNDLE_CATALOG_SHA256:?OUTER_GATEWAY_BUILTIN_BUNDLE_CATALOG_SHA256 is required}
+      OUTER_GATEWAY_MARKETPLACE_CATALOG_SHA256: ${OUTER_GATEWAY_MARKETPLACE_CATALOG_SHA256:-}
+      OUTER_GATEWAY_MARKETPLACE_ROSTER_SHA256: ${OUTER_GATEWAY_MARKETPLACE_ROSTER_SHA256:-}
+      OUTER_GATEWAY_EXECUTION_CELL_CATALOG_SHA256: ${OUTER_GATEWAY_EXECUTION_CELL_CATALOG_SHA256:-}
+      OUTER_GATEWAY_FRONT_ENTRANCES: '[{"listen":"unix:/run/outer-front/gateway.sock","scheme":"https"}]'
+      OUTER_GATEWAY_FRONT_TOKEN: ${OUTER_GATEWAY_FRONT_TOKEN:?set OUTER_GATEWAY_FRONT_TOKEN to a random token only Caddy and the Gateway hold}
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+      - seccomp=./seccomp-bubblewrap.json
+      - systempaths=unconfined
+    ports:
+      - "${OUTER_GATEWAY_BIND:-127.0.0.1}:${OUTER_GATEWAY_HTTP_PORT:-4040}:4040"
+    volumes:
+      - ${OUTER_SUBSTRATE_VOLUME:-outer-selfhost-substrate}:/var/lib/outer
+      - outer-selfhost-configuration:/etc/outer
+      - outer-selfhost-front-entrance:/run/outer-front
+
+  caddy:
+    profiles:
+      - caddy
+    image: caddy:2-alpine@sha256:d8542f48d34a9cf4e4c11a478865229840e87e4c96ea3f439101f31a5d35f75f
+    depends_on:
+      gateway:
+        condition: service_healthy
+    environment:
+      OUTER_GATEWAY_DNS_NAME: ${OUTER_GATEWAY_DNS_NAME:-localhost}
+      OUTER_GATEWAY_FRONT_TOKEN: ${OUTER_GATEWAY_FRONT_TOKEN:?set OUTER_GATEWAY_FRONT_TOKEN to a random token only Caddy and the Gateway hold}
+    ports:
+      - "${OUTER_CADDY_BIND:-127.0.0.1}:${OUTER_CADDY_HTTPS_PORT:-8443}:443"
+    volumes:
+      - ${OUTER_CADDYFILE:-./Caddyfile}:/etc/caddy/Caddyfile:ro
+      - outer-selfhost-front-entrance:/run/outer-front
+      - selfhost-caddy-data:/data
+      - selfhost-caddy-config:/config
+
+volumes:
+  outer-selfhost-configuration:
+  outer-selfhost-front-entrance:
+  outer-selfhost-substrate:
+  selfhost-caddy-data:
+  selfhost-caddy-config:

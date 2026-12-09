@@ -1,0 +1,39 @@
+{
+  "compilerOptions": {
+    "target": "ESNext",
+    "module": "ESNext",
+    "allowJs": true,
+    "skipLibCheck": true,
+    "esModuleInterop": true,
+    "noImplicitAny": true,
+    "strictNullChecks": true,
+    "sourceMap": true,
+    "outDir": "dist",
+    "rootDir": "../..",
+    "moduleResolution": "bundler",
+    "customConditions": ["development"],
+    "resolveJsonModule": true,
+    "jsx": "react-jsx",
+    "types": ["vite/client", "bun"],
+    "paths": {
+      "@/*": ["./src/*"]
+    }
+  },
+  "include": [
+    "client-fixture/**/*.ts",
+    "client-fixture/**/*.tsx",
+    "client-live-root-view/**/*.ts",
+    "client-live-root-view/**/*.tsx",
+    "src/client-appearance-environment.ts",
+    "src/client-local-state-host.ts",
+    "src/client-live-gateway-session.ts",
+    "src/client-renderer-host.ts",
+    "src/client-host-session.ts",
+    "src/client-host-session-acceptance.ts",
+    "src/client-live-root-view.ts",
+    "src/client-window-environment.ts",
+    "src/main.tsx",
+    "src/vite-env.d.ts",
+    "vite.config.ts"
+  ]
+}

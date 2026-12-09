@@ -1,0 +1,1239 @@
+{
+  "id": "settled-output-fork-and-title-match-on-peer",
+  "lane": "L2",
+  "budgetMs": 180000,
+  "freshEnvironment": true,
+  "prerequisites": [
+    "The paired configure unit has completed; both Gateways use isolated roots and the same scripted model server"
+  ],
+  "artifacts": {
+    "suite": "paired-gateways",
+    "shows": "A child Task that publishes output A in a revision and then settles with output B lists B as current on both computers; forking that output lists the forked output as current on both computers; and renaming a Task via task.title.set survives a partition-induced refold on the peer with no sync fault.",
+    "guards": "Until 2026-12-08, folding task.attempted and task.updated (forkedOutput) never moved currentOutputId on followers, leaving peers showing stale or missing outputs and diverging at checkpoints; and refolding a Task from admission only replayed conversation entries, overwriting task.title.set back to the admission title."
+  },
+  "requires": [
+    "paired-space-id",
+    "paired-first-computer",
+    "paired-second-computer",
+    "harness"
+  ],
+  "setup": "paired-gateways/prepare-space",
+  "steps": [
+    {
+      "id": "pf-tree",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "pf-tree",
+            "space": {
+              "$binding": "paired-space-id"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "pf-waiter",
+                "goal": {
+                  "statement": "Wait for the work below and report it. [paired-settled]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": {
+                  "$concat": [
+                    "local-computer-sandboxed@",
+                    { "$binding": "paired-first-computer" }
+                  ]
+                },
+                "children": [
+                  {
+                    "key": "pf-work",
+                    "goal": {
+                      "statement": "Do the work with a child and report it. [paired-settled]",
+                      "details": null
+                    },
+                    "executionSelection": {
+                      "$binding": "harness",
+                      "pointer": "/selection"
+                    },
+                    "place": {
+                      "$concat": [
+                        "local-computer-sandboxed@",
+                        { "$binding": "paired-first-computer" }
+                      ]
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "select": "/data/created"
+      },
+      "retain": "",
+      "assert": [
+        {
+          "pointer": "/*/key",
+          "expect": {
+            "equals": ["pf-waiter", "pf-work"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-work-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pf-tree",
+          "pointer": "/1/taskId"
+        },
+        "match": {
+          "messageIncludes": [
+            "Do the work with a child and report it. [paired-settled]"
+          ],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-work-creates",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pf-work-request"
+        },
+        "actions": [
+          {
+            "tool": "create_task",
+            "input": {
+              "nodes": [
+                {
+                  "key": "pf-child",
+                  "goal": {
+                    "statement": "Answer once for the work above. [paired-settled]",
+                    "details": null
+                  },
+                  "place": {
+                    "$concat": [
+                      "local-computer-sandboxed@",
+                      { "$binding": "paired-first-computer" }
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-work-created",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pf-tree",
+          "pointer": "/1/taskId"
+        },
+        "match": {
+          "messageIncludes": [
+            "Do the work with a child and report it. [paired-settled]"
+          ],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-work-goal-ends",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pf-work-created"
+        },
+        "actions": [
+          {
+            "say": "paired-settled goal turn: the child is started."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-child",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "pf-tree",
+              "pointer": "/1/taskId"
+            }
+          }
+        },
+        "select": "/data/task/dependsOn"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-work-told",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.turn",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "pf-tree",
+              "pointer": "/1/taskId"
+            }
+          },
+          "body": {
+            "text": "Where is the work? [paired-settled]",
+            "key": "pf-work-told"
+          }
+        }
+      },
+      "retain": "/ok",
+      "assert": [
+        {
+          "pointer": "/ok",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-work-asked",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pf-tree",
+          "pointer": "/1/taskId"
+        },
+        "match": {
+          "messageIncludes": ["Where is the work? [paired-settled]"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-work-says-a",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pf-work-asked"
+        },
+        "actions": [
+          {
+            "say": "paired-settled-A: the child is started; its result is not back yet."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-child-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pf-child",
+          "pointer": "/0/taskId"
+        },
+        "match": {
+          "messageIncludes": [
+            "Answer once for the work above. [paired-settled]"
+          ],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-child-answers",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pf-child-request"
+        },
+        "actions": [
+          {
+            "say": "paired-settled child: the answer is 42."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-work-woken",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pf-tree",
+          "pointer": "/1/taskId"
+        },
+        "match": {
+          "messageIncludes": ["paired-settled child: the answer is 42."],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-work-settles",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pf-work-woken"
+        },
+        "actions": {
+          "$binding": "harness",
+          "pointer": "/outer/settle/actions"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-work-settling",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pf-tree",
+          "pointer": "/1/taskId"
+        },
+        "match": {
+          "messageIncludes": [
+            "Do the work with a child and report it. [paired-settled]"
+          ],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-work-says-b",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pf-work-settling"
+        },
+        "actions": [
+          {
+            "say": "paired-settled-B: the child is back and its answer is checked."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-waiter-told",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pf-tree",
+          "pointer": "/0/taskId"
+        },
+        "match": {
+          "messageIncludes": [
+            "Wait for the work below and report it. [paired-settled]"
+          ],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-waiter-finishes",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pf-waiter-told"
+        },
+        "actions": [
+          {
+            "say": "Reported paired-settled-B."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-work-first-outputs",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.outputs",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "pf-tree",
+              "pointer": "/1/taskId"
+            }
+          }
+        },
+        "select": "/data/outputs"
+      },
+      "retain": "",
+      "assert": [
+        {
+          "pointer": "/*/status",
+          "expect": {
+            "equals": ["superseded", "current"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-work-compare",
+      "operation": "env.compare",
+      "input": {
+        "taskId": {
+          "$binding": "pf-tree",
+          "pointer": "/1/taskId"
+        },
+        "target": "second",
+        "timeoutMs": 60000
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "complete"
+          }
+        },
+        {
+          "pointer": "/entries/missing",
+          "expect": {
+            "length": 0
+          }
+        },
+        {
+          "pointer": "/entries/different",
+          "expect": {
+            "length": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-work-second-outputs",
+      "gateway": "second",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.outputs",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "pf-tree",
+              "pointer": "/1/taskId"
+            }
+          }
+        },
+        "select": "/data/outputs"
+      },
+      "assert": [
+        {
+          "pointer": "/*/status",
+          "expect": {
+            "equals": ["superseded", "current"]
+          }
+        },
+        {
+          "pointer": "/1/outputId",
+          "expect": {
+            "equals": {
+              "$binding": "pf-work-first-outputs",
+              "pointer": "/1/outputId"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-fork",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.fork",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "pf-tree",
+              "pointer": "/0/taskId"
+            }
+          },
+          "body": {
+            "taskId": {
+              "$binding": "pf-tree",
+              "pointer": "/1/taskId"
+            },
+            "outputId": {
+              "$binding": "pf-work-first-outputs",
+              "pointer": "/1/outputId"
+            },
+            "title": "Forked settled answer"
+          }
+        },
+        "select": "/data/turn/taskId"
+      },
+      "retain": "",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-fork-first-outputs",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.outputs",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "pf-fork"
+            }
+          }
+        },
+        "select": "/data/outputs"
+      },
+      "retain": "",
+      "assert": [
+        {
+          "pointer": "/*/status",
+          "expect": {
+            "equals": ["current"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-fork-compare",
+      "operation": "env.compare",
+      "input": {
+        "taskId": {
+          "$binding": "pf-fork"
+        },
+        "target": "second",
+        "timeoutMs": 60000
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "complete"
+          }
+        },
+        {
+          "pointer": "/entries/missing",
+          "expect": {
+            "length": 0
+          }
+        },
+        {
+          "pointer": "/entries/different",
+          "expect": {
+            "length": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-fork-second-outputs",
+      "gateway": "second",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.outputs",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "pf-fork"
+            }
+          }
+        },
+        "select": "/data/outputs"
+      },
+      "assert": [
+        {
+          "pointer": "/*/status",
+          "expect": {
+            "equals": ["current"]
+          }
+        },
+        {
+          "pointer": "/0/outputId",
+          "expect": {
+            "equals": {
+              "$binding": "pf-fork-first-outputs",
+              "pointer": "/0/outputId"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-titled",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "pf-titled",
+            "space": {
+              "$binding": "paired-space-id"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "pf-titled",
+                "title": "Before rename",
+                "goal": {
+                  "statement": "Count turns across a rename and partition refold.",
+                  "details": null
+                },
+                "standing": true,
+                "place": "local-computer-sandboxed",
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "executor": {
+                  "kind": "program",
+                  "language": "code_mode",
+                  "source": "const n = (load(\"count\") ?? 0) + 1\nstore(\"count\", n)\nreturn \"turn \" + n"
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "retain": "",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-titled-ran-1-on-second",
+      "gateway": "second",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "pf-titled"
+              }
+            }
+          },
+          "select": "/data/task/attempts",
+          "filter": {
+            "pointer": "/status",
+            "equals": "completed"
+          }
+        },
+        "pointer": "/0/settlement/terminalOutcome/summary",
+        "expect": {
+          "equals": "turn 1"
+        },
+        "timeoutMs": 60000,
+        "retryStatuses": [404]
+      },
+      "assert": [
+        {
+          "pointer": "/0/settlement/terminalOutcome/summary",
+          "expect": {
+            "equals": "turn 1"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-titled-snapshot",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.snapshot",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "pf-titled"
+            }
+          }
+        },
+        "select": "/data/snapshot"
+      },
+      "retain": "",
+      "assert": [
+        {
+          "pointer": "/subject/titleRevision",
+          "expect": {
+            "equals": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-titled-rename",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.command",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "pf-titled"
+            }
+          },
+          "body": {
+            "schemaVersion": "task-command.v1",
+            "rootId": {
+              "$binding": "pf-titled-snapshot",
+              "pointer": "/root/rootId"
+            },
+            "kind": "rename",
+            "taskId": {
+              "$binding": "pf-titled-snapshot",
+              "pointer": "/subject/taskId"
+            },
+            "title": "Renamed across refold",
+            "expectedTitleRevision": {
+              "$binding": "pf-titled-snapshot",
+              "pointer": "/subject/titleRevision"
+            },
+            "provenance": {
+              "commandId": "cmd:pf-titled-rename",
+              "idempotencyKey": "idem:pf-titled-rename",
+              "recordedAt": "2026-10-12T00:01:00.000Z",
+              "author": {
+                "$binding": "pf-titled-snapshot",
+                "pointer": "/goal/provenance/author"
+              },
+              "admissionDecisionId": {
+                "$binding": "pf-titled-snapshot",
+                "pointer": "/root/admissionDecisionId"
+              },
+              "authorityEvidenceRef": {
+                "$binding": "pf-titled-snapshot",
+                "pointer": "/root/originEvidenceRef"
+              },
+              "sourceEvidenceRefs": [
+                {
+                  "$binding": "pf-titled-snapshot",
+                  "pointer": "/evidenceSummary/frontierRef"
+                }
+              ],
+              "reason": "verify renamed title survives partition refold"
+            }
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-titled-renamed-on-second",
+      "gateway": "second",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "pf-titled"
+              }
+            }
+          },
+          "select": "/data/task"
+        },
+        "pointer": "/title",
+        "expect": {
+          "equals": "Renamed across refold"
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "/title",
+          "expect": {
+            "equals": "Renamed across refold"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-cut-link",
+      "operation": "env.link",
+      "input": {
+        "state": "cut"
+      },
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "cut"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-second-away",
+      "gateway": "second",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "computers.pair.overview",
+          "select": "/data/leadConnection"
+        },
+        "pointer": "/state",
+        "expect": {
+          "equals": "away"
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "away"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-isolated-turn-first",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.turn",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "pf-titled"
+            }
+          },
+          "body": {
+            "text": "turn while partitioned on first",
+            "key": "pf-isolated-turn-first"
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-isolated-turn-second",
+      "gateway": "second",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.turn",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "pf-titled"
+            }
+          },
+          "body": {
+            "text": "turn while partitioned on second",
+            "key": "pf-isolated-turn-second"
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-restore-link",
+      "operation": "env.link",
+      "input": {
+        "state": "restored"
+      },
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "restored"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-titled-ran-3-on-first",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "pf-titled"
+              }
+            }
+          },
+          "select": "/data/task/attempts",
+          "filter": {
+            "pointer": "/status",
+            "equals": "completed"
+          }
+        },
+        "pointer": "/2/settlement/terminalOutcome/summary",
+        "expect": {
+          "equals": "turn 3"
+        },
+        "timeoutMs": 60000
+      },
+      "assert": [
+        {
+          "pointer": "/2/settlement/terminalOutcome/summary",
+          "expect": {
+            "equals": "turn 3"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-titled-ran-3-on-second",
+      "gateway": "second",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "pf-titled"
+              }
+            }
+          },
+          "select": "/data/task/attempts",
+          "filter": {
+            "pointer": "/status",
+            "equals": "completed"
+          }
+        },
+        "pointer": "/2/settlement/terminalOutcome/summary",
+        "expect": {
+          "equals": "turn 3"
+        },
+        "timeoutMs": 60000
+      },
+      "assert": [
+        {
+          "pointer": "/2/settlement/terminalOutcome/summary",
+          "expect": {
+            "equals": "turn 3"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-second-caught-up",
+      "gateway": "second",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "computers.pair.overview",
+          "select": "/data/leadConnection"
+        },
+        "pointer": "/caughtUp",
+        "expect": {
+          "equals": true
+        },
+        "steadyForMs": 2000,
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "/caughtUp",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-titled-kept-on-first",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "pf-titled"
+            }
+          }
+        },
+        "select": "/data/task"
+      },
+      "assert": [
+        {
+          "pointer": "/title",
+          "expect": {
+            "equals": "Renamed across refold"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-titled-kept-on-second",
+      "gateway": "second",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "pf-titled"
+            }
+          }
+        },
+        "select": "/data/task"
+      },
+      "assert": [
+        {
+          "pointer": "/title",
+          "expect": {
+            "equals": "Renamed across refold"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-no-sync-fault-first",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "computers.pair.overview",
+          "select": "/data/leadConnection"
+        },
+        "pointer": "/syncFaults",
+        "expect": {
+          "present": false
+        },
+        "steadyForMs": 2000,
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "/syncFaults",
+          "expect": {
+            "present": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "pf-no-sync-fault-second",
+      "gateway": "second",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "computers.pair.overview",
+          "select": "/data/leadConnection"
+        },
+        "pointer": "/syncFaults",
+        "expect": {
+          "present": false
+        },
+        "steadyForMs": 2000,
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "/syncFaults",
+          "expect": {
+            "present": false
+          }
+        }
+      ]
+    }
+  ]
+}

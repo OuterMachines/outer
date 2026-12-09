@@ -1,0 +1,273 @@
+{
+  "id": "prewarm-runs-again",
+  "lane": "L1",
+  "budgetMs": 30000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment",
+    "The prewarm-runs-when-the-folder-changes unit has seen a run of pw-shelf's prewarm Task that a change started succeed"
+  ],
+  "artifacts": {
+    "suite": "prewarm",
+    "shows": "Files and Folders, prewarm: another change to pw-shelf starts one more run of its prewarm Task, which succeeds in the sandbox like every run before it"
+  },
+  "requires": ["space", "harness", "pf-prewarm-task", "pr-ran"],
+  "steps": [
+    {
+      "id": "pa-change",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "pa-change",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "pa-change",
+                "goal": {
+                  "statement": "Work on the Space's files as the messages say. [pa-change]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pa-change-first",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pa-change"
+        },
+        "match": {
+          "messageIncludes": ["[pa-change]"]
+        },
+        "timeoutMs": 8000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pa-change-write",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pa-change-first"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "write",
+              "path": "pw-shelf/notes.txt",
+              "text": "changed again\n"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pa-change-wrote",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pa-change"
+        },
+        "match": {
+          "messageIncludes": ["[pa-change]", "merge lands it"]
+        },
+        "timeoutMs": 5000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pa-change-merge",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pa-change-wrote"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "merge"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pa-change-merged",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pa-change"
+        },
+        "match": {
+          "messageIncludes": [
+            "[pa-change]",
+            "Merged your changes into pw-shelf"
+          ]
+        },
+        "timeoutMs": 5000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pa-change-end",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pa-change-merged"
+        },
+        "actions": [
+          {
+            "say": "Changed."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pa-ran",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "pf-prewarm-task"
+              }
+            }
+          },
+          "select": "/data/task/attempts",
+          "filter": {
+            "pointer": "/status",
+            "equals": "completed"
+          }
+        },
+        "pointer": "/2/status",
+        "expect": {
+          "equals": "completed"
+        },
+        "timeoutMs": 12000
+      },
+      "retain": "/2/status",
+      "assert": [
+        {
+          "pointer": "/2/place/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pa-every-run",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "pf-prewarm-task"
+            }
+          }
+        },
+        "select": "/data/task/attempts"
+      },
+      "retain": "/0/status",
+      "assert": [
+        {
+          "pointer": "/*/status",
+          "expect": {
+            "everyEquals": "completed"
+          }
+        },
+        {
+          "pointer": "/*/place/placeId",
+          "expect": {
+            "everyEquals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/2",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    }
+  ]
+}

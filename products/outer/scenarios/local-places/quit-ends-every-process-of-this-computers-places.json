@@ -1,0 +1,207 @@
+{
+  "id": "quit-ends-every-process-of-this-computers-places",
+  "lane": "L2",
+  "budgetMs": 180000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "local-places",
+    "shows": "Quitting Outer with a Task running in this computer's sandbox ends that place's exec server and the worker it ran for the Task: once Outer has started again neither process is left running"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "lq-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "lq-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "lq-task",
+                "goal": {
+                  "statement": "Wait for the scripted reply. [lq-task]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "lq-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "lq-task"
+        },
+        "match": {
+          "messageIncludes": ["[lq-task]"]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "lq-server",
+      "operation": "process.list",
+      "input": {
+        "taskId": {
+          "$binding": "lq-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/processes",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "lq-work",
+      "operation": "process.list",
+      "input": {
+        "descendantsOf": {
+          "$binding": "lq-server",
+          "pointer": "/processes/0/pid"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/processes",
+          "expect": {
+            "minLength": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "lq-quit",
+      "operation": "env.gateway-stop",
+      "input": {
+        "quit": true
+      },
+      "assert": [
+        {
+          "pointer": "/quit",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "lq-started",
+      "operation": "env.restart",
+      "input": {},
+      "retain": "/observation",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "lq-server-gone",
+      "operation": "wait",
+      "input": {
+        "kind": "process",
+        "processId": {
+          "$binding": "lq-server",
+          "pointer": "/processes/0/processId"
+        },
+        "timeoutMs": 15000
+      },
+      "retain": "/processes",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "lq-work-gone",
+      "operation": "wait",
+      "input": {
+        "kind": "process",
+        "processId": {
+          "$binding": "lq-work",
+          "pointer": "/processes/0/processId"
+        },
+        "timeoutMs": 15000
+      },
+      "retain": "/processes",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "lq-cancel",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.cancel",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "lq-task"
+            }
+          },
+          "body": {}
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,653 @@
+{
+  "id": "conversation-handed-to-a-new-computer-greets-no-one-again",
+  "lane": "L2",
+  "budgetMs": 215000,
+  "prerequisites": [
+    "The paired configure unit and the prepare-space setup have completed in a fresh environment: the Space scenarios has never started on second"
+  ],
+  "artifacts": {
+    "suite": "paired-gateways",
+    "shows": "A person talks to their conversation on first and selects second as the preferred manager. Once the conversation rests, the next message reaches the same conversation on second, which has never started the Space. The person receives only the original greeting.",
+    "guards": "On 2026-12-05 a computer that started a Space for the first time greeted its conversation again whatever turns it had taken on another computer, so with the conversation moved to second the person's next message, a Linq text among them, waited behind a second greeting",
+    "order": "the last unit: it finishes the person's setup and leaves the conversation on second"
+  },
+  "requires": [
+    "paired-space-id",
+    "paired-first-computer",
+    "paired-second-computer",
+    "harness"
+  ],
+  "setup": "paired-gateways/prepare-space",
+  "freshEnvironment": true,
+  "steps": [
+    {
+      "id": "ng-background-answered",
+      "operation": "model.rules",
+      "input": {
+        "rules": [
+          {
+            "id": {
+              "$binding": "harness",
+              "pointer": "/compaction/rule"
+            },
+            "match": {
+              "$binding": "harness",
+              "pointer": "/compaction/request"
+            },
+            "actions": [
+              {
+                "say": {
+                  "$binding": "harness",
+                  "pointer": "/compaction/reply"
+                }
+              }
+            ]
+          },
+          {
+            "id": "background-scribe",
+            "match": {
+              "messageIncludes": ["Your trigger \"every-30-minutes\" fired"]
+            },
+            "actions": [
+              {
+                "say": "Nothing new since the last run."
+              }
+            ]
+          },
+          {
+            "id": "background-reminder",
+            "match": {
+              "messageIncludes": ["Your trigger \"every-hour\" fired"]
+            },
+            "actions": [
+              {
+                "say": "Nothing was forgotten."
+              }
+            ]
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/configured",
+          "expect": {
+            "equals": 3
+          }
+        },
+        {
+          "pointer": "/appliesTo",
+          "expect": {
+            "equals": "future_requests"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ng-setup-finished",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "gateway.internal.userSetup.update",
+        "input": {
+          "body": {
+            "kind": "complete",
+            "flowVersion": 1
+          }
+        },
+        "select": "/data/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "completed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ng-visit",
+      "operation": "socket.open",
+      "input": {
+        "spaceSlug": "scenarios"
+      },
+      "retain": "/connectionId",
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "open"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ng-greeting",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["space-first-started"]
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/gateway",
+          "expect": {
+            "equals": "first"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ng-greeting-answered",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ng-greeting",
+          "pointer": "/0/requestId"
+        },
+        "actions": [
+          {
+            "say": "Hello."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ng-greeted",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.list",
+          "input": {
+            "query": {
+              "status": "running"
+            }
+          },
+          "select": "/data/task"
+        },
+        "pointer": "",
+        "expect": {
+          "equals": []
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "ng-visit-closed",
+      "operation": "socket.close",
+      "input": {
+        "connectionId": {
+          "$binding": "ng-visit"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ng-message-on-first",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "turns.submit",
+        "input": {
+          "body": {
+            "idempotencyKey": "ng-message-on-first",
+            "to": {
+              "kind": "main"
+            },
+            "submission": {
+              "kind": "prompt",
+              "parts": [
+                {
+                  "kind": "text",
+                  "text": "Before the move: no-greeting-again-before."
+                }
+              ]
+            },
+            "requestedAt": "2026-12-05T00:00:00.000Z"
+          }
+        },
+        "select": "/data/outcome"
+      },
+      "retain": "",
+      "assert": [
+        {
+          "pointer": "/kind",
+          "expect": {
+            "equals": "task_steered"
+          }
+        },
+        {
+          "pointer": "/spaceId",
+          "expect": {
+            "equals": {
+              "$binding": "paired-space-id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "ng-turn-on-first",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ng-message-on-first",
+          "pointer": "/rootId"
+        },
+        "match": {
+          "messageIncludes": ["no-greeting-again-before"]
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/gateway",
+          "expect": {
+            "equals": "first"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ng-turn-on-first-answered",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ng-turn-on-first",
+          "pointer": "/0/requestId"
+        },
+        "actions": [
+          {
+            "say": "Answered on first."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ng-turn-on-first-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "ng-message-on-first",
+                "pointer": "/rootId"
+              }
+            }
+          },
+          "select": "/data/task/status"
+        },
+        "pointer": "",
+        "expect": {
+          "equals": "up_to_date"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "up_to_date"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ng-second-leads",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.moduleMutations.apply",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "mutations": [
+              {
+                "type": "runtime.managerComputers.set",
+                "managerComputers": [
+                  {
+                    "kind": "computer",
+                    "computer": {
+                      "$binding": "paired-second-computer"
+                    }
+                  },
+                  {
+                    "kind": "computer",
+                    "computer": {
+                      "$binding": "paired-first-computer"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "ng-conversation-at-rest",
+      "gateway": "second",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.inspection.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "ng-message-on-first",
+                "pointer": "/rootId"
+              }
+            }
+          },
+          "select": "/data/holder"
+        },
+        "pointer": "/computer",
+        "expect": {
+          "equals": null
+        },
+        "timeoutMs": 90000,
+        "retryStatuses": [404, 409, 503]
+      },
+      "assert": [
+        {
+          "pointer": "/computer",
+          "expect": {
+            "equals": null
+          }
+        },
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "available"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ng-message-after-the-move",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "turns.submit",
+        "input": {
+          "body": {
+            "idempotencyKey": "ng-message-after-the-move",
+            "to": {
+              "kind": "main"
+            },
+            "submission": {
+              "kind": "prompt",
+              "parts": [
+                {
+                  "kind": "text",
+                  "text": "After the move: no-greeting-again-after."
+                }
+              ]
+            },
+            "requestedAt": "2026-12-05T00:00:00.000Z"
+          }
+        },
+        "select": "/data/outcome"
+      },
+      "retain": "",
+      "assert": [
+        {
+          "pointer": "/kind",
+          "expect": {
+            "equals": "task_steered"
+          }
+        },
+        {
+          "pointer": "/rootId",
+          "expect": {
+            "equals": {
+              "$binding": "ng-message-on-first",
+              "pointer": "/rootId"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "ng-turn-on-second",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ng-message-on-first",
+          "pointer": "/rootId"
+        },
+        "match": {
+          "messageIncludes": ["no-greeting-again-after"]
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/gateway",
+          "expect": {
+            "equals": "second"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ng-turn-on-second-answered",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ng-turn-on-second",
+          "pointer": "/0/requestId"
+        },
+        "actions": [
+          {
+            "say": "Answered on second."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ng-no-greeting-on-second",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ng-message-on-first",
+          "pointer": "/rootId"
+        },
+        "match": {
+          "messageIncludes": ["space-first-started"]
+        },
+        "timeoutMs": 5000
+      },
+      "expectError": "deadline_exceeded",
+      "assert": [
+        {
+          "pointer": "/error",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ng-turn-on-second-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "ng-message-on-first",
+                "pointer": "/rootId"
+              }
+            }
+          },
+          "select": "/data/task/status"
+        },
+        "pointer": "",
+        "expect": {
+          "equals": "up_to_date"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "up_to_date"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ng-greeted-once",
+      "operation": "model.requests",
+      "input": {
+        "taskId": {
+          "$binding": "ng-message-on-first",
+          "pointer": "/rootId"
+        },
+        "match": {
+          "messageIncludes": ["space-first-started"]
+        },
+        "occurrencesOf": ["space-first-started"]
+      },
+      "assert": [
+        {
+          "pointer": "/unanswered",
+          "expect": {
+            "equals": 0
+          }
+        },
+        {
+          "pointer": "/requests/*/occurrences/0/count",
+          "expect": {
+            "everyEquals": 1
+          }
+        },
+        {
+          "pointer": "/requests/*/gateway",
+          "expect": {
+            "contains": "second"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ng-rules-restored",
+      "operation": "model.rules",
+      "input": {
+        "rules": [
+          {
+            "id": {
+              "$binding": "harness",
+              "pointer": "/compaction/rule"
+            },
+            "match": {
+              "$binding": "harness",
+              "pointer": "/compaction/request"
+            },
+            "actions": [
+              {
+                "say": {
+                  "$binding": "harness",
+                  "pointer": "/compaction/reply"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/configured",
+          "expect": {
+            "equals": 1
+          }
+        },
+        {
+          "pointer": "/appliesTo",
+          "expect": {
+            "equals": "future_requests"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,1002 @@
+{
+  "id": "harness-enabled-elsewhere-leaves-space-running",
+  "lane": "L2",
+  "budgetMs": 130000,
+  "prerequisites": [
+    "The harness's configure unit has run: the Space scenarios, the harness, its provider and local-computer, the sandboxed local place, the model hold",
+    "delegation-spaces has run in this environment"
+  ],
+  "artifacts": {
+    "suite": "delegation",
+    "step": "execution-core 4A",
+    "shows": "A harness enabled in one Space does not stop Tasks in another Space of the same person. OpenCode is enabled in Main only: a Task created in Harbour, where only Pi is enabled, starts on Pi, reaches the model and ends its turn done, and Harbour refuses an OpenCode model as its default. Then a Task in Harbour is held at its model request, so Harbour keeps the harnesses it had while that Task runs, and Harbour's default is set to OpenCode and OpenCode is disabled in Harbour while it stays enabled in Main: the settings inspection shows no chosen model, and a new Task that names no harness still starts, on Pi, a harness Harbour has enabled, and never on OpenCode, which is connected but enabled only in Main. Nothing on that Task says its Space's default was passed over. Then Pi is disabled in Harbour too, so the only connected harness is the one enabled in Main: a new Task in Harbour is refused at the door with the words that say the Space needs setup, and none is made; it is not started on the harness enabled elsewhere. The held Task then ends done on Pi, its turn not cut off by Pi being disabled. Every Attempt ran in the sandbox",
+    "cannotAssert": "That the Space's prompt context marks the default unavailable (executionSelectionPolicy.spaceDefault): it is the only public read that carries the mark, and its response is over the driver's one MiB limit for a result"
+  },
+  "requires": ["space", "harness", "ds-harbour"],
+  "steps": [
+    {
+      "id": "elsewhere-main-only-sandbox",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.get",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          }
+        },
+        "select": "/data/places"
+      },
+      "retain": "/*/placeId",
+      "assert": [
+        {
+          "pointer": "/*/placeId",
+          "expect": {
+            "equals": [
+              "local-computer-sandboxed",
+              "local-computer-unsafe",
+              "local-computer"
+            ]
+          }
+        },
+        {
+          "pointer": "/*/attached",
+          "expect": {
+            "equals": [true, false, false]
+          }
+        },
+        {
+          "pointer": "/*/isDefault",
+          "expect": {
+            "equals": [true, false, false]
+          }
+        }
+      ]
+    },
+    {
+      "id": "elsewhere-harbour-only-sandbox",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.get",
+        "input": {
+          "path": {
+            "spaceSlug": "harbour"
+          }
+        },
+        "select": "/data/places"
+      },
+      "retain": "/*/placeId",
+      "assert": [
+        {
+          "pointer": "/*/placeId",
+          "expect": {
+            "equals": [
+              "local-computer-sandboxed",
+              "local-computer-unsafe",
+              "local-computer"
+            ]
+          }
+        },
+        {
+          "pointer": "/*/attached",
+          "expect": {
+            "equals": [true, false, false]
+          }
+        },
+        {
+          "pointer": "/*/isDefault",
+          "expect": {
+            "equals": [true, false, false]
+          }
+        }
+      ]
+    },
+    {
+      "id": "elsewhere-harbour-order",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.get",
+        "input": {
+          "path": {
+            "spaceSlug": "harbour"
+          }
+        },
+        "select": "/data/placeOrder"
+      },
+      "assert": [
+        {
+          "pointer": "/agents/places/*/placeId",
+          "expect": {
+            "equals": ["local-computer-sandboxed"]
+          }
+        },
+        {
+          "pointer": "/programs/places/*/placeId",
+          "expect": {
+            "noneEquals": "local-computer"
+          }
+        }
+      ]
+    },
+    {
+      "id": "elsewhere-open",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "turns.submit",
+        "input": {
+          "body": {
+            "idempotencyKey": "elsewhere-open",
+            "to": {
+              "kind": "space",
+              "spaceId": {
+                "$binding": "ds-harbour"
+              }
+            },
+            "submission": {
+              "kind": "prompt",
+              "parts": [
+                {
+                  "kind": "text",
+                  "text": "Open Harbour's conversation. [elsewhere-open]"
+                }
+              ]
+            },
+            "requestedAt": "2026-10-12T00:00:00.000Z"
+          }
+        },
+        "select": "/data/outcome"
+      },
+      "assert": [
+        {
+          "pointer": "/kind",
+          "expect": {
+            "equals": "task_steered"
+          }
+        }
+      ]
+    },
+    {
+      "id": "elsewhere-open-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["[elsewhere-open]"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "elsewhere-open-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "elsewhere-open-request"
+        },
+        "actions": [
+          {
+            "say": "Opened."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "elsewhere-opencode-main",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.enable",
+        "input": {
+          "path": {
+            "pluginId": "opencode"
+          },
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "commandId": "elsewhere-opencode-main",
+            "reason": "isolated scripted model scenario",
+            "occurredAt": "2026-10-12T00:00:00.000Z",
+            "space": "scenarios"
+          }
+        },
+        "select": "/data/action"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "elsewhere-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "elsewhere-task",
+            "space": {
+              "$binding": "ds-harbour"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "elsewhere-task",
+                "goal": {
+                  "statement": "Answer once, then finish. [harbour-beside-opencode]",
+                  "details": null
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "elsewhere-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": [
+            "Answer once, then finish. [harbour-beside-opencode]"
+          ],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "elsewhere-running",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "elsewhere-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/task/spaceId",
+          "expect": {
+            "equals": {
+              "$binding": "ds-harbour"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "elsewhere-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "elsewhere-request"
+        },
+        "actions": [
+          {
+            "say": "harbour-beside-opencode-result"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "elsewhere-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "elsewhere-task"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/task/lifecycle",
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    },
+    {
+      "id": "elsewhere-public",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "elsewhere-task"
+            }
+          }
+        },
+        "select": "/data/task"
+      },
+      "retain": "/executionSelection/selection/processorId",
+      "assert": [
+        {
+          "pointer": "/executionSelection/selection/processorId",
+          "expect": {
+            "equals": "pi"
+          }
+        },
+        {
+          "pointer": "/attempts",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/attempts/*/place/placeId",
+          "expect": {
+            "everyEquals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempts/*/place/placeId",
+          "expect": {
+            "noneEquals": "local-computer"
+          }
+        },
+        {
+          "pointer": "/attempts/0/waiting",
+          "expect": {
+            "present": false
+          }
+        },
+        {
+          "pointer": "/attempts/0/refusedPlaces",
+          "expect": {
+            "present": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "elsewhere-harbour-refuses-opencode",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "harbour"
+          },
+          "body": {
+            "kind": "select_execution",
+            "choiceId": "[\"opencode\",\"opencode\",\"anthropic-api-key/claude-haiku-4-5\"]"
+          }
+        },
+        "select": "/data/selectedChoiceId"
+      },
+      "expectError": "operation_failed",
+      "assert": [
+        {
+          "pointer": "/error/refusal/status",
+          "expect": {
+            "equals": 400
+          }
+        },
+        {
+          "pointer": "/error/message",
+          "expect": {
+            "contains": "not connected in this Space"
+          }
+        }
+      ]
+    },
+    {
+      "id": "elsewhere-harbour-still-on-pi",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.get",
+        "input": {
+          "path": {
+            "spaceSlug": "harbour"
+          }
+        },
+        "select": "/data/selectedChoiceId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "[\"pi\",\"pi-model\",\"anthropic:claude-haiku-4-5\"]"
+          }
+        }
+      ]
+    },
+    {
+      "id": "elsewhere-held-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "elsewhere-held-task",
+            "space": {
+              "$binding": "ds-harbour"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "elsewhere-held-task",
+                "goal": {
+                  "statement": "Hold this turn while Harbour's harnesses change. [harbour-held]",
+                  "details": null
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "elsewhere-held-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": [
+            "Hold this turn while Harbour's harnesses change. [harbour-held]"
+          ],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "elsewhere-opencode-harbour",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.enable",
+        "input": {
+          "path": {
+            "pluginId": "opencode"
+          },
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "commandId": "elsewhere-opencode-harbour",
+            "reason": "isolated scripted model scenario",
+            "occurredAt": "2026-10-12T00:00:00.000Z",
+            "space": "harbour"
+          }
+        },
+        "select": "/data/action"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "elsewhere-harbour-default-opencode",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "harbour"
+          },
+          "body": {
+            "kind": "select_execution",
+            "choiceId": "[\"opencode\",\"opencode\",\"anthropic-api-key/claude-haiku-4-5\"]"
+          }
+        },
+        "select": "/data/selectedChoiceId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "[\"opencode\",\"opencode\",\"anthropic-api-key/claude-haiku-4-5\"]"
+          }
+        }
+      ]
+    },
+    {
+      "id": "elsewhere-opencode-harbour-off",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.disable",
+        "input": {
+          "path": {
+            "pluginId": "opencode"
+          },
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "commandId": "elsewhere-opencode-harbour-off",
+            "reason": "isolated scripted model scenario",
+            "occurredAt": "2026-10-12T00:00:00.000Z",
+            "space": "harbour"
+          }
+        },
+        "select": "/data/action"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "elsewhere-settings-show-no-choice",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.get",
+        "input": {
+          "path": {
+            "spaceSlug": "harbour"
+          }
+        },
+        "select": "/data/selectedChoiceId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "elsewhere-passed-over-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "elsewhere-passed-over-task",
+            "space": {
+              "$binding": "ds-harbour"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "elsewhere-passed-over-task",
+                "goal": {
+                  "statement": "Answer once, then finish. [harbour-default-passed-over]",
+                  "details": null
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "elsewhere-passed-over-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": [
+            "Answer once, then finish. [harbour-default-passed-over]"
+          ],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "elsewhere-passed-over-running",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "elsewhere-passed-over-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/task/spaceId",
+          "expect": {
+            "equals": {
+              "$binding": "ds-harbour"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "elsewhere-passed-over-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "elsewhere-passed-over-request"
+        },
+        "actions": [
+          {
+            "say": "harbour-default-passed-over-result"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "elsewhere-passed-over-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "elsewhere-passed-over-task"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/task/lifecycle",
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    },
+    {
+      "id": "elsewhere-passed-over-public",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "elsewhere-passed-over-task"
+            }
+          }
+        },
+        "select": "/data/task"
+      },
+      "retain": "/executionSelection/selection/processorId",
+      "assert": [
+        {
+          "pointer": "/executionSelection/selection/processorId",
+          "expect": {
+            "equals": "pi"
+          }
+        },
+        {
+          "pointer": "/attempts",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/attempts/*/place/placeId",
+          "expect": {
+            "everyEquals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempts/*/place/placeId",
+          "expect": {
+            "noneEquals": "local-computer"
+          }
+        },
+        {
+          "pointer": "/attempts/0/waiting",
+          "expect": {
+            "present": false
+          }
+        },
+        {
+          "pointer": "/attempts/0/refusedPlaces",
+          "expect": {
+            "present": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "elsewhere-pi-harbour-off",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.disable",
+        "input": {
+          "path": {
+            "pluginId": "pi"
+          },
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "commandId": "elsewhere-pi-harbour-off",
+            "reason": "isolated scripted model scenario",
+            "occurredAt": "2026-10-12T00:00:00.000Z",
+            "space": "harbour"
+          }
+        },
+        "select": "/data/action"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "elsewhere-only-elsewhere-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "elsewhere-only-elsewhere-task",
+            "space": {
+              "$binding": "ds-harbour"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "elsewhere-only-elsewhere-task",
+                "goal": {
+                  "statement": "Answer once, then finish. [harbour-only-elsewhere]",
+                  "details": null
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "/error/refusal/status",
+          "expect": {
+            "equals": 400
+          }
+        },
+        {
+          "pointer": "/error/message",
+          "expect": {
+            "contains": "No harness and model this Space allows is connected here"
+          }
+        }
+      ],
+      "expectError": "operation_failed"
+    },
+    {
+      "id": "elsewhere-held-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "elsewhere-held-request"
+        },
+        "actions": [
+          {
+            "say": "harbour-held-result"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "elsewhere-held-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "elsewhere-held-task"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/task/lifecycle",
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    },
+    {
+      "id": "elsewhere-held-public",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "elsewhere-held-task"
+            }
+          }
+        },
+        "select": "/data/task"
+      },
+      "assert": [
+        {
+          "pointer": "/executionSelection/selection/processorId",
+          "expect": {
+            "equals": "pi"
+          }
+        },
+        {
+          "pointer": "/attempts",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "elsewhere-pi-harbour-on",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.enable",
+        "input": {
+          "path": {
+            "pluginId": "pi"
+          },
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "commandId": "elsewhere-pi-harbour-on",
+            "reason": "isolated scripted model scenario",
+            "occurredAt": "2026-10-12T00:00:00.000Z",
+            "space": "harbour"
+          }
+        },
+        "select": "/data/action"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "elsewhere-harbour-default-restored",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "harbour"
+          },
+          "body": {
+            "kind": "select_execution",
+            "choiceId": "[\"pi\",\"pi-model\",\"anthropic:claude-haiku-4-5\"]"
+          }
+        },
+        "select": "/data/selectedChoiceId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "[\"pi\",\"pi-model\",\"anthropic:claude-haiku-4-5\"]"
+          }
+        }
+      ]
+    }
+  ]
+}

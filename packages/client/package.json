@@ -1,0 +1,662 @@
+{
+  "$schema": "https://json.schemastore.org/package.json",
+  "name": "@outer/client",
+  "version": "0.10.0",
+  "private": true,
+  "type": "module",
+  "description": "The Outer client application shell for the Web and Desktop renderers.",
+  "license": "Apache-2.0",
+  "sideEffects": false,
+  "scripts": {
+    "typecheck": "effect-tsgo tsrs --noEmit",
+    "build": "effect-tsgo tsrs -p tsconfig.build.json --declaration"
+  },
+  "imports": {
+    "#creation-data": {
+      "development": "./src/creation-data.ts",
+      "types": "./dist/creation-data.d.ts",
+      "default": "./dist/creation-data.js"
+    },
+    "#account-folders": {
+      "development": "./src/account-folders.tsx",
+      "types": "./dist/account-folders.d.ts",
+      "default": "./dist/account-folders.js"
+    },
+    "#application-root": {
+      "development": "./src/application-root.tsx",
+      "types": "./dist/application-root.d.ts",
+      "default": "./dist/application-root.js"
+    },
+    "#appearance-settings": {
+      "development": "./src/appearance-settings.tsx",
+      "types": "./dist/appearance-settings.d.ts",
+      "default": "./dist/appearance-settings.js"
+    },
+    "#appearance-transfer-host": {
+      "development": "./src/appearance-transfer-host.ts",
+      "types": "./dist/appearance-transfer-host.d.ts",
+      "default": "./dist/appearance-transfer-host.js"
+    },
+    "#bootstrap-surfaces": {
+      "development": "./src/bootstrap-surfaces.tsx",
+      "types": "./dist/bootstrap-surfaces.d.ts",
+      "default": "./dist/bootstrap-surfaces.js"
+    },
+    "#command-palette-surface": {
+      "development": "./src/command-palette/command-palette-surface.tsx",
+      "types": "./dist/command-palette/command-palette-surface.d.ts",
+      "default": "./dist/command-palette/command-palette-surface.js"
+    },
+    "#index": {
+      "development": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "#host": {
+      "development": "./src/host.ts",
+      "types": "./dist/host.d.ts",
+      "default": "./dist/host.js"
+    },
+    "#host-session-verification": {
+      "development": "./src/host-session-verification.ts",
+      "types": "./dist/host-session-verification.d.ts",
+      "default": "./dist/host-session-verification.js"
+    },
+    "#local-state-host": {
+      "development": "./src/local-state-host.ts",
+      "types": "./dist/local-state-host.d.ts",
+      "default": "./dist/local-state-host.js"
+    },
+    "#mount": {
+      "development": "./src/mount.ts",
+      "types": "./dist/mount.d.ts",
+      "default": "./dist/mount.js"
+    },
+    "#presentation-cell-host": {
+      "development": "./src/presentation-cell-host.tsx",
+      "types": "./dist/presentation-cell-host.d.ts",
+      "default": "./dist/presentation-cell-host.js"
+    },
+    "#route-catalog-shell": {
+      "development": "./src/route-catalog-shell.tsx",
+      "types": "./dist/route-catalog-shell.d.ts",
+      "default": "./dist/route-catalog-shell.js"
+    },
+    "#router-host": {
+      "development": "./src/router-host.ts",
+      "types": "./dist/router-host.d.ts",
+      "default": "./dist/router-host.js"
+    },
+    "#internal/route-presentation": {
+      "development": "./src/internal/route-presentation/route-presentation.tsx",
+      "types": "./dist/internal/route-presentation/route-presentation.d.ts",
+      "default": "./dist/internal/route-presentation/route-presentation.js"
+    },
+    "#testing": {
+      "development": "./src/testing.ts",
+      "types": "./dist/testing.d.ts",
+      "default": "./dist/testing.js"
+    },
+    "#app-settings": {
+      "development": "./src/app-settings.tsx",
+      "types": "./dist/app-settings.d.ts",
+      "default": "./dist/app-settings.js"
+    },
+    "#computers": {
+      "development": "./src/computers.tsx",
+      "types": "./dist/computers.d.ts",
+      "default": "./dist/computers.js"
+    },
+    "#plugins-data": {
+      "development": "./src/plugins-data.ts",
+      "types": "./dist/plugins-data.d.ts",
+      "default": "./dist/plugins-data.js"
+    },
+    "#plugins": {
+      "development": "./src/plugins.tsx",
+      "types": "./dist/plugins.d.ts",
+      "default": "./dist/plugins.js"
+    },
+    "#setup": {
+      "development": "./src/setup.tsx",
+      "types": "./dist/setup.d.ts",
+      "default": "./dist/setup.js"
+    },
+    "#config-draft": {
+      "development": "./src/config-draft.tsx",
+      "types": "./dist/config-draft.d.ts",
+      "default": "./dist/config-draft.js"
+    },
+    "#space-thread": {
+      "development": "./src/space-thread.tsx",
+      "types": "./dist/space-thread.d.ts",
+      "default": "./dist/space-thread.js"
+    },
+    "#ui-document-host": {
+      "development": "./src/ui-document-host.tsx",
+      "types": "./dist/ui-document-host.d.ts",
+      "default": "./dist/ui-document-host.js"
+    },
+    "#internal/*": {
+      "development": "./src/internal/*/*.ts",
+      "types": "./dist/internal/*/*.d.ts",
+      "default": "./dist/internal/*/*.js"
+    },
+    "#package-json": "./package.json",
+    "#onboarding-host": {
+      "development": "./src/onboarding-host.ts",
+      "types": "./dist/onboarding-host.d.ts",
+      "default": "./dist/onboarding-host.js"
+    },
+    "#onboarding": {
+      "development": "./src/onboarding.ts",
+      "types": "./dist/onboarding.d.ts",
+      "default": "./dist/onboarding.js"
+    },
+    "#onboarding-surface": {
+      "development": "./src/onboarding-surface.tsx",
+      "types": "./dist/onboarding-surface.d.ts",
+      "default": "./dist/onboarding-surface.js"
+    },
+    "#onboarding-conversation": {
+      "development": "./src/onboarding-conversation.tsx",
+      "types": "./dist/onboarding-conversation.d.ts",
+      "default": "./dist/onboarding-conversation.js"
+    },
+    "#fixture-shell": {
+      "development": "./src/fixture-shell.ts",
+      "types": "./dist/fixture-shell.d.ts",
+      "default": "./dist/fixture-shell.js"
+    },
+    "#space-message-actions": {
+      "development": "./src/space-message-actions.tsx",
+      "types": "./dist/space-message-actions.d.ts",
+      "default": "./dist/space-message-actions.js"
+    },
+    "#space-vm-settings": {
+      "development": "./src/space-vm-settings.tsx",
+      "types": "./dist/space-vm-settings.d.ts",
+      "default": "./dist/space-vm-settings.js"
+    },
+    "#space-manager-computers": {
+      "development": "./src/space-manager-computers.tsx",
+      "types": "./dist/space-manager-computers.d.ts",
+      "default": "./dist/space-manager-computers.js"
+    },
+    "#space-joined-places": {
+      "development": "./src/space-joined-places.tsx",
+      "types": "./dist/space-joined-places.d.ts",
+      "default": "./dist/space-joined-places.js"
+    },
+    "#space-sharing-settings": {
+      "development": "./src/space-sharing-settings.tsx",
+      "types": "./dist/space-sharing-settings.d.ts",
+      "default": "./dist/space-sharing-settings.js"
+    },
+    "#space-apps": {
+      "development": "./src/space-apps.tsx",
+      "types": "./dist/space-apps.d.ts",
+      "default": "./dist/space-apps.js"
+    },
+    "#agents-settings": {
+      "development": "./src/agents-settings.tsx",
+      "types": "./dist/agents-settings.d.ts",
+      "default": "./dist/agents-settings.js"
+    },
+    "#provider-connections": {
+      "development": "./src/provider-connections.tsx",
+      "types": "./dist/provider-connections.d.ts",
+      "default": "./dist/provider-connections.js"
+    },
+    "#provider-connections-data": {
+      "development": "./src/provider-connections-data.ts",
+      "types": "./dist/provider-connections-data.d.ts",
+      "default": "./dist/provider-connections-data.js"
+    },
+    "#dictation-data": {
+      "development": "./src/dictation-data.ts",
+      "types": "./dist/dictation-data.d.ts",
+      "default": "./dist/dictation-data.js"
+    },
+    "#image-services-data": {
+      "development": "./src/image-services-data.ts",
+      "types": "./dist/image-services-data.d.ts",
+      "default": "./dist/image-services-data.js"
+    },
+    "#usage-data": {
+      "development": "./src/usage-data.ts",
+      "types": "./dist/usage-data.d.ts",
+      "default": "./dist/usage-data.js"
+    },
+    "#space-plugins-data": {
+      "development": "./src/space-plugins-data.ts",
+      "types": "./dist/space-plugins-data.d.ts",
+      "default": "./dist/space-plugins-data.js"
+    },
+    "#space-plugins-settings": {
+      "development": "./src/space-plugins-settings.tsx",
+      "types": "./dist/space-plugins-settings.d.ts",
+      "default": "./dist/space-plugins-settings.js"
+    },
+    "#accounts-settings": {
+      "development": "./src/accounts-settings.tsx",
+      "types": "./dist/accounts-settings.d.ts",
+      "default": "./dist/accounts-settings.js"
+    },
+    "#usage-settings": {
+      "development": "./src/usage-settings.tsx",
+      "types": "./dist/usage-settings.d.ts",
+      "default": "./dist/usage-settings.js"
+    },
+    "#vault-data": {
+      "development": "./src/vault-data.ts",
+      "types": "./dist/vault-data.d.ts",
+      "default": "./dist/vault-data.js"
+    },
+    "#app-places-data": {
+      "development": "./src/app-places-data.ts",
+      "types": "./dist/app-places-data.d.ts",
+      "default": "./dist/app-places-data.js"
+    },
+    "#app-places-section": {
+      "development": "./src/app-places-section.tsx",
+      "types": "./dist/app-places-section.d.ts",
+      "default": "./dist/app-places-section.js"
+    },
+    "#computer-setup-data": {
+      "development": "./src/computer-setup-data.ts",
+      "types": "./dist/computer-setup-data.d.ts",
+      "default": "./dist/computer-setup-data.js"
+    },
+    "#computer-sync-fault": {
+      "development": "./src/computer-sync-fault.ts",
+      "types": "./dist/computer-sync-fault.d.ts",
+      "default": "./dist/computer-sync-fault.js"
+    },
+    "#computer-setup-section": {
+      "development": "./src/computer-setup-section.tsx",
+      "types": "./dist/computer-setup-section.d.ts",
+      "default": "./dist/computer-setup-section.js"
+    },
+    "#computer-storage-data": {
+      "development": "./src/computer-storage-data.ts",
+      "types": "./dist/computer-storage-data.d.ts",
+      "default": "./dist/computer-storage-data.js"
+    },
+    "#computer-storage-section": {
+      "development": "./src/computer-storage-section.tsx",
+      "types": "./dist/computer-storage-section.d.ts",
+      "default": "./dist/computer-storage-section.js"
+    },
+    "#hosted-setup-data": {
+      "development": "./src/hosted-setup-data.ts",
+      "types": "./dist/hosted-setup-data.d.ts",
+      "default": "./dist/hosted-setup-data.js"
+    },
+    "#hosted-setup-section": {
+      "development": "./src/hosted-setup-section.tsx",
+      "types": "./dist/hosted-setup-section.d.ts",
+      "default": "./dist/hosted-setup-section.js"
+    },
+    "#network-options-data": {
+      "development": "./src/network-options-data.ts",
+      "types": "./dist/network-options-data.d.ts",
+      "default": "./dist/network-options-data.js"
+    },
+    "#network-options-section": {
+      "development": "./src/network-options-section.tsx",
+      "types": "./dist/network-options-section.d.ts",
+      "default": "./dist/network-options-section.js"
+    },
+    "#vault-settings": {
+      "development": "./src/vault-settings.tsx",
+      "types": "./dist/vault-settings.d.ts",
+      "default": "./dist/vault-settings.js"
+    },
+    "#managed-policy-data": {
+      "development": "./src/managed-policy-data.ts",
+      "types": "./dist/managed-policy-data.d.ts",
+      "default": "./dist/managed-policy-data.js"
+    },
+    "#managed-control": {
+      "development": "./src/managed-control.tsx",
+      "types": "./dist/managed-control.d.ts",
+      "default": "./dist/managed-control.js"
+    },
+    "#signup-policy-data": {
+      "development": "./src/signup-policy-data.ts",
+      "types": "./dist/signup-policy-data.d.ts",
+      "default": "./dist/signup-policy-data.js"
+    },
+    "#member-accounts-data": {
+      "development": "./src/member-accounts-data.ts",
+      "types": "./dist/member-accounts-data.d.ts",
+      "default": "./dist/member-accounts-data.js"
+    },
+    "#keyboard-shortcuts-data": {
+      "development": "./src/keyboard-shortcuts-data.ts",
+      "types": "./dist/keyboard-shortcuts-data.d.ts",
+      "default": "./dist/keyboard-shortcuts-data.js"
+    },
+    "#keyboard-shortcuts-settings": {
+      "development": "./src/keyboard-shortcuts-settings.tsx",
+      "types": "./dist/keyboard-shortcuts-settings.d.ts",
+      "default": "./dist/keyboard-shortcuts-settings.js"
+    },
+    "#admin-settings": {
+      "development": "./src/admin-settings.tsx",
+      "types": "./dist/admin-settings.d.ts",
+      "default": "./dist/admin-settings.js"
+    },
+    "#composer-recording": {
+      "development": "./src/composer-recording.ts",
+      "types": "./dist/composer-recording.d.ts",
+      "default": "./dist/composer-recording.js"
+    },
+    "#browser-composer-recording": {
+      "development": "./src/browser-composer-recording.ts",
+      "types": "./dist/browser-composer-recording.d.ts",
+      "default": "./dist/browser-composer-recording.js"
+    },
+    "#composer-dictation": {
+      "development": "./src/composer-dictation.ts",
+      "types": "./dist/composer-dictation.d.ts",
+      "default": "./dist/composer-dictation.js"
+    },
+    "#document-preview-host": {
+      "development": "./src/document-preview-host.tsx",
+      "types": "./dist/document-preview-host.d.ts",
+      "default": "./dist/document-preview-host.js"
+    },
+    "#artifact-viewer-host": {
+      "development": "./src/artifact-viewer-host.tsx",
+      "types": "./dist/artifact-viewer-host.d.ts",
+      "default": "./dist/artifact-viewer-host.js"
+    },
+    "#onboarding-continuation": {
+      "development": "./src/onboarding-continuation.tsx",
+      "types": "./dist/onboarding-continuation.d.ts",
+      "default": "./dist/onboarding-continuation.js"
+    },
+    "#onboarding-layout": {
+      "development": "./src/onboarding-layout.tsx",
+      "types": "./dist/onboarding-layout.d.ts",
+      "default": "./dist/onboarding-layout.js"
+    },
+    "#onboarding-account": {
+      "development": "./src/onboarding-account.tsx",
+      "types": "./dist/onboarding-account.d.ts",
+      "default": "./dist/onboarding-account.js"
+    },
+    "#onboarding-setup": {
+      "development": "./src/onboarding-setup.tsx",
+      "types": "./dist/onboarding-setup.d.ts",
+      "default": "./dist/onboarding-setup.js"
+    },
+    "#current-location": {
+      "development": "./src/current-location.ts",
+      "types": "./dist/current-location.d.ts",
+      "default": "./dist/current-location.js"
+    },
+    "#desktop-shell": {
+      "development": "./src/desktop-shell.ts",
+      "types": "./dist/desktop-shell.d.ts",
+      "default": "./dist/desktop-shell.js"
+    },
+    "#desktop-shell-contract": {
+      "development": "./src/desktop-shell-contract.ts",
+      "types": "./dist/desktop-shell-contract.d.ts",
+      "default": "./dist/desktop-shell-contract.js"
+    },
+    "#app-settings-data": {
+      "development": "./src/app-settings-data.ts",
+      "types": "./dist/app-settings-data.d.ts",
+      "default": "./dist/app-settings-data.js"
+    }
+  },
+  "exports": {
+    "./creation-data": {
+      "development": "./src/creation-data.ts",
+      "types": "./dist/creation-data.d.ts",
+      "default": "./dist/creation-data.js"
+    },
+    "./otto-avatar.png": {
+      "development": "./src/assets/otto-avatar.png",
+      "types": "./src/assets/otto-avatar.png.d.ts",
+      "default": "./src/assets/otto-avatar.png"
+    },
+    "./fixture-video.webm": {
+      "development": "./src/internal/space-thread-fixture-core/pointer-demo.webm",
+      "types": "./src/internal/space-thread-fixture-core/pointer-demo.webm.d.ts",
+      "default": "./src/internal/space-thread-fixture-core/pointer-demo.webm"
+    },
+    ".": {
+      "development": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./host": {
+      "development": "./src/host.ts",
+      "types": "./dist/host.d.ts",
+      "default": "./dist/host.js"
+    },
+    "./host-session-verification": {
+      "development": "./src/host-session-verification.ts",
+      "types": "./dist/host-session-verification.d.ts",
+      "default": "./dist/host-session-verification.js"
+    },
+    "./appearance-transfer-host": {
+      "development": "./src/appearance-transfer-host.ts",
+      "types": "./dist/appearance-transfer-host.d.ts",
+      "default": "./dist/appearance-transfer-host.js"
+    },
+    "./local-state-host": {
+      "development": "./src/local-state-host.ts",
+      "types": "./dist/local-state-host.d.ts",
+      "default": "./dist/local-state-host.js"
+    },
+    "./router-host": {
+      "development": "./src/router-host.ts",
+      "types": "./dist/router-host.d.ts",
+      "default": "./dist/router-host.js"
+    },
+    "./testing": {
+      "development": "./src/testing.ts",
+      "types": "./dist/testing.d.ts",
+      "default": "./dist/testing.js"
+    },
+    "./space-thread-gateway": {
+      "development": "./src/space-thread-gateway.ts",
+      "types": "./dist/space-thread-gateway.d.ts",
+      "default": "./dist/space-thread-gateway.js"
+    },
+    "./space-thread-data": {
+      "development": "./src/space-thread-data.ts",
+      "types": "./dist/space-thread-data.d.ts",
+      "default": "./dist/space-thread-data.js"
+    },
+    "./fixtures": {
+      "development": "./src/fixtures.ts",
+      "types": "./dist/fixtures.d.ts",
+      "default": "./dist/fixtures.js"
+    },
+    "./onboarding-host": {
+      "development": "./src/onboarding-host.ts",
+      "types": "./dist/onboarding-host.d.ts",
+      "default": "./dist/onboarding-host.js"
+    },
+    "./onboarding": {
+      "development": "./src/onboarding.ts",
+      "types": "./dist/onboarding.d.ts",
+      "default": "./dist/onboarding.js"
+    },
+    "./fixture-shell": {
+      "development": "./src/fixture-shell.ts",
+      "types": "./dist/fixture-shell.d.ts",
+      "default": "./dist/fixture-shell.js"
+    },
+    "./space-plugins-data": {
+      "development": "./src/space-plugins-data.ts",
+      "types": "./dist/space-plugins-data.d.ts",
+      "default": "./dist/space-plugins-data.js"
+    },
+    "./usage-data": {
+      "development": "./src/usage-data.ts",
+      "types": "./dist/usage-data.d.ts",
+      "default": "./dist/usage-data.js"
+    },
+    "./vault-data": {
+      "development": "./src/vault-data.ts",
+      "types": "./dist/vault-data.d.ts",
+      "default": "./dist/vault-data.js"
+    },
+    "./provider-connections-data": {
+      "development": "./src/provider-connections-data.ts",
+      "types": "./dist/provider-connections-data.d.ts",
+      "default": "./dist/provider-connections-data.js"
+    },
+    "./app-settings-data": {
+      "development": "./src/app-settings-data.ts",
+      "types": "./dist/app-settings-data.d.ts",
+      "default": "./dist/app-settings-data.js"
+    },
+    "./plugins-data": {
+      "development": "./src/plugins-data.ts",
+      "types": "./dist/plugins-data.d.ts",
+      "default": "./dist/plugins-data.js"
+    },
+    "./computers-data": {
+      "development": "./src/computers-data.ts",
+      "types": "./dist/computers-data.d.ts",
+      "default": "./dist/computers-data.js"
+    },
+    "./gateway-request": {
+      "development": "./src/gateway-request.ts",
+      "types": "./dist/gateway-request.d.ts",
+      "default": "./dist/gateway-request.js"
+    },
+    "./setup-data": {
+      "development": "./src/setup-data.ts",
+      "types": "./dist/setup-data.d.ts",
+      "default": "./dist/setup-data.js"
+    },
+    "./dictation-data": {
+      "development": "./src/dictation-data.ts",
+      "types": "./dist/dictation-data.d.ts",
+      "default": "./dist/dictation-data.js"
+    },
+    "./image-services-data": {
+      "development": "./src/image-services-data.ts",
+      "types": "./dist/image-services-data.d.ts",
+      "default": "./dist/image-services-data.js"
+    },
+    "./app-places-data": {
+      "development": "./src/app-places-data.ts",
+      "types": "./dist/app-places-data.d.ts",
+      "default": "./dist/app-places-data.js"
+    },
+    "./computer-setup-data": {
+      "development": "./src/computer-setup-data.ts",
+      "types": "./dist/computer-setup-data.d.ts",
+      "default": "./dist/computer-setup-data.js"
+    },
+    "./computer-sync-fault": {
+      "development": "./src/computer-sync-fault.ts",
+      "types": "./dist/computer-sync-fault.d.ts",
+      "default": "./dist/computer-sync-fault.js"
+    },
+    "./computer-storage-data": {
+      "development": "./src/computer-storage-data.ts",
+      "types": "./dist/computer-storage-data.d.ts",
+      "default": "./dist/computer-storage-data.js"
+    },
+    "./hosted-setup-data": {
+      "development": "./src/hosted-setup-data.ts",
+      "types": "./dist/hosted-setup-data.d.ts",
+      "default": "./dist/hosted-setup-data.js"
+    },
+    "./network-options-data": {
+      "development": "./src/network-options-data.ts",
+      "types": "./dist/network-options-data.d.ts",
+      "default": "./dist/network-options-data.js"
+    },
+    "./managed-policy-data": {
+      "development": "./src/managed-policy-data.ts",
+      "types": "./dist/managed-policy-data.d.ts",
+      "default": "./dist/managed-policy-data.js"
+    },
+    "./signup-policy-data": {
+      "development": "./src/signup-policy-data.ts",
+      "types": "./dist/signup-policy-data.d.ts",
+      "default": "./dist/signup-policy-data.js"
+    },
+    "./member-accounts-data": {
+      "development": "./src/member-accounts-data.ts",
+      "types": "./dist/member-accounts-data.d.ts",
+      "default": "./dist/member-accounts-data.js"
+    },
+    "./keyboard-shortcuts-data": {
+      "development": "./src/keyboard-shortcuts-data.ts",
+      "types": "./dist/keyboard-shortcuts-data.d.ts",
+      "default": "./dist/keyboard-shortcuts-data.js"
+    },
+    "./fixture-audio.wav": {
+      "development": "./src/internal/space-thread-fixture-core/audio-demo.wav",
+      "types": "./src/internal/space-thread-fixture-core/audio-demo.wav.d.ts",
+      "default": "./src/internal/space-thread-fixture-core/audio-demo.wav"
+    },
+    "./composer-recording": {
+      "development": "./src/composer-recording.ts",
+      "types": "./dist/composer-recording.d.ts",
+      "default": "./dist/composer-recording.js"
+    },
+    "./document-preview": {
+      "development": "./src/document-preview.ts",
+      "types": "./dist/document-preview.d.ts",
+      "default": "./dist/document-preview.js"
+    },
+    "./current-location": {
+      "development": "./src/current-location.ts",
+      "types": "./dist/current-location.d.ts",
+      "default": "./dist/current-location.js"
+    },
+    "./desktop-shell": {
+      "development": "./src/desktop-shell.ts",
+      "types": "./dist/desktop-shell.d.ts",
+      "default": "./dist/desktop-shell.js"
+    },
+    "./desktop-shell-contract": {
+      "development": "./src/desktop-shell-contract.ts",
+      "types": "./dist/desktop-shell-contract.d.ts",
+      "default": "./dist/desktop-shell-contract.js"
+    },
+    "./session-catalog": {
+      "development": "./src/session-catalog.ts",
+      "types": "./dist/session-catalog.d.ts",
+      "default": "./dist/session-catalog.js"
+    }
+  },
+  "dependencies": {
+    "@outer/constellation": "workspace:*",
+    "@outer/design-contract": "workspace:*",
+    "@outer/gate": "workspace:*",
+    "@outer/sdk": "workspace:*",
+    "@outer/services": "workspace:*",
+    "@outer/ui-react": "workspace:*",
+    "@tanstack/react-router": "catalog:",
+    "effect": "catalog:",
+    "react": "catalog:",
+    "react-dom": "catalog:",
+    "@outer/utils": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/bun": "catalog:",
+    "@types/node": "catalog:",
+    "@types/react": "catalog:",
+    "@types/react-dom": "catalog:",
+    "@vitejs/plugin-react": "^5.1.3",
+    "babel-plugin-react-compiler": "^1.0.0",
+    "typescript": "catalog:",
+    "vite": "^7.3.8"
+  }
+}

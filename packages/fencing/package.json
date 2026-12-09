@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json.schemastore.org/package.json",
+  "name": "@outer/fencing",
+  "version": "0.10.0",
+  "private": true,
+  "type": "module",
+  "description": "Neutral consequential-sink fencing law for Outer.",
+  "license": "Apache-2.0",
+  "sideEffects": false,
+  "scripts": {
+    "typecheck": "bun x --bun effect-tsgo tsrs --noEmit -p tsconfig.json",
+    "build": "bun x --bun effect-tsgo tsrs -p tsconfig.build.json --declaration --declarationMap"
+  },
+  "imports": {
+    "#fencing/*": {
+      "types": "./src/*.ts",
+      "development": "./src/*.ts",
+      "default": "./dist/*.js"
+    }
+  },
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "development": "./src/index.ts",
+      "default": "./dist/index.js"
+    },
+    "./lease": {
+      "types": "./src/lease.ts",
+      "development": "./src/lease.ts",
+      "default": "./dist/lease.js"
+    },
+    "./contracts": {
+      "types": "./src/contracts.ts",
+      "development": "./src/contracts.ts",
+      "default": "./dist/contracts.js"
+    }
+  },
+  "files": [
+    "LICENSE",
+    "NOTICE",
+    "dist"
+  ],
+  "dependencies": {
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "typescript": "catalog:"
+  }
+}

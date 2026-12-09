@@ -1,0 +1,719 @@
+{
+  "id": "children-work-in-the-copy-on-another-computer",
+  "lane": "L2",
+  "budgetMs": 280000,
+  "prerequisites": [
+    "The paired configure unit has completed; both Gateways use isolated roots and the same scripted model server",
+    "The paired setup unit has made the shared Space with each computer's own sandbox attached and Pi chosen"
+  ],
+  "artifacts": {
+    "suite": "places-paired",
+    "shows": "A Pi Task on first whose place in use is second's sandbox makes children in its working copy there, local-computer-sandboxed@<second's computer>:parent: an agent child is created pinned to second, writes a note in the Task's folder on second and wakes the Task, which reads the note there; a shell program child, a command child, is created pinned to second's sandbox, runs its command in the Task's folder on second, writes its output file there and wakes the Task with exit 0; the Task itself runs on first"
+  },
+  "requires": [
+    "paired-space-id",
+    "paired-first-computer",
+    "paired-second-computer",
+    "harness"
+  ],
+  "setup": "paired-gateways/prepare-space",
+  "steps": [
+    {
+      "id": "cs-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "cs-task",
+            "space": {
+              "$binding": "paired-space-id"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "cs-task",
+                "goal": {
+                  "statement": "Run a command beside your work on the other computer. [cs]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": {
+                  "$concat": [
+                    "local-computer-sandboxed@",
+                    {
+                      "$binding": "paired-second-computer"
+                    },
+                    ""
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cs-first",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "cs-task"
+        },
+        "match": {
+          "messageIncludes": ["[cs]"]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "cs-touch",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "cs-first"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "echo cs-parent-$(pwd)"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cs-touched",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "cs-task"
+        },
+        "match": {
+          "messageIncludes": ["cs-parent-/", "/gateways/second/"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "cs-agent-child",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "cs-touched"
+        },
+        "actions": [
+          {
+            "tool": "create_task",
+            "input": {
+              "key": "cs-helper",
+              "nodes": [
+                {
+                  "key": "cs-helper",
+                  "goal": {
+                    "statement": "Write a note in your creator's copy there. [csh]",
+                    "details": null
+                  },
+                  "place": {
+                    "$concat": [
+                      "local-computer-sandboxed@",
+                      {
+                        "$binding": "paired-second-computer"
+                      },
+                      ":parent"
+                    ]
+                  },
+                  "executionSelection": {
+                    "$binding": "harness",
+                    "pointer": "/selection"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cs-helper-made",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "cs-task"
+        },
+        "match": {
+          "messageIncludes": ["Created 1 Task: cs-helper"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "cs-helper",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "cs-task"
+        }
+      },
+      "retain": "/dependencies/taskIds",
+      "assert": [
+        {
+          "pointer": "/dependencies/taskIds",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "cs-helper-on-second",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "cs-helper",
+              "pointer": "/0"
+            }
+          }
+        },
+        "select": "/data/task/place"
+      },
+      "assert": [
+        {
+          "pointer": "/list/0/host/computerId",
+          "expect": {
+            "equals": {
+              "$binding": "paired-second-computer"
+            }
+          }
+        },
+        {
+          "pointer": "/parentWorkspace",
+          "expect": {
+            "equals": {
+              "$binding": "cs-task"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "cs-waits-for-helper",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "cs-helper-made"
+        },
+        "actions": [
+          {
+            "say": "The helper writes its note."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cs-helper-first",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "cs-helper",
+          "pointer": "/0"
+        },
+        "match": {
+          "messageIncludes": ["[csh]"]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "cs-helper-writes",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "cs-helper-first"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "echo cs-helper-wrote > cs-helper-note.txt && echo cs-helper-in-$(pwd)"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cs-helper-wrote",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "cs-helper",
+          "pointer": "/0"
+        },
+        "match": {
+          "messageIncludes": ["cs-helper-in-/", "/gateways/second/"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "cs-helper-done",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "cs-helper-wrote"
+        },
+        "actions": [
+          {
+            "say": "I wrote the note."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cs-woken-by-helper",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "cs-task"
+        },
+        "match": {
+          "messageIncludes": ["I wrote the note."]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "cs-reads-note",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "cs-woken-by-helper"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "cat cs-helper-note.txt; echo cs-read-done"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cs-note-read",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "cs-task"
+        },
+        "match": {
+          "messageIncludes": ["cs-helper-wrote\ncs-read-done"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "cs-command-child",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "cs-note-read"
+        },
+        "actions": [
+          {
+            "tool": "create_task",
+            "input": {
+              "key": "cs-command",
+              "nodes": [
+                {
+                  "key": "cs-command",
+                  "goal": {
+                    "statement": "Run the command in your creator's copy.",
+                    "details": null
+                  },
+                  "place": {
+                    "$concat": [
+                      "local-computer-sandboxed@",
+                      {
+                        "$binding": "paired-second-computer"
+                      },
+                      ":parent"
+                    ]
+                  },
+                  "executor": {
+                    "kind": "program",
+                    "language": "shell",
+                    "source": "echo cs-ran-$(pwd); sleep 1; echo cs-ended"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cs-made",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "cs-task"
+        },
+        "match": {
+          "messageIncludes": ["Created 1 Task: cs-command"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "cs-child",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "cs-task"
+        }
+      },
+      "retain": "/dependencies/taskIds",
+      "assert": [
+        {
+          "pointer": "/dependencies/taskIds",
+          "expect": {
+            "length": 2
+          }
+        },
+        {
+          "pointer": "/dependencies/taskIds/0",
+          "expect": {
+            "equals": {
+              "$binding": "cs-helper",
+              "pointer": "/0"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "cs-child-on-second",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "cs-child",
+              "pointer": "/1"
+            }
+          }
+        },
+        "select": "/data/task/place"
+      },
+      "assert": [
+        {
+          "pointer": "/list/0/host/computerId",
+          "expect": {
+            "equals": {
+              "$binding": "paired-second-computer"
+            }
+          }
+        },
+        {
+          "pointer": "/parentWorkspace",
+          "expect": {
+            "equals": {
+              "$binding": "cs-task"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "cs-waits",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "cs-made"
+        },
+        "actions": [
+          {
+            "say": "The command runs beside my work."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cs-woken",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "cs-task"
+        },
+        "match": {
+          "messageIncludes": ["cs-ended", "exit 0 after"]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "cs-child-result",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "cs-child",
+              "pointer": "/1"
+            }
+          }
+        },
+        "select": "/data/task/settlement/terminalOutcome"
+      },
+      "assert": [
+        {
+          "pointer": "/kind",
+          "expect": {
+            "equals": "succeeded"
+          }
+        },
+        {
+          "pointer": "/summary",
+          "expect": {
+            "matches": "^exit 0 after [^\\n]*\\ncs-ran-/[^\\n]*/gateways/second/[^\\n]*\\ncs-ended\\nFull output: /[^\\n]*/gateways/second/"
+          }
+        }
+      ]
+    },
+    {
+      "id": "cs-finish",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "cs-woken"
+        },
+        "actions": [
+          {
+            "say": "cs-done"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cs-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "cs-task"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/task/lifecycle",
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    },
+    {
+      "id": "cs-thinks-on-first",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "cs-task"
+        }
+      },
+      "retain": "/attempt/computerId",
+      "assert": [
+        {
+          "pointer": "/attempt/computerId",
+          "expect": {
+            "equals": {
+              "$binding": "paired-first-computer"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

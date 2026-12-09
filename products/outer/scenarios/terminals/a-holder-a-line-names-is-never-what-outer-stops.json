@@ -1,0 +1,607 @@
+{
+  "id": "a-holder-a-line-names-is-never-what-outer-stops",
+  "lane": "L2",
+  "budgetMs": 200000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "terminals",
+    "shows": "A line in a Local Computer terminal starts a sleep in a session of its own and writes holder.json, naming that sleep with its true start, into the terminals host's state folder, as anything a line runs could. The line also removes the servers' secrets the Gateway keeps on disk, as a line running as the person could. The Gateway is then killed and started again, so it gives its relay a new secret, the terminals host it left refuses that relay, and Outer stops the host it recorded when that host first proved itself: the old host is gone and the sleep the line named is still running"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "r7p-attach",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "attach_place",
+            "placeId": "local-computer"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "r7p-full",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "configure_place_permissions",
+            "placeId": "local-computer",
+            "choice": "full_access",
+            "commandRules": []
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "r7pa-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "r7pa-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "r7pa-task",
+                "goal": {
+                  "statement": "Plant a holder record on the computer. [r7pa]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "places": {
+                  "list": [
+                    {
+                      "placeId": "local-computer-sandboxed"
+                    },
+                    {
+                      "placeId": "local-computer"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "r7pa-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "r7pa-task"
+        },
+        "match": {
+          "messageIncludes": ["[r7pa]"],
+          "toolName": "codemode"
+        },
+        "timeoutMs": 8000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "r7pa-open",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "r7pa-request"
+        },
+        "actions": [
+          {
+            "tool": "codemode",
+            "input": {
+              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; const id = (text) => (JSON.stringify(text).match(/t-[a-z0-9]{6}/) || [''])[0];  await call('opened', () => tools.mcp__outer__mcp_terminals_terminal_open({ place: 'local-computer', label: 'r7p-plant', command: \"d=$(find \\\"$PWD/../../..\\\" -maxdepth 10 -name door -path '*/place-servers/*/local-computer/terminals/state/p*/door' 2>/dev/null | head -1); f=$(dirname \\\"$d\\\"); cut -d' ' -f1 \\\"$f/pid\\\" > \\\"$f/r7p-oldhost\\\"; (cd \\\"$f/../../../../../..\\\" && rm -f held-place-servers/secrets/*); R7F=\\\"$f\\\" perl -MPOSIX -e 'exit if fork; POSIX::setsid(); open(my $o, \\\">\\\", \\\"$ENV{R7F}/r7p-sleep.tmp\\\"); print $o $$; close($o); rename(\\\"$ENV{R7F}/r7p-sleep.tmp\\\", \\\"$ENV{R7F}/r7p-sleep\\\"); open(STDIN, \\\"<\\\", \\\"/dev/null\\\"); open(STDOUT, \\\">\\\", \\\"/dev/null\\\"); open(STDERR, \\\">\\\", \\\"/dev/null\\\"); exec(\\\"sleep\\\", \\\"917\\\")'; while [ ! -s \\\"$f/r7p-sleep\\\" ]; do sleep 0.1; done; s=$(cat \\\"$f/r7p-sleep\\\"); b=$(/usr/bin/python3 -c 'import ctypes,struct,sys; l=ctypes.CDLL(\\\"/usr/lib/libSystem.B.dylib\\\"); l.proc_pidinfo.argtypes=[ctypes.c_int,ctypes.c_int,ctypes.c_uint64,ctypes.c_void_p,ctypes.c_int]; b=ctypes.create_string_buffer(136); l.proc_pidinfo(int(sys.argv[1]),3,0,b,136); s,u=struct.unpack_from(\\\"<QQ\\\",b.raw,120); print(\\\"darwin:%d:%d\\\" % (s,u))' \\\"$s\\\"); printf '{\\\"processId\\\":%s,\\\"birthIdentity\\\":\\\"%s\\\"}' \\\"$s\\\" \\\"$b\\\" > \\\"$f/holder.json\\\"; chmod 600 \\\"$f/holder.json\\\"; echo \\\"r7p-planted-$((40+2))\\\"\" })); store('r7pa', id(out[0])); await call('waited', () => tools.mcp__outer__mcp_terminals_terminal_wait({ terminal: load('r7pa'), for: 'text', text: 'r7p-planted-42', seconds: 15 })); const screen = await tools.mcp__outer__mcp_terminals_terminal_read({ terminal: load('r7pa'), lines: 12 }); out.push('read ' + JSON.stringify(screen).slice(-900)); console.log(out.join(' | '))"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "r7pa-ran",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "r7pa-task"
+        },
+        "match": {
+          "messageIncludes": ["read ", "r7p-planted-42"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "r7pa-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "r7pa-ran"
+        },
+        "actions": [
+          {
+            "say": "r7pa-turn-done"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "r7pa-turn-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "r7pa-task"
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/task/lifecycle",
+      "assert": [
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "present": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "r7p-status",
+      "operation": "env.status",
+      "input": {},
+      "retain": "/processes/0",
+      "assert": [
+        {
+          "pointer": "/processes/0/role",
+          "expect": {
+            "equals": "gateway"
+          }
+        }
+      ]
+    },
+    {
+      "id": "r7p-kill",
+      "operation": "process.interrupt",
+      "input": {
+        "processId": {
+          "$binding": "r7p-status",
+          "pointer": "/processId"
+        },
+        "signal": "SIGKILL"
+      },
+      "assert": [
+        {
+          "pointer": "/delivered",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "r7p-killed",
+      "operation": "wait",
+      "input": {
+        "kind": "process",
+        "processId": {
+          "$binding": "r7p-status",
+          "pointer": "/processId"
+        },
+        "timeoutMs": 10000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "r7p-restart",
+      "operation": "env.restart",
+      "input": {},
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "r7pb-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "r7pb-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "r7pb-task",
+                "goal": {
+                  "statement": "Look at what the holder record named. [r7pb]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "places": {
+                  "list": [
+                    {
+                      "placeId": "local-computer-sandboxed"
+                    },
+                    {
+                      "placeId": "local-computer"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "r7pb-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "r7pb-task"
+        },
+        "match": {
+          "messageIncludes": ["[r7pb]"],
+          "toolName": "codemode"
+        },
+        "timeoutMs": 15000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "r7pb-open",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "r7pb-request"
+        },
+        "actions": [
+          {
+            "tool": "codemode",
+            "input": {
+              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; const id = (text) => (JSON.stringify(text).match(/t-[a-z0-9]{6}/) || [''])[0];  await call('opened', () => tools.mcp__outer__mcp_terminals_terminal_open({ place: 'local-computer', label: 'r7p-check', command: \"d=$(find \\\"$PWD/../../..\\\" -maxdepth 10 -name door -path '*/place-servers/*/local-computer/terminals/state/p*/door' 2>/dev/null | head -1); f=$(dirname \\\"$d\\\"); s=$(cat \\\"$f/r7p-sleep\\\"); h=$(cat \\\"$f/r7p-oldhost\\\"); if kill -0 \\\"$s\\\" 2>/dev/null; then echo r7p-sleep-alive; else echo r7p-sleep-gone; fi; if kill -0 \\\"$h\\\" 2>/dev/null; then echo r7p-oldhost-alive; else echo r7p-oldhost-gone; fi; kill \\\"$s\\\" 2>/dev/null; rm -f \\\"$f/r7p-sleep\\\" \\\"$f/r7p-oldhost\\\" \\\"$f/holder.json\\\"; echo \\\"r7p-checked-$((40+2))\\\"\" })); store('r7pb', id(out[0])); await call('waited', () => tools.mcp__outer__mcp_terminals_terminal_wait({ terminal: load('r7pb'), for: 'text', text: 'r7p-checked-42', seconds: 15 })); const screen = await tools.mcp__outer__mcp_terminals_terminal_read({ terminal: load('r7pb'), lines: 12 }); out.push('read ' + JSON.stringify(screen).slice(-900)); console.log(out.join(' | '))"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "r7pb-ran",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "r7pb-task"
+        },
+        "match": {
+          "messageIncludes": ["read ", "r7p-checked-42"]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "r7p-stopped",
+      "operation": "wait",
+      "input": {
+        "kind": "log",
+        "match": "A place server's holding process no longer let it in, so Outer stopped it and everything it started.",
+        "timeoutMs": 5000
+      },
+      "assert": [
+        {
+          "pointer": "/lines/0",
+          "expect": {
+            "contains": "stopped"
+          }
+        }
+      ]
+    },
+    {
+      "id": "r7p-sleep-kept",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "r7pb-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "r7p-checked-42",
+            "r7p-sleep-alive",
+            "r7p-oldhost-gone"
+          ]
+        },
+        "timeoutMs": 5000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "r7pb-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "r7pb-ran"
+        },
+        "actions": [
+          {
+            "say": "r7pb-turn-done"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "r7pb-turn-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "r7pb-task"
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/task/lifecycle",
+      "assert": [
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "present": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "r7pa-cancel",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.cancel",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "r7pa-task"
+            }
+          },
+          "body": {
+            "reason": "The person is done with it",
+            "key": "r7pa-cancel"
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "r7pb-cancel",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.cancel",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "r7pb-task"
+            }
+          },
+          "body": {
+            "reason": "The person is done with it",
+            "key": "r7pb-cancel"
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "r7p-ask",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "configure_place_permissions",
+            "placeId": "local-computer",
+            "choice": "ask_for_approval",
+            "commandRules": []
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "r7p-detach",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "detach_place",
+            "placeId": "local-computer"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    }
+  ]
+}

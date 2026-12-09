@@ -1,0 +1,293 @@
+{
+  "id": "a-kept-command-ends-with-its-task",
+  "lane": "L2",
+  "budgetMs": 165500,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "local-places",
+    "shows": "A command kept running in this computer's sandbox through a Gateway restart is ended when its Task is cancelled after the new Gateway has taken it over and before the command finishes, and the cancelled Task asks the model nothing more"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "le-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "le-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "le-task",
+                "goal": {
+                  "statement": "Run the command, then finish.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "le-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "le-task"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "le-command",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "le-request"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "for i in $(seq 1 240); do echo ended-line-$i; sleep 0.25; done"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "le-pause1",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "le-task"
+        },
+        "match": {
+          "messageIncludes": ["le-no-such-request"]
+        },
+        "timeoutMs": 2500
+      },
+      "expectError": "deadline_exceeded",
+      "assert": [
+        {
+          "pointer": "/error/code",
+          "expect": {
+            "equals": "deadline_exceeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "le-running",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "le-task"
+        }
+      },
+      "retain": "/attempt/placeId",
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "le-cursor",
+      "operation": "env.logs",
+      "input": {
+        "match": "le-no-such-line",
+        "maxCharacters": 1
+      },
+      "retain": "/cursor",
+      "assert": [
+        {
+          "pointer": "/cursor",
+          "expect": {
+            "atLeast": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "le-restart",
+      "operation": "env.restart",
+      "input": {
+        "timeoutMs": 60000
+      },
+      "assert": [
+        {
+          "pointer": "/restarted",
+          "expect": {
+            "equals": true
+          }
+        },
+        {
+          "pointer": "/commandReplay",
+          "expect": {
+            "equals": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "le-kept",
+      "operation": "wait",
+      "input": {
+        "kind": "log",
+        "match": "Outer keeps the commands a place of this computer ran through a Gateway restart",
+        "after": {
+          "$binding": "le-cursor"
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "/lines",
+          "expect": {
+            "minLength": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "le-cancel",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.cancel",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "le-task"
+            }
+          },
+          "body": {
+            "reason": "Cancelled while its command was kept",
+            "key": "le-cancel"
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "le-canceled",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "settled": true,
+        "taskId": {
+          "$binding": "le-task"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "equals": "canceled"
+          }
+        }
+      ]
+    },
+    {
+      "id": "le-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "log",
+        "match": "the Task ended while Outer kept it",
+        "timeoutMs": 20000,
+        "after": {
+          "$binding": "le-cursor"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/lines",
+          "expect": {
+            "minLength": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "le-no-turn",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "le-task"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 3000
+      },
+      "expectError": "deadline_exceeded",
+      "assert": [
+        {
+          "pointer": "/error/code",
+          "expect": {
+            "equals": "deadline_exceeded"
+          }
+        }
+      ]
+    }
+  ]
+}

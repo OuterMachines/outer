@@ -1,0 +1,386 @@
+{
+  "id": "paired-computers-hold-each-others-addresses",
+  "lane": "L1",
+  "budgetMs": 30000,
+  "prerequisites": [
+    "The paired configure unit has completed: first and second are paired, started with networkOptions and the scripted tailnet"
+  ],
+  "artifacts": {
+    "suite": "network-options",
+    "shows": "Network options: each of two paired computers holds the other's signed list of addresses exactly as the other signed it, with its certificate and encrypted addresses under that certificate; with every plain address of both cut, each reads the other's network options, a read pinned to the second's certificate reaches it and one pinned to the first's is refused, and no connection was tried on a plain address"
+  },
+  "steps": [
+    {
+      "id": "hold-first-computer",
+      "operation": "api.get",
+      "input": {
+        "path": "/gateway/v1/computers/pair/info",
+        "select": "/data/data/computer/identity/computerId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "hold-second-computer",
+      "operation": "api.get",
+      "input": {
+        "path": "/gateway/v1/computers/pair/info",
+        "select": "/data/data/computer/identity/computerId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ],
+      "gateway": "second"
+    },
+    {
+      "id": "hold-first-list",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "computers.pair.overview",
+        "select": "/data/addresses"
+      },
+      "assert": [
+        {
+          "pointer": "/payload/computer/computerId",
+          "expect": {
+            "equals": {
+              "$binding": "hold-first-computer"
+            }
+          }
+        },
+        {
+          "pointer": "/payload/certificate/sha256",
+          "expect": {
+            "matches": "^[a-f0-9]{64}$"
+          }
+        },
+        {
+          "pointer": "/payload/addresses/*/trust",
+          "expect": {
+            "contains": "pinned-certificate"
+          }
+        },
+        {
+          "pointer": "/signature",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "hold-second-list",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "computers.pair.overview",
+        "select": "/data/addresses"
+      },
+      "assert": [
+        {
+          "pointer": "/payload/computer/computerId",
+          "expect": {
+            "equals": {
+              "$binding": "hold-second-computer"
+            }
+          }
+        },
+        {
+          "pointer": "/payload/certificate/sha256",
+          "expect": {
+            "matches": "^[a-f0-9]{64}$"
+          }
+        },
+        {
+          "pointer": "/payload/addresses/*/trust",
+          "expect": {
+            "contains": "pinned-certificate"
+          }
+        },
+        {
+          "pointer": "/signature",
+          "expect": {
+            "present": true
+          }
+        }
+      ],
+      "gateway": "second"
+    },
+    {
+      "id": "hold-second-holds-first",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "computers.pair.overview",
+          "select": "/data/computers/0/addresses"
+        },
+        "pointer": "",
+        "expect": {
+          "equals": {
+            "$binding": "hold-first-list"
+          }
+        },
+        "timeoutMs": 10000
+      },
+      "assert": [
+        {
+          "pointer": "/payload/computer/computerId",
+          "expect": {
+            "equals": {
+              "$binding": "hold-first-computer"
+            }
+          }
+        }
+      ],
+      "gateway": "second",
+      "retain": "/payload/generation"
+    },
+    {
+      "id": "hold-first-holds-second",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "computers.pair.overview",
+          "select": "/data/computers/0/addresses"
+        },
+        "pointer": "",
+        "expect": {
+          "equals": {
+            "$binding": "hold-second-list"
+          }
+        },
+        "timeoutMs": 10000
+      },
+      "assert": [
+        {
+          "pointer": "/payload/computer/computerId",
+          "expect": {
+            "equals": {
+              "$binding": "hold-second-computer"
+            }
+          }
+        }
+      ],
+      "retain": "/payload/generation"
+    },
+    {
+      "id": "hold-plain-cut",
+      "operation": "env.link",
+      "input": {
+        "state": "cut",
+        "encrypted": false
+      },
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "cut"
+          }
+        },
+        {
+          "pointer": "/relays",
+          "expect": {
+            "minLength": 4
+          }
+        },
+        {
+          "pointer": "/relays/*/state",
+          "expect": {
+            "everyEquals": "cut"
+          }
+        }
+      ],
+      "retain": "/state"
+    },
+    {
+      "id": "hold-first-reads-second",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.networkOptions.get",
+        "input": {
+          "path": {
+            "computerId": {
+              "$binding": "hold-second-computer"
+            }
+          }
+        },
+        "select": "/data"
+      },
+      "assert": [
+        {
+          "pointer": "/computer/computerId",
+          "expect": {
+            "equals": {
+              "$binding": "hold-second-computer"
+            }
+          }
+        },
+        {
+          "pointer": "/options/*/optionId",
+          "expect": {
+            "contains": "network"
+          }
+        }
+      ],
+      "retain": "/computer/computerId"
+    },
+    {
+      "id": "hold-second-reads-first",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.networkOptions.get",
+        "input": {
+          "path": {
+            "computerId": {
+              "$binding": "hold-first-computer"
+            }
+          }
+        },
+        "select": "/data"
+      },
+      "assert": [
+        {
+          "pointer": "/computer/computerId",
+          "expect": {
+            "equals": {
+              "$binding": "hold-first-computer"
+            }
+          }
+        },
+        {
+          "pointer": "/options/*/optionId",
+          "expect": {
+            "contains": "network"
+          }
+        }
+      ],
+      "gateway": "second",
+      "retain": "/computer/computerId"
+    },
+    {
+      "id": "hold-second-relays",
+      "operation": "env.link",
+      "input": {
+        "option": "network",
+        "encrypted": true
+      },
+      "assert": [
+        {
+          "pointer": "/relays",
+          "expect": {
+            "length": 2
+          }
+        },
+        {
+          "pointer": "/relays/*/state",
+          "expect": {
+            "everyEquals": "restored"
+          }
+        }
+      ],
+      "gateway": "second",
+      "retain": "/relays"
+    },
+    {
+      "id": "hold-pinned",
+      "operation": "api.get",
+      "input": {
+        "path": "/gateway/v1/computers/pair/info",
+        "address": {
+          "$binding": "hold-second-relays",
+          "pointer": "/0/origin"
+        },
+        "pin": {
+          "$binding": "hold-second-list",
+          "pointer": "/payload/certificate/sha256"
+        },
+        "select": "/data/data/computer/identity/computerId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": {
+              "$binding": "hold-second-computer"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "hold-wrong-pin",
+      "operation": "api.get",
+      "input": {
+        "path": "/gateway/v1/computers/pair/info",
+        "address": {
+          "$binding": "hold-second-relays",
+          "pointer": "/0/origin"
+        },
+        "pin": {
+          "$binding": "hold-first-list",
+          "pointer": "/payload/certificate/sha256"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/error/code",
+          "expect": {
+            "equals": "verification_failed"
+          }
+        }
+      ],
+      "expectError": "verification_failed"
+    },
+    {
+      "id": "hold-plain-untried",
+      "operation": "env.link",
+      "input": {
+        "encrypted": false
+      },
+      "assert": [
+        {
+          "pointer": "/relays/*/refused",
+          "expect": {
+            "everyEquals": 0
+          }
+        },
+        {
+          "pointer": "/relays/*/state",
+          "expect": {
+            "everyEquals": "cut"
+          }
+        }
+      ],
+      "retain": "/relays/0/state"
+    },
+    {
+      "id": "hold-plain-restored",
+      "operation": "env.link",
+      "input": {
+        "state": "restored",
+        "encrypted": false
+      },
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "restored"
+          }
+        }
+      ],
+      "retain": "/state"
+    }
+  ]
+}

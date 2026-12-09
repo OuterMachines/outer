@@ -1,0 +1,237 @@
+{
+  "id": "prewarm-runs-when-the-folder-changes",
+  "lane": "L1",
+  "budgetMs": 30000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment",
+    "The prewarm-runs-when-made unit has seen the first run of pw-shelf's prewarm Task succeed"
+  ],
+  "artifacts": {
+    "suite": "prewarm",
+    "shows": "Files and Folders, prewarm: a merge that changes pw-shelf starts the prewarm Task's next run, which succeeds in the sandbox"
+  },
+  "requires": ["space", "harness", "pf-prewarm-task", "pm-ran"],
+  "steps": [
+    {
+      "id": "pr-change",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "pr-change",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "pr-change",
+                "goal": {
+                  "statement": "Work on the Space's files as the messages say. [pr-change]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pr-change-first",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pr-change"
+        },
+        "match": {
+          "messageIncludes": ["[pr-change]"]
+        },
+        "timeoutMs": 8000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pr-change-write",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pr-change-first"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "write",
+              "path": "pw-shelf/notes.txt",
+              "text": "changed\n"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pr-change-wrote",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pr-change"
+        },
+        "match": {
+          "messageIncludes": ["[pr-change]", "merge lands it"]
+        },
+        "timeoutMs": 5000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pr-change-merge",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pr-change-wrote"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "merge"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pr-change-merged",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pr-change"
+        },
+        "match": {
+          "messageIncludes": [
+            "[pr-change]",
+            "Merged your changes into pw-shelf"
+          ]
+        },
+        "timeoutMs": 5000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pr-change-end",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pr-change-merged"
+        },
+        "actions": [
+          {
+            "say": "Changed."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pr-ran",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "pf-prewarm-task"
+              }
+            }
+          },
+          "select": "/data/task/attempts",
+          "filter": {
+            "pointer": "/status",
+            "equals": "completed"
+          }
+        },
+        "pointer": "/1/status",
+        "expect": {
+          "equals": "completed"
+        },
+        "timeoutMs": 12000
+      },
+      "retain": "/1/status",
+      "assert": [
+        {
+          "pointer": "/1/place/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    }
+  ]
+}

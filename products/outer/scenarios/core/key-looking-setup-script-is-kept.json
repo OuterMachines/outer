@@ -1,0 +1,186 @@
+{
+  "id": "key-looking-setup-script-is-kept",
+  "lane": "L1",
+  "budgetMs": 30000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "core",
+    "shows": "A person changes the setup script of the Space's sandbox and it is kept; a setup script holding text that looks like an API key is kept too and reads back exactly as written, since a Space's rules may hold what the person puts in them; the setup is cleared again at the end"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "ks-plain",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "configure_place",
+            "placeId": "local-computer-sandboxed",
+            "setupScript": "echo warm-setup"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "ks-plain-kept",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.get",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          }
+        },
+        "select": "/data/places",
+        "filter": {
+          "pointer": "/placeId",
+          "equals": "local-computer-sandboxed"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/setupScript",
+          "expect": {
+            "equals": "echo warm-setup"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ks-key-looking",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "configure_place",
+            "placeId": "local-computer-sandboxed",
+            "setupScript": "echo sk-warm-setup"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "ks-key-looking-kept",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.get",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          }
+        },
+        "select": "/data/places",
+        "filter": {
+          "pointer": "/placeId",
+          "equals": "local-computer-sandboxed"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/setupScript",
+          "expect": {
+            "equals": "echo sk-warm-setup"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ks-cleared",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "configure_place",
+            "placeId": "local-computer-sandboxed",
+            "setupScript": ""
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "ks-setup-cleared",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.get",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          }
+        },
+        "select": "/data/places",
+        "filter": {
+          "pointer": "/placeId",
+          "equals": "local-computer-sandboxed"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/setupScript",
+          "expect": {
+            "equals": ""
+          }
+        }
+      ]
+    }
+  ]
+}

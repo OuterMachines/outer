@@ -1,0 +1,155 @@
+import type {
+  OuterSpaceThreadSurfaceInput,
+  SpaceThreadMessage,
+  SpaceThreadRoot,
+} from "#internal/space-thread-contract"
+
+export const projectSpaceThreadTaskThread = (input: {
+  readonly space: OuterSpaceThreadSurfaceInput["space"]
+  readonly spaceName: string
+  readonly spaceSpeaker: SpaceThreadMessage["sender"]
+  readonly root: SpaceThreadRoot
+  readonly asks: ReadonlyArray<SpaceThreadMessage>
+}): ReadonlyArray<SpaceThreadMessage> => {
+  const { root } = input
+  const title = root.title ?? `Task ${root.shortId}`
+  const taskSender = { id: root.id, name: title }
+  const askedBodies = new Set(
+    input.asks.flatMap((asked) => {
+      const texts: Array<string> = []
+      const body = asked.body.trim()
+      if (body !== "") texts.push(body)
+      const note = asked.ask?.config?.draft.note?.trim()
+      if (note !== undefined && note !== "") texts.push(note)
+      return texts
+    }),
+  )
+  const askedCopies = (root.messages ?? []).filter((message) =>
+    askedBodies.has(message.body.trim()),
+  )
+  const sentWith = (asked: SpaceThreadMessage) =>
+    (root.messages ?? [])
+      .map((message) => message.sentAt)
+      .filter((sentAt) => sentAt >= asked.sentAt)
+      .sort()[0] ?? asked.sentAt
+  const copiedAttachments = (asked: SpaceThreadMessage) =>
+    askedCopies.find(
+      (message) =>
+        (message.body.trim() === asked.body.trim() ||
+          message.body.trim() === asked.ask?.config?.draft.note?.trim()) &&
+        (message.attachments ?? []).length > 0,
+    )?.attachments
+  return [
+    ...(root.turns ?? [])
+      .filter((turn) => turn.fromPerson || !askedBodies.has(turn.body.trim()))
+      .map((turn) => ({
+        id: turn.id,
+        sender: turn.fromPerson
+          ? { id: "self", name: "You", isSelf: true }
+          : input.spaceSpeaker,
+        sentAt: turn.sentAt,
+        body: turn.body,
+        attachments: turn.attachments ?? [],
+        clientMessageId: turn.clientMessageId,
+        seen: turn.seen,
+        seenAt: turn.seenAt,
+        pending: turn.pending,
+        notSent: turn.notSent,
+        reactions: turn.reactions,
+      })),
+    ...(root.messages ?? [])
+      .filter((message) => !askedBodies.has(message.body.trim()))
+      .map((message) => ({
+        ...message,
+        sender: taskSender,
+        attachments: message.attachments ?? [],
+      })),
+    ...(root.activity ?? []).map((entry) => ({
+      id: entry.id,
+      sender: taskSender,
+      sentAt: entry.recordedAt,
+      body:
+        entry.detail === undefined
+          ? entry.title
+          : `**${entry.title}**\n\n${entry.detail}`,
+      attachments: [],
+      ...(entry.status === "failed" ? { tone: "error" as const } : {}),
+    })),
+    ...(root.tasks ?? []).flatMap((task) => {
+      const sentAt = task.startedAt ?? root.startedAt
+      return sentAt === undefined
+        ? []
+        : [
+            {
+              id: `${task.id}:started`,
+              sender: taskSender,
+              sentAt,
+              body: "",
+              attachments: [],
+              delegations: [
+                {
+                  id: `${task.id}:started`,
+                  command: "create_task" as const,
+                  spaceName: input.spaceName,
+                  target: {
+                    taskId: task.id,
+                    space: input.space,
+                    rootId: root.id,
+                    shortId: task.shortId,
+                    ...(task.title === undefined ? {} : { title: task.title }),
+                  },
+                  status: task.status ?? "running",
+                  ...(task.command === undefined
+                    ? {}
+                    : { commandState: task.command }),
+                },
+              ],
+            },
+          ]
+    }),
+    ...(root.usageLimits ?? []).map((limit) => ({
+      ...limit,
+      taskId: root.id,
+      sender: taskSender,
+      attachments: [],
+    })),
+    ...input.asks.map((asked) => ({
+      ...asked,
+      sender: taskSender,
+      sentAt: sentWith(asked),
+      attachments: copiedAttachments(asked) ?? asked.attachments,
+    })),
+  ]
+    .sort((left, right) => left.sentAt.localeCompare(right.sentAt))
+    .reduce<Array<SpaceThreadMessage>>(foldCommandRows, [])
+}
+
+const onlyCommands = (message: SpaceThreadMessage) =>
+  message.body === "" &&
+  (message.delegations?.length ?? 0) > 0 &&
+  (message.delegations ?? []).every(
+    (delegation) => delegation.commandState !== undefined,
+  )
+
+const foldCommandRows = (
+  folded: Array<SpaceThreadMessage>,
+  message: SpaceThreadMessage,
+) => {
+  const previous = folded.at(-1)
+  if (
+    previous === undefined ||
+    !onlyCommands(previous) ||
+    !onlyCommands(message)
+  ) {
+    folded.push(message)
+    return folded
+  }
+  folded[folded.length - 1] = {
+    ...previous,
+    delegations: [
+      ...(previous.delegations ?? []),
+      ...(message.delegations ?? []),
+    ],
+  }
+  return folded
+}

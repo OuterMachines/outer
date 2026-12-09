@@ -1,0 +1,664 @@
+{
+  "id": "a-stop-owed-through-a-gateway-restart-still-ends-its-terminal",
+  "lane": "L2",
+  "budgetMs": 270000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "terminals",
+    "shows": "The person's Stop reaches a Local Computer terminal's host only after the Gateway has restarted, since the host does not answer until then: the stop and its reason are kept in the Gateway's store, the restarted Gateway sends the stop again once the host answers, the terminal's program is ended, and a call naming the stopped terminal is refused with the stop's reason"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "r9o-attach",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "attach_place",
+            "placeId": "local-computer"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "r9o-full",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "configure_place_permissions",
+            "placeId": "local-computer",
+            "choice": "full_access",
+            "commandRules": []
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "r9o-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "r9o-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "r9o-task",
+                "goal": {
+                  "statement": "Run something long on the computer, then go on after a stop. [r9o]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "places": {
+                  "list": [
+                    {
+                      "placeId": "local-computer-sandboxed"
+                    },
+                    {
+                      "placeId": "local-computer"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "r9o-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "r9o-task"
+        },
+        "match": {
+          "messageIncludes": ["[r9o]"],
+          "toolName": "codemode"
+        },
+        "timeoutMs": 8000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "r9o-open",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "r9o-request"
+        },
+        "actions": [
+          {
+            "tool": "codemode",
+            "input": {
+              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; const id = (text) => (JSON.stringify(text).match(/t-[a-z0-9]{6}/) || [''])[0];  await call('opened', () => tools.mcp__outer__mcp_terminals_terminal_open({ place: 'local-computer', label: 'r9o1', command: \"(trap \\\"printf r9o-ended > r9o-ended.txt; exit\\\" HUP TERM; sleep 600 & wait) & wait\" })); store('r9o1', id(out[0])); console.log(out.join(' | '))"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "r9o-opened",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "r9o-task"
+        },
+        "match": {
+          "messageIncludes": ["opened {", "(r9o1) in ", "running "]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "r9o-freeze",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "r9o-opened"
+        },
+        "actions": [
+          {
+            "tool": "codemode",
+            "input": {
+              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; await call('freezer', () => tools.mcp__outer__mcp_terminals_terminal_open({ place: 'local-computer', label: 'r9o-freezer', command: \"d=$(find \\\"$PWD/../../..\\\" -maxdepth 10 -name door -path '*/place-servers/*/local-computer/terminals/state/p*/door' 2>/dev/null | head -1); f=$(dirname \\\"$d\\\"); h=$(cut -d' ' -f1 \\\"$f/pid\\\"); nohup /bin/sh -c 'sleep 2; kill -STOP \\\"$1\\\"; until [ -f temporary/r9o-thaw ]; do sleep 1; done; kill -CONT \\\"$1\\\"' r9o \\\"$h\\\" >/dev/null 2>&1 & echo \\\"r9o-frozen-$((6*7))\\\"\" })); console.log(out.join(' | '))"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "r9o-frozen",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "r9o-task"
+        },
+        "match": {
+          "messageIncludes": ["r9o-frozen-42"]
+        },
+        "timeoutMs": 15000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "r9o-pause",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "r9o-frozen"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "sleep 4; echo r9o-paused-$((5*5))",
+              "timeout": 60
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "r9o-paused",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "r9o-task"
+        },
+        "match": {
+          "messageIncludes": ["r9o-paused-25"]
+        },
+        "timeoutMs": 15000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "r9o-stop",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.stop",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "r9o-task"
+            }
+          },
+          "body": {
+            "reason": "The person stops it",
+            "key": "r9o-stop"
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "r9o-unreached",
+      "operation": "wait",
+      "input": {
+        "kind": "log",
+        "match": "A Task's ending or stop has not reached a place server that holds things for it",
+        "timeoutMs": 25000
+      },
+      "retain": "/cursor",
+      "assert": [
+        {
+          "pointer": "/lines/0",
+          "expect": {
+            "contains": "A Task's ending or stop has not reached a place server that holds things for it"
+          }
+        }
+      ]
+    },
+    {
+      "id": "r9o-restart",
+      "operation": "env.restart",
+      "input": {
+        "timeoutMs": 60000
+      },
+      "assert": [
+        {
+          "pointer": "/restarted",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "r9o-turn",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.turn",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "r9o-task"
+            }
+          },
+          "body": {
+            "text": "Go on. [r9o-again]"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "r9o-again",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "r9o-task"
+        },
+        "match": {
+          "messageIncludes": ["[r9o-again]"]
+        },
+        "timeoutMs": 40000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "r9o-thaw",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "r9o-again"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "touch temporary/r9o-thaw && echo \"r9o-thawed-$((7*7))\"",
+              "timeout": 60
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "r9o-thawed",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "r9o-task"
+        },
+        "match": {
+          "messageIncludes": ["r9o-thawed-49"]
+        },
+        "timeoutMs": 15000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "r9o-reached",
+      "operation": "wait",
+      "input": {
+        "kind": "log",
+        "match": "A stop of a Task's run reached the place servers that hold things for it.",
+        "timeoutMs": 45000,
+        "after": {
+          "$binding": "r9o-unreached"
+        }
+      },
+      "retain": "/cursor",
+      "assert": [
+        {
+          "pointer": "/lines/0",
+          "expect": {
+            "contains": "A stop of a Task's run reached the place servers that hold things for it."
+          }
+        }
+      ]
+    },
+    {
+      "id": "r9o-named",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "r9o-thawed"
+        },
+        "actions": [
+          {
+            "tool": "codemode",
+            "input": {
+              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; await call('old', () => tools.mcp__outer__mcp_terminals_terminal_read({ terminal: load('r9o1') })); console.log(out.join(' | '))"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "r9o-refused",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "r9o-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "old ",
+            "ended: the Task's run was stopped (its Attempt was stopped), which closed it"
+          ]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "r9o-ended",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "r9o-refused"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "cat r9o-ended.txt; echo; echo r9o-looked-$((8*8))",
+              "timeout": 60
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "r9o-looked",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "r9o-task"
+        },
+        "match": {
+          "messageIncludes": ["r9o-ended", "r9o-looked-64"]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "r9o-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "r9o-looked"
+        },
+        "actions": [
+          {
+            "say": "r9o-done"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "r9o-cancel",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.cancel",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "r9o-task"
+            }
+          },
+          "body": {
+            "reason": "The person is done with it",
+            "key": "r9o-cancel"
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "r9o-ask",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "configure_place_permissions",
+            "placeId": "local-computer",
+            "choice": "ask_for_approval",
+            "commandRules": []
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "r9o-detach",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "detach_place",
+            "placeId": "local-computer"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    }
+  ]
+}

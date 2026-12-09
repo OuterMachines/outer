@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json.schemastore.org/package.json",
+  "name": "@outer/fleet-virtual-endpoint",
+  "version": "0.10.0",
+  "private": true,
+  "type": "module",
+  "description": "Fleet fact family registry and storage-class contract.",
+  "license": "Apache-2.0",
+  "sideEffects": false,
+  "scripts": {
+    "typecheck": "effect-tsgo tsrs --noEmit -p tsconfig.json",
+    "build": "effect-tsgo tsrs -p tsconfig.build.json"
+  },
+  "imports": {
+    "#fleet/*": {
+      "types": "./src/*.ts",
+      "development": "./src/*.ts",
+      "default": "./dist/*.js"
+    }
+  },
+  "exports": {
+    "./fact-contract": {
+      "types": "./src/fact-contract/index.ts",
+      "development": "./src/fact-contract/index.ts",
+      "default": "./dist/fact-contract/index.js"
+    }
+  },
+  "files": [
+    "LICENSE",
+    "NOTICE",
+    "dist"
+  ],
+  "dependencies": {
+    "@outer/fencing": "workspace:*",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@types/bun": "catalog:",
+    "typescript": "catalog:"
+  }
+}

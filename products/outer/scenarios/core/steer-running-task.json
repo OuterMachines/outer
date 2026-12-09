@@ -1,0 +1,196 @@
+{
+  "id": "steer-running-task",
+  "lane": "L2",
+  "budgetMs": 90000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "core",
+    "shows": "A turn sent by its author while the Task runs is recorded at once and reaches the model without waiting for the Task to settle. A harness that takes a steer keeps the same Attempt, whether it lets the request in flight finish or drops it; one that cannot has its Attempt stopped and a new one carries the turn. The harness file says which, as the number of the Attempt that asks the model next; that request carries the steer's text"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "steer-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "steer-task",
+            "space": { "$binding": "space" },
+            "roots": true,
+            "trees": [
+              {
+                "key": "steer-task",
+                "goal": {
+                  "statement": "Answer when the scripted reply arrives.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [{ "pointer": "", "expect": { "present": true } }]
+    },
+    {
+      "id": "steer-request-one",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "steer-task" },
+        "match": { "$binding": "harness", "pointer": "/turn" },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "steer-running",
+      "operation": "inspect",
+      "input": { "taskId": { "$binding": "steer-task" } },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": { "equals": "local-computer-sandboxed" }
+        },
+        { "pointer": "/attempt/endedAt", "expect": { "present": false } },
+        { "pointer": "/task/outcome", "expect": { "present": false } },
+        { "pointer": "/attempt/number", "expect": { "equals": 1 } }
+      ]
+    },
+    {
+      "id": "steer-turn",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.turn",
+        "input": {
+          "path": { "taskId": { "$binding": "steer-task" } },
+          "body": {
+            "text": "Take this revised instruction into the running turn.",
+            "key": "steer-turn"
+          }
+        }
+      },
+      "retain": "/ok",
+      "assert": [{ "pointer": "/ok", "expect": { "equals": true } }]
+    },
+    {
+      "id": "steer-recorded",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": { "path": { "taskId": { "$binding": "steer-task" } } },
+        "select": "/data/task"
+      },
+      "retain": "/status",
+      "assert": [
+        { "pointer": "/content/turns", "expect": { "length": 2 } },
+        { "pointer": "/settlement", "expect": { "present": false } }
+      ]
+    },
+    {
+      "id": "steer-answer-one",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "steer-request-one" },
+        "actions": [{ "say": "First reply, before the revised instruction." }]
+      },
+      "acceptError": "operation_failed",
+      "assert": [
+        { "pointer": "/responded", "expect": { "oneOf": [true, null] } },
+        {
+          "pointer": "/error/code",
+          "expect": { "oneOf": [null, "operation_failed"] }
+        }
+      ]
+    },
+    {
+      "id": "steer-request-two",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "steer-task" },
+        "match": { "$binding": "harness", "pointer": "/turn" },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "capture": [
+        {
+          "as": "steer-text-heard",
+          "pointer": "/0/conversation/messages/*/parts/*/text",
+          "pattern": "Take this revised instruction into the running turn\\."
+        }
+      ],
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "steer-taken",
+      "operation": "inspect",
+      "input": { "taskId": { "$binding": "steer-task" } },
+      "assert": [
+        {
+          "pointer": "/attempt/number",
+          "expect": {
+            "equals": { "$binding": "harness", "pointer": "/steer/attempt" }
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": { "equals": "local-computer-sandboxed" }
+        },
+        { "pointer": "/attempt/endedAt", "expect": { "present": false } },
+        { "pointer": "/task/outcome", "expect": { "present": false } }
+      ]
+    },
+    {
+      "id": "steer-answer-two",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "steer-request-two" },
+        "actions": [{ "say": "Handled the revised instruction." }]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "steer-settled",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": { "$binding": "steer-task" },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        { "pointer": "/task/lifecycle", "expect": { "equals": "done" } },
+        {
+          "pointer": "/attempt/number",
+          "expect": {
+            "equals": { "$binding": "harness", "pointer": "/steer/attempt" }
+          }
+        }
+      ]
+    },
+    {
+      "id": "steer-public",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": { "path": { "taskId": { "$binding": "steer-task" } } },
+        "select": "/data/task"
+      },
+      "retain": "/status",
+      "assert": [
+        { "pointer": "/status", "expect": { "equals": "done" } },
+        { "pointer": "/content/turns", "expect": { "length": 2 } }
+      ]
+    }
+  ]
+}

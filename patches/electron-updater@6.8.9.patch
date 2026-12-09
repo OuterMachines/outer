@@ -1,0 +1,84 @@
+diff --git a/out/providers/GitHubProvider.js b/out/providers/GitHubProvider.js
+index e768d24..a9ebe01 100644
+--- a/out/providers/GitHubProvider.js
++++ b/out/providers/GitHubProvider.js
+@@ -8,6 +8,9 @@ const url_1 = require("url");
+ const util_1 = require("../util");
+ const Provider_1 = require("./Provider");
+ const hrefRegExp = /\/tag\/(v?[^/]+)$/;
++function stripTagPrefix(tag, prefix) {
++    return prefix && tag.startsWith(prefix) ? tag.slice(prefix.length) : tag;
++}
+ class BaseGitHubProvider extends Provider_1.Provider {
+     constructor(options, defaultHost, runtimeOptions) {
+         super({
+@@ -47,6 +50,7 @@ class GitHubProvider extends BaseGitHubProvider {
+         // noinspection TypeScriptValidateJSTypes
+         let latestRelease = feed.element("entry", false, `No published versions on GitHub`);
+         let tag = null;
++        const tagPrefix = (0, builder_util_runtime_1.githubTagPrefix)(this.options);
+         try {
+             if (this.updater.allowPrerelease) {
+                 const currentChannel = ((_a = this.updater) === null || _a === void 0 ? void 0 : _a.channel) || ((_b = semver.prerelease(this.updater.currentVersion)) === null || _b === void 0 ? void 0 : _b[0]) || null;
+@@ -66,11 +70,12 @@ class GitHubProvider extends BaseGitHubProvider {
+                         }
+                         // This Release's Tag
+                         const hrefTag = hrefElement[1];
+-                        if (!semver.valid(hrefTag)) {
++                        const hrefVersion = stripTagPrefix(hrefTag, tagPrefix);
++                        if (!semver.valid(hrefVersion)) {
+                             continue;
+                         }
+                         //Get Channel from this release's tag
+-                        const hrefChannel = ((_c = semver.prerelease(hrefTag)) === null || _c === void 0 ? void 0 : _c[0]) || null;
++                        const hrefChannel = ((_c = semver.prerelease(hrefVersion)) === null || _c === void 0 ? void 0 : _c[0]) || null;
+                         const shouldFetchVersion = !currentChannel || ["alpha", "beta"].includes(currentChannel);
+                         const isCustomChannel = hrefChannel !== null && !["alpha", "beta"].includes(String(hrefChannel));
+                         // Allow moving from alpha to beta but not down
+@@ -129,8 +134,9 @@ class GitHubProvider extends BaseGitHubProvider {
+         };
+         try {
+             let channel = this.channel;
+-            if (this.updater.allowPrerelease && ((_d = semver.prerelease(tag)) === null || _d === void 0 ? void 0 : _d[0])) {
+-                channel = this.getCustomChannelName(String((_e = semver.prerelease(tag)) === null || _e === void 0 ? void 0 : _e[0]));
++            const tagVersion = stripTagPrefix(String(tag), tagPrefix);
++            if (this.updater.allowPrerelease && ((_d = semver.prerelease(tagVersion)) === null || _d === void 0 ? void 0 : _d[0])) {
++                channel = this.getCustomChannelName(String((_e = semver.prerelease(tagVersion)) === null || _e === void 0 ? void 0 : _e[0]));
+             }
+             rawData = await fetchData(channel);
+         }
+@@ -148,7 +154,7 @@ class GitHubProvider extends BaseGitHubProvider {
+             result.releaseName = latestRelease.elementValueOrEmpty("title");
+         }
+         if (result.releaseNotes == null) {
+-            result.releaseNotes = computeReleaseNotes(this.updater.currentVersion, this.updater.fullChangelog, feed, latestRelease);
++            result.releaseNotes = computeReleaseNotes(this.updater.currentVersion, this.updater.fullChangelog, feed, latestRelease, tagPrefix);
+         }
+         return {
+             tag: tag,
+@@ -190,14 +196,14 @@ function getNoteValue(parent) {
+     // GitHub reports empty notes as <content>No content.</content>
+     return result === "No content." ? "" : result;
+ }
+-function computeReleaseNotes(currentVersion, isFullChangelog, feed, latestRelease) {
++function computeReleaseNotes(currentVersion, isFullChangelog, feed, latestRelease, tagPrefix = "") {
+     if (!isFullChangelog) {
+         return getNoteValue(latestRelease);
+     }
+     const releaseVersionRegExp = /\/tag\/v?([^/]+)$/;
+     let latestVersion = undefined;
+     try {
+-        latestVersion = releaseVersionRegExp.exec(latestRelease.element("link").attribute("href"))[1];
++        latestVersion = stripTagPrefix(releaseVersionRegExp.exec(latestRelease.element("link").attribute("href"))[1], tagPrefix);
+         latestVersion = semver.valid(latestVersion) ? latestVersion : undefined;
+     }
+     catch {
+@@ -214,7 +220,7 @@ function computeReleaseNotes(currentVersion, isFullChangelog, feed, latestReleas
+             if (!match) {
+                 continue;
+             }
+-            versionRelease = match[1];
++            versionRelease = stripTagPrefix(match[1], tagPrefix);
+         }
+         catch {
+             continue;
