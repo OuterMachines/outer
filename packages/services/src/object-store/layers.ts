@@ -934,9 +934,23 @@ export function makeFileObjectStore(
         Effect.gen(function* () {
           const request = yield* decodeRead(input)
           const bytes = yield* readBytes(request)
-          const content = bytes
-            ? new TextDecoder("utf-8", { fatal: true }).decode(bytes)
-            : undefined
+          const content =
+            bytes === undefined
+              ? undefined
+              : yield* Effect.try({
+                  try: () =>
+                    new TextDecoder("utf-8", { fatal: true }).decode(bytes),
+                  catch: (error) =>
+                    objectStoreError(
+                      "object_store_io_failed",
+                      "Object store object is not valid UTF-8.",
+                      {
+                        namespace: request.namespace,
+                        contentAddress: request.contentAddress,
+                        cause: error,
+                      },
+                    ),
+                })
           if (content === undefined) {
             return yield* Effect.fail(
               objectStoreError(
@@ -955,9 +969,22 @@ export function makeFileObjectStore(
         Effect.gen(function* () {
           const request = yield* decodeRead(input)
           const bytes = yield* readBytes(request)
-          return bytes
-            ? new TextDecoder("utf-8", { fatal: true }).decode(bytes)
-            : undefined
+          return bytes === undefined
+            ? undefined
+            : yield* Effect.try({
+                try: () =>
+                  new TextDecoder("utf-8", { fatal: true }).decode(bytes),
+                catch: (error) =>
+                  objectStoreError(
+                    "object_store_io_failed",
+                    "Object store object is not valid UTF-8.",
+                    {
+                      namespace: request.namespace,
+                      contentAddress: request.contentAddress,
+                      cause: error,
+                    },
+                  ),
+              })
         }),
       getBytes: (input) =>
         Effect.gen(function* () {

@@ -37,6 +37,14 @@
     padding: 6px;
   }
 
+  [popover] {
+    /* Chromium 146+ / Electron 44+ inherits app-region into top-layer popovers
+       (such as tooltips mounted inside a draggable header), causing an open
+       popover to overwrite window draggable regions across the viewport. */
+    -webkit-app-region: initial;
+    app-region: initial;
+  }
+
   [popover]:has(> .astryx-selector-popup) {
     width: max-content;
     min-width: anchor-size(width);

@@ -1,13 +1,18 @@
+import { sha256Hex } from "#outer/crypto/hash"
 import { personRef } from "@outer/gate/contracts/context-identity"
 import { Journal } from "#outer/journal/journal"
 import {
-  bindingsLeaving,
+  folderAuthoritySetKind,
+  folderRemotesSetKind,
+  folderVersionBundledKind,
   readFolderSyncs,
   recordFolderSync,
   folderHeadAdvancedKind,
   folderStreamAuthor,
   readFolderLocation,
 } from "#outer/folders/folder-stream"
+import { retractTaskFolderBindings } from "#outer/folders/task-folder-bindings"
+import { prewarmFolderIdOfTask } from "#outer/folders/prewarm-tasks"
 import {
   type FolderCaptureSource,
   TaskFolderScopeRevisionIdSchema,
@@ -31,7 +36,7 @@ import {
   isNull,
   like,
 } from "drizzle-orm"
-import { Clock, Effect, Schema } from "effect"
+import { Clock, Effect, Schema, type Types } from "effect"
 import {
   outerFolderCommitOperations,
   outerFolderCustodies,
@@ -58,6 +63,7 @@ import {
   freshFolderBindingReads,
   FolderBindingReadsRef,
   failure,
+  folderBundleIdempotencyKey,
   versionRecord,
   parseScopeRevision,
   parseTaskExecutionContext,
@@ -82,13 +88,14 @@ export function makeRepositoryFolders(scope: RepositoryBindingsScope) {
     readyCustody,
     getTaskRecord,
     requireFolderRow,
+    ownFolder,
+    folderSharingOf,
     attachedFolders,
     attachmentCandidates,
     attachedOf,
     restrictedFrom,
     mapSpaceFailure,
     readAuthoritiesAhead,
-    rebindTaskFolders,
     resolveSpaceRegistration,
     registerSpace,
     ensureAttachmentRegistration,
@@ -301,11 +308,12 @@ export function makeRepositoryFolders(scope: RepositoryBindingsScope) {
           !attached.has(folderId)
         )
           continue
-        const { source, computerId } = yield* readFolderLocation({
+        const { source, computerId, authority } = yield* readFolderLocation({
           database,
           spaceId: row.spaceId,
           folderId,
         }).pipe(Effect.mapError(folderStreamFailure))
+        if (authority.kind !== "computer") continue
         if (source === undefined && row.role !== "owner_folder") continue
         folderPaths.push({
           computerId,
@@ -452,42 +460,83 @@ export function makeRepositoryFolders(scope: RepositoryBindingsScope) {
         ),
       )
 
-  const revokedBoundFolderIds = (
-    bindings: ReturnType<typeof decodeTaskFolderBindingSet>,
-  ) =>
+  const unusableBoundFolders = (input: {
+    readonly person: OwnerPrincipalRef
+    readonly spaceId: SpaceFolderSpaceId
+    readonly bindings: ReturnType<typeof decodeTaskFolderBindingSet>
+    readonly allowedFolderIds?: ReadonlySet<string> | undefined
+  }) =>
     Effect.gen(function* () {
       const activeIds = [
         ...new Set(
-          bindings.bindings
+          input.bindings.bindings
             .filter((binding) => binding.status === "active")
             .map((binding) => binding.folderId),
         ),
       ]
-      if (activeIds.length === 0) return new Set<string>()
+      if (activeIds.length === 0)
+        return { revoked: new Set<string>(), released: new Set<string>() }
       const rows = yield* db
         .select({
           folderId: outerSpaceFolders.folderId,
+          spaceId: outerSpaceFolders.spaceId,
+          role: outerSpaceFolders.role,
           status: outerSpaceFolders.status,
         })
         .from(outerSpaceFolders)
         .where(inArray(outerSpaceFolders.folderId, activeIds))
         .all()
         .pipe(Effect.orDie)
-      const activeInStore = new Set(
-        rows
-          .filter((row) => row.status === "active")
-          .map((row) => row.folderId),
-      )
-      return new Set(activeIds.filter((id) => !activeInStore.has(id)))
+      const byId = new Map(rows.map((row) => [row.folderId, row]))
+      const revoked = new Set<string>()
+      const released = new Set<string>()
+      for (const id of activeIds) {
+        const row = byId.get(id)
+        if (row === undefined || row.status !== "active") {
+          revoked.add(id)
+          continue
+        }
+        const folderId = decodeFolderId(id)
+        const isOwn = ownFolder(row.role) && row.spaceId === input.spaceId
+        if (!isOwn) {
+          if (
+            input.allowedFolderIds !== undefined &&
+            !input.allowedFolderIds.has(id)
+          ) {
+            released.add(id)
+            continue
+          }
+          const attached = yield* folderSharingOf(folderId).pipe(
+            Effect.map((sharing) => sharing.attachedTo(input.spaceId)),
+            Effect.orElseSucceed(() => false),
+          )
+          if (!attached) {
+            released.add(id)
+            continue
+          }
+        }
+        if (yield* restrictedFrom(input.person, folderId)) released.add(id)
+      }
+      return { revoked, released }
     })
 
   const boundWithNothingNew = (taskId: string) =>
     Effect.gen(function* () {
       const task = yield* getTaskRecord(taskId)
+      const rootTask =
+        task.taskId === task.rootRef.taskId
+          ? task
+          : yield* getTaskRecord(task.rootRef.taskId)
+      const prewarmFolderId = prewarmFolderIdOfTask(rootTask)
+      const allowedFolderIds =
+        prewarmFolderId === undefined
+          ? undefined
+          : new Set<string>([prewarmFolderId])
       const space = yield* spaceRepository.loadTaskSpace(task.taskId)
-      const folderPath = yield* spaceFolder(
-        Schema.decodeUnknownSync(SpaceFolderSpaceIdSchema)(space.spaceId),
+      const spaceId = Schema.decodeUnknownSync(SpaceFolderSpaceIdSchema)(
+        space.spaceId,
       )
+      const folderPath = yield* spaceFolder(spaceId)
       if (folderPath === null) return null
       const bindings = decodeTaskFolderBindingSet(task.folderBindings)
       if (
@@ -498,12 +547,24 @@ export function makeRepositoryFolders(scope: RepositoryBindingsScope) {
         )
       )
         return null
-      if ((yield* revokedBoundFolderIds(bindings)).size > 0) return null
+      const unusable = yield* unusableBoundFolders({
+        person: personRef(task.identity.personId),
+        spaceId,
+        bindings,
+        allowedFolderIds,
+      })
+      if (unusable.revoked.size > 0 || unusable.released.size > 0) return null
       const everBound = new Set<string>(
         bindings.bindings.map((binding) => binding.folderId),
       )
       const candidates = yield* attachmentCandidates(folderPath.spaceId)
-      return candidates.every((row) => everBound.has(row.folderId))
+      return candidates
+        .filter(
+          (row) =>
+            allowedFolderIds === undefined ||
+            allowedFolderIds.has(row.folderId),
+        )
+        .every((row) => everBound.has(row.folderId))
         ? bindings
         : null
     }).pipe(Effect.orElseSucceed(() => null))
@@ -590,33 +651,34 @@ export function makeRepositoryFolders(scope: RepositoryBindingsScope) {
             `Space ${space.spaceId} has no folder, so a Task that takes a workspace cannot be admitted there.`,
           ),
         )
+      const rootTask =
+        task.taskId === task.rootRef.taskId
+          ? task
+          : yield* getTaskRecord(task.rootRef.taskId)
+      const prewarmFolderId = prewarmFolderIdOfTask(rootTask)
+      const prewarmAllowed =
+        prewarmFolderId === undefined
+          ? undefined
+          : new Set<string>([prewarmFolderId])
       let bindings = decodeTaskFolderBindingSet(task.folderBindings)
-      const revokedIds = yield* revokedBoundFolderIds(bindings)
-      if (revokedIds.size > 0) {
+      const unusable = yield* unusableBoundFolders({
+        person: personRef(task.identity.personId),
+        spaceId,
+        bindings,
+        allowedFolderIds: prewarmAllowed,
+      })
+      if (unusable.revoked.size > 0) {
         const now = new Date().toISOString()
-        const revokedList = [...revokedIds]
-        yield* db
-          .update(outerTaskFolderBindings)
-          .set({ status: "revoked", releasedAt: now })
-          .where(
-            and(
-              eq(outerTaskFolderBindings.taskId, task.taskId),
-              inArray(outerTaskFolderBindings.folderId, revokedList),
-              inArray(outerTaskFolderBindings.status, ["active", "released"]),
-            ),
-          )
-          .pipe(Effect.orDie)
-        bindings = decodeTaskFolderBindingSet(
-          yield* rebindTaskFolders(
-            task,
-            bindingsLeaving(
-              bindings,
-              (binding) => revokedIds.has(binding.folderId),
-              "revoked",
-            ),
-            now,
-          ),
-        )
+        const revokedList = [...unusable.revoked]
+        for (const folderId of revokedList)
+          yield* retractTaskFolderBindings(database, {
+            folderId,
+            taskId: task.taskId,
+            status: "revoked",
+            includeReleasedRows: true,
+            retireEditCopies: true,
+            at: now,
+          }).pipe(Effect.orDie)
         yield* Effect.logInfo(
           "Dropped active Folder bindings for Folders that were already revoked.",
           {
@@ -626,6 +688,30 @@ export function makeRepositoryFolders(scope: RepositoryBindingsScope) {
           },
         )
       }
+      if (unusable.released.size > 0) {
+        const now = new Date().toISOString()
+        const releasedList = [...unusable.released]
+        for (const folderId of releasedList)
+          yield* retractTaskFolderBindings(database, {
+            folderId,
+            taskId: task.taskId,
+            status: "released",
+            retireEditCopies: true,
+            at: now,
+          }).pipe(Effect.orDie)
+        yield* Effect.logInfo(
+          "Dropped active Folder bindings for Folders that are detached or restricted.",
+          {
+            code: "unusable_folder_bindings_dropped",
+            taskId: task.taskId,
+            folderIds: releasedList,
+          },
+        )
+      }
+      if (unusable.revoked.size > 0 || unusable.released.size > 0)
+        bindings = decodeTaskFolderBindingSet(
+          (yield* getTaskRecord(task.taskId)).folderBindings,
+        )
       const folderBound = bindings.bindings.some(
         (binding) =>
           binding.folderId === folderPath.folderId &&
@@ -677,6 +763,13 @@ export function makeRepositoryFolders(scope: RepositoryBindingsScope) {
           ),
         )
       const scope = parseScopeRevision(scopeRow).scope
+      const effectiveScope =
+        prewarmFolderId === undefined
+          ? scope
+          : ({
+              kind: "restricted" as const,
+              folderIds: [decodeFolderId(prewarmFolderId)],
+            } as const)
       const ownersFolder = yield* ownerFolder(spaceId)
       const candidates = yield* attachmentCandidates(folderPath.spaceId)
       yield* readAuthoritiesAhead({
@@ -702,8 +795,8 @@ export function makeRepositoryFolders(scope: RepositoryBindingsScope) {
           ({ folder }) =>
             (!everBound.has(folder.folderId) ||
               releasedAtTurnEnd.has(folder.folderId)) &&
-            (scope.kind === "space_wide" ||
-              scope.folderIds.includes(folder.folderId)),
+            (effectiveScope.kind === "space_wide" ||
+              effectiveScope.folderIds.includes(folder.folderId)),
         ),
         ({ folder }) =>
           Effect.gen(function* () {
@@ -810,6 +903,9 @@ export function makeRepositoryFolders(scope: RepositoryBindingsScope) {
               versionId: input.version.ref.versionId,
               expectedVersionId: input.expectedVersionId,
             },
+            ...(input.leadBundle === undefined
+              ? {}
+              : { extraContent: [input.leadBundle.address] }),
             decide: Effect.gen(function* () {
               const head = yield* db
                 .select({
@@ -851,6 +947,36 @@ export function makeRepositoryFolders(scope: RepositoryBindingsScope) {
                 : { value, content: input.rules.text }
             }),
           }).pipe(Effect.mapError(folderStreamFailure))
+          if (input.leadBundle !== undefined) {
+            const leadBundle = input.leadBundle
+            yield* scope
+              .recordFolderStream({
+                folder: {
+                  folderId: input.folder.folderId,
+                  spaceId: input.folder.spaceId,
+                  ownerPrincipal: owner,
+                },
+                kind: folderVersionBundledKind,
+                author: input.author,
+                idempotencyKey: folderBundleIdempotencyKey(
+                  input.folder.folderId,
+                  input.version.ref.versionId,
+                ),
+                input: {
+                  folderId: input.folder.folderId,
+                  versionId: input.version.ref.versionId,
+                },
+                decide: Effect.gen(function* () {
+                  return {
+                    value: yield* folderVersionBundledKind.encode({
+                      versionId: input.version.ref.versionId,
+                      leadBundle,
+                    }),
+                  }
+                }),
+              })
+              .pipe(Effect.mapError(folderStreamFailure))
+          }
           const row = yield* db
             .select()
             .from(outerSpaceFolderVersions)
@@ -951,6 +1077,142 @@ export function makeRepositoryFolders(scope: RepositoryBindingsScope) {
           ),
         ),
       )
+  const setAuthority: SpaceFolderRepositoryApi["setAuthority"] = (
+    actor,
+    input,
+  ) =>
+    Effect.gen(function* () {
+      const row = yield* requireFolderRow(input.folderId)
+      const spaceId = Schema.decodeUnknownSync(SpaceFolderSpaceIdSchema)(
+        row.spaceId,
+      )
+      const owner = yield* spaceOwner(spaceId)
+      yield* scope.assertSpaceAuthority(actor, spaceId)
+      const authorityPayload: Types.Mutable<
+        Parameters<typeof folderAuthoritySetKind.encode>[0]
+      > = { authority: input.authority }
+      if (input.source !== undefined) authorityPayload.source = input.source
+      if (input.remotes !== undefined) authorityPayload.remotes = input.remotes
+      const value = yield* folderAuthoritySetKind
+        .encode(authorityPayload)
+        .pipe(
+          Effect.mapError((cause) =>
+            failure(
+              "descriptor_invalid",
+              "The Folder authority change is not valid.",
+              { folderId: input.folderId, cause },
+            ),
+          ),
+        )
+      const digest = yield* sha256Hex([canonicalJson(value)]).pipe(
+        Effect.provideService(Crypto.Crypto, digestCrypto),
+        Effect.mapError(folderStreamFailure),
+      )
+      const idempotencyKey = `folder-authority:${input.folderId}:${digest}`
+      yield* scope
+        .recordFolderStream({
+          folder: {
+            folderId: input.folderId,
+            spaceId,
+            ownerPrincipal: owner,
+          },
+          kind: folderAuthoritySetKind,
+          author: folderStreamAuthor(actor),
+          idempotencyKey,
+          input: { folderId: input.folderId, authority: input.authority },
+          decide: Effect.succeed({ value }),
+        })
+        .pipe(Effect.mapError(folderStreamFailure))
+      const updated = yield* requireFolderRow(input.folderId)
+      return yield* hydrateFolder(updated)
+    })
+
+  const setRemotes: SpaceFolderRepositoryApi["setRemotes"] = (actor, input) =>
+    Effect.gen(function* () {
+      const row = yield* requireFolderRow(input.folderId)
+      const spaceId = Schema.decodeUnknownSync(SpaceFolderSpaceIdSchema)(
+        row.spaceId,
+      )
+      const owner = yield* spaceOwner(spaceId)
+      yield* scope.assertSpaceAuthority(actor, spaceId)
+      const value = yield* folderRemotesSetKind
+        .encode({ remotes: input.remotes })
+        .pipe(
+          Effect.mapError((cause) =>
+            failure(
+              "descriptor_invalid",
+              "The Folder remotes update is not valid.",
+              { folderId: input.folderId, cause },
+            ),
+          ),
+        )
+      const digest = yield* sha256Hex([canonicalJson(value)]).pipe(
+        Effect.provideService(Crypto.Crypto, digestCrypto),
+        Effect.mapError(folderStreamFailure),
+      )
+      const idempotencyKey = `folder-remotes:${input.folderId}:${digest}`
+      yield* scope
+        .recordFolderStream({
+          folder: {
+            folderId: input.folderId,
+            spaceId,
+            ownerPrincipal: owner,
+          },
+          kind: folderRemotesSetKind,
+          author: folderStreamAuthor(actor),
+          idempotencyKey,
+          input: { folderId: input.folderId, remotes: input.remotes },
+          decide: Effect.succeed({ value }),
+        })
+        .pipe(Effect.mapError(folderStreamFailure))
+      const updated = yield* requireFolderRow(input.folderId)
+      return yield* hydrateFolder(updated)
+    })
+
+  const recordVersionLeadBundle: SpaceFolderRepositoryApi["recordVersionLeadBundle"] =
+    (actor, input) =>
+      Effect.gen(function* () {
+        const row = yield* requireFolderRow(input.folderId)
+        const spaceId = Schema.decodeUnknownSync(SpaceFolderSpaceIdSchema)(
+          row.spaceId,
+        )
+        const owner = yield* spaceOwner(spaceId)
+        const value = yield* folderVersionBundledKind
+          .encode({
+            versionId: input.versionId,
+            leadBundle: input.leadBundle,
+          })
+          .pipe(
+            Effect.mapError((cause) =>
+              failure(
+                "descriptor_invalid",
+                "The Folder version Lead bundle metadata is not valid.",
+                { folderId: input.folderId, cause },
+              ),
+            ),
+          )
+        yield* scope
+          .recordFolderStream({
+            folder: {
+              folderId: input.folderId,
+              spaceId,
+              ownerPrincipal: owner,
+            },
+            kind: folderVersionBundledKind,
+            author: folderStreamAuthor(actor),
+            idempotencyKey: folderBundleIdempotencyKey(
+              input.folderId,
+              input.versionId,
+            ),
+            input: {
+              folderId: input.folderId,
+              versionId: input.versionId,
+            },
+            decide: Effect.succeed({ value }),
+          })
+          .pipe(Effect.mapError(folderStreamFailure))
+      })
+
   return {
     ...scope,
     recordTaskExecutionContext,
@@ -969,6 +1231,9 @@ export function makeRepositoryFolders(scope: RepositoryBindingsScope) {
     commitSpaceFolderVersion,
     taskResults,
     taskOperationKeys,
+    setAuthority,
+    setRemotes,
+    recordVersionLeadBundle,
   }
 }
 

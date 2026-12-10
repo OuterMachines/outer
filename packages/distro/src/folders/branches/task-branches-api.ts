@@ -57,6 +57,7 @@ export type TaskBranchesApi = {
   ) => Effect.Effect<Option.Option<BranchHead>, TaskBranchRefused>
   readonly pullHeads: (
     taskId: string,
+    folderIds?: ReadonlyArray<string>,
   ) => Effect.Effect<ReadonlyMap<string, TaskPullHead>, TaskBranchRefused>
   readonly deleteLine: (input: {
     readonly taskId: string

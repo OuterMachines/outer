@@ -1,30 +1,36 @@
+import { personRef } from "@outer/gate/contracts/context-identity"
 import type {
   FleetFactJsonValue,
   FleetFactRef,
 } from "@outer/gate/contracts/fleet-fact"
 import type { JournalAuthorInput } from "#outer/journal/journal-service"
 import type { OwnerPrincipalRef } from "@outer/gate/contracts/owner-principal"
+import { ComputerIdSchema } from "@outer/gate/contracts/computer-identity"
 import {
+  type FolderAuthority,
+  type FolderCaptureSource,
   SpaceFolderError,
   SpaceFolderMentionHandleSchema,
+  type SpaceFolderRestriction,
   SpaceFolderSchema,
-  TaskFolderBindingSetSchema,
 } from "@outer/gate/contracts/space-folders"
-import type { TaskRecord } from "@outer/gate/contracts/task"
 import type { SqliteGatewayDatabaseService } from "@outer/gate-adapters/sqlite"
-import { and, eq, inArray, isNotNull, like } from "drizzle-orm"
+import { and, eq, isNotNull } from "drizzle-orm"
 import { Effect, Option, Schema } from "effect"
 import { sha256Hex } from "#outer/crypto/hash"
 import {
   outerFolderFetchGrants,
-  outerFolderWriterLeases,
   outerSpaceFolderCredentialBindings,
+  outerSpaceFolderRestrictions,
   outerSpaceFolders,
   outerSpaceFolderVersions,
-  outerTaskFolderBindings,
 } from "#outer/database/space-folder-schema"
-import { taskRows } from "#outer/execution-core/task-row-schema"
-import { taskRowsChanged } from "#outer/task/persistence/task-row-generations"
+import { outerUserSpaces } from "#outer/database/space-ownership-schema"
+import {
+  bindingsLeaving,
+  retractTaskFolderBindings,
+} from "#outer/folders/task-folder-bindings"
+import { restrictionNames, subjectKey } from "#outer/folders/repository/shared"
 import { Journal, type JournalCommitError } from "#outer/journal/journal"
 import { readJournalContent, type JournalContent } from "#outer/journal/content"
 import {
@@ -61,6 +67,10 @@ import { announceFolderHead } from "#outer/folders/folder-head-changes"
 import { announceTaskVersion } from "#outer/folders/task-version-changes"
 import {
   FOLDER_ATTACHMENT_SET,
+  FOLDER_AUTHORITY_SET,
+  FOLDER_REMOTES_SET,
+  FOLDER_RESTRICTION_SET,
+  FOLDER_VERSION_BUNDLED,
   FOLDER_SYNCED,
   FOLDER_SYNCED_VERSION,
   FOLDER_HANDLE_SET,
@@ -72,6 +82,10 @@ import {
   FOLDER_VERSION_RECORDED,
   FOLDER_VERSION_RECORDED_VERSION,
   FolderAttachmentSetSchema,
+  FolderAuthoritySetSchema,
+  FolderRemotesSetSchema,
+  FolderRestrictionSetSchema,
+  FolderVersionBundledSchema,
   FolderSyncedSchema,
   FolderHandleSetSchema,
   FolderHeadAdvancedSchema,
@@ -83,6 +97,7 @@ import {
   folderHandleSubject,
   folderLineageSubject,
   type FolderAttachmentSet,
+  type FolderRestrictionSet,
   type FolderSynced,
   type FolderVersionRecord,
 } from "#outer/folders/folder-entry"
@@ -128,6 +143,30 @@ type VersionRules = {
   readonly revision: number
   readonly text: string | null
 } | null
+
+const decodeComputerIdOption = Schema.decodeUnknownOption(ComputerIdSchema)
+
+const decodeRemoteDescriptorOption = Schema.decodeUnknownOption(
+  Schema.Struct({ remote: Schema.String }),
+)
+
+export function effectiveRegisteredAuthority(input: {
+  readonly authority?: FolderAuthority | undefined
+  readonly role: "space_folder" | "owner_folder" | null
+  readonly descriptor: unknown
+  readonly source?: FolderCaptureSource | undefined
+}): FolderAuthority {
+  if (input.authority !== undefined) return input.authority
+  if (input.role === "space_folder") return { kind: "lead" }
+  if (Option.isSome(decodeRemoteDescriptorOption(input.descriptor)))
+    return { kind: "remote" }
+  if (input.source !== undefined) {
+    const computerId = decodeComputerIdOption(input.source.computerId)
+    if (Option.isSome(computerId))
+      return { kind: "computer", computerId: computerId.value }
+  }
+  return { kind: "lead" }
+}
 
 function versionRow(
   version: FolderVersionRecord,
@@ -322,35 +361,29 @@ const writtenHere = (entry: JournalEntry, localComputerId: string | null) =>
   localComputerId === null ||
   entry.writtenBy.computer.computerId === localComputerId
 
-type TaskFolderBindingSet = TaskRecord["folderBindings"]
+export { bindingsLeaving }
 
-export function bindingsLeaving(
-  set: TaskFolderBindingSet,
-  leaving: (binding: TaskFolderBindingSet["bindings"][number]) => boolean,
-  status: "released" | "revoked",
-): TaskFolderBindingSet {
-  const bindings = set.bindings.map((binding) =>
-    binding.status === "active" && leaving(binding)
-      ? { ...binding, status }
-      : binding,
-  )
-  const activeWorkspaces = bindings.filter(
-    (binding) => binding.kind === "workspace" && binding.status === "active",
-  )
-  return {
-    revision: set.revision + 1,
-    bindings,
-    primaryFolderId: activeWorkspaces.some(
-      (binding) => binding.folderId === set.primaryFolderId,
+const restrictionSpaceOwner = (
+  database: SqliteGatewayDatabaseService,
+  spaceId: string,
+  fallback: OwnerPrincipalRef,
+) =>
+  database.db
+    .select({
+      kind: outerUserSpaces.ownerPrincipalKind,
+      id: outerUserSpaces.ownerPrincipalId,
+    })
+    .from(outerUserSpaces)
+    .where(eq(outerUserSpaces.id, spaceId))
+    .get()
+    .pipe(
+      Effect.map((row): OwnerPrincipalRef => {
+        if (row === undefined) return fallback
+        return row.kind === "collective"
+          ? { kind: "collective", collectiveContextId: row.id }
+          : { kind: "context_identity", contextIdentityId: row.id }
+      }),
     )
-      ? set.primaryFolderId
-      : (activeWorkspaces[0]?.folderId ?? null),
-  }
-}
-
-const decodeTaskFolderBindingSetJson = Schema.decodeUnknownOption(
-  Schema.fromJsonString(TaskFolderBindingSetSchema),
-)
 
 const applyFolderRevocation = (
   database: SqliteGatewayDatabaseService,
@@ -389,16 +422,6 @@ const applyFolderRevocation = (
       )
       .run()
     yield* database.db
-      .update(outerFolderWriterLeases)
-      .set({ status: "revoked", releasedAt: revokedAt })
-      .where(
-        and(
-          eq(outerFolderWriterLeases.folderId, folderId),
-          eq(outerFolderWriterLeases.status, "active"),
-        ),
-      )
-      .run()
-    yield* database.db
       .update(outerFolderFetchGrants)
       .set({ status: "revoked", revokedAt })
       .where(
@@ -408,83 +431,209 @@ const applyFolderRevocation = (
         ),
       )
       .run()
-    const holders = yield* database.db
-      .select({ taskId: outerTaskFolderBindings.taskId })
-      .from(outerTaskFolderBindings)
-      .where(
-        and(
-          eq(outerTaskFolderBindings.folderId, folderId),
-          eq(outerTaskFolderBindings.status, "active"),
-        ),
-      )
-      .all()
-    yield* database.db
-      .update(outerTaskFolderBindings)
-      .set({ status: "revoked", releasedAt: revokedAt })
-      .where(
-        and(
-          eq(outerTaskFolderBindings.folderId, folderId),
-          inArray(outerTaskFolderBindings.status, ["active", "released"]),
-        ),
-      )
-      .run()
-    const matchingRows = yield* database.db
-      .select({
-        taskId: taskRows.taskId,
-        folderBindingsJson: taskRows.folderBindingsJson,
-      })
-      .from(taskRows)
-      .where(like(taskRows.folderBindingsJson, `%${folderId}%`))
-      .all()
-    const holderIds = new Set(holders.map((row) => row.taskId))
-    const byTask = new Map(matchingRows.map((row) => [row.taskId, row]))
-    const missingHolderIds = [...holderIds].filter(
-      (taskId) => !byTask.has(taskId),
-    )
-    if (missingHolderIds.length > 0) {
-      const extraRows = yield* database.db
-        .select({
-          taskId: taskRows.taskId,
-          folderBindingsJson: taskRows.folderBindingsJson,
-        })
-        .from(taskRows)
-        .where(inArray(taskRows.taskId, missingHolderIds))
-        .all()
-      for (const row of extraRows) byTask.set(row.taskId, row)
-    }
-    const reboundTaskIds: Array<string> = []
-    for (const row of byTask.values()) {
-      const current = decodeTaskFolderBindingSetJson(row.folderBindingsJson)
-      if (Option.isNone(current)) continue
-      if (
-        !current.value.bindings.some(
-          (binding) =>
-            binding.status === "active" && binding.folderId === folderId,
-        )
-      )
-        continue
-      const next = bindingsLeaving(
-        current.value,
-        (binding) => binding.folderId === folderId,
-        "revoked",
-      )
-      yield* database.db
-        .update(taskRows)
-        .set({
-          folderBindingsJson: JSON.stringify(next),
-          updatedAt: revokedAt,
-        })
-        .where(eq(taskRows.taskId, row.taskId))
-        .run()
-      reboundTaskIds.push(row.taskId)
-    }
-    if (reboundTaskIds.length > 0)
-      yield* taskRowsChanged(database, reboundTaskIds)
+    yield* retractTaskFolderBindings(database, {
+      folderId,
+      status: "revoked",
+      includeReleasedRows: true,
+      retireEditCopies: true,
+      at: revokedAt,
+    })
   }).pipe(
     Effect.mapError(
       journalPersistence("A Folder revocation could not be folded."),
     ),
   )
+
+const applyFolderDetachment = (
+  database: SqliteGatewayDatabaseService,
+  input: {
+    readonly folderId: string
+    readonly spaceId: string
+    readonly at: string
+  },
+) =>
+  retractTaskFolderBindings(database, {
+    folderId: input.folderId,
+    spaceId: input.spaceId,
+    status: "released",
+    retireEditCopies: true,
+    at: input.at,
+  }).pipe(
+    Effect.asVoid,
+    Effect.mapError(
+      journalPersistence("A Folder detachment could not be folded."),
+    ),
+  )
+
+const applyFolderRestrictionRow = (
+  database: SqliteGatewayDatabaseService,
+  restriction: SpaceFolderRestriction,
+) =>
+  Effect.gen(function* () {
+    const key = subjectKey(restriction.subject)
+    const restrictionJson = JSON.stringify(restriction)
+    if (restriction.status === "active") {
+      yield* database.db
+        .update(outerSpaceFolderRestrictions)
+        .set({
+          status: "revoked",
+          revokedAt: restriction.createdAt,
+        })
+        .where(
+          and(
+            eq(outerSpaceFolderRestrictions.folderId, restriction.folderId),
+            eq(
+              outerSpaceFolderRestrictions.subjectKind,
+              restriction.subject.kind,
+            ),
+            eq(outerSpaceFolderRestrictions.subjectKey, key),
+            eq(outerSpaceFolderRestrictions.status, "active"),
+          ),
+        )
+        .run()
+      yield* database.db
+        .insert(outerSpaceFolderRestrictions)
+        .values({
+          createdAt: restriction.createdAt,
+          effect: restriction.effect,
+          receiptId: restriction.receiptId,
+          folderId: restriction.folderId,
+          restrictionId: restriction.restrictionId,
+          restrictionJson,
+          revokedAt: null,
+          spaceId: restriction.spaceId,
+          status: "active",
+          subjectKey: key,
+          subjectKind: restriction.subject.kind,
+        })
+        .onConflictDoUpdate({
+          target: outerSpaceFolderRestrictions.restrictionId,
+          set: {
+            status: "active",
+            revokedAt: null,
+            restrictionJson,
+          },
+        })
+        .run()
+      return
+    }
+    const existing = yield* database.db
+      .select({ restrictionId: outerSpaceFolderRestrictions.restrictionId })
+      .from(outerSpaceFolderRestrictions)
+      .where(
+        eq(
+          outerSpaceFolderRestrictions.restrictionId,
+          restriction.restrictionId,
+        ),
+      )
+      .get()
+    if (existing !== undefined) {
+      yield* database.db
+        .update(outerSpaceFolderRestrictions)
+        .set({
+          status: "revoked",
+          revokedAt: restriction.revokedAt,
+          restrictionJson,
+        })
+        .where(
+          eq(
+            outerSpaceFolderRestrictions.restrictionId,
+            restriction.restrictionId,
+          ),
+        )
+        .run()
+    } else {
+      yield* database.db
+        .insert(outerSpaceFolderRestrictions)
+        .values({
+          createdAt: restriction.createdAt,
+          effect: restriction.effect,
+          receiptId: restriction.receiptId,
+          folderId: restriction.folderId,
+          restrictionId: restriction.restrictionId,
+          restrictionJson,
+          revokedAt: restriction.revokedAt,
+          spaceId: restriction.spaceId,
+          status: "revoked",
+          subjectKey: key,
+          subjectKind: restriction.subject.kind,
+        })
+        .onConflictDoNothing()
+        .run()
+    }
+    yield* database.db
+      .update(outerSpaceFolderRestrictions)
+      .set({
+        status: "revoked",
+        revokedAt: restriction.revokedAt ?? restriction.createdAt,
+      })
+      .where(
+        and(
+          eq(outerSpaceFolderRestrictions.folderId, restriction.folderId),
+          eq(
+            outerSpaceFolderRestrictions.subjectKind,
+            restriction.subject.kind,
+          ),
+          eq(outerSpaceFolderRestrictions.subjectKey, key),
+          eq(outerSpaceFolderRestrictions.status, "active"),
+        ),
+      )
+      .run()
+  }).pipe(
+    Effect.mapError(
+      journalPersistence("A Folder restriction could not be folded."),
+    ),
+  )
+
+const retractRestrictedFolderBindings = (
+  database: SqliteGatewayDatabaseService,
+  input: {
+    readonly restriction: SpaceFolderRestriction
+    readonly fallbackOwner: OwnerPrincipalRef
+  },
+) =>
+  Effect.gen(function* () {
+    const owner = yield* restrictionSpaceOwner(
+      database,
+      input.restriction.spaceId,
+      input.fallbackOwner,
+    )
+    const restricted = {
+      subjectKind: input.restriction.subject.kind,
+      subjectKey: subjectKey(input.restriction.subject),
+    }
+    yield* retractTaskFolderBindings(database, {
+      folderId: input.restriction.folderId,
+      taskFilter: (task) =>
+        restrictionNames(restricted, personRef(task.personId), owner),
+      status: "released",
+      retireEditCopies: true,
+      at: input.restriction.createdAt,
+    })
+  }).pipe(
+    Effect.mapError(
+      journalPersistence(
+        "Bindings for a restricted Folder could not be retracted.",
+      ),
+    ),
+  )
+
+type StreamSideEffects = {
+  readonly attachments: Map<
+    string,
+    {
+      readonly attachedBy: FolderAttachmentSet["attachedBy"]
+      readonly at: string
+    }
+  >
+  readonly restrictions: Map<
+    string,
+    {
+      readonly restriction: FolderRestrictionSet["restriction"]
+      readonly fallbackOwner: OwnerPrincipalRef
+    }
+  >
+}
 
 const applyEntry = (input: {
   readonly entry: JournalEntry
@@ -493,6 +642,7 @@ const applyEntry = (input: {
   readonly head: string | null
   readonly localComputerId: string | null
   readonly checksBase: boolean
+  readonly deferred?: StreamSideEffects
 }) =>
   Effect.gen(function* () {
     const { entry, content, database } = input
@@ -508,6 +658,11 @@ const applyEntry = (input: {
         FolderNamesSchema,
         "name",
       )(yield* contentOf(content, entry))
+      const effectiveAuthority = effectiveRegisteredAuthority({
+        role: value.role,
+        descriptor: value.descriptor,
+        source: value.source,
+      })
       const row = {
         folderId,
         spaceId: entry.scope.space.spaceId,
@@ -533,6 +688,12 @@ const applyEntry = (input: {
         revocationReceiptId: null,
         revokedAt: null,
         role: value.role,
+        authorityKind: effectiveAuthority.kind,
+        authorityComputerId:
+          effectiveAuthority.kind === "computer"
+            ? effectiveAuthority.computerId
+            : null,
+        remotesJson: null,
       }
       yield* database.db
         .insert(outerSpaceFolders)
@@ -615,7 +776,119 @@ const applyEntry = (input: {
       return input.head
     }
     if (entry.kind === FOLDER_ATTACHMENT_SET) {
-      yield* decodeWith(FolderAttachmentSetSchema, "attachment")(entry.value)
+      const value = yield* decodeWith(
+        FolderAttachmentSetSchema,
+        "attachment",
+      )(entry.value)
+      if (input.deferred !== undefined) {
+        input.deferred.attachments.set(value.spaceId, {
+          attachedBy: value.attachedBy,
+          at: entry.authoredAt,
+        })
+      } else if (value.attachedBy === null) {
+        yield* applyFolderDetachment(database, {
+          folderId,
+          spaceId: value.spaceId,
+          at: entry.authoredAt,
+        })
+      }
+      return input.head
+    }
+    if (entry.kind === FOLDER_RESTRICTION_SET) {
+      const value = yield* decodeWith(
+        FolderRestrictionSetSchema,
+        "restriction",
+      )(entry.value)
+      if (value.restriction.folderId !== folderId)
+        return yield* refuse(
+          "A Folder restriction belongs to the Folder stream it names.",
+        )
+      yield* applyFolderRestrictionRow(database, value.restriction)
+      const restrictionKey = `${value.restriction.subject.kind}\0${subjectKey(value.restriction.subject)}`
+      if (input.deferred !== undefined) {
+        input.deferred.restrictions.set(restrictionKey, {
+          restriction: value.restriction,
+          fallbackOwner: entry.writtenBy.owner,
+        })
+      } else if (value.restriction.status === "active") {
+        yield* retractRestrictedFolderBindings(database, {
+          restriction: value.restriction,
+          fallbackOwner: entry.writtenBy.owner,
+        })
+      }
+      return input.head
+    }
+    if (entry.kind === FOLDER_AUTHORITY_SET) {
+      const value = yield* decodeWith(
+        FolderAuthoritySetSchema,
+        "authority",
+      )(entry.value)
+      yield* database.db
+        .update(outerSpaceFolders)
+        .set({
+          authorityKind: value.authority.kind,
+          authorityComputerId:
+            value.authority.kind === "computer"
+              ? value.authority.computerId
+              : null,
+          ...(value.remotes === undefined
+            ? {}
+            : { remotesJson: JSON.stringify(value.remotes) }),
+        })
+        .where(eq(outerSpaceFolders.folderId, folderId))
+        .run()
+        .pipe(
+          Effect.mapError(
+            journalPersistence(
+              "A Folder authority change could not be folded.",
+            ),
+          ),
+        )
+      return input.head
+    }
+    if (entry.kind === FOLDER_REMOTES_SET) {
+      const value = yield* decodeWith(
+        FolderRemotesSetSchema,
+        "remotes",
+      )(entry.value)
+      yield* database.db
+        .update(outerSpaceFolders)
+        .set({
+          remotesJson: JSON.stringify(value.remotes),
+        })
+        .where(eq(outerSpaceFolders.folderId, folderId))
+        .run()
+        .pipe(
+          Effect.mapError(
+            journalPersistence("A Folder's remotes could not be folded."),
+          ),
+        )
+      return input.head
+    }
+    if (entry.kind === FOLDER_VERSION_BUNDLED) {
+      const value = yield* decodeWith(
+        FolderVersionBundledSchema,
+        "version bundle",
+      )(entry.value)
+      yield* database.db
+        .update(outerSpaceFolderVersions)
+        .set({
+          leadBundleJson: JSON.stringify(value.leadBundle),
+        })
+        .where(
+          and(
+            eq(outerSpaceFolderVersions.folderId, folderId),
+            eq(outerSpaceFolderVersions.versionId, value.versionId),
+          ),
+        )
+        .run()
+        .pipe(
+          Effect.mapError(
+            journalPersistence(
+              "A Folder version's Lead bundle could not be folded.",
+            ),
+          ),
+        )
       return input.head
     }
     return yield* refuse("A Folder stream carries only Folder kinds.")
@@ -650,6 +923,10 @@ const foldFolderStream = (input: {
     const held = yield* readFolderHeadRow(input.database, first.subject)
     const before = held?.versionId ?? null
     let head: string | null = null
+    const deferred: StreamSideEffects = {
+      attachments: new Map(),
+      restrictions: new Map(),
+    }
     for (const entry of stream)
       head = yield* applyEntry({
         entry,
@@ -658,7 +935,21 @@ const foldFolderStream = (input: {
         head,
         localComputerId: input.localComputerId,
         checksBase: false,
+        deferred,
       })
+    for (const [spaceId, state] of deferred.attachments)
+      if (state.attachedBy === null)
+        yield* applyFolderDetachment(input.database, {
+          folderId: first.subject,
+          spaceId,
+          at: state.at,
+        })
+    for (const { restriction, fallbackOwner } of deferred.restrictions.values())
+      if (restriction.status === "active")
+        yield* retractRestrictedFolderBindings(input.database, {
+          restriction,
+          fallbackOwner,
+        })
     if (
       yield* followFolderHeadObject(input.database, {
         owner: leadOwnerId(first.record.body.owner),
@@ -860,6 +1151,88 @@ export const folderAttachmentSetKind = defineJournalKind({
     value.attachedBy === null
       ? `Detached the Folder from Space ${value.spaceId}.`
       : `Attached the Folder to Space ${value.spaceId}.`,
+})
+
+export const folderRestrictionSetKind = defineJournalKind({
+  ...folderKind,
+  kind: FOLDER_RESTRICTION_SET,
+  consumer:
+    "Who is restricted from using the Folder on every computer holding its Space: applying a restriction withdraws active Task bindings and retires live edit copies for that subject everywhere, lifting it restores eligibility, and a person asks who was restricted and when.",
+  continuity: {
+    reader: "space-computers",
+    why: "Every computer holding the Space enforces Folder restrictions and lifts them, withdrawing bindings and edit copies, while the computer that changed the restriction is asleep.",
+  },
+  schema: FolderRestrictionSetSchema,
+  validate: ({ entry, value }) =>
+    entry.content.length === 0 &&
+    entry.changes.length === 0 &&
+    value.restriction.folderId === entry.subject
+      ? Effect.void
+      : refuse(
+          "A Folder restriction carries no content and names the Folder of its stream.",
+        ),
+  summary: ({ value }) =>
+    value.restriction.status === "active"
+      ? `Restricted access to the Folder (${value.restriction.subject.kind}).`
+      : `Lifted a restriction on the Folder (${value.restriction.subject.kind}).`,
+})
+
+export const folderAuthoritySetKind = defineJournalKind({
+  ...folderKind,
+  kind: FOLDER_AUTHORITY_SET,
+  consumer:
+    "Whether a Folder's canonical authority lives at the Lead (Synced), on one pinned computer (Direct), or at a Git remote, so every computer routes merges and custody hydration the same way.",
+  continuity: {
+    reader: "space-computers",
+    why: "Every computer holding the Space knows whether merges land at the Lead or route to a pinned computer while any peer is asleep.",
+  },
+  schema: FolderAuthoritySetSchema,
+  validate: ({ entry }) =>
+    entry.content.length === 0 && entry.changes.length === 0
+      ? Effect.void
+      : refuse("A Folder authority change carries no content."),
+  summary: ({ value }) =>
+    value.authority.kind === "lead"
+      ? "Switched the Folder to Synced (Lead authority)."
+      : value.authority.kind === "remote"
+        ? "Switched the Folder to Git remote authority."
+        : `Switched the Folder to Direct on computer ${value.authority.computerId}.`,
+})
+
+export const folderRemotesSetKind = defineJournalKind({
+  ...folderKind,
+  kind: FOLDER_REMOTES_SET,
+  consumer:
+    "Sanitized hosted VCS remote URLs (such as origin) for a Synced Folder so Task copies on every computer keep origin configured even when the originating computer is offline.",
+  continuity: {
+    reader: "space-computers",
+    why: "Every computer holding the Space configures origin in custody and Task copies without reaching the computer where the Folder was first added.",
+  },
+  schema: FolderRemotesSetSchema,
+  validate: ({ entry }) =>
+    entry.content.length === 0 && entry.changes.length === 0
+      ? Effect.void
+      : refuse("A Folder remotes update carries no content."),
+  summary: ({ value }) =>
+    `Updated the Folder's configured remotes (${value.remotes.length}).`,
+})
+
+export const folderVersionBundledKind = defineJournalKind({
+  ...folderKind,
+  kind: FOLDER_VERSION_BUNDLED,
+  consumer:
+    "The LeadContent bundle pointer (snapshot or delta chain step) for a VCS Folder version so any computer can hydrate custody from the Lead while other computers are offline.",
+  continuity: {
+    reader: "space-computers",
+    why: "Every computer holding the Space discovers the LeadContent bundle address of each VCS version without reaching the computer that authored it.",
+  },
+  schema: FolderVersionBundledSchema,
+  validate: ({ entry }) =>
+    entry.content.length === 0 && entry.changes.length === 0
+      ? Effect.void
+      : refuse("A Folder version bundle pointer carries no journal content."),
+  summary: ({ value }) =>
+    `Recorded ${value.leadBundle.kind} Lead bundle for version ${value.versionId}.`,
 })
 
 type FolderSharingState = {
@@ -1261,6 +1634,10 @@ export const folderKinds: ReadonlyArray<JournalKind> = [
   folderHandleSetKind,
   folderVersionRecordedKind,
   folderAttachmentSetKind,
+  folderRestrictionSetKind,
+  folderAuthoritySetKind,
+  folderRemotesSetKind,
+  folderVersionBundledKind,
   folderSyncedKind,
 ]
 
@@ -1279,12 +1656,23 @@ const ManagedVersionRecordSchema = Schema.Struct({
   }),
 })
 
-const decodeNamedVersion = Schema.decodeUnknownOption(
+const decodeManagedVersion = Schema.decodeUnknownOption(
   Schema.Union([
     Schema.Struct({ version: ManagedVersionRecordSchema }),
     Schema.Struct({ baseline: ManagedVersionRecordSchema }),
   ]),
 )
+
+function namedContentOf(value: FleetFactJsonValue): ReadonlyArray<string> {
+  const managed = decodeManagedVersion(value)
+  return Option.isSome(managed)
+    ? [
+        "version" in managed.value
+          ? managed.value.version.ref.providerRef.manifestAddress
+          : managed.value.baseline.ref.providerRef.manifestAddress,
+      ]
+    : []
+}
 
 type FolderHeadJournalKind =
   | typeof folderRegisteredKind
@@ -1293,6 +1681,10 @@ type FolderHeadJournalKind =
 type FolderMetadataJournalKind =
   | typeof folderRevokedKind
   | typeof folderAttachmentSetKind
+  | typeof folderRestrictionSetKind
+  | typeof folderAuthoritySetKind
+  | typeof folderRemotesSetKind
+  | typeof folderVersionBundledKind
 
 export function commitFolderStream<E, R>(input: {
   readonly folder: FolderHeadInput
@@ -1349,6 +1741,7 @@ export function commitFolderHead<E, R>(input: {
   readonly author: JournalAuthorInput
   readonly idempotencyKey: string
   readonly input: FleetFactJsonValue
+  readonly extraContent?: ReadonlyArray<string>
   readonly decide: Effect.Effect<
     {
       readonly value: FleetFactJsonValue
@@ -1377,13 +1770,7 @@ export function commitFolderHead<E, R>(input: {
       author: input.author,
       decide: Effect.gen(function* () {
         const decided = yield* input.decide
-        named = Option.toArray(
-          Option.map(decodeNamedVersion(decided.value), (named) =>
-            "version" in named
-              ? named.version.ref.providerRef.manifestAddress
-              : named.baseline.ref.providerRef.manifestAddress,
-          ),
-        )
+        named = namedContentOf(decided.value)
         return [
           {
             kind: input.kind,
@@ -1439,14 +1826,26 @@ export function commitFolderHead<E, R>(input: {
               FolderHeadUnreachable: () => Effect.succeed(null),
             }),
           )
-          yield* heads.advanceAfterCommit({
-            ...input.head,
-            entry: last.entryId,
-            kind: last.kind,
-            base,
-            parentVersionId: expected,
-            content: named,
-          })
+          yield* heads.advanceAfterCommit(
+            input.extraContent === undefined || input.extraContent.length === 0
+              ? {
+                  ...input.head,
+                  entry: last.entryId,
+                  kind: last.kind,
+                  base,
+                  parentVersionId: expected,
+                  content: named,
+                }
+              : {
+                  ...input.head,
+                  entry: last.entryId,
+                  kind: last.kind,
+                  base,
+                  parentVersionId: expected,
+                  content: named,
+                  opaqueContent: input.extraContent,
+                },
+          )
         }),
     })
   })
@@ -1478,19 +1877,39 @@ export function readFolderLocation(input: {
   readonly folderId: string
 }) {
   return Effect.gen(function* () {
-    const registration = (yield* readFolderEntries(input)).find(
+    const entries = yield* readFolderEntries(input)
+    const registration = entries.find(
       (entry) => entry.kind === FOLDER_REGISTERED && entry.stream !== null,
     )
     if (registration === undefined)
       return yield* refuse(`Folder ${input.folderId} has no registration.`)
-    const { source } = yield* decodeWith(
+    const registered = yield* decodeWith(
       FolderRegisteredSchema,
       "registration",
     )(registration.value)
+    let source = registered.source
+    let authority = effectiveRegisteredAuthority({
+      role: registered.role,
+      descriptor: registered.descriptor,
+      source: registered.source,
+    })
+    for (const entry of entries) {
+      if (entry.kind !== FOLDER_AUTHORITY_SET || entry.stream === null) continue
+      const changed = yield* decodeWith(
+        FolderAuthoritySetSchema,
+        "authority",
+      )(entry.value)
+      authority = changed.authority
+      if (changed.source !== undefined)
+        source = changed.source === null ? undefined : changed.source
+    }
     return {
       computerId:
-        source?.computerId ?? registration.writtenBy.computer.computerId,
-      source,
+        authority.kind === "computer"
+          ? authority.computerId
+          : (source?.computerId ?? registration.writtenBy.computer.computerId),
+      source: authority.kind === "computer" ? source : undefined,
+      authority,
     }
   })
 }

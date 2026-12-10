@@ -10,33 +10,18 @@ import {
   SqliteGatewayDatabase,
   type SqliteGatewayDatabaseService,
 } from "@outer/gate-adapters/sqlite"
-import { personRef } from "@outer/gate/contracts/context-identity"
 import {
-  FOLDER_CAPTURE_PEER_PATH,
-  FolderCapturePeerRequestSchema,
   type SpaceFolder,
   SpaceFolderSpaceIdSchema,
   type SpaceFolderVersion,
-  FOLDER_CAPTURE_SCHEMA_VERSION,
 } from "@outer/gate/contracts/space-folders"
 import { and, eq, inArray } from "drizzle-orm"
-import {
-  Cause,
-  Deferred,
-  Effect,
-  Duration,
-  Exit,
-  Option,
-  PubSub,
-  Schema,
-  Stream,
-} from "effect"
+import { Cause, Effect, Duration, Exit, Option, Schema } from "effect"
 import {
   outerFolderCommitOperationItems,
   outerFolderCommitOperations,
 } from "#outer/database/space-folder-schema"
 import { AttemptWakes } from "#outer/execution-host/attempt-wakes"
-import { askComputer } from "#outer/fleet/computer-peer-request"
 import { ComputerAvailability } from "#outer/fleet/computer-availability"
 import { folderComputerOf } from "#outer/folders/folder-computer"
 import { LocalComputerIdentity } from "#outer/computers/local-computer-identity"
@@ -49,7 +34,7 @@ import {
   SpaceFolderRepository,
   type SpaceFolderRepositoryApi,
 } from "#outer/folders/repository"
-import { openFolderHeadHub } from "#outer/folders/folder-head-changes"
+import { startCaptureRemoteFolder } from "#outer/folders/peer-folder-capture"
 import { folderHeadWriterComputer } from "#outer/folders/folder-head-objects"
 import { SpaceFolderRuntimeService } from "#outer/folders/service"
 import { LeadClients } from "#outer/lead/lead-client"
@@ -58,8 +43,6 @@ import {
   folderVersionNotHere,
 } from "#outer/task/invocation/start-refusal"
 
-const HOLDER_HEAD_WAIT_MILLIS = 1_000
-const FOLDER_CAPTURE_WAIT_MILLIS = 60_000
 const HEAD_ANCESTRY_READ = 64
 
 export type FolderServices = {
@@ -209,186 +192,12 @@ const folderCustodyHere = (
     }
   })
 
-type FolderCaptureAsks = {
-  readonly inFlight: Map<string, Deferred.Deferred<void>>
-  readonly joined: Map<string, Deferred.Deferred<void>>
-}
-
-const folderCaptureAsks = new WeakMap<object, FolderCaptureAsks>()
-
-const asksOf = (services: FolderServices) => {
-  const existing = folderCaptureAsks.get(services.database.db)
-  if (existing !== undefined) return existing
-  const created: FolderCaptureAsks = {
-    inFlight: new Map(),
-    joined: new Map(),
-  }
-  folderCaptureAsks.set(services.database.db, created)
-  return created
-}
-
 const activePairs = (services: FolderServices) =>
   services.pairings
     .listActivePairedComputers()
     .pipe(
       Effect.map((pairs) => pairs.filter((pair) => pair.revokedAt === null)),
     )
-
-const foldersOnAnotherComputer = (services: FolderServices, spaceId: string) =>
-  Effect.gen(function* () {
-    if (Option.isNone(services.runtime)) return []
-    const runtime = services.runtime.value
-    const held = yield* services.folders.folderRecords(
-      Schema.decodeUnknownSync(SpaceFolderSpaceIdSchema)(spaceId),
-    )
-    return yield* Effect.filter(
-      held.map((entry) => entry.folder),
-      (folder) =>
-        runtime
-          .folderOnThisComputer(folder.folderId)
-          .pipe(Effect.map((folderPath) => folderPath === null)),
-    )
-  }).pipe(
-    Effect.orElseSucceed((): ReadonlyArray<SpaceFolder> => []),
-    Effect.withSpan("task.invocation.folder.elsewhere"),
-  )
-
-const headReachesHere = (
-  services: FolderServices,
-  folderPath: SpaceFolder,
-  ordinal: number,
-) =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const located = yield* services.folders.folderHead(folderPath.folderId)
-      const headHere = services.folders
-        .head(located.ownerPrincipal, folderPath.folderId)
-        .pipe(Effect.map((head) => head.ref.ordinal >= ordinal))
-      if (yield* headHere) return
-      const changes = yield* PubSub.subscribe(
-        yield* openFolderHeadHub(services.database),
-      )
-      while (!(yield* headHere)) yield* PubSub.take(changes)
-    }),
-  )
-
-const capturedByComputer = (
-  services: FolderServices,
-  input: {
-    readonly folder: SpaceFolder
-    readonly personId: string
-    readonly computerId: string
-    readonly computerName: string
-  },
-) =>
-  Effect.gen(function* () {
-    const reply = yield* askComputer({
-      person: personRef(input.personId),
-      computerId: input.computerId,
-      computerName: input.computerName,
-      path: FOLDER_CAPTURE_PEER_PATH,
-      body: JSON.stringify(
-        yield* Schema.encodeEffect(FolderCapturePeerRequestSchema)({
-          schemaVersion: FOLDER_CAPTURE_SCHEMA_VERSION,
-          folderId: input.folder.folderId,
-        }),
-      ),
-      request: "folder-capture.request",
-      reply: "folder-capture.reply",
-      timeout: HOLDER_HEAD_WAIT_MILLIS,
-      replyTimeout: FOLDER_CAPTURE_WAIT_MILLIS,
-    })
-    if (reply.kind === "captured")
-      yield* headReachesHere(services, input.folder, reply.headOrdinal)
-    if (reply.kind === "refused")
-      yield* Effect.logInfo(
-        `${input.computerName} did not record ${input.folder.displayName} when asked: ${reply.message}`,
-        { folderId: input.folder.folderId },
-      )
-  }).pipe(
-    Effect.raceFirst(
-      Option.isNone(services.availability)
-        ? Effect.never
-        : services.availability.value.wentAway.pipe(
-            Stream.filter((computerId) => computerId === input.computerId),
-            Stream.runHead,
-            Effect.asVoid,
-          ),
-    ),
-    Effect.timeoutOption(FOLDER_CAPTURE_WAIT_MILLIS),
-    Effect.catch((cause) =>
-      Effect.logInfo(
-        `A Task starts from this computer's newest version of ${input.folder.displayName}: ${input.computerName} did not record it in time.`,
-        { folderId: input.folder.folderId, cause },
-      ),
-    ),
-    Effect.asVoid,
-  )
-
-const askComputersToCapture = (
-  services: FolderServices,
-  folderPath: SpaceFolder,
-  computerKey: ComputerKeyService["Service"],
-) =>
-  Effect.gen(function* () {
-    const pairs = yield* activePairs(services)
-    const peers = [
-      ...new Map(pairs.map((pair) => [pair.peer.computerId, pair])).values(),
-    ]
-    const gone = Option.isNone(services.availability)
-      ? new Set<string>()
-      : yield* services.availability.value.away(
-          peers.map((pair) => pair.peer.computerId),
-        )
-    yield* Effect.forEach(
-      peers.filter((pair) => !gone.has(pair.peer.computerId)),
-      (pair) =>
-        capturedByComputer(services, {
-          folder: folderPath,
-          personId: pair.personId,
-          computerId: pair.peer.computerId,
-          computerName: pair.peer.displayName,
-        }),
-      { concurrency: "unbounded", discard: true },
-    )
-  }).pipe(
-    Effect.withSpan("task.invocation.folder.capture_asked", {
-      attributes: { folderId: folderPath.folderId },
-    }),
-    Effect.provideService(ComputerKeyService, computerKey),
-    Effect.provideService(SqliteGatewayDatabase, services.database),
-    Effect.provideService(LocalComputerIdentity, services.localComputer),
-    Effect.provideService(OuterComputerPairingRepository, services.pairings),
-  )
-
-const askInFlight = (
-  services: FolderServices,
-  folderPath: SpaceFolder,
-  computerKey: ComputerKeyService["Service"],
-) =>
-  Effect.gen(function* () {
-    const { inFlight } = asksOf(services)
-    const existing = inFlight.get(folderPath.folderId)
-    if (existing !== undefined) return existing
-    const finished = Deferred.makeUnsafe<void>()
-    inFlight.set(folderPath.folderId, finished)
-    yield* askComputersToCapture(services, folderPath, computerKey).pipe(
-      Effect.catchCause((cause) =>
-        Effect.logWarning(
-          "Asking the other computers to record a folder failed.",
-          { folderId: folderPath.folderId, cause: Cause.pretty(cause) },
-        ),
-      ),
-      Effect.ensuring(
-        Effect.suspend(() => {
-          inFlight.delete(folderPath.folderId)
-          return Deferred.succeed(finished, undefined)
-        }),
-      ),
-      Effect.forkDetach,
-    )
-    return finished
-  })
 
 const FOLDER_ASKED_AGAIN = Duration.seconds(30)
 
@@ -408,23 +217,6 @@ const askAgainLater = (services: FolderServices) =>
     )
   })
 
-const asksThatWake = new WeakSet<Deferred.Deferred<void>>()
-
-const wakeWhenAskEnds = (
-  services: FolderServices,
-  ask: Deferred.Deferred<void>,
-) =>
-  Effect.suspend(() => {
-    if (Option.isNone(services.wakes) || asksThatWake.has(ask))
-      return Effect.void
-    asksThatWake.add(ask)
-    return Deferred.await(ask).pipe(
-      Effect.andThen(services.wakes.value.wake(["space"])),
-      Effect.forkDetach,
-      Effect.asVoid,
-    )
-  })
-
 const folderComputer = (services: FolderServices, folderPath: SpaceFolder) =>
   folderComputerOf({
     folders: services.folders,
@@ -432,46 +224,47 @@ const folderComputer = (services: FolderServices, folderPath: SpaceFolder) =>
     folderId: folderPath.folderId,
   })
 
-const capturedAtItsComputer = (
+const neededStartFolders = (
+  services: FolderServices,
+  folderPath: SpaceFolder,
+  startsIn: SpaceFolder | undefined,
+) =>
+  spaceFoldersOf(services, folderPath).pipe(
+    Effect.map((spaceFolders) =>
+      startsIn === undefined ||
+      spaceFolders.some((held) => held.folderId === startsIn.folderId)
+        ? spaceFolders
+        : [...spaceFolders, startsIn],
+    ),
+  )
+
+const refreshStartFoldersAsync = (
   services: FolderServices,
   input: {
-    readonly attemptId: string
-    readonly spaceId: string
+    readonly folder: SpaceFolder
+    readonly startsIn: SpaceFolder | undefined
   },
 ) =>
   Effect.gen(function* () {
-    if (Option.isNone(services.computerKey)) return
-    const { joined } = asksOf(services)
-    const keyOf = (folderPath: SpaceFolder) =>
-      `${input.attemptId}\u0000${folderPath.folderId}`
-    const elsewhere = yield* foldersOnAnotherComputer(services, input.spaceId)
-    for (const folderPath of elsewhere) {
-      const ask =
-        joined.get(keyOf(folderPath)) ??
-        (yield* askInFlight(services, folderPath, services.computerKey.value))
-      joined.set(keyOf(folderPath), ask)
-      const finished = yield* Deferred.await(ask).pipe(
-        Effect.timeoutOption(HOLDER_HEAD_WAIT_MILLIS),
-        Effect.withSpan("task.invocation.folder.capture_wait", {
-          attributes: { attemptId: input.attemptId },
-        }),
-      )
-      if (Option.isNone(finished)) {
-        yield* wakeWhenAskEnds(services, ask)
-        yield* folderVersionNotHere({
-          folder: folderPath.displayName,
-          ...(yield* pairedComputerWait(
-            services.pairings,
-            services.database,
-            yield* folderComputer(services, folderPath).pipe(
-              Effect.orElseSucceed(() => null),
-            ),
-          )),
-          away: false,
-        })
-      }
+    if (Option.isNone(services.runtime) || Option.isNone(services.computerKey))
+      return
+    const runtime = services.runtime.value
+    const peerCapture = {
+      folders: services.folders,
+      localComputer: services.localComputer,
+      database: services.database,
+      pairings: Option.some(services.pairings),
+      availability: services.availability,
+      computerKey: services.computerKey,
+      folderOnThisComputer: runtime.folderOnThisComputer,
     }
-    for (const folderPath of elsewhere) joined.delete(keyOf(folderPath))
+    const needed = yield* neededStartFolders(
+      services,
+      input.folder,
+      input.startsIn,
+    )
+    for (const held of needed)
+      yield* startCaptureRemoteFolder(peerCapture, held.folderId)
   })
 
 const spaceFoldersOf = (services: FolderServices, folderPath: SpaceFolder) =>
@@ -498,9 +291,9 @@ export const newestFoldersHere = (
   Effect.gen(function* () {
     const paired = (yield* activePairs(services)).length > 0
     if (paired && input.attemptId !== undefined)
-      yield* capturedAtItsComputer(services, {
-        attemptId: input.attemptId,
-        spaceId: input.folder.spaceId,
+      yield* refreshStartFoldersAsync(services, {
+        folder: input.folder,
+        startsIn: input.startsIn,
       })
     yield* folderCustodyHere(services, {
       taskId: input.taskId,

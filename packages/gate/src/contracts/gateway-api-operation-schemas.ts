@@ -160,6 +160,13 @@ import {
   ProductPluginLifecycleSnapshotSchema,
 } from "@outer/gate/contracts/product-plugin-lifecycle"
 import {
+  FolderAuthoritySetResultSchema,
+  FolderMirrorBindResultSchema,
+  FolderMirrorInspectResultSchema,
+  FolderMirrorsListResultSchema,
+  FolderMirrorSyncResultSchema,
+  FolderMirrorUnbindResultSchema,
+  FolderMirrorUpdateResultSchema,
   IssueFolderFetchGrantResultSchema,
   SpaceFolderKindListResultSchema,
   SpaceFolderListResultSchema,
@@ -842,6 +849,27 @@ export const GATEWAY_API_ENVELOPE_RESPONSE_COMPONENT_SCHEMAS =
     InternalSpaceFolderResponse: gatewayApiDataEnvelope(SpaceFolderSchema),
     InternalSpaceFolderSharingResponse: gatewayApiDataEnvelope(
       SpaceFolderSharingSchema,
+    ),
+    InternalFolderMirrorsListResponse: gatewayApiDataEnvelope(
+      FolderMirrorsListResultSchema,
+    ),
+    InternalFolderMirrorInspectResponse: gatewayApiDataEnvelope(
+      FolderMirrorInspectResultSchema,
+    ),
+    InternalFolderMirrorBindResponse: gatewayApiDataEnvelope(
+      FolderMirrorBindResultSchema,
+    ),
+    InternalFolderMirrorUnbindResponse: gatewayApiDataEnvelope(
+      FolderMirrorUnbindResultSchema,
+    ),
+    InternalFolderMirrorUpdateResponse: gatewayApiDataEnvelope(
+      FolderMirrorUpdateResultSchema,
+    ),
+    InternalFolderMirrorSyncResponse: gatewayApiDataEnvelope(
+      FolderMirrorSyncResultSchema,
+    ),
+    InternalFolderAuthoritySetResponse: gatewayApiDataEnvelope(
+      FolderAuthoritySetResultSchema,
     ),
     InternalSpaceFolderRestrictionResponse: gatewayApiDataEnvelope(
       SpaceFolderRestrictionSchema,

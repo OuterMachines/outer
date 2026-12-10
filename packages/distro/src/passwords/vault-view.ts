@@ -6,13 +6,14 @@ import {
   type PasswordRemoveResult,
   type PasswordSaveCommand,
   type PasswordTokenSaveCommand,
+  passwordApprovalOf,
   passwordScopeOf,
   type VaultPlace,
   type VaultView,
 } from "@outer/gate/contracts/passwords"
 import { isAccountSpace } from "@outer/gate/contracts/space-rules"
 import { SqliteGatewayDatabase } from "@outer/gate-adapters/sqlite"
-import { Effect, Option, Redacted } from "effect"
+import { Effect, Option, Redacted, type Types } from "effect"
 import { KEYCHAIN_NOT_REACHABLE } from "#outer/passwords/vault"
 import { PasswordRefused, PasswordVault } from "#outer/passwords/vault-service"
 import { accountSpaceOf } from "#outer/plugins/account-space"
@@ -129,8 +130,35 @@ export function vaultView(personId: string) {
           ]
     const account = fromSpaces.filter((place) => place.kind === "account")
     const others = fromSpaces.filter((place) => place.kind !== "account")
+    const externalPlaces: Array<VaultPlace> = []
+    for (const space of spaces) {
+      if (space.kind === "account") continue
+      const snapshots = yield* vault.externalSnapshots({
+        personId,
+        spaceId: space.id,
+      })
+      for (const snapshot of snapshots) {
+        const externalPlace: Types.Mutable<VaultPlace> = {
+          spaceId: space.id,
+          kind: "external",
+          owned: space.owned,
+          shared: false,
+          available: snapshot.status === "ready",
+          passwords: snapshot.passwords.map((password) => password.entry),
+          sourceId: snapshot.handle.sourceId,
+          sourceDisplayName: snapshot.handle.displayName,
+          sourceStatus: snapshot.status,
+          writable: snapshot.writable,
+        }
+        if (snapshot.vault !== undefined)
+          externalPlace.sourceVault = snapshot.vault
+        if (snapshot.reason !== undefined)
+          externalPlace.sourceReason = snapshot.reason
+        externalPlaces.push(externalPlace)
+      }
+    }
     return {
-      places: [...account, ...keychainPlace, ...others],
+      places: [...account, ...keychainPlace, ...others, ...externalPlaces],
     } satisfies VaultView
   })
 }
@@ -179,8 +207,11 @@ export function savePassword(input: {
       kind: input.command.kind,
       scope: passwordScopeOf(input.command),
       secret: Redacted.make(input.command.password),
-      fields: Redacted.make({}),
+      fields: Redacted.make(input.command.fieldValues ?? {}),
       name: input.command.name,
+      ...passwordApprovalOf(input.command),
+      sourceId: input.command.sourceId,
+      personId: input.personId,
     })
   }).pipe(
     Effect.tap(() =>

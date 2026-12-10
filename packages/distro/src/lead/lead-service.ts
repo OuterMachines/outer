@@ -5,8 +5,10 @@ import {
   LEAD_HOLDER_GRACE_MS,
   LeadHandoffSchema,
   LEAD_CONNECTION_KEY_PREFIX,
+  leadComputerOfStatusKey,
   leadConnectionKey,
   leadFolderOfHeadKey,
+  leadSpaceOfRulesKey,
   leadTaskOfHolderKey,
   type LeadWrite,
   LEAD_MAX_JSON_DEPTH,
@@ -47,6 +49,7 @@ import {
   LeadRecordIdClearSchema,
   LeadSpaceRulesClearSchema,
   LeadStatementClearSchema,
+  LeadStatusOffersClearSchema,
   leadTaskOfCarryKey,
 } from "@outer/gate/contracts/lead-clear"
 import {
@@ -291,6 +294,9 @@ const TAIL_IDS_AT_ONCE = 256
 const movingMessage = (to: string) =>
   `This lead is handing the lead to ${to}; send it there.`
 const decodeAccess = Schema.decodeUnknownOption(LeadSpaceRulesClearSchema)
+const decodeStatusOffers = Schema.decodeUnknownOption(
+  LeadStatusOffersClearSchema,
+)
 
 const decodeRecordAsked = Schema.decodeUnknownEffect(LeadRecordSchema)
 const decodeRecordId = Schema.decodeUnknownOption(LeadRecordIdClearSchema)
@@ -1039,21 +1045,23 @@ export const leadLayer = Layer.effect(
         }
         if (body.space !== null && !ownersComputer) {
           const rules = yield* objectNow(owner, leadSpaceRulesKey(body.space))
-          const access = decodeAccess(rules.value)
-          if (
-            Option.isSome(access) &&
-            !sameLeadOwner(access.value.access.owner, body.owner) &&
-            !access.value.access.members.some((member) =>
-              sameLeadOwner(member, body.owner),
+          if (rules.value !== null) {
+            const access = decodeAccess(rules.value)
+            if (
+              Option.isNone(access) ||
+              (!sameLeadOwner(access.value.access.owner, body.owner) &&
+                !access.value.access.members.some((member) =>
+                  sameLeadOwner(member, body.owner),
+                ))
             )
-          )
-            return Option.some<{
-              readonly reason: LeadSetAsideReason
-              readonly message: string
-            }>({
-              reason: "not_permitted_in_space",
-              message: `${body.author} is not one of the owner's computers and its owner may not write in Space ${body.space}.`,
-            })
+              return Option.some<{
+                readonly reason: LeadSetAsideReason
+                readonly message: string
+              }>({
+                reason: "not_permitted_in_space",
+                message: `${body.author} is not one of the owner's computers and its owner may not write in Space ${body.space}.`,
+              })
+          }
         }
         return Option.none()
       })
@@ -1537,12 +1545,20 @@ export const leadLayer = Layer.effect(
       Effect.gen(function* () {
         if (body.key.startsWith(LEAD_CONNECTION_KEY_PREFIX)) {
           const self = yield* selfId
-          return body.author === self
-            ? undefined
-            : refuseWrite(
-                "not_permitted",
-                "Only the lead writes its own statements.",
-              )
+          if (body.author !== self)
+            return refuseWrite(
+              "not_permitted",
+              "Only the lead writes its own statements.",
+            )
+          if (
+            body.value !== null &&
+            Option.isNone(decodeConnectionStatement(body.value))
+          )
+            return refuseWrite(
+              "invalid",
+              "A connection statement must carry a valid lead connection statement.",
+            )
+          return undefined
         }
         const taskId = leadTaskOfHolderKey(body.key)
         if (taskId === undefined) return undefined
@@ -1869,6 +1885,23 @@ export const leadLayer = Layer.effect(
                     `The lead does not hold the record ${announced.value.entry} that announces the version this head names; the head follows it.`,
                   )
               }
+              if (
+                leadSpaceOfRulesKey(body.key) !== undefined &&
+                Option.isNone(decodeAccess(body.value))
+              )
+                return refuseWrite(
+                  "invalid",
+                  "A Space's rules object must name its owner and member access list.",
+                )
+              if (
+                leadComputerOfStatusKey(body.key) !== undefined &&
+                body.value !== null &&
+                Option.isNone(decodeStatusOffers(body.value))
+              )
+                return refuseWrite(
+                  "invalid",
+                  "A computer's status object must name the services it offers.",
+                )
               const carried = yield* carryGuard(owner, body, policy.keepsFiles)
               if (carried !== undefined) return carried
               if (!(yield* authorLive(body, signature.keyId, [])))

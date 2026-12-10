@@ -7,7 +7,7 @@ import {
   type TaskCopyRepository,
   TaskCopyRefused,
 } from "#holo/copy/task-copy-git"
-import { mergeLines } from "#holo/line-merge"
+import { LINE_MERGE_BYTES_MAX, mergeLines } from "#holo/line-merge"
 import { removeTaskCopyEntry, taskCopyEntry } from "#holo/copy/substrate"
 import { Effect, FileSystem, Option, Path } from "effect"
 
@@ -119,6 +119,47 @@ export function carriedBaseTree<E, R>(input: {
       changed(toTree),
     ])
     const movedAt = new Map(moved.map((entry) => [entry.path, entry]))
+    const candidateOids = [
+      ...new Set(
+        edited.flatMap((entry) => {
+          const beside = movedAt.get(entry.path)
+          if (
+            beside === undefined ||
+            entry.to.oid === beside.to.oid ||
+            ![entry.to.mode, beside.to.mode].every((mode) =>
+              LINE_MERGED_MODES.has(mode),
+            )
+          )
+            return []
+          return [
+            ...(entry.from.mode === ABSENT_MODE ? [] : [entry.from.oid]),
+            entry.to.oid,
+            beside.to.oid,
+          ]
+        }),
+      ),
+    ]
+    const blobSizes = new Map<string, number>()
+    if (candidateOids.length > 0) {
+      const checked = (yield* input.git({
+        args: [
+          ...inCustody,
+          "cat-file",
+          "--batch-check=%(objecttype) %(objectsize)",
+        ],
+        stdin: new TextEncoder().encode(`${candidateOids.join("\n")}\n`),
+      })).split("\n")
+      candidateOids.forEach((oid, index) => {
+        const [kind, rawSize] = (checked[index] ?? "").split(" ")
+        const size = Number.parseInt(rawSize ?? "", 10)
+        if (kind === "blob" && Number.isSafeInteger(size))
+          blobSizes.set(oid, size)
+      })
+    }
+    const withinLineMergeLimit = (oid: string) => {
+      const size = blobSizes.get(oid)
+      return size !== undefined && size <= LINE_MERGE_BYTES_MAX
+    }
     const blob = (oid: string) =>
       input.gitBytes([...inCustody, "cat-file", "blob", oid])
     const lines: Array<string> = []
@@ -133,9 +174,17 @@ export function carriedBaseTree<E, R>(input: {
         continue
       }
       if (
+        entry.to.oid === beside.to.oid ||
         ![entry.to.mode, beside.to.mode].every((mode) =>
           LINE_MERGED_MODES.has(mode),
         )
+      )
+        continue
+      if (
+        (entry.from.mode !== ABSENT_MODE &&
+          !withinLineMergeLimit(entry.from.oid)) ||
+        !withinLineMergeLimit(entry.to.oid) ||
+        !withinLineMergeLimit(beside.to.oid)
       )
         continue
       const merged = mergeLines({

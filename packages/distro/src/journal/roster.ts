@@ -68,6 +68,7 @@ import {
   taskCommandKind,
   taskRestedRetentionKind,
 } from "#outer/task/commands/task-command-kind"
+import { passwordPolicyKind } from "#outer/passwords/password-policy"
 import { passwordUsedKind } from "#outer/passwords/password-used"
 import { credentialCustodyKinds } from "#outer/fleet/space-credential-fact-admission"
 import { lendKinds } from "#outer/plugins/account-lend-kinds"
@@ -104,6 +105,7 @@ const journalKindRoster: ReadonlyArray<JournalKind> = [
   taskReadKind,
   taskCommandKind,
   taskRestedRetentionKind,
+  passwordPolicyKind,
   passwordUsedKind,
   ...credentialCustodyKinds,
   ...lendKinds,

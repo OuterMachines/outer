@@ -391,6 +391,12 @@ export const firstPartyProtocolInventory: ReadonlyArray<ProtocolInventoryClassif
           "Images a service makes become files in the calling Task's folder.",
       },
       {
+        protocolId: "outer.password-source",
+        disposition: "preserve",
+        reason:
+          "External password sources supply credential metadata and on-demand secret reads/writes into Outer's PasswordVault.",
+      },
+      {
         protocolId: "outer.trigger",
         disposition: "rebind-to-task",
         reason: "Triggers create Tasks instead of sessions or runs.",

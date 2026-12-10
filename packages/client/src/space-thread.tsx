@@ -1804,23 +1804,54 @@ const SpaceThreadAskChoices = ({
     ask.answerRefused,
   )
   const [sent, setSent] = useState<SpaceThreadAskAnswer>()
+  const [touchIdError, setTouchIdError] = useState<string>()
+  const [verifyingTouchId, setVerifyingTouchId] = useState(false)
   const answer =
     ask.answer ??
     (asked.pending || asked.delivery !== undefined ? sent : undefined)
+  const error = touchIdError ?? asked.error
+  const chooseOption = (optionId: string) => {
+    setTouchIdError(undefined)
+    const verifyTouchId =
+      optionId === "approve" &&
+      ask.interactionRequestId.startsWith("passwords-use:")
+        ? installedDesktopShellBridge()?.verifyTouchId
+        : undefined
+    if (verifyTouchId === undefined) {
+      setSent({ kind: "choice", optionId })
+      asked.send({ optionId })
+      return
+    }
+    setVerifyingTouchId(true)
+    void verifyTouchId("approve use of a protected saved password")
+      .then((result) => {
+        setVerifyingTouchId(false)
+        if (result.status === "cancelled") {
+          setTouchIdError(
+            result.message ?? "Touch ID verification was cancelled.",
+          )
+          return
+        }
+        setSent({ kind: "choice", optionId })
+        asked.send({ optionId })
+      })
+      .catch(() => {
+        setVerifyingTouchId(false)
+        setTouchIdError("Touch ID verification could not finish.")
+      })
+  }
   return (
     <SpaceThreadAskChoicesView
       question={message.body}
       questionContent={<SpaceThreadAskQuestion message={message} ask={ask} />}
       ask={ask}
       {...(answer === undefined ? {} : { answer })}
-      pending={asked.pending}
-      {...(asked.error === undefined ? {} : { error: asked.error })}
+      pending={asked.pending || verifyingTouchId}
+      {...(error === undefined ? {} : { error })}
       awaiting={asked.delivery === "awaiting"}
-      onChoose={(optionId) => {
-        setSent({ kind: "choice", optionId })
-        asked.send({ optionId })
-      }}
+      onChoose={chooseOption}
       onAnswer={(ownAnswer) => {
+        setTouchIdError(undefined)
         setSent({ kind: "own_words", text: ownAnswer })
         asked.send({ ownAnswer })
       }}

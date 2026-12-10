@@ -15,6 +15,7 @@ export const COMPUTER_SERVICE_NAMES = [
   "storage-measure",
   "folder-bundle",
   "folder-commits",
+  "folder-mirrors",
   "served-port",
   "call-media",
   "password-check",

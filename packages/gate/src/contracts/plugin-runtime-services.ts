@@ -85,6 +85,7 @@ export const PluginRuntimeProviderKindSchema = Schema.Union([
   Schema.Literal("place"),
   Schema.Literal("transcription"),
   Schema.Literal("image"),
+  Schema.Literal("passwordSource"),
   Schema.Literal("processor"),
   Schema.Literal("evidenceSearchProvider"),
   Schema.Literal("managedApp"),
@@ -228,6 +229,7 @@ const PLUGIN_PROVIDER_CAPABILITY_TYPE_VALUES = [
   "model_catalog",
   "model_graph_provider",
   "model_provider",
+  "password_source",
   "price_table",
   "processor",
   "folder_kind_provider",
@@ -542,6 +544,15 @@ export const PluginProviderContributionSchema = Schema.StructWithRest(
     )
     if (invalidImageService) {
       return "Image provider capabilities must declare imageServiceId"
+    }
+    const invalidPasswordSource = capabilities.find(
+      (provide) =>
+        provide.type === "password_source" &&
+        (typeof provide.passwordSourceId !== "string" ||
+          provide.passwordSourceId.trim().length === 0),
+    )
+    if (invalidPasswordSource) {
+      return "Password source provider capabilities must declare passwordSourceId"
     }
     const invalidToolUi = capabilities.find(
       (provide) =>

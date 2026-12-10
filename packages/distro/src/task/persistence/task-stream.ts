@@ -71,6 +71,7 @@ import {
   type TaskRow,
   type TaskRowPlacement,
 } from "#outer/execution-core/task-rows"
+import { retractTaskFolderBindings } from "#outer/folders/task-folder-bindings"
 import { taskRows } from "#outer/execution-core/task-row-schema"
 import {
   executionAttempts,
@@ -1874,19 +1875,30 @@ function foldTaskSteps(input: {
       write,
     })
     if (place === "absent") return
-    if (
-      record.settlement?.lifecycle === "terminal" &&
-      record.settlement.terminalOutcome?.kind === "canceled"
-    )
-      yield* endAttemptsLeftOpenOnCanceledTasks(input.database, [
-        input.taskId,
-      ]).pipe(
+    if (record.settlement?.lifecycle === "terminal") {
+      if (record.settlement.terminalOutcome?.kind === "canceled")
+        yield* endAttemptsLeftOpenOnCanceledTasks(input.database, [
+          input.taskId,
+        ]).pipe(
+          Effect.mapError(
+            journalPersistence(
+              "The canceled Task's Attempts that ran elsewhere could not be ended here.",
+            ),
+          ),
+        )
+      yield* retractTaskFolderBindings(input.database, {
+        taskId: input.taskId,
+        status: "released",
+        retireEditCopies: true,
+        at: record.updatedAt,
+      }).pipe(
         Effect.mapError(
           journalPersistence(
-            "The canceled Task's Attempts that ran elsewhere could not be ended here.",
+            "The settled Task's Folder bindings and edit copies could not be released here.",
           ),
         ),
       )
+    }
     yield* stamp
     const projected = yield* projectRequestTask({
       rebuilding: input.fromAdmission,

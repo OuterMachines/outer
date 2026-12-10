@@ -1,7 +1,12 @@
 import { TASK_TEMPORARY } from "#outer/folders/copy-on-edit/task-folder"
-import { and, asc, eq, gt, lte, or } from "drizzle-orm"
+import { folderUses } from "#outer/folders/copy-on-edit/schema"
+import { and, asc, eq, gt, isNull, lte, or } from "drizzle-orm"
 import { Cause, Clock, Effect, Exit, Option, Schedule } from "effect"
 import { makeStoredValues } from "#outer/execution-core/stored-values"
+import {
+  outerFolderWriterLeases,
+  outerTaskFolderBindings,
+} from "#outer/database/space-folder-schema"
 import { outerTaskPrivateStateRetirements } from "#outer/database/task-schema"
 import { afterGatewayStarted } from "#outer/runtime/gateway-started"
 import { RETIREMENT_BATCH } from "#outer/folders/service/shared"
@@ -73,7 +78,40 @@ export function makeFolderRuntimeRetirement(scope: FolderRuntimeTreesScope) {
       Effect.gen(function* () {
         if (yield* fileSystem.exists(yield* taskFolders.folderOf(taskId)))
           return true
-        return (yield* taskValues.keys(taskId)).length > 0
+        if ((yield* taskValues.keys(taskId)).length > 0) return true
+        const activeBinding = yield* database.db
+          .select({ bindingId: outerTaskFolderBindings.bindingId })
+          .from(outerTaskFolderBindings)
+          .where(
+            and(
+              eq(outerTaskFolderBindings.taskId, taskId),
+              eq(outerTaskFolderBindings.status, "active"),
+            ),
+          )
+          .limit(1)
+          .get()
+        if (activeBinding !== undefined) return true
+        const activeLease = yield* database.db
+          .select({ leaseId: outerFolderWriterLeases.leaseId })
+          .from(outerFolderWriterLeases)
+          .where(
+            and(
+              eq(outerFolderWriterLeases.taskId, taskId),
+              eq(outerFolderWriterLeases.status, "active"),
+            ),
+          )
+          .limit(1)
+          .get()
+        if (activeLease !== undefined) return true
+        const liveCopy = yield* database.db
+          .select({ copyId: folderUses.copyId })
+          .from(folderUses)
+          .where(
+            and(eq(folderUses.taskId, taskId), isNull(folderUses.retiredAt)),
+          )
+          .limit(1)
+          .get()
+        return liveCopy !== undefined
       })
 
     const retireSettled = (taskId: string) =>

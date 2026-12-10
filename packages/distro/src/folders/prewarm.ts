@@ -28,7 +28,7 @@ type PrewarmCandidate = Pick<
 
 type PrewarmReads = Pick<
   SpaceFolderRepositoryApi,
-  "list" | "listAttached" | "assertFetchAuthorized" | "head"
+  "list" | "listAttached" | "assertFetchAuthorized" | "head" | "getVersion"
 >
 
 const ownFolderOf = (spaceId: string, folder: PrewarmCandidate) =>
@@ -125,9 +125,13 @@ export const prewarmFolderTrusted = (input: {
     return true
   }).pipe(Effect.orElseSucceed(() => false))
 
-type PrewarmFiles = Pick<SpaceFolderRuntimeServiceApi, "versionHoldsFile">
+type PrewarmFiles = Pick<
+  SpaceFolderRuntimeServiceApi,
+  "versionHoldsFile" | "versionOnThisComputer" | "bringVersionHere"
+>
 
 const PREWARM_SCRIPT_ANSWERS_KEPT = 256
+const MAX_PRIOR_PREWARM_VERSIONS = 8
 
 const prewarmScriptAnswers = new Map<string, boolean>()
 
@@ -140,46 +144,93 @@ const rememberPrewarmScript = (key: string, holds: boolean) => {
   }
 }
 
-const versionHoldsPrewarmScript = (input: {
+const prewarmScriptKey = (version: SpaceFolderVersion) =>
+  `${version.ref.folderId}\u0000${version.ref.versionId}`
+
+const localVersionHoldsPrewarmScript = (input: {
   readonly files: PrewarmFiles
   readonly owner: OwnerPrincipalRef
   readonly version: SpaceFolderVersion
-}) => {
-  const key = `${input.version.ref.folderId}\u0000${input.version.ref.versionId}`
-  const known = prewarmScriptAnswers.get(key)
-  if (known !== undefined) return Effect.succeed(known)
-  return input.files
-    .versionHoldsFile(input.owner, {
+}) =>
+  Effect.gen(function* () {
+    const key = prewarmScriptKey(input.version)
+    const known = prewarmScriptAnswers.get(key)
+    if (known !== undefined) return Option.some(known)
+    const here = yield* input.files.versionOnThisComputer({
+      folderId: input.version.ref.folderId,
+      versionId: input.version.ref.versionId,
+    })
+    if (!here) return Option.none<boolean>()
+    const holds = yield* input.files.versionHoldsFile(input.owner, {
       version: input.version,
       path: PREWARM_SCRIPT,
     })
-    .pipe(
-      Effect.tap((holds) =>
-        Effect.sync(() => rememberPrewarmScript(key, holds)),
-      ),
-    )
-}
+    rememberPrewarmScript(key, holds)
+    return Option.some(holds)
+  })
 
-export const headHoldsPrewarmScript = (input: {
-  readonly reads: Pick<PrewarmReads, "head">
+export type HeadPrewarmScript =
+  | { readonly kind: "known"; readonly holds: boolean }
+  | { readonly kind: "arriving"; readonly prior: boolean | null }
+
+export const headPrewarmScript = (input: {
+  readonly reads: Pick<PrewarmReads, "head" | "getVersion">
   readonly files: PrewarmFiles
   readonly owner: OwnerPrincipalRef
+  readonly spaceId: string
   readonly folderId: SpaceFolderId
-}) =>
-  input.reads.head(input.owner, input.folderId).pipe(
-    Effect.flatMap((version) =>
-      versionHoldsPrewarmScript({
+}): Effect.Effect<HeadPrewarmScript> =>
+  Effect.gen(function* () {
+    const head = yield* input.reads.head(input.owner, input.folderId)
+    const checked = yield* localVersionHoldsPrewarmScript({
+      files: input.files,
+      owner: input.owner,
+      version: head,
+    })
+    if (Option.isSome(checked))
+      return { kind: "known" as const, holds: checked.value }
+    yield* input.files.bringVersionHere({
+      spaceId: input.spaceId,
+      folderId: head.ref.folderId,
+      versionId: head.ref.versionId,
+    })
+    let cursor = head.parentVersionRef
+    for (
+      let hops = 0;
+      cursor !== null && hops < MAX_PRIOR_PREWARM_VERSIONS;
+      hops += 1
+    ) {
+      const prior = yield* input.reads.getVersion(input.owner, cursor.versionId)
+      const held = yield* localVersionHoldsPrewarmScript({
         files: input.files,
         owner: input.owner,
-        version,
-      }),
+        version: prior,
+      })
+      if (Option.isSome(held))
+        return { kind: "arriving" as const, prior: held.value }
+      cursor = prior.parentVersionRef
+    }
+    return { kind: "arriving" as const, prior: null }
+  }).pipe(
+    Effect.orElseSucceed(() => ({ kind: "known" as const, holds: false })),
+  )
+
+export const headHoldsPrewarmScript = (input: {
+  readonly reads: Pick<PrewarmReads, "head" | "getVersion">
+  readonly files: PrewarmFiles
+  readonly owner: OwnerPrincipalRef
+  readonly spaceId: string
+  readonly folderId: SpaceFolderId
+}) =>
+  headPrewarmScript(input).pipe(
+    Effect.map((status) =>
+      status.kind === "known" ? status.holds : (status.prior ?? false),
     ),
-    Effect.orElseSucceed(() => false),
   )
 
 const prewarmedIn = (input: {
   readonly database: SqliteGatewayDatabaseService
-  readonly reads: Pick<PrewarmReads, "head">
+  readonly reads: Pick<PrewarmReads, "head" | "getVersion">
   readonly files: PrewarmFiles
   readonly owner: OwnerPrincipalRef
   readonly spaceId: string
@@ -190,16 +241,14 @@ const prewarmedIn = (input: {
     const chosen = yield* Effect.filter(input.folders, (folder) => {
       const choice = choices.get(folder.folderId)
       if (choice !== undefined) return Effect.succeed(choice)
+      if (!ownFolderOf(input.spaceId, folder)) return Effect.succeed(true)
       return headHoldsPrewarmScript({
         reads: input.reads,
         files: input.files,
         owner: input.owner,
+        spaceId: folder.spaceId,
         folderId: folder.folderId,
-      }).pipe(
-        Effect.map(
-          (scripted) => scripted || !ownFolderOf(input.spaceId, folder),
-        ),
-      )
+      })
     })
     return chosen.map((folder) => folder.folderId).sort()
   })

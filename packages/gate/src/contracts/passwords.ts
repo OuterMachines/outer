@@ -246,10 +246,97 @@ export const PasswordFieldValuesSchema = Schema.Record(
   PasswordSecretSchema,
 )
 
-export const PasswordHolderSchema = Schema.Literals(["space", "keychain"])
+export const PasswordSourceIdSchema = Schema.String.check(
+  Schema.isMinLength(1),
+  Schema.isMaxLength(160),
+  Schema.isPattern(/^[a-z0-9][a-z0-9._:-]*$/u),
+).annotate({
+  description:
+    "An external password source identifier (<pluginId>:<providerId>).",
+})
+export type PasswordSourceId = Schema.Schema.Type<typeof PasswordSourceIdSchema>
+
+export const PasswordSourceStatusSchema = Schema.Literals([
+  "ready",
+  "locked",
+  "unavailable",
+])
+export type PasswordSourceStatus = Schema.Schema.Type<
+  typeof PasswordSourceStatusSchema
+>
+
+export const PasswordExternalSourceSummarySchema = Schema.Struct({
+  sourceId: PasswordSourceIdSchema,
+  displayName: Schema.NonEmptyString,
+  vault: Schema.optionalKey(Schema.NonEmptyString),
+})
+export type PasswordExternalSourceSummary = Schema.Schema.Type<
+  typeof PasswordExternalSourceSummarySchema
+>
+
+export const PasswordApprovalFields = {
+  requireApproval: Schema.optionalKey(Schema.Literal(true)).annotate({
+    description:
+      "When true, the person must approve each agent use or fill of this password before it is opened.",
+  }),
+}
+
+export const passwordApprovalOf = (value: {
+  readonly requireApproval?: true | undefined
+}): { readonly requireApproval?: true } =>
+  value.requireApproval === true ? { requireApproval: true } : {}
+
+export const PasswordSourceRefFields = {
+  sourceId: Schema.optionalKey(PasswordSourceIdSchema).annotate({
+    description:
+      "The external password source that holds this password when holder is external.",
+  }),
+  sourceDisplayName: Schema.optionalKey(Schema.NonEmptyString).annotate({
+    description: "Display name of the external password source.",
+  }),
+  sourceVault: Schema.optionalKey(Schema.NonEmptyString).annotate({
+    description: "External vault or collection name holding this password.",
+  }),
+}
+
+export const PasswordSourceRefSchema = Schema.Struct(PasswordSourceRefFields)
+export type PasswordSourceRef = Schema.Schema.Type<
+  typeof PasswordSourceRefSchema
+>
+
+export const passwordSourceRefOf = (value: {
+  readonly sourceId?: string | undefined
+  readonly sourceDisplayName?: string | undefined
+  readonly sourceVault?: string | undefined
+}): PasswordSourceRef => {
+  const ref: Types.Mutable<PasswordSourceRef> = {}
+  if (value.sourceId !== undefined) ref.sourceId = value.sourceId
+  if (value.sourceDisplayName !== undefined)
+    ref.sourceDisplayName = value.sourceDisplayName
+  if (value.sourceVault !== undefined) ref.sourceVault = value.sourceVault
+  return ref
+}
+
+export const PasswordCustodyHolderSchema = Schema.Literals([
+  "space",
+  "keychain",
+])
+export type PasswordCustodyHolder = Schema.Schema.Type<
+  typeof PasswordCustodyHolderSchema
+>
+
+export const PasswordHolderSchema = Schema.Literals([
+  "space",
+  "keychain",
+  "external",
+])
 export type PasswordHolder = Schema.Schema.Type<typeof PasswordHolderSchema>
 
-export const PasswordKindSchema = Schema.Literals(["login", "token"])
+export const PasswordKindSchema = Schema.Literals([
+  "login",
+  "token",
+  "aws_sigv4",
+])
 export type PasswordKind = Schema.Schema.Type<typeof PasswordKindSchema>
 
 export const PasswordEntrySchema = Schema.Struct({
@@ -260,15 +347,19 @@ export const PasswordEntrySchema = Schema.Struct({
   ...PasswordScopeFields,
   ...PasswordFieldsFields,
   ...PasswordNameFields,
+  ...PasswordApprovalFields,
+  ...PasswordSourceRefFields,
 })
 export type PasswordEntry = Schema.Schema.Type<typeof PasswordEntrySchema>
 
+export const PasswordCustodyKindSchema = Schema.Literals(["login", "token"])
+
 export const PasswordCustodySubjectSchema = Schema.Struct({
   kind: Schema.Literal("password"),
-  holder: PasswordHolderSchema,
+  holder: PasswordCustodyHolderSchema,
   site: PasswordSiteSchema,
   username: PasswordUsernameSchema,
-  passwordKind: PasswordKindSchema,
+  passwordKind: PasswordCustodyKindSchema,
   ...PasswordScopeFields,
   ...PasswordFieldsFields,
   ...PasswordNameFields,
@@ -293,12 +384,17 @@ export const PasswordRequestSchema = Schema.Struct({
   kind: PasswordKindSchema,
   holders: Schema.Array(PasswordHolderSchema).check(
     Schema.isMinLength(1),
-    Schema.isMaxLength(2),
+    Schema.isMaxLength(3),
     Schema.makeFilter(uniqueHolders),
+  ),
+  externalSources: Schema.optionalKey(
+    Schema.Array(PasswordExternalSourceSummarySchema),
   ),
   ...PasswordScopeFields,
   ...PasswordFieldsFields,
   ...PasswordNameFields,
+  ...PasswordApprovalFields,
+  sourceId: Schema.optionalKey(PasswordSourceIdSchema),
   keepsPassword: Schema.optionalKey(Schema.Literal(true)).annotate({
     description:
       "True when the login's password is already saved and the person is asked only for its fields.",
@@ -323,7 +419,9 @@ export const PasswordAnswerCommandSchema = Schema.Struct({
   }),
   username: Schema.optional(PasswordUsernameSchema),
   holder: Schema.optional(PasswordHolderSchema),
+  sourceId: Schema.optional(PasswordSourceIdSchema),
   ...PasswordScopeFields,
+  ...PasswordApprovalFields,
   fields: Schema.optional(PasswordFieldValuesSchema).annotate({
     description:
       "The value of each field the request names, and of any other field the person adds. one_time_code takes the setup secret a site shows for an authenticator app: its base32 key or its otpauth://totp/ address.",
@@ -355,6 +453,9 @@ export const PasswordRefusalCodeSchema = Schema.Literals([
   "invalid_request",
   "not_addressee",
   "not_built_in",
+  "approval_refused",
+  "source_locked",
+  "source_unavailable",
   "unavailable",
 ])
 export type PasswordRefusalCode = Schema.Schema.Type<
@@ -371,6 +472,7 @@ export const VaultPlaceKindSchema = Schema.Literals([
   "account",
   "keychain",
   "space",
+  "external",
 ])
 export type VaultPlaceKind = Schema.Schema.Type<typeof VaultPlaceKindSchema>
 
@@ -381,6 +483,12 @@ export const VaultPlaceSchema = Schema.Struct({
   shared: Schema.Boolean,
   available: Schema.Boolean,
   passwords: Schema.Array(PasswordEntrySchema),
+  sourceId: Schema.optionalKey(PasswordSourceIdSchema),
+  sourceDisplayName: Schema.optionalKey(Schema.NonEmptyString),
+  sourceVault: Schema.optionalKey(Schema.NonEmptyString),
+  sourceStatus: Schema.optionalKey(PasswordSourceStatusSchema),
+  sourceReason: Schema.optionalKey(Schema.String),
+  writable: Schema.optionalKey(Schema.Boolean),
 }).annotate({
   identifier: "VaultPlace",
   description:
@@ -405,7 +513,14 @@ export const PasswordSaveCommandSchema = Schema.Struct({
   kind: PasswordKindSchema,
   password: PasswordSecretSchema,
   ...PasswordScopeFields,
+  ...PasswordFieldsFields,
   ...PasswordNameFields,
+  ...PasswordApprovalFields,
+  sourceId: Schema.optionalKey(PasswordSourceIdSchema),
+  fieldValues: Schema.optionalKey(PasswordFieldValuesSchema).annotate({
+    description:
+      "Optional extra secret fields saved with the password, such as session_token for AWS SigV4 or one_time_code for TOTP.",
+  }),
 }).annotate({
   identifier: "PasswordSaveCommand",
   description:

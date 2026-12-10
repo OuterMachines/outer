@@ -10,7 +10,9 @@ import type { OuterMcpRepository } from "#outer/mcp/repository"
 import type { OuterMcpRuntime } from "#outer/apps/mcp-runtime"
 import type { OuterServiceRegistry } from "#outer/spaces/services/service-registry"
 import type { PlaceRegistry } from "#outer/execution-host/registry"
-import type { PluginArtifactHost } from "#outer/runtime/services/plugin-runtime/artifact-host"
+import { PluginArtifactHost } from "#outer/runtime/services/plugin-runtime/artifact-host"
+import { LoadedPlugins } from "#outer/plugins/loaded-plugins-service"
+import { RequestTaskService } from "#outer/task/core/request-task"
 import type { ProviderCredentialFreshness } from "#outer/credentials/provider-credential-freshness"
 import type { SpaceFolderRepository } from "#outer/folders/repository"
 import type { SpaceRulesService } from "#outer/spaces/services/space-rules-service"
@@ -120,6 +122,10 @@ import { taskAuthorityRepositoryLayer } from "#outer/roots/authority-repository"
 import { taskVerbRegistrationLayer } from "#outer/task/composition/task-verbs"
 import { configDraftSubmitLayer } from "#outer/task/composition/config-draft-submit-layer"
 import { passwordVaultLayer } from "#outer/passwords/vault"
+import {
+  holdPasswordVaultRuntimeServices,
+  type PasswordVaultRuntimeServices,
+} from "#outer/passwords/vault-service"
 import { spaceSecretsLayer } from "#outer/credentials/space-secrets-layer"
 import { outerMcpRepositoryLayer } from "#outer/mcp/repository"
 import { accountSettingsReaderLayer } from "#outer/users/account-settings"
@@ -497,7 +503,10 @@ import {
   pluginArtifactHostCallServiceFailClosedLayer,
   pluginArtifactHostLayerBase,
 } from "#outer/runtime/services/plugin-runtime/artifact-host"
-import { PluginRuntimeLoggerLive } from "#outer/runtime/services/plugin-runtime/plugin-runtime-logger"
+import {
+  PluginRuntimeLogger,
+  PluginRuntimeLoggerLive,
+} from "#outer/runtime/services/plugin-runtime/plugin-runtime-logger"
 import { outerPluginUserRuntimeRegistryLayer } from "#outer/runtime/services/plugin-runtime/user-service-runtime"
 import {
   outerPluginRuntimeManagerLayer,
@@ -1706,6 +1715,7 @@ const taskAttemptSpaceFolderRuntimeLayerBase =
       ),
     ),
     Layer.provide(localComputerIdentityLayer),
+    Layer.provide(outerComputerPairingRepositoryLayer),
     Layer.provide(computerAvailabilityRuntimeLayer),
     Layer.provide(repositoryRemoteRelaysRuntimeLayer),
     Layer.provide(runtimeModelProviderPluginCellLayer),
@@ -2098,6 +2108,26 @@ const passwordVaultRuntimeLayer = passwordVaultLayer.pipe(
   Layer.provide(conversationRuntimeLayer),
   Layer.provide(BunCrypto.layer),
   sharedRuntimeLayer,
+)
+
+const passwordVaultExternalWiringLayer = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const database = yield* SqliteGatewayDatabase
+    const loadedPlugins = yield* Effect.serviceOption(LoadedPlugins)
+    const artifactHost = yield* Effect.serviceOption(PluginArtifactHost)
+    const runtimeLogger = yield* Effect.serviceOption(PluginRuntimeLogger)
+    const requestTasks = yield* Effect.serviceOption(RequestTaskService)
+    const services: {
+      -readonly [K in keyof PasswordVaultRuntimeServices]: PasswordVaultRuntimeServices[K]
+    } = {}
+    if (Option.isSome(loadedPlugins))
+      services.loadedPlugins = loadedPlugins.value
+    if (Option.isSome(artifactHost)) services.artifactHost = artifactHost.value
+    if (Option.isSome(runtimeLogger))
+      services.runtimeLogger = runtimeLogger.value
+    if (Option.isSome(requestTasks)) services.requestTasks = requestTasks.value
+    yield* holdPasswordVaultRuntimeServices(database, services)
+  }),
 )
 
 const accountSettingsReaderRuntimeLayer = accountSettingsReaderLayer.pipe(
@@ -2494,6 +2524,7 @@ export function outerRuntimeServices(
     Layer.provideMerge(outerTelemetryRuntimeLayer),
     Layer.provideMerge(outerRuntimeLifecycleReadinessLayer),
     Layer.provideMerge(commandDeliveryDriverLayer),
+    Layer.provideMerge(spaceRulesObjectsRuntimeLayer),
     Layer.provideMerge(
       runtimePackRequirementRegistryLayer(input.runtimePackRequirements ?? {}),
     ),
@@ -2741,6 +2772,14 @@ export function outerRuntimeServices(
           Layer.provideMerge(ingressObjectStoreRuntimeLayer),
         )
         .pipe(
+          Layer.provideMerge(
+            passwordVaultExternalWiringLayer.pipe(
+              Layer.provide(pluginArtifactHostLayer),
+              Layer.provide(requestTaskRuntimeLayer),
+            ),
+          ),
+        )
+        .pipe(
           Layer.provideMerge(loadedPluginsRuntimeLayer),
           Layer.provideMerge(productDistributionRuntimeLayer),
           Layer.provideMerge(
@@ -2752,6 +2791,7 @@ export function outerRuntimeServices(
           Layer.provideMerge(outerTelemetryRuntimeLayer),
           Layer.provideMerge(outerRuntimeLifecycleReadinessLayer),
           Layer.provideMerge(commandDeliveryDriverLayer),
+          Layer.provideMerge(spaceRulesObjectsRuntimeLayer),
           Layer.provideMerge(
             runtimePackRequirementRegistryLayer(
               input.runtimePackRequirements ?? {},

@@ -40,7 +40,7 @@ import {
 } from "@outer/gate/contracts/space-folders"
 import type { TaskRecord } from "@outer/gate/contracts/task"
 import type { SqliteGatewayDatabaseService } from "@outer/gate-adapters/sqlite"
-import { and, desc, eq, inArray } from "drizzle-orm"
+import { and, desc, eq, inArray, isNotNull } from "drizzle-orm"
 import { Effect, Schema } from "effect"
 import {
   outerFolderCustodies,
@@ -98,7 +98,16 @@ export function makeRepositoryRecords(
       Effect.provideService(Crypto.Crypto, digestCrypto),
     )
 
-  const readyCustody = (folder: Pick<SpaceFolder, "folderId" | "kindId">) =>
+  const leadVcsProviderIdOf = (kindId: string): string | null =>
+    kindId === "outer.vcs.git"
+      ? "git-folder-kind"
+      : kindId === "outer.vcs.jj"
+        ? "jujutsu-folder-kind"
+        : null
+
+  const readyCustody = (
+    folder: Pick<SpaceFolder, "folderId" | "kindId" | "authority">,
+  ) =>
     folder.kindId === NativeManagedFileTreeKindMetadata.kindId
       ? Effect.succeed({
           custodyId: `folder_custody:${folder.folderId}`,
@@ -140,6 +149,47 @@ export function makeRepositoryRecords(
                 ),
               ),
             ),
+        ).pipe(
+          Effect.flatMap((row) => {
+            if (row !== null) return Effect.succeed(row)
+            const providerId =
+              folder.authority?.kind === "lead"
+                ? leadVcsProviderIdOf(folder.kindId)
+                : null
+            if (providerId === null) return Effect.succeed(null)
+            return db
+              .select({ versionId: outerSpaceFolderVersions.versionId })
+              .from(outerSpaceFolderVersions)
+              .where(
+                and(
+                  eq(outerSpaceFolderVersions.folderId, folder.folderId),
+                  isNotNull(outerSpaceFolderVersions.leadBundleJson),
+                ),
+              )
+              .limit(1)
+              .get()
+              .pipe(
+                Effect.map((bundled): ReadyCustody | null =>
+                  bundled === undefined
+                    ? null
+                    : {
+                        custodyId: `folder_custody:${folder.folderId}`,
+                        kindId: folder.kindId,
+                        providerId,
+                      },
+                ),
+                Effect.mapError((cause) =>
+                  failure(
+                    "provider_unavailable",
+                    "Folder custody is unreadable.",
+                    {
+                      folderId: folder.folderId,
+                      cause,
+                    },
+                  ),
+                ),
+              )
+          }),
         )
 
   const folderStreamFailure = (cause: unknown) =>

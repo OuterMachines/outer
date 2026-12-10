@@ -1,18 +1,30 @@
 import { Action, Resource } from "@outer/constellation"
 import { SecretNameSchema } from "@outer/gate/contracts/account-settings"
 import {
+  PasswordApprovalFields,
   PasswordEntrySchema,
+  PasswordFieldValuesSchema,
   PasswordHolderSchema,
   PasswordKindSchema,
   PasswordRemoveResultSchema,
+  type PasswordSaveCommand,
   PasswordSecretSchema,
   PasswordSiteSchema,
+  PasswordSourceIdSchema,
   PasswordUsernameSchema,
   VaultPlaceSchema,
   VaultViewSchema,
 } from "@outer/gate/contracts/passwords"
 import { SpaceListResultSchema } from "@outer/gate/contracts/spaces"
-import { Context, Effect, Layer, Option, Schema, Scope } from "effect"
+import {
+  Context,
+  Effect,
+  Layer,
+  Option,
+  Schema,
+  Scope,
+  type Types,
+} from "effect"
 import type {
   ClientGatewayFetch,
   ClientGatewayRequest,
@@ -31,6 +43,9 @@ export const VaultCommandSchema = Schema.Union([
     passwordKind: PasswordKindSchema,
     password: PasswordSecretSchema,
     name: Schema.optional(SecretNameSchema),
+    ...PasswordApprovalFields,
+    sourceId: Schema.optionalKey(PasswordSourceIdSchema),
+    fieldValues: Schema.optionalKey(PasswordFieldValuesSchema),
   }),
   Schema.Struct({
     kind: Schema.Literal("remove_password"),
@@ -165,25 +180,31 @@ export const makeVaultGatewayCommand = (input: {
       ),
       Effect.map((envelope) => envelope.data),
     )
-  const run = (command: VaultCommand) =>
-    command.kind === "list"
-      ? Effect.void
-      : command.kind === "save_password"
-        ? call(passwordsPath, PasswordEntrySchema, "POST", {
-            spaceId: command.spaceId,
-            holder: command.holder,
-            site: command.site,
-            username: command.username,
-            kind: command.passwordKind,
-            password: command.password,
-            ...(command.name === undefined ? {} : { name: command.name }),
-          })
-        : call(`${passwordsPath}/remove`, PasswordRemoveResultSchema, "POST", {
-            spaceId: command.spaceId,
-            holder: command.holder,
-            site: command.site,
-            username: command.username,
-          })
+  const run = (command: VaultCommand) => {
+    if (command.kind === "list") return Effect.void
+    if (command.kind === "save_password") {
+      const payload: Types.Mutable<PasswordSaveCommand> = {
+        spaceId: command.spaceId,
+        holder: command.holder,
+        site: command.site,
+        username: command.username,
+        kind: command.passwordKind,
+        password: command.password,
+      }
+      if (command.name !== undefined) payload.name = command.name
+      if (command.requireApproval === true) payload.requireApproval = true
+      if (command.sourceId !== undefined) payload.sourceId = command.sourceId
+      if (command.fieldValues !== undefined)
+        payload.fieldValues = command.fieldValues
+      return call(passwordsPath, PasswordEntrySchema, "POST", payload)
+    }
+    return call(`${passwordsPath}/remove`, PasswordRemoveResultSchema, "POST", {
+      spaceId: command.spaceId,
+      holder: command.holder,
+      site: command.site,
+      username: command.username,
+    })
+  }
   return (value: VaultCommand): Effect.Effect<VaultResult> =>
     Effect.gen(function* () {
       const command = yield* Schema.decodeUnknownEffect(VaultCommandSchema, {
@@ -203,16 +224,33 @@ export const makeVaultGatewayCommand = (input: {
         snapshot: {
           places: view.places.map((place) => {
             const space =
-              place.kind === "space" ? listed.get(place.spaceId) : undefined
+              place.kind === "space" || place.kind === "external"
+                ? listed.get(place.spaceId)
+                : undefined
+            const spaceName =
+              space === undefined
+                ? "A Space"
+                : space.displayName.trim() || space.slug
+            const name =
+              place.kind === "external"
+                ? [
+                    place.sourceDisplayName ??
+                      place.sourceId ??
+                      "External vault",
+                    ...(place.sourceVault === undefined
+                      ? []
+                      : [place.sourceVault]),
+                    spaceName,
+                  ].join(" · ")
+                : place.kind !== "space"
+                  ? PLACE_NAME[place.kind]
+                  : spaceName
             return {
               ...place,
-              name:
-                place.kind !== "space"
-                  ? PLACE_NAME[place.kind]
-                  : space === undefined
-                    ? "A Space"
-                    : space.displayName.trim() || space.slug,
-              ...(space?.spaceAvatar ? { avatar: space.spaceAvatar } : {}),
+              name,
+              ...(place.kind === "space" && space?.spaceAvatar
+                ? { avatar: space.spaceAvatar }
+                : {}),
             }
           }),
         },

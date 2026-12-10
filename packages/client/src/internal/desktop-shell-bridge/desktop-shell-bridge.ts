@@ -68,8 +68,19 @@ export interface DesktopShellBridge {
   readonly suggestedOuterAddress?: () => Promise<string | null>
   readonly currentLocation?: () => Promise<DesktopCurrentLocation>
   readonly openLocationSettings?: () => Promise<void>
+  readonly verifyTouchId?: (reason: string) => Promise<DesktopTouchIdResult>
   readonly pathReveal?: DesktopPathReveal
 }
+
+export const DesktopTouchIdResultSchema = Schema.Union([
+  Schema.Struct({ status: Schema.Literal("verified") }),
+  Schema.Struct({ status: Schema.Literal("unavailable") }),
+  Schema.Struct({
+    status: Schema.Literal("cancelled"),
+    message: Schema.optional(Schema.String),
+  }),
+])
+export type DesktopTouchIdResult = typeof DesktopTouchIdResultSchema.Type
 
 export interface DesktopPathReveal {
   readonly label: string

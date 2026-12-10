@@ -48,6 +48,9 @@ export function providerFailure(
 }
 
 export function hostRefusalCode(refused: ProtocolBoundaryValue): string | null {
+  const direct = Predicate.hasProperty(refused, "data") ? refused.data : null
+  if (Predicate.hasProperty(direct, "code") && Predicate.isString(direct.code))
+    return direct.code
   const refusal = Predicate.hasProperty(refused, "cause") ? refused.cause : null
   const data = Predicate.hasProperty(refusal, "data") ? refusal.data : null
   return Predicate.hasProperty(data, "code") && Predicate.isString(data.code)

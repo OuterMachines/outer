@@ -421,6 +421,16 @@
         "effect": "catalog:",
       },
     },
+    "capabilities/plugins/onepassword": {
+      "name": "@outer/plugin-onepassword",
+      "version": "0.10.0",
+      "dependencies": {
+        "@outer/authoring": "workspace:*",
+        "@outer/process-environment": "workspace:*",
+        "@outer/services": "workspace:*",
+        "effect": "catalog:",
+      },
+    },
     "capabilities/plugins/openai": {
       "name": "@outer/plugin-openai",
       "version": "0.10.0",
@@ -2692,6 +2702,8 @@
     "@outer/plugin-model-prices": ["@outer/plugin-model-prices@workspace:capabilities/plugins/model-prices"],
 
     "@outer/plugin-network": ["@outer/plugin-network@workspace:capabilities/plugins/network"],
+
+    "@outer/plugin-onepassword": ["@outer/plugin-onepassword@workspace:capabilities/plugins/onepassword"],
 
     "@outer/plugin-openai": ["@outer/plugin-openai@workspace:capabilities/plugins/openai"],
 

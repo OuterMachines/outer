@@ -41,7 +41,7 @@ import {
 import { openFolderHeadHub } from "#outer/folders/folder-head-changes"
 import { readFolderSharing } from "#outer/folders/folder-stream"
 import {
-  headHoldsPrewarmScript,
+  headPrewarmScript,
   ownerPrewarmOf,
   PREWARM_SCRIPT,
   prewarmFolderTrusted,
@@ -55,6 +55,7 @@ import {
   type SpaceFolderRuntimeServiceApi,
 } from "#outer/folders/service"
 import { freeTaskFolderName } from "#outer/folders/copy-on-edit/task-folder"
+import { openDeclaredRoots } from "#outer/spaces/default-root"
 import { spaceArchived } from "#outer/spaces/space-archive"
 import { readRulesSpace } from "#outer/spaces/space-rules-read"
 import { SpaceConverge } from "#outer/spaces/space-converge-service"
@@ -69,9 +70,12 @@ type PrewarmSources = {
   readonly database: SqliteGatewayDatabaseService
   readonly reads: Pick<
     SpaceFolderRepositoryApi,
-    "list" | "listAttached" | "assertFetchAuthorized" | "head"
+    "list" | "listAttached" | "assertFetchAuthorized" | "head" | "getVersion"
   >
-  readonly files: Pick<SpaceFolderRuntimeServiceApi, "versionHoldsFile">
+  readonly files: Pick<
+    SpaceFolderRuntimeServiceApi,
+    "versionHoldsFile" | "versionOnThisComputer" | "bringVersionHere"
+  >
   readonly places: Pick<
     TaskPlaceAuthorityApi,
     "space" | "declarations" | "computers"
@@ -227,12 +231,13 @@ function prewarmProgramSource(folderName: string) {
     '  const checkedOut = await files({ action: "checkout", folders: [FOLDER] })',
     "  if (!checkedOut.ok) throw new Error(checkedOut.error.message)",
     "  await restored()",
-    '  let pulled = await files({ action: "pull" })',
+    '  let pulled = await files({ action: "pull", folders: [FOLDER] })',
     "  if (!pulled.ok) throw new Error(pulled.error.message)",
     "  const clashes = [...new Set(clashesIn(pulled.data, 0))]",
     "  if (clashes.length > 0) {",
     "    pulled = await files({",
     '      action: "pull",',
+    "      folders: [FOLDER],",
     '      resolve: clashes.map((path) => ({ path, take: "folder" })),',
     "    })",
     "    if (!pulled.ok) throw new Error(pulled.error.message)",
@@ -291,6 +296,23 @@ function prewarmDeclaration(input: {
       },
     ],
   }
+}
+
+export function prewarmFolderIdOfDeclaration(
+  declaration: Pick<SpaceDeclaration, "triggers">,
+): string | undefined {
+  for (const trigger of declaration.triggers ?? [])
+    if (trigger.source.kind === "folder_changed") return trigger.source.folderId
+  return undefined
+}
+
+export function prewarmFolderIdOfTask(
+  task: Pick<TaskRecord, "declaration" | "triggers">,
+): string | undefined {
+  if (task.declaration?.plugin !== PREWARM_PLUGIN_ID) return undefined
+  for (const trigger of task.triggers ?? [])
+    if (trigger.source.kind === "folder_changed") return trigger.source.folderId
+  return undefined
 }
 
 export function prewarmDeclarationOfRoot(
@@ -370,6 +392,28 @@ function prewarmCandidates(input: {
     ])
       if (folder.status === "active" && chosen.has(folder.folderId))
         listed.set(folder.folderId, folder)
+    let openPrewarmFolders: ReadonlySet<string> | undefined
+    const hasOpenPrewarmRoot = (folderId: string) =>
+      Effect.gen(function* () {
+        if (openPrewarmFolders === undefined) {
+          const roots = yield* openDeclaredRoots(input.spaceId).pipe(
+            Effect.provideService(SqliteGatewayDatabase, database),
+            Effect.orElseSucceed(() => []),
+          )
+          openPrewarmFolders = new Set(
+            roots.flatMap((root) =>
+              root.declaration.plugin !== PREWARM_PLUGIN_ID
+                ? []
+                : (root.triggers ?? []).flatMap((trigger) =>
+                    trigger.source.kind === "folder_changed"
+                      ? [trigger.source.folderId]
+                      : [],
+                  ),
+            ),
+          )
+        }
+        return openPrewarmFolders.has(folderId)
+      })
     const folders = yield* Effect.filter([...listed.values()], (folder) =>
       prewarmFolderTrusted({
         database,
@@ -379,12 +423,21 @@ function prewarmCandidates(input: {
       }).pipe(
         Effect.flatMap((trusted) =>
           trusted
-            ? headHoldsPrewarmScript({
+            ? headPrewarmScript({
                 reads: input.sources.reads,
                 files: input.sources.files,
                 owner,
+                spaceId: folder.spaceId,
                 folderId: folder.folderId,
-              })
+              }).pipe(
+                Effect.flatMap((status) =>
+                  status.kind === "known"
+                    ? Effect.succeed(status.holds)
+                    : status.prior !== null
+                      ? Effect.succeed(status.prior)
+                      : hasOpenPrewarmRoot(folder.folderId),
+                ),
+              )
             : Effect.succeed(false),
         ),
       ),
@@ -690,6 +743,9 @@ export function startPrewarmConverge() {
           Stream.map((): ReadonlySet<string> | "every" => "every"),
         ),
         Stream.fromPubSub(yield* openPrewarmLooks(database.value)).pipe(
+          Stream.map((): ReadonlySet<string> | "every" => "every"),
+        ),
+        files.value.custodyArrivals.pipe(
           Stream.map((): ReadonlySet<string> | "every" => "every"),
         ),
         Option.isSome(registry)

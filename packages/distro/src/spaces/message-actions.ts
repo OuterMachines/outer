@@ -1266,6 +1266,20 @@ const PLACE_PERMISSION_OPERATIONS: ReadonlySet<
   "configure_who_may_run",
 ])
 
+const BACKGROUND_DECLARATION_OPERATIONS: ReadonlySet<
+  ExecutionSettingsRequest["kind"]
+> = new Set([
+  "attach_place",
+  "detach_place",
+  "set_default_place",
+  "set_place_order",
+  "configure_place",
+  "set_manager_computers",
+  "configure_folder_prewarm",
+  "configure_folder_instructions",
+  "configure_idle_compaction",
+])
+
 export function readSpaceExecutionSettings(
   context: SpaceOperationContext,
   spaceSlug: string,
@@ -1594,6 +1608,7 @@ function spaceExecutionSettings(
           }),
           author: { kind: "person" },
           madeFrom: rulesView.pin,
+          declarationsInBackground: true,
         })
         .pipe(
           Effect.catchIf(
@@ -1627,6 +1642,7 @@ function spaceExecutionSettings(
           }),
           author: { kind: "person" },
           madeFrom: rulesView.pin,
+          declarationsInBackground: true,
         })
         .pipe(
           Effect.catchIf(
@@ -1888,11 +1904,24 @@ function spaceExecutionSettings(
         message: personOnlySettingMessage(personOnly),
       })
     if (mutation) {
-      const result = yield* (yield* SpaceCommandService).applyModuleMutations(
-        context,
-        spaceSlug,
-        { mutations: [mutation] },
-      )
+      const result = BACKGROUND_DECLARATION_OPERATIONS.has(operation.kind)
+        ? yield* (yield* SpaceRulesService).applyMutations({
+            personId: context.actingPrincipal.contextIdentityId,
+            spaceId: persistedSpace.id,
+            mutations:
+              context.actingAttemptId === undefined
+                ? { mutations: [mutation] }
+                : {
+                    mutations: [mutation],
+                    submittedByAttemptId: context.actingAttemptId,
+                  },
+            declarationsInBackground: true,
+          })
+        : yield* (yield* SpaceCommandService).applyModuleMutations(
+            context,
+            spaceSlug,
+            { mutations: [mutation] },
+          )
       const errors = result.diagnostics.filter(
         (item) => item.severity === "error",
       )

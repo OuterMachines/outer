@@ -1,13 +1,13 @@
-import type { StoredTask } from "#outer/task/persistence/task-attempts"
 import { personRef } from "@outer/gate/contracts/context-identity"
-import { retireCopies } from "#outer/folders/copy-on-edit/copies"
 import { folderUses } from "#outer/folders/copy-on-edit/schema"
 import { Journal } from "#outer/journal/journal"
 import {
-  bindingsLeaving,
   folderAttachmentSetKind,
+  folderAuthoritySetKind,
   folderRegisteredKind,
+  folderRestrictionSetKind,
   folderRevokedKind,
+  folderVersionBundledKind,
   folderStreamAuthor,
   setFolderHandle,
 } from "#outer/folders/folder-stream"
@@ -49,8 +49,8 @@ import {
   decodeMentionLookupResult,
   ownerId,
   failure,
+  folderBundleIdempotencyKey,
   isSpaceFolderError,
-  parseTask,
   subjectKey,
   restrictionNames,
   FolderCustodyRecordSchema,
@@ -83,7 +83,6 @@ export function makeRepositoryRegistrations(scope: RepositoryHeadsScope) {
     ownFolder,
     folderSharingOf,
     sharingView,
-    rebindTaskFolders,
     refuseSpaceFolder,
     commitSharingEntry,
     refuseInactive,
@@ -311,16 +310,20 @@ export function makeRepositoryRegistrations(scope: RepositoryHeadsScope) {
             handle: folder.mentionHandle,
             folderId: folder.folderId,
           })
+          const owner = yield* spaceOwner(folder.spaceId)
           yield* recordFolderHead({
             head: {
               folderId: folder.folderId,
               spaceId: folder.spaceId,
-              ownerPrincipal: yield* spaceOwner(folder.spaceId),
+              ownerPrincipal: owner,
             },
             kind: folderRegisteredKind,
             author: folderStreamAuthor(folder.registeredBy),
             idempotencyKey: `folder-registration:${folder.folderId}`,
             input: { folderId: folder.folderId },
+            ...(input.baselineLeadBundle === undefined
+              ? {}
+              : { extraContent: [input.baselineLeadBundle.address] }),
             decide: Effect.gen(function* () {
               return {
                 value: yield* folderRegisteredKind.encode({
@@ -359,6 +362,84 @@ export function makeRepositoryRegistrations(scope: RepositoryHeadsScope) {
               ),
             ),
           )
+          if (
+            folder.authority !== undefined ||
+            (folder.remotes !== undefined && folder.remotes.length > 0)
+          ) {
+            yield* scope
+              .recordFolderStream({
+                folder: {
+                  folderId: folder.folderId,
+                  spaceId: folder.spaceId,
+                  ownerPrincipal: owner,
+                },
+                kind: folderAuthoritySetKind,
+                author: folderStreamAuthor(folder.registeredBy),
+                idempotencyKey: `folder-registration-authority:${folder.folderId}`,
+                input: { folderId: folder.folderId },
+                decide: Effect.gen(function* () {
+                  return {
+                    value: yield* folderAuthoritySetKind.encode({
+                      authority: folder.authority ?? { kind: "lead" },
+                      ...(folder.remotes === undefined
+                        ? {}
+                        : { remotes: folder.remotes }),
+                    }),
+                  }
+                }),
+              })
+              .pipe(
+                Effect.mapError((cause) =>
+                  failure(
+                    "provider_unavailable",
+                    "Folder authority metadata could not be recorded.",
+                    { folderId: folder.folderId, cause },
+                  ),
+                ),
+              )
+          }
+          if (
+            input.baselineLeadBundle !== undefined &&
+            input.baselineVersion !== null
+          ) {
+            const baselineVersionId = input.baselineVersion.ref.versionId
+            const baselineBundle = input.baselineLeadBundle
+            yield* scope
+              .recordFolderStream({
+                folder: {
+                  folderId: folder.folderId,
+                  spaceId: folder.spaceId,
+                  ownerPrincipal: owner,
+                },
+                kind: folderVersionBundledKind,
+                author: folderStreamAuthor(folder.registeredBy),
+                idempotencyKey: folderBundleIdempotencyKey(
+                  folder.folderId,
+                  baselineVersionId,
+                ),
+                input: {
+                  folderId: folder.folderId,
+                  versionId: baselineVersionId,
+                },
+                decide: Effect.gen(function* () {
+                  return {
+                    value: yield* folderVersionBundledKind.encode({
+                      versionId: baselineVersionId,
+                      leadBundle: baselineBundle,
+                    }),
+                  }
+                }),
+              })
+              .pipe(
+                Effect.mapError((cause) =>
+                  failure(
+                    "provider_unavailable",
+                    "Folder baseline Lead bundle metadata could not be recorded.",
+                    { folderId: folder.folderId, cause },
+                  ),
+                ),
+              )
+          }
           if (folder.credentialBinding !== null) {
             yield* db
               .insert(outerSpaceFolderCredentialBindings)
@@ -748,39 +829,33 @@ export function makeRepositoryRegistrations(scope: RepositoryHeadsScope) {
 
   const renameMention: SpaceFolderRepositoryApi["renameMention"] = renameFolder
 
-  const releaseRestrictedBinding = (
-    task: StoredTask,
-    folderId: SpaceFolderId,
-    now: string,
-  ) =>
-    Effect.gen(function* () {
-      yield* db
-        .update(outerTaskFolderBindings)
-        .set({ releasedAt: now, status: "released" })
-        .where(
-          and(
-            eq(outerTaskFolderBindings.taskId, task.taskId),
-            eq(outerTaskFolderBindings.folderId, folderId),
-            eq(outerTaskFolderBindings.status, "active"),
-          ),
-        )
-        .pipe(Effect.orDie)
-      yield* rebindTaskFolders(
-        task,
-        bindingsLeaving(
-          task.folderBindings,
-          (binding) => binding.folderId === folderId,
-          "released",
-        ),
-        now,
-      )
-    })
-
   const restrict: SpaceFolderRepositoryApi["restrict"] = (actor, input) =>
     withSqliteTransaction(
       Effect.gen(function* () {
         const folderRow = yield* requireAuthorizedFolder(actor, input.folderId)
         yield* refuseSpaceFolder(folderRow, "restricted")
+        const key = subjectKey(input.subject)
+        const existing = yield* db
+          .select({ restrictionId: outerSpaceFolderRestrictions.restrictionId })
+          .from(outerSpaceFolderRestrictions)
+          .where(
+            and(
+              eq(outerSpaceFolderRestrictions.folderId, input.folderId),
+              eq(outerSpaceFolderRestrictions.subjectKind, input.subject.kind),
+              eq(outerSpaceFolderRestrictions.subjectKey, key),
+              eq(outerSpaceFolderRestrictions.status, "active"),
+            ),
+          )
+          .get()
+          .pipe(Effect.orDie)
+        if (existing !== undefined)
+          return yield* Effect.fail(
+            failure(
+              "provider_unavailable",
+              "A restriction of this subject is already in effect on the Folder.",
+              { folderId: input.folderId },
+            ),
+          )
         const now = new Date().toISOString()
         const restriction = decodeSpaceFolderRestriction({
           schemaVersion: SPACE_FOLDER_SCHEMA_VERSION,
@@ -794,35 +869,16 @@ export function makeRepositoryRegistrations(scope: RepositoryHeadsScope) {
           createdAt: now,
           revokedAt: null,
         })
-        yield* db
-          .insert(outerSpaceFolderRestrictions)
-          .values({
-            createdAt: now,
-            effect: "deny",
-            receiptId: restriction.receiptId,
-            folderId: restriction.folderId,
-            restrictionId: restriction.restrictionId,
-            restrictionJson: JSON.stringify(restriction),
-            revokedAt: null,
-            spaceId: restriction.spaceId,
-            status: restriction.status,
-            subjectKey: subjectKey(input.subject),
-            subjectKind: input.subject.kind,
-          })
-          .pipe(
-            Effect.mapError((cause) =>
-              failure("provider_unavailable", "Folder restriction failed.", {
-                folderId: input.folderId,
-                cause,
-              }),
-            ),
-          )
         const restricted = {
           subjectKind: input.subject.kind,
-          subjectKey: subjectKey(input.subject),
+          subjectKey: key,
         }
+        const owner = yield* spaceOwner(folderRow.spaceId)
         const holders = yield* db
-          .select({ task: taskRows })
+          .select({
+            taskId: taskRows.taskId,
+            personId: taskRows.personId,
+          })
           .from(outerTaskFolderBindings)
           .innerJoin(
             taskRows,
@@ -836,19 +892,8 @@ export function makeRepositoryRegistrations(scope: RepositoryHeadsScope) {
           )
           .all()
           .pipe(Effect.orDie)
-        const owner = yield* spaceOwner(folderRow.spaceId)
-        const withdrawn = holders.filter(({ task }) =>
+        const withdrawn = holders.filter((task) =>
           restrictionNames(restricted, personRef(task.personId), owner),
-        )
-        yield* Effect.forEach(
-          withdrawn,
-          ({ task }) =>
-            parseTask(database, task).pipe(
-              Effect.flatMap((parsed) =>
-                releaseRestrictedBinding(parsed, input.folderId, now),
-              ),
-            ),
-          { discard: true },
         )
         const discarded = (yield* db
           .select({
@@ -868,21 +913,26 @@ export function makeRepositoryRegistrations(scope: RepositoryHeadsScope) {
           .pipe(Effect.orDie)).filter((copy) =>
           restrictionNames(restricted, personRef(copy.personId), owner),
         )
-        yield* retireCopies({
-          where: {
-            kind: "copies",
-            copyIds: discarded.map((copy) => copy.copyId),
+        yield* recordFolderStream({
+          folder: {
+            folderId: restriction.folderId,
+            spaceId: restriction.spaceId,
+            ownerPrincipal: owner,
           },
-          at: now,
-        }).pipe(
-          Effect.mapError((cause) =>
-            failure(
-              "provider_unavailable",
-              "The restricted person's edit copies could not be retired.",
-              { folderId: input.folderId, cause },
-            ),
-          ),
-        )
+          kind: folderRestrictionSetKind,
+          author: folderStreamAuthor(actor),
+          idempotencyKey: `folder-restriction:${restriction.restrictionId}:active`,
+          input: {
+            folderId: restriction.folderId,
+            restrictionId: restriction.restrictionId,
+            status: "active",
+          },
+          decide: Effect.gen(function* () {
+            return {
+              value: yield* folderRestrictionSetKind.encode({ restriction }),
+            }
+          }),
+        }).pipe(Effect.mapError(folderStreamFailure))
         yield* recordReceipt(
           receipt({
             receiptId: restriction.receiptId,
@@ -900,7 +950,7 @@ export function makeRepositoryRegistrations(scope: RepositoryHeadsScope) {
         )
         return {
           restriction,
-          withdrawnFrom: withdrawn.map(({ task }) => task.taskId),
+          withdrawnFrom: withdrawn.map((task) => task.taskId),
           discardedIn: [...new Set(discarded.map((copy) => copy.taskId))],
         }
       }),
@@ -949,20 +999,29 @@ export function makeRepositoryRegistrations(scope: RepositoryHeadsScope) {
           status: "revoked",
           revokedAt: now,
         })
-        yield* db
-          .update(outerSpaceFolderRestrictions)
-          .set({
-            status: lifted.status,
-            revokedAt: now,
-            restrictionJson: JSON.stringify(lifted),
-          })
-          .where(
-            eq(
-              outerSpaceFolderRestrictions.restrictionId,
-              active.restrictionId,
-            ),
-          )
-          .pipe(Effect.orDie)
+        const owner = yield* spaceOwner(lifted.spaceId)
+        yield* recordFolderStream({
+          folder: {
+            folderId: lifted.folderId,
+            spaceId: lifted.spaceId,
+            ownerPrincipal: owner,
+          },
+          kind: folderRestrictionSetKind,
+          author: folderStreamAuthor(actor),
+          idempotencyKey: `folder-restriction:${lifted.restrictionId}:revoked`,
+          input: {
+            folderId: lifted.folderId,
+            restrictionId: lifted.restrictionId,
+            status: "revoked",
+          },
+          decide: Effect.gen(function* () {
+            return {
+              value: yield* folderRestrictionSetKind.encode({
+                restriction: lifted,
+              }),
+            }
+          }),
+        }).pipe(Effect.mapError(folderStreamFailure))
         yield* recordReceipt(
           receipt({
             receiptId: `receipt:${crypto.randomUUID()}`,
@@ -981,7 +1040,7 @@ export function makeRepositoryRegistrations(scope: RepositoryHeadsScope) {
         return lifted
       }),
       database,
-    )
+    ).pipe(Effect.provideService(SqliteGatewayDatabase, database))
 
   const lookupMentions: SpaceFolderRepositoryApi["lookupMentions"] = (
     actor,
@@ -1061,7 +1120,6 @@ export function makeRepositoryRegistrations(scope: RepositoryHeadsScope) {
     renameFolder,
     rename,
     renameMention,
-    releaseRestrictedBinding,
     restrict,
     liftRestriction,
     lookupMentions,

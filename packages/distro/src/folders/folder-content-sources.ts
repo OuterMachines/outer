@@ -44,6 +44,10 @@ type FolderContentBundle = {
   readonly into: FolderContentInto
 }
 
+export type FolderContentBundleStep = FolderContentRef & {
+  readonly versionId: string
+}
+
 export class FolderContentSources extends Context.Service<
   FolderContentSources,
   {
@@ -61,5 +65,11 @@ export class FolderContentSources extends Context.Service<
     readonly bundle: (
       input: FolderContentBundle,
     ) => Effect.Effect<FolderContentRef, SpaceFolderError>
+    readonly bundleChain?: (
+      input: FolderContentBundle,
+    ) => Effect.Effect<
+      Option.Option<ReadonlyArray<FolderContentBundleStep>>,
+      SpaceFolderError
+    >
   }
 >()("@outer/distro/FolderContentSources") {}

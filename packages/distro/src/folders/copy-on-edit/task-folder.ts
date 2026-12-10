@@ -319,6 +319,7 @@ export function makeTaskFolders(deps: {
   readonly captureHeldFolder: (
     folderId: SpaceFolderId,
   ) => Effect.Effect<void, SpaceFolderError>
+  readonly captureRemoteFolder: (folderId: SpaceFolderId) => Effect.Effect<void>
   readonly versionHere: (version: {
     readonly spaceId: string
     readonly folderId: string
@@ -1057,6 +1058,7 @@ export function makeTaskFolders(deps: {
       readonly leftOut: ReadonlyArray<string>
       readonly version?: SpaceFolderVersionRef
       readonly startAt?: SpaceFolderVersionRef | undefined
+      readonly cleanVersion?: boolean | undefined
     },
   ) =>
     Effect.gen(function* () {
@@ -1097,7 +1099,10 @@ export function makeTaskFolders(deps: {
       )
       yield* deps
         .captureHeldFolder(binding.folderId)
-        .pipe(Effect.withSpan("copy_on_edit.record"))
+        .pipe(
+          Effect.andThen(deps.captureRemoteFolder(binding.folderId)),
+          Effect.withSpan("copy_on_edit.record"),
+        )
       const rebased = yield* repository.rebaseTaskBinding(
         input.taskId,
         binding.folderId,
@@ -1141,7 +1146,7 @@ export function makeTaskFolders(deps: {
           ? committed
           : { ...committed, folder: deps.mountGrant(folderPath, "read_write") }
       const starting =
-        input.startAt === undefined
+        input.startAt === undefined && input.cleanVersion !== true
           ? located
           : { ...located, startsAtVersion: true }
       const payload =
@@ -1324,6 +1329,7 @@ export function makeTaskFolders(deps: {
         input.taskId,
         binding.folderId,
       )
+      yield* deps.captureRemoteFolder(binding.folderId)
       const version = yield* checkoutVersionOf(actor, binding.folderId)
       const folderPath = yield* deps.folderOnThisComputer(binding.folderId)
       if (folderPath === null)
@@ -1614,6 +1620,7 @@ export function makeTaskFolders(deps: {
               payload: {
                 ...grants,
                 version: checkout.version,
+                startsAtVersion: true,
                 staging: deps.mountGrant(staging, "read_write"),
                 target: deps.mountGrant(target, "read_write"),
               },

@@ -1,9 +1,9 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "101c9af6-f2e2-440a-a212-fce340473d36",
+  "id": "7ef3db93-473f-44e7-bccd-f101fa3d5b96",
   "prevIds": [
-    "cc3fdd01-cd5b-46b0-b4b8-2b7d248e12be"
+    "101c9af6-f2e2-440a-a212-fce340473d36"
   ],
   "ddl": [
     {
@@ -520,6 +520,10 @@
     },
     {
       "name": "outer_folder_commit_settings",
+      "entityType": "tables"
+    },
+    {
+      "name": "outer_folder_local_mirrors",
       "entityType": "tables"
     },
     {
@@ -11516,6 +11520,36 @@
       "autoincrement": false,
       "default": null,
       "generated": null,
+      "name": "authority_kind",
+      "entityType": "columns",
+      "table": "outer_space_folders"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "authority_computer_id",
+      "entityType": "columns",
+      "table": "outer_space_folders"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "remotes_json",
+      "entityType": "columns",
+      "table": "outer_space_folders"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
       "name": "restriction_id",
       "entityType": "columns",
       "table": "outer_space_folder_restrictions"
@@ -12007,6 +12041,16 @@
       "default": null,
       "generated": null,
       "name": "rules_text",
+      "entityType": "columns",
+      "table": "outer_space_folder_versions"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "lead_bundle_json",
       "entityType": "columns",
       "table": "outer_space_folder_versions"
     },
@@ -13229,6 +13273,146 @@
       "name": "read_at",
       "entityType": "columns",
       "table": "outer_folder_commit_settings"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "folder_id",
+      "entityType": "columns",
+      "table": "outer_folder_local_mirrors"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "local_path",
+      "entityType": "columns",
+      "table": "outer_folder_local_mirrors"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "sync_policy",
+      "entityType": "columns",
+      "table": "outer_folder_local_mirrors"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "vcs_divergence_policy",
+      "entityType": "columns",
+      "table": "outer_folder_local_mirrors"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "last_synced_version_id",
+      "entityType": "columns",
+      "table": "outer_folder_local_mirrors"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "last_synced_tree_digest",
+      "entityType": "columns",
+      "table": "outer_folder_local_mirrors"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "last_synced_at",
+      "entityType": "columns",
+      "table": "outer_folder_local_mirrors"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "sync_state",
+      "entityType": "columns",
+      "table": "outer_folder_local_mirrors"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "state_detail",
+      "entityType": "columns",
+      "table": "outer_folder_local_mirrors"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "conflict_paths_json",
+      "entityType": "columns",
+      "table": "outer_folder_local_mirrors"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "sentinel_id",
+      "entityType": "columns",
+      "table": "outer_folder_local_mirrors"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "missing_since",
+      "entityType": "columns",
+      "table": "outer_folder_local_mirrors"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "created_at",
+      "entityType": "columns",
+      "table": "outer_folder_local_mirrors"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "updated_at",
+      "entityType": "columns",
+      "table": "outer_folder_local_mirrors"
     },
     {
       "type": "text",
@@ -22148,6 +22332,21 @@
     },
     {
       "columns": [
+        "folder_id"
+      ],
+      "tableTo": "outer_space_folders",
+      "columnsTo": [
+        "folder_id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "nameExplicit": false,
+      "name": "fk_outer_folder_local_mirrors_folder_id_outer_space_folders_folder_id_fk",
+      "entityType": "fks",
+      "table": "outer_folder_local_mirrors"
+    },
+    {
+      "columns": [
         "task_id"
       ],
       "tableTo": "outer_tasks",
@@ -24113,6 +24312,15 @@
       "nameExplicit": false,
       "name": "outer_folder_commit_settings_pk",
       "table": "outer_folder_commit_settings",
+      "entityType": "pks"
+    },
+    {
+      "columns": [
+        "folder_id"
+      ],
+      "nameExplicit": false,
+      "name": "outer_folder_local_mirrors_pk",
+      "table": "outer_folder_local_mirrors",
       "entityType": "pks"
     },
     {
@@ -28110,6 +28318,20 @@
     {
       "columns": [
         {
+          "value": "local_path",
+          "isExpression": false
+        }
+      ],
+      "isUnique": true,
+      "where": null,
+      "origin": "manual",
+      "name": "outer_folder_local_mirrors_path_uidx",
+      "entityType": "indexes",
+      "table": "outer_folder_local_mirrors"
+    },
+    {
+      "columns": [
+        {
           "value": "owner_principal_ref",
           "isExpression": false
         },
@@ -31287,6 +31509,24 @@
       "name": "outer_account_folder_preparations_state_check",
       "entityType": "checks",
       "table": "outer_account_folder_preparations"
+    },
+    {
+      "value": "\"sync_policy\" IN ('auto', 'paused')",
+      "name": "outer_folder_local_mirrors_policy_check",
+      "entityType": "checks",
+      "table": "outer_folder_local_mirrors"
+    },
+    {
+      "value": "\"vcs_divergence_policy\" IN ('smart_rebase', 'merge_commit', 'ask')",
+      "name": "outer_folder_local_mirrors_vcs_policy_check",
+      "entityType": "checks",
+      "table": "outer_folder_local_mirrors"
+    },
+    {
+      "value": "\"sync_state\" IN ('in_sync', 'syncing', 'ahead_local', 'behind_lead', 'dirty_conflict', 'diverged_conflict', 'missing_path', 'paused', 'error')",
+      "name": "outer_folder_local_mirrors_state_check",
+      "entityType": "checks",
+      "table": "outer_folder_local_mirrors"
     },
     {
       "value": "\"state\" IN ('open', 'with_person', 'handled', 'closed')",

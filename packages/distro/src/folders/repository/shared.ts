@@ -1,9 +1,16 @@
+import { createHash } from "node:crypto"
 import type { SqliteGatewayDatabaseService } from "@outer/gate-adapters/sqlite"
 import { storedTaskOfRow } from "#outer/execution-core/task-rows"
 import { readFolderSharing } from "#outer/folders/folder-stream"
 import type { FolderVersionRecord } from "#outer/folders/folder-entry"
 import {
+  type FolderAuthority,
+  FolderAuthoritySchema,
   FolderCaptureSourceSchema,
+  type FolderLeadBundleRef,
+  FolderLeadBundleRefSchema,
+  type FolderRemoteRef,
+  FolderRemoteRefSchema,
   type FolderWorkspaceId,
   decodeFolderCommitOperation,
   decodeSpaceFolder,
@@ -52,6 +59,7 @@ import {
   Option,
   Predicate,
   Schema,
+  type Types,
 } from "effect"
 import {
   outerFolderCommitOperations,
@@ -64,6 +72,16 @@ import {
   outerTaskFolderExecutionContexts,
 } from "#outer/database/space-folder-schema"
 import { taskRows } from "#outer/execution-core/task-row-schema"
+
+export function folderBundleIdempotencyKey(
+  folderId: string,
+  versionId: string,
+): string {
+  const digest = createHash("sha256")
+    .update(`${folderId}\u0000${versionId}`)
+    .digest("hex")
+  return `folder-bundle:${digest}`
+}
 
 const StoredJsonSchema = Schema.fromJsonString(Schema.Unknown)
 
@@ -206,11 +224,82 @@ export function isSpaceFolderError(cause: unknown): cause is SpaceFolderError {
   )
 }
 
+const decodeAuthority = Schema.decodeUnknownOption(FolderAuthoritySchema)
+const decodeRemotes = Schema.decodeUnknownOption(
+  Schema.Array(FolderRemoteRefSchema),
+)
+const decodeLeadBundle = Schema.decodeUnknownOption(FolderLeadBundleRefSchema)
+
+export function authorityFromRow(
+  row: Pick<
+    typeof outerSpaceFolders.$inferSelect,
+    "authorityKind" | "authorityComputerId"
+  >,
+): FolderAuthority | undefined {
+  if (row.authorityKind === "lead") return { kind: "lead" }
+  if (row.authorityKind === "remote") return { kind: "remote" }
+  if (row.authorityKind === "computer" && row.authorityComputerId !== null) {
+    return Option.getOrUndefined(
+      decodeAuthority({
+        kind: "computer",
+        computerId: row.authorityComputerId,
+      }),
+    )
+  }
+  return undefined
+}
+
+export function remotesFromRow(
+  row: Pick<typeof outerSpaceFolders.$inferSelect, "remotesJson">,
+): ReadonlyArray<FolderRemoteRef> | undefined {
+  if (row.remotesJson === null) return undefined
+  return Option.getOrUndefined(decodeRemotes(decodeStoredJson(row.remotesJson)))
+}
+
+export function leadBundleFromRow(
+  row: Pick<typeof outerSpaceFolderVersions.$inferSelect, "leadBundleJson">,
+): FolderLeadBundleRef | undefined {
+  if (row.leadBundleJson === null) return undefined
+  return Option.getOrUndefined(
+    decodeLeadBundle(decodeStoredJson(row.leadBundleJson)),
+  )
+}
+
+interface StoredFolderRecordInput {
+  readonly schemaVersion: typeof SPACE_FOLDER_SCHEMA_VERSION
+  readonly folderId: string
+  readonly spaceId: string
+  readonly family: string
+  readonly kindId: string
+  readonly mentionHandle: string
+  readonly displayName: string
+  readonly descriptor: unknown
+  readonly descriptorSchemaVersion: string
+  readonly providerProtocolVersion: string
+  readonly providerArtifactFingerprint: string
+  readonly providerRefFormatVersion: string
+  readonly writerPolicy: string
+  readonly credentialBinding: FolderCredentialBindingRef | null
+  readonly boundaryRequirement: unknown
+  readonly status: string
+  readonly generation: number
+  readonly registeredBy: OwnerPrincipalRef
+  readonly registrationReceiptId: string
+  readonly registeredAt: string
+  readonly revocationReceiptId: string | null
+  readonly revokedAt: string | null
+  readonly role: string | null
+  readonly authority?: FolderAuthority
+  readonly remotes?: ReadonlyArray<FolderRemoteRef>
+}
+
 export function parseFolder(
   row: typeof outerSpaceFolders.$inferSelect,
   credentialBinding: FolderCredentialBindingRef | null,
 ) {
-  return decodeSpaceFolder({
+  const authority = authorityFromRow(row)
+  const remotes = remotesFromRow(row)
+  const rawFolder: Types.Mutable<StoredFolderRecordInput> = {
     schemaVersion: SPACE_FOLDER_SCHEMA_VERSION,
     folderId: row.folderId,
     spaceId: row.spaceId,
@@ -239,7 +328,10 @@ export function parseFolder(
     revocationReceiptId: row.revocationReceiptId,
     revokedAt: row.revokedAt,
     role: row.role,
-  })
+  }
+  if (authority !== undefined) rawFolder.authority = authority
+  if (remotes !== undefined) rawFolder.remotes = remotes
+  return decodeSpaceFolder(rawFolder)
 }
 
 export function parseReceipt(
@@ -390,6 +482,7 @@ export const FolderProviderPreparationPayloadSchema = Schema.Record(
 
 export const PreparedFolderRegistrationSchema = Schema.Struct({
   source: Schema.optional(FolderCaptureSourceSchema),
+  baselineLeadBundle: Schema.optional(FolderLeadBundleRefSchema),
   folder: SpaceFolderSchema,
   role: Schema.NullOr(SpaceFolderRoleSchema),
   custody: Schema.NullOr(FolderCustodyRecordSchema),

@@ -297,16 +297,25 @@ const createFolder = (input: ConfigDraftApplyInput) =>
         target: uploaded.folderId,
       } satisfies Applied
     }
+    const fromFolder =
+      textOf(input.values, "source") !== "details" &&
+      folderPath !== "" &&
+      computerId !== ""
+    const syncMode = textOf(input.values, "sync_mode")
     const created = yield* creation
       .create({
         kind: "folder",
         kindId: textOf(input.values, "kind"),
         displayName: textOf(input.values, "name"),
-        ...(textOf(input.values, "source") === "details" ||
-        folderPath === "" ||
-        computerId === ""
-          ? {}
-          : { source: { computerId, path: folderPath } }),
+        ...(fromFolder
+          ? {
+              source: { computerId, path: folderPath },
+              authority:
+                syncMode === "direct"
+                  ? ({ kind: "computer", computerId } as const)
+                  : ({ kind: "lead" } as const),
+            }
+          : {}),
         spaceIds: listOf(input.values, "spaces").flatMap((slug) => {
           const id = spaceNamed(spaces, slug)?.id
           return id === undefined ? [] : [id]

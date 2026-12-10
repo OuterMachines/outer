@@ -11,6 +11,10 @@ import {
   outerSpaceFolderVersions,
   outerSpaceFolders,
 } from "#outer/database/space-folder-schema"
+import {
+  activeLeadBundleAddressesForOwner,
+  isLeadBundleAddress,
+} from "#outer/folders/lead-vcs-bundles"
 import { outerUserSpaces } from "#outer/database/space-ownership-schema"
 import { asLeadFolderContent } from "#outer/lead/lead-connection-parts"
 import type { LeadFolderStore } from "#outer/lead/lead-folder-store"
@@ -263,6 +267,23 @@ export const makeFolderClosurePuts = (
         return waits("this computer does not hold the Folder version's files")
       if (yield* heldAtLead(put, root)) return Option.none<string>()
       const startedAt = yield* Clock.currentTimeMillis
+      if (yield* isLeadBundleAddress(database, root)) {
+        const last = yield* putObject(put, root, true)
+        if (Option.isNone(last)) {
+          const bytes = Option.getOrElse(yield* store.sizeOf(root), () => 0)
+          yield* Effect.logInfo(
+            "A Folder version's VCS bundle reached the lead before its head write.",
+            {
+              code: "folder_bundle_put",
+              root,
+              bytes,
+              sent,
+              millis: (yield* Clock.currentTimeMillis) - startedAt,
+            },
+          )
+        }
+        return last
+      }
       const parent = yield* Option.match(folderIdOfKey(key), {
         onNone: () => Effect.succeed(Option.none<string>()),
         onSome: (folderId) => parentRootOf(database, folderId, root),
@@ -337,35 +358,38 @@ export const folderHeadRootsOf = (
   database: SqliteGatewayDatabaseService,
   ownerId: string,
 ) =>
-  database.db
-    .select({
-      folderId: outerSpaceFolderHeads.folderId,
-      providerRef: outerSpaceFolderVersions.providerRefJson,
-    })
-    .from(outerSpaceFolderHeads)
-    .innerJoin(
-      outerSpaceFolderVersions,
-      eq(outerSpaceFolderVersions.versionId, outerSpaceFolderHeads.versionId),
+  Effect.gen(function* () {
+    const rows = yield* database.db
+      .select({
+        folderId: outerSpaceFolderHeads.folderId,
+        providerRef: outerSpaceFolderVersions.providerRefJson,
+      })
+      .from(outerSpaceFolderHeads)
+      .innerJoin(
+        outerSpaceFolderVersions,
+        eq(outerSpaceFolderVersions.versionId, outerSpaceFolderHeads.versionId),
+      )
+      .innerJoin(
+        outerSpaceFolders,
+        eq(outerSpaceFolders.folderId, outerSpaceFolderHeads.folderId),
+      )
+      .innerJoin(
+        outerUserSpaces,
+        eq(outerUserSpaces.id, outerSpaceFolders.spaceId),
+      )
+      .where(eq(outerUserSpaces.ownerPrincipalId, ownerId))
+      .all()
+    const managed = rows.flatMap((row) =>
+      Option.match(decodeManagedRoot(row.providerRef), {
+        onNone: () => [],
+        onSome: (ref) => [
+          { folderId: row.folderId, root: ref.manifestAddress },
+        ],
+      }),
     )
-    .innerJoin(
-      outerSpaceFolders,
-      eq(outerSpaceFolders.folderId, outerSpaceFolderHeads.folderId),
-    )
-    .innerJoin(
-      outerUserSpaces,
-      eq(outerUserSpaces.id, outerSpaceFolders.spaceId),
-    )
-    .where(eq(outerUserSpaces.ownerPrincipalId, ownerId))
-    .all()
-    .pipe(
-      Effect.map((rows) =>
-        rows.flatMap((row) =>
-          Option.match(decodeManagedRoot(row.providerRef), {
-            onNone: () => [],
-            onSome: (ref) => [
-              { folderId: row.folderId, root: ref.manifestAddress },
-            ],
-          }),
-        ),
-      ),
-    )
+    const bundles = (yield* activeLeadBundleAddressesForOwner(
+      database,
+      ownerId,
+    )).map((entry) => ({ folderId: entry.folderId, root: entry.address }))
+    return [...managed, ...bundles]
+  })

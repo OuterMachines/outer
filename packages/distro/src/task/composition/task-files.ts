@@ -3,6 +3,7 @@ import {
   heldNamesIn,
   layerStateAt,
 } from "@outermachines/holo/layers"
+import { SpaceFolderError } from "@outer/gate/contracts/space-folders"
 import type { TaskRecord } from "@outer/gate/contracts/task"
 import type { CheckoutStart } from "#outer/task/invocation/runtime/checkout-start"
 import { checkedCopyRoot } from "@outer/services/folder-kind/copy-tree"
@@ -161,6 +162,7 @@ type FilesView = {
   readonly holder: string
   readonly folderBindings: FilesTask["folderBindings"]
   readonly primary: string
+  readonly folderNames: ReadonlyArray<string>
   readonly roots: ReadonlyArray<FilesRoot>
   readonly own: OwnFiles | null | undefined
   readonly account?: FilesRoot | string | null
@@ -247,10 +249,56 @@ function ownFilesRelative(text: string) {
   return relativeUnder(MESSAGE_FILES_DIRECTORY, text)
 }
 
+function isRevokedFolderError(cause: unknown): boolean {
+  if (cause instanceof SpaceFolderError && cause.code === "folder_revoked")
+    return true
+  if (cause instanceof Error) {
+    if (
+      cause.cause instanceof SpaceFolderError &&
+      cause.cause.code === "folder_revoked"
+    )
+      return true
+    if (cause.message === "The Space Folder is revoked.") return true
+  }
+  return false
+}
+
+function requestedFolderNames(input: {
+  readonly paths: ReadonlyArray<string | undefined> | undefined
+  readonly primary: string
+  readonly accountFolder: string | undefined
+}) {
+  if (input.paths === undefined) return null
+  const names = new Set<string>()
+  for (const requested of input.paths) {
+    if (requested === undefined) {
+      if (input.primary !== "") names.add(input.primary)
+      continue
+    }
+    if (requested.startsWith("/")) return null
+    if (ownFilesRelative(requested) !== undefined) continue
+    if (relativeUnder(ACCOUNT_COPY_DIRECTORY, requested) !== undefined) {
+      if (input.accountFolder !== undefined) names.add(input.accountFolder)
+      continue
+    }
+    const normalized = joined(requested)
+    if (normalized === "/") {
+      if (input.primary !== "") names.add(input.primary)
+      continue
+    }
+    const [folderName] = normalized.split("/").filter(Boolean)
+    if (folderName !== undefined) names.add(folderName)
+  }
+  return names
+}
+
 function filesView(
   reader: TaskFilesReader,
   invocation: TaskPublishedToolInvocationInput,
-  input: Pick<TaskFilesInput, "taskId" | "origin" | "path">,
+  input: Pick<TaskFilesInput, "taskId" | "origin" | "path"> & {
+    readonly paths?: ReadonlyArray<string | undefined> | undefined
+    readonly allFolders?: boolean | undefined
+  },
 ) {
   return Effect.gen(function* () {
     const task =
@@ -269,7 +317,9 @@ function filesView(
         ? task.folderBindings
         : yield* reader.holderBindings(holder)
     const workspaces = folderBindings.bindings.flatMap((binding) =>
-      binding.kind === "workspace" ? [binding] : [],
+      binding.kind === "workspace" && binding.status !== "revoked"
+        ? [binding]
+        : [],
     )
     const ownAsked =
       input.path !== undefined &&
@@ -308,10 +358,28 @@ function filesView(
               source: "account",
               leftOut: [],
             }
+    const primary =
+      workspaces.find(
+        (binding) => binding.folderId === folderBindings.primaryFolderId,
+      ) ?? workspaces[0]
+    const primaryName = primary?.folderName ?? ""
+    const wantedNames =
+      input.allFolders === true
+        ? null
+        : requestedFolderNames({
+            paths: input.paths ?? [input.path],
+            primary: primaryName,
+            accountFolder: typeof account === "string" ? account : undefined,
+          })
+    const targetWorkspaces =
+      wantedNames === null
+        ? workspaces
+        : workspaces.filter((binding) => wantedNames.has(binding.folderName))
     const here = yield* reader.localComputerId
     const copies = input.origin === true ? [] : yield* reader.liveCopies(holder)
     const held = input.origin === true ? [] : yield* reader.heldFiles(holder)
-    const roots = yield* Effect.forEach(workspaces, (binding) =>
+    const revokedIds = new Set<string>()
+    const resolvedRoots = yield* Effect.forEach(targetWorkspaces, (binding) =>
       Effect.gen(function* () {
         const copy = copies.find(
           (candidate) =>
@@ -336,18 +404,29 @@ function filesView(
           copy: copy ?? null,
           layer: branch === undefined ? null : heldLayerOf(branch),
           origin: reader.originFolder(binding.folderId),
-        })
+        }).pipe(
+          Effect.catch((cause) => {
+            if (isRevokedFolderError(cause)) {
+              revokedIds.add(binding.folderId)
+              return Effect.succeed(null)
+            }
+            return Effect.fail(cause)
+          }),
+        )
       }),
     )
-    const primary =
-      workspaces.find(
-        (binding) => binding.folderId === folderBindings.primaryFolderId,
-      ) ?? workspaces[0]
+    const roots = resolvedRoots.filter(
+      (root): root is NonNullable<typeof root> => root !== null,
+    )
+    const folderNames = workspaces
+      .filter((binding) => !revokedIds.has(binding.folderId))
+      .map((binding) => binding.folderName)
     return {
       task,
       holder,
       folderBindings,
-      primary: primary?.folderName ?? roots[0]?.folderName ?? "",
+      primary: primaryName || roots[0]?.folderName || "",
+      folderNames,
       roots: [
         ...roots,
         ...(own === null || own === undefined ? [] : own.layers),
@@ -733,9 +812,8 @@ function located(view: FilesView, requested: string | undefined) {
     )
     if (root === undefined)
       return yield* refused(
-        `${text} is not in this Task's files: its Folders are ${view.roots
-          .filter((candidate) => candidate.source !== "own")
-          .map((candidate) => `${candidate.folderName}/`)
+        `${text} is not in this Task's files: its Folders are ${view.folderNames
+          .map((name) => `${name}/`)
           .join(", ")}, in your Task folder.`,
       )
     const relative = rest.join("/")
@@ -1615,11 +1693,29 @@ export function taskFileStartBytes(input: {
     const fileSystem = yield* FileSystem.FileSystem
     const holder = holderOf(input.task)
     const workspaces = input.task.folderBindings.bindings.flatMap((binding) =>
-      binding.kind === "workspace" ? [binding] : [],
+      binding.kind === "workspace" && binding.status !== "revoked"
+        ? [binding]
+        : [],
     )
+    const primary =
+      workspaces.find(
+        (binding) =>
+          binding.folderId === input.task.folderBindings.primaryFolderId,
+      ) ?? workspaces[0]
+    const primaryName = primary?.folderName ?? ""
+    const wantedNames = requestedFolderNames({
+      paths: [input.path],
+      primary: primaryName,
+      accountFolder: undefined,
+    })
+    const targetWorkspaces =
+      wantedNames === null
+        ? workspaces
+        : workspaces.filter((binding) => wantedNames.has(binding.folderName))
     const copies = yield* input.liveCopies(holder)
     const held = yield* input.heldFiles(holder)
-    const roots = yield* Effect.forEach(workspaces, (binding) =>
+    const revokedIds = new Set<string>()
+    const resolvedRoots = yield* Effect.forEach(targetWorkspaces, (binding) =>
       Effect.gen(function* () {
         const copy = copies.find(
           (candidate) =>
@@ -1636,19 +1732,28 @@ export function taskFileStartBytes(input: {
           copy: here ? copy : null,
           layer: branch === undefined ? null : heldLayerOf(branch),
           origin: input.originFolder(binding.folderId),
-        })
+        }).pipe(
+          Effect.catch((cause) => {
+            if (isRevokedFolderError(cause)) {
+              revokedIds.add(binding.folderId)
+              return Effect.succeed(null)
+            }
+            return Effect.fail(cause)
+          }),
+        )
       }),
     )
-    const primary =
-      workspaces.find(
-        (binding) =>
-          binding.folderId === input.task.folderBindings.primaryFolderId,
-      ) ?? workspaces[0]
+    const roots = resolvedRoots.filter(
+      (root): root is NonNullable<typeof root> => root !== null,
+    )
     const view: FilesView = {
       task: input.task,
       holder,
       folderBindings: input.task.folderBindings,
-      primary: primary?.folderName ?? "",
+      primary: primaryName,
+      folderNames: workspaces
+        .filter((binding) => !revokedIds.has(binding.folderId))
+        .map((binding) => binding.folderName),
       roots,
       own: undefined,
     }
@@ -1965,7 +2070,12 @@ export function checkoutAsked(
         (folders === TASK_FILES_CHECKOUT_ALL && bound.length === 0))
     )
       return none
-    const view = yield* filesView(reader, invocation, { origin: true })
+    const view = yield* filesView(reader, invocation, {
+      origin: true,
+      ...(folders === TASK_FILES_CHECKOUT_ALL
+        ? { allFolders: true }
+        : { paths: [...folders, ...(args.leaveOut ?? [])] }),
+    })
     const named = new Map<string, { parts: string[]; leaveOut: string[] }>()
     const namedFolder = (folderId: string) => {
       const known = named.get(folderId)
@@ -2273,6 +2383,7 @@ export type TaskFolderPulled = TaskCopyPulled & {
 
 export type TaskFilesPull = (input: {
   readonly taskId: string
+  readonly folderIds?: ReadonlyArray<string> | undefined
   readonly resolutions: ReadonlyArray<TaskCopyPullResolution>
   readonly line?: TaskCopyPullLine | undefined
 }) => Effect.Effect<
@@ -2556,6 +2667,7 @@ export function pullTaskFiles(
   invocation: TaskPublishedToolInvocationInput,
   resolutions: ReadonlyArray<TaskCopyPullResolution>,
   line: TaskCopyPullLine | undefined,
+  folderIds?: ReadonlyArray<string>,
 ) {
   return Effect.gen(function* () {
     const settled = folderResolutionsOf(
@@ -2567,6 +2679,7 @@ export function pullTaskFiles(
     if (typeof settled === "string") return yield* refused(settled)
     const pulled = yield* pull({
       taskId: invocation.task.taskId,
+      folderIds,
       resolutions: settled,
       line,
     })
@@ -3069,8 +3182,19 @@ export function editTaskFiles(
       return yield* refused(
         `This Task runs read-only, so task_files ${action} changes nothing.`,
       )
-    const view = yield* filesView(reader, invocation, {})
-    const at = yield* located(view, args.path)
+    const targetPath = args.path
+    const view = yield* filesView(reader, invocation, { path: targetPath })
+    const inactiveTarget = view.folderBindings.bindings.find(
+      (candidate) =>
+        candidate.kind === "workspace" &&
+        candidate.status === "revoked" &&
+        relativeUnder(candidate.folderName, targetPath) !== undefined,
+    )
+    if (inactiveTarget !== undefined && inactiveTarget.kind === "workspace")
+      return yield* refused(
+        `${inactiveTarget.folderName} is no longer one of this Task's folders (it was ${inactiveTarget.status}), so nothing was changed.`,
+      )
+    const at = yield* located(view, targetPath)
     const binding = view.folderBindings.bindings.find(
       (candidate) =>
         candidate.kind === "workspace" &&

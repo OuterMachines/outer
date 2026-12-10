@@ -1,5 +1,6 @@
 import {
   LEAD_WRITE_SCHEMA,
+  LeadSpaceRulesValueSchema,
   leadOwnerId,
   leadSpaceRulesKey,
   type LeadOwner,
@@ -10,8 +11,14 @@ import {
   type SqliteGatewayDatabaseService,
 } from "@outer/gate-adapters/sqlite"
 import { and, eq } from "drizzle-orm"
-import { Clock, Context, Effect, Layer } from "effect"
-import { outerSpaceCurrentMemberships } from "#outer/database/space-schema"
+import { Clock, Context, Effect, Layer, Option, Schema } from "effect"
+import { outerLocalAuthContextBindings } from "#outer/database/context-identity-schema"
+import {
+  outerSpaceFolderHeads,
+  outerSpaceFolders,
+} from "#outer/database/space-folder-schema"
+import { outerUserSpaces } from "#outer/database/space-ownership-schema"
+import { dispatchOutbox } from "#outer/journal/command-outbox"
 import { LeadClients, LeadSigner } from "#outer/lead/lead-client"
 import {
   LeadRecordSender,
@@ -23,6 +30,11 @@ import {
   type SpaceRulesError,
   spaceRulesFailure,
 } from "#outer/spaces/space-rules-read"
+import { activeSpaceMembers } from "#outer/spaces/space-standing"
+
+export const SPACE_RULES_SYNC_COMMAND = "space.rules.sync"
+
+const encodeRulesValue = Schema.encodeUnknownEffect(LeadSpaceRulesValueSchema)
 
 export const leadOwnerOf = (principal: OwnerPrincipalRef): LeadOwner =>
   principal.kind === "context_identity"
@@ -59,21 +71,11 @@ export const spaceRulesObjectValue = (
 ) =>
   Effect.gen(function* () {
     const owner = leadOwnerOf(input.owner)
-    const members = yield* database.db
-      .select({
-        principalKind: outerSpaceCurrentMemberships.principalKind,
-        principalId: outerSpaceCurrentMemberships.principalId,
-      })
-      .from(outerSpaceCurrentMemberships)
-      .where(eq(outerSpaceCurrentMemberships.spaceId, input.spaceId))
-      .orderBy(
-        outerSpaceCurrentMemberships.principalKind,
-        outerSpaceCurrentMemberships.principalId,
-      )
-    return {
+    const members = yield* activeSpaceMembers(database, input.spaceId)
+    return yield* encodeRulesValue({
       versionId: input.versionId,
       access: { owner, members: members.flatMap(memberOf) },
-    }
+    })
   })
 
 type SpaceRulesObjectsApi = {
@@ -92,6 +94,9 @@ type SpaceRulesObjectsApi = {
       readonly base: string | null
     },
   ) => Effect.Effect<void>
+  readonly syncCurrent: (
+    input: RulesObjectInput,
+  ) => Effect.Effect<void, SpaceRulesError>
 }
 
 export class SpaceRulesObjects extends Context.Service<
@@ -131,6 +136,27 @@ export const spaceRulesObjectsLayer = Layer.effect(
       input: RulesObjectInput & { readonly versionId: string },
     ) =>
       spaceRulesObjectValue(database, input).pipe(Effect.mapError(unavailable))
+    const queueRulesWrite = (
+      input: RulesObjectInput & {
+        readonly versionId: string
+        readonly base: string | null
+      },
+    ) => {
+      const owner = leadOwnerOf(input.owner)
+      return rulesValue(input).pipe(
+        Effect.flatMap((value) =>
+          queueObjectWrite(
+            { sender, signer, author: clients.computer },
+            {
+              owner,
+              key: leadSpaceRulesKey(input.spaceId),
+              base: input.base,
+              value,
+            },
+          ),
+        ),
+      )
+    }
     const write: SpaceRulesObjectsApi["write"] = (input) =>
       Effect.gen(function* () {
         const owner = leadOwnerOf(input.owner)
@@ -166,18 +192,7 @@ export const spaceRulesObjectsLayer = Layer.effect(
       Effect.gen(function* () {
         const owner = leadOwnerOf(input.owner)
         if (!(yield* clients.of(owner).inProcess))
-          return yield* rulesValue(input).pipe(
-            Effect.flatMap((value) =>
-              queueObjectWrite(
-                { sender, signer, author: clients.computer },
-                {
-                  owner,
-                  key: leadSpaceRulesKey(input.spaceId),
-                  base: input.base,
-                  value,
-                },
-              ),
-            ),
+          return yield* queueRulesWrite(input).pipe(
             Effect.catch((failed) =>
               Effect.logWarning(
                 "A Space's rules object could not be queued for its lead, so it stays behind the Space's rules until the next change.",
@@ -190,22 +205,145 @@ export const spaceRulesObjectsLayer = Layer.effect(
           owner,
           hook: `space-rules-object:${input.spaceId}`,
           write: write(input).pipe(
+            Effect.catchIf(
+              (failed) => failed.code === "base_changed",
+              () =>
+                base(input).pipe(
+                  Effect.flatMap((freshBase) =>
+                    write({ ...input, base: freshBase }),
+                  ),
+                ),
+            ),
             Effect.asVoid,
             Effect.catch((failed) =>
-              Effect.logWarning(
-                failed.code === "base_changed"
-                  ? "A Space's rules object at the lead moved after the version this rules change was based on, so it was not moved to the change; it stays at the newer rules."
-                  : "A Space's rules object could not be written at the lead after its rules change committed, so it stays behind the Space's rules until the next change.",
-                {
-                  spaceId: input.spaceId,
-                  code: failed.code,
-                  cause: failed.message,
-                },
+              base(input).pipe(
+                Effect.orElseSucceed(() => input.base),
+                Effect.flatMap((freshBase) =>
+                  queueRulesWrite({ ...input, base: freshBase }),
+                ),
+                Effect.tap(() =>
+                  Effect.logWarning(
+                    "A Space's rules object could not be written at the lead right after commit and was queued to reconcile.",
+                    {
+                      spaceId: input.spaceId,
+                      code: failed.code,
+                      cause: failed.message,
+                    },
+                  ),
+                ),
+                Effect.catch((queued) =>
+                  Effect.logWarning(
+                    "A Space's rules object could not be written or queued for its lead, so it stays behind the Space's rules until the next change.",
+                    {
+                      spaceId: input.spaceId,
+                      code: failed.code,
+                      cause: failed.message,
+                      queueCause: queued.message,
+                    },
+                  ),
+                ),
               ),
             ),
           ),
         })
       })
-    return SpaceRulesObjects.of({ base, write, writeAfterCommit })
+    const syncCurrent: SpaceRulesObjectsApi["syncCurrent"] = (input) =>
+      Effect.gen(function* () {
+        const headRow = yield* database.db
+          .select({ versionId: outerSpaceFolderHeads.versionId })
+          .from(outerSpaceFolders)
+          .innerJoin(
+            outerSpaceFolderHeads,
+            eq(outerSpaceFolderHeads.folderId, outerSpaceFolders.folderId),
+          )
+          .where(
+            and(
+              eq(outerSpaceFolders.spaceId, input.spaceId),
+              eq(outerSpaceFolders.role, "space_folder"),
+              eq(outerSpaceFolders.status, "active"),
+            ),
+          )
+          .get()
+          .pipe(Effect.mapError(unavailable))
+        if (headRow === undefined) return
+        const owner = leadOwnerOf(input.owner)
+        const currentBase = yield* base(input)
+        if (!(yield* clients.of(owner).inProcess)) {
+          yield* queueRulesWrite({
+            ...input,
+            versionId: headRow.versionId,
+            base: currentBase,
+          }).pipe(Effect.mapError(unavailable))
+          return
+        }
+        yield* write({
+          ...input,
+          versionId: headRow.versionId,
+          base: currentBase,
+        }).pipe(
+          Effect.catchIf(
+            (failed) => failed.code === "base_changed",
+            () =>
+              base(input).pipe(
+                Effect.flatMap((freshBase) =>
+                  write({
+                    ...input,
+                    versionId: headRow.versionId,
+                    base: freshBase,
+                  }),
+                ),
+              ),
+          ),
+          Effect.asVoid,
+        )
+      })
+    return SpaceRulesObjects.of({ base, write, writeAfterCommit, syncCurrent })
   }),
 )
+
+export function deliverSpaceRulesSyncs() {
+  return Effect.gen(function* () {
+    const rulesObjects = yield* Effect.serviceOption(SpaceRulesObjects)
+    if (Option.isNone(rulesObjects)) return 0
+    const database = yield* SqliteGatewayDatabase
+    return yield* dispatchOutbox({
+      kind: SPACE_RULES_SYNC_COMMAND,
+      deliver: (command) =>
+        Effect.gen(function* () {
+          const spaceId = command.target
+          const space = yield* database.db
+            .select({
+              ownerKind: outerUserSpaces.ownerPrincipalKind,
+              ownerId: outerUserSpaces.ownerPrincipalId,
+            })
+            .from(outerUserSpaces)
+            .where(eq(outerUserSpaces.id, spaceId))
+            .get()
+          if (space === undefined || space.ownerKind !== "context_identity")
+            return
+          const localOwner = yield* database.db
+            .select({ id: outerLocalAuthContextBindings.contextIdentityId })
+            .from(outerLocalAuthContextBindings)
+            .where(
+              and(
+                eq(
+                  outerLocalAuthContextBindings.contextIdentityId,
+                  space.ownerId,
+                ),
+                eq(outerLocalAuthContextBindings.status, "active"),
+              ),
+            )
+            .get()
+          if (localOwner === undefined) return
+          yield* rulesObjects.value.syncCurrent({
+            spaceId,
+            owner: {
+              kind: "context_identity",
+              contextIdentityId: space.ownerId,
+            },
+          })
+        }),
+      recordOutcome: () => Effect.void,
+    })
+  })
+}

@@ -52,10 +52,15 @@ import {
   SpaceRetentionStatusSchema,
 } from "@outer/gate/contracts/retention"
 import {
+  FolderAuthoritySchema,
+  FolderAuthoritySetResultSchema,
+  FolderCaptureSourceSchema,
+  FolderLocalMirrorSchema,
+  FolderMirrorInspectResultSchema,
+  FolderMirrorsListResultSchema,
   SpaceFolderKindListResultSchema,
   SpaceFolderListResultSchema,
   SpaceFolderSpaceIdSchema,
-  FolderCaptureSourceSchema,
 } from "@outer/gate/contracts/space-folders"
 import {
   Context,
@@ -118,6 +123,12 @@ export const CreationCatalogSchema = Schema.Struct({
 })
 export type CreationCatalog = typeof CreationCatalogSchema.Type
 
+const ClientFolderAuthoritySchema = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("lead") }),
+  Schema.Struct({ kind: Schema.Literal("computer"), computerId: Text }),
+  Schema.Struct({ kind: Schema.Literal("remote") }),
+])
+
 export const CreationInputSchema = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("space"),
@@ -134,6 +145,7 @@ export const CreationInputSchema = Schema.Union([
     kind: Schema.Literal("folder"),
     spaceIds: Schema.Array(Text),
     source: Schema.optional(FolderCaptureSourceSchema),
+    authority: Schema.optional(ClientFolderAuthoritySchema),
     kindId: Text,
     displayName: Text,
     fields: Schema.Record(
@@ -160,10 +172,14 @@ export const AccountFolderEntrySchema = Schema.Struct({
   folderId: Text,
   displayName: Text,
   kind: Schema.String,
+  kindId: Schema.optional(Schema.String),
   family: Schema.String,
   owned: Schema.Boolean,
   generation: Schema.Int,
   spaceIds: Schema.Array(Text),
+  authority: Schema.optional(ClientFolderAuthoritySchema),
+  source: Schema.optional(FolderCaptureSourceSchema),
+  syncedComputerCount: Schema.optional(Schema.Int),
   preparation: Schema.optional(AccountFolderPreparationSchema),
   localFolder: Schema.optional(Schema.NonEmptyString),
   folder: Schema.optional(Schema.Boolean),
@@ -196,6 +212,64 @@ export const FolderRenameInputSchema = Schema.Struct({
 })
 export type FolderRenameInput = typeof FolderRenameInputSchema.Type
 
+export const FolderMirrorsQuerySchema = Schema.Struct({
+  folderId: Text,
+  refreshKey: Schema.optional(Schema.Int),
+})
+export type FolderMirrorsQuery = typeof FolderMirrorsQuerySchema.Type
+
+export const FolderMirrorInspectRequestSchema = Schema.Struct({
+  folderId: Text,
+  computerId: Schema.optional(Text),
+  localPath: Text,
+})
+export type FolderMirrorInspectRequest =
+  typeof FolderMirrorInspectRequestSchema.Type
+
+export const FolderMirrorBindRequestSchema = Schema.Struct({
+  folderId: Text,
+  computerId: Schema.optional(Text),
+  localPath: Text,
+  vcsDivergencePolicy: Schema.optional(
+    Schema.Literals(["smart_rebase", "merge_commit", "ask"]),
+  ),
+  allowNonEmptyPlain: Schema.optional(Schema.Boolean),
+})
+export type FolderMirrorBindRequest = typeof FolderMirrorBindRequestSchema.Type
+
+export const FolderMirrorUnbindRequestSchema = Schema.Struct({
+  folderId: Text,
+  computerId: Schema.optional(Text),
+})
+export type FolderMirrorUnbindRequest =
+  typeof FolderMirrorUnbindRequestSchema.Type
+
+export const FolderMirrorUpdateRequestSchema = Schema.Struct({
+  folderId: Text,
+  computerId: Schema.optional(Text),
+  syncPolicy: Schema.optional(Schema.Literals(["auto", "paused"])),
+  vcsDivergencePolicy: Schema.optional(
+    Schema.Literals(["smart_rebase", "merge_commit", "ask"]),
+  ),
+})
+export type FolderMirrorUpdateRequest =
+  typeof FolderMirrorUpdateRequestSchema.Type
+
+export const FolderMirrorSyncRequestSchema = Schema.Struct({
+  folderId: Text,
+  computerId: Schema.optional(Text),
+  confirmMassDelete: Schema.optional(Schema.Boolean),
+})
+export type FolderMirrorSyncRequest = typeof FolderMirrorSyncRequestSchema.Type
+
+export const FolderAuthoritySetRequestSchema = Schema.Struct({
+  folderId: Text,
+  authority: ClientFolderAuthoritySchema,
+  localPath: Schema.optional(Text),
+})
+export type FolderAuthoritySetRequest =
+  typeof FolderAuthoritySetRequestSchema.Type
+
 export const SpaceDeleteInputSchema = Schema.Struct({ slug: Text })
 export type SpaceDeleteInput = typeof SpaceDeleteInputSchema.Type
 
@@ -217,6 +291,34 @@ export const CreationCommandSchema = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("rename-folder"),
     ...FolderRenameInputSchema.fields,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("list-folder-mirrors"),
+    folderId: Text,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("inspect-folder-mirror"),
+    ...FolderMirrorInspectRequestSchema.fields,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("bind-folder-mirror"),
+    ...FolderMirrorBindRequestSchema.fields,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("unbind-folder-mirror"),
+    ...FolderMirrorUnbindRequestSchema.fields,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("update-folder-mirror"),
+    ...FolderMirrorUpdateRequestSchema.fields,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("sync-folder-mirror"),
+    ...FolderMirrorSyncRequestSchema.fields,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("set-folder-authority"),
+    ...FolderAuthoritySetRequestSchema.fields,
   }),
   Schema.Struct({
     kind: Schema.Literal("delete-space"),
@@ -276,6 +378,26 @@ export const CreationResultSchema = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("folder-changed"),
     folderId: Text,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("folder-mirrors"),
+    result: FolderMirrorsListResultSchema,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("folder-mirror-inspect"),
+    result: FolderMirrorInspectResultSchema,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("folder-mirror"),
+    mirror: FolderLocalMirrorSchema,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("folder-mirror-unbound"),
+    unbound: Schema.Boolean,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("folder-authority-set"),
+    result: FolderAuthoritySetResultSchema,
   }),
   Schema.Struct({
     kind: Schema.Literal("space-deleted"),
@@ -339,6 +461,36 @@ export class OuterClientCreation extends Context.Service<
     readonly renameFolder: (
       input: FolderRenameInput,
     ) => Effect.Effect<typeof FolderChangedSchema.Type, CreationFailure>
+    readonly listFolderMirrors: (input: {
+      readonly folderId: string
+    }) => Effect.Effect<
+      typeof FolderMirrorsListResultSchema.Type,
+      CreationFailure
+    >
+    readonly inspectFolderMirror: (
+      input: FolderMirrorInspectRequest,
+    ) => Effect.Effect<
+      typeof FolderMirrorInspectResultSchema.Type,
+      CreationFailure
+    >
+    readonly bindFolderMirror: (
+      input: FolderMirrorBindRequest,
+    ) => Effect.Effect<typeof FolderLocalMirrorSchema.Type, CreationFailure>
+    readonly unbindFolderMirror: (
+      input: FolderMirrorUnbindRequest,
+    ) => Effect.Effect<boolean, CreationFailure>
+    readonly updateFolderMirror: (
+      input: FolderMirrorUpdateRequest,
+    ) => Effect.Effect<typeof FolderLocalMirrorSchema.Type, CreationFailure>
+    readonly syncFolderMirror: (
+      input: FolderMirrorSyncRequest,
+    ) => Effect.Effect<typeof FolderLocalMirrorSchema.Type, CreationFailure>
+    readonly setFolderAuthority: (
+      input: FolderAuthoritySetRequest,
+    ) => Effect.Effect<
+      typeof FolderAuthoritySetResultSchema.Type,
+      CreationFailure
+    >
     readonly deleteSpace: (
       input: SpaceDeleteInput,
     ) => Effect.Effect<typeof SpaceDeletedSchema.Type, CreationFailure>
@@ -961,6 +1113,167 @@ export const FolderRenameAction = Action.define({
     ),
 })
 
+export const FolderMirrorsResource = Resource.define({
+  id: "outer.account.folder-mirrors",
+  input: FolderMirrorsQuerySchema,
+  value: FolderMirrorsListResultSchema,
+  failure: CreationFailureSchema,
+  requires: [OuterClientCreation] as const,
+  key: {
+    codec: Schema.String,
+    select: (input: FolderMirrorsQuery) =>
+      `${input.folderId}:${input.refreshKey ?? 0}`,
+  },
+  mode: "request",
+  refreshOn: "none",
+  acquire: ({
+    input,
+  }: {
+    readonly input: FolderMirrorsQuery
+    readonly key: string
+  }): Effect.Effect<
+    typeof FolderMirrorsListResultSchema.Type,
+    CreationFailure,
+    OuterClientCreation | Scope.Scope
+  > =>
+    Effect.gen(function* () {
+      yield* Scope.Scope
+      const creation = yield* OuterClientCreation
+      return yield* creation.listFolderMirrors({ folderId: input.folderId })
+    }),
+})
+
+export const FolderMirrorInspectAction = Action.define({
+  id: "workspace.folder.mirror.inspect",
+  input: FolderMirrorInspectRequestSchema,
+  success: FolderMirrorInspectResultSchema,
+  failure: CreationFailureSchema,
+  requires: [OuterClientCreation],
+  concurrency: { policy: "serialize" },
+  diagnostics: {
+    codec: Schema.Struct({ redacted: Schema.Literal(true) }),
+    map: () => ({ redacted: true }),
+  },
+  failurePresentation: {
+    codec: Schema.Struct({ label: Schema.String }),
+    map: (failure) => ({ label: failure.message }),
+  },
+  run: ({ input }) =>
+    Effect.flatMap(OuterClientCreation, (creation) =>
+      creation.inspectFolderMirror(input),
+    ),
+})
+
+export const FolderMirrorBindAction = Action.define({
+  id: "workspace.folder.mirror.bind",
+  input: FolderMirrorBindRequestSchema,
+  success: FolderLocalMirrorSchema,
+  failure: CreationFailureSchema,
+  requires: [OuterClientCreation],
+  concurrency: { policy: "serialize" },
+  outcomeFacts: foldersChangedFacts,
+  diagnostics: {
+    codec: Schema.Struct({ redacted: Schema.Literal(true) }),
+    map: () => ({ redacted: true }),
+  },
+  failurePresentation: {
+    codec: Schema.Struct({ label: Schema.String }),
+    map: (failure) => ({ label: failure.message }),
+  },
+  run: ({ input }) =>
+    Effect.flatMap(OuterClientCreation, (creation) =>
+      creation.bindFolderMirror(input),
+    ),
+})
+
+export const FolderMirrorUnbindAction = Action.define({
+  id: "workspace.folder.mirror.unbind",
+  input: FolderMirrorUnbindRequestSchema,
+  success: Schema.Boolean,
+  failure: CreationFailureSchema,
+  requires: [OuterClientCreation],
+  concurrency: { policy: "serialize" },
+  outcomeFacts: foldersChangedFacts,
+  diagnostics: {
+    codec: Schema.Struct({ redacted: Schema.Literal(true) }),
+    map: () => ({ redacted: true }),
+  },
+  failurePresentation: {
+    codec: Schema.Struct({ label: Schema.String }),
+    map: (failure) => ({ label: failure.message }),
+  },
+  run: ({ input }) =>
+    Effect.flatMap(OuterClientCreation, (creation) =>
+      creation.unbindFolderMirror(input),
+    ),
+})
+
+export const FolderMirrorUpdateAction = Action.define({
+  id: "workspace.folder.mirror.update",
+  input: FolderMirrorUpdateRequestSchema,
+  success: FolderLocalMirrorSchema,
+  failure: CreationFailureSchema,
+  requires: [OuterClientCreation],
+  concurrency: { policy: "serialize" },
+  outcomeFacts: foldersChangedFacts,
+  diagnostics: {
+    codec: Schema.Struct({ redacted: Schema.Literal(true) }),
+    map: () => ({ redacted: true }),
+  },
+  failurePresentation: {
+    codec: Schema.Struct({ label: Schema.String }),
+    map: (failure) => ({ label: failure.message }),
+  },
+  run: ({ input }) =>
+    Effect.flatMap(OuterClientCreation, (creation) =>
+      creation.updateFolderMirror(input),
+    ),
+})
+
+export const FolderMirrorSyncAction = Action.define({
+  id: "workspace.folder.mirror.sync",
+  input: FolderMirrorSyncRequestSchema,
+  success: FolderLocalMirrorSchema,
+  failure: CreationFailureSchema,
+  requires: [OuterClientCreation],
+  concurrency: { policy: "serialize" },
+  outcomeFacts: foldersChangedFacts,
+  diagnostics: {
+    codec: Schema.Struct({ redacted: Schema.Literal(true) }),
+    map: () => ({ redacted: true }),
+  },
+  failurePresentation: {
+    codec: Schema.Struct({ label: Schema.String }),
+    map: (failure) => ({ label: failure.message }),
+  },
+  run: ({ input }) =>
+    Effect.flatMap(OuterClientCreation, (creation) =>
+      creation.syncFolderMirror(input),
+    ),
+})
+
+export const FolderAuthoritySetAction = Action.define({
+  id: "workspace.folder.authority.set",
+  input: FolderAuthoritySetRequestSchema,
+  success: FolderAuthoritySetResultSchema,
+  failure: CreationFailureSchema,
+  requires: [OuterClientCreation],
+  concurrency: { policy: "serialize" },
+  outcomeFacts: foldersChangedFacts,
+  diagnostics: {
+    codec: Schema.Struct({ redacted: Schema.Literal(true) }),
+    map: () => ({ redacted: true }),
+  },
+  failurePresentation: {
+    codec: Schema.Struct({ label: Schema.String }),
+    map: (failure) => ({ label: failure.message }),
+  },
+  run: ({ input }) =>
+    Effect.flatMap(OuterClientCreation, (creation) =>
+      creation.setFolderAuthority(input),
+    ),
+})
+
 export interface CreationLiveSource extends SocketReadsSource {
   readonly subscribe: (
     listener: (event: {
@@ -1163,6 +1476,72 @@ export const makeCreationLayer = (
                 ? Effect.succeed(result)
                 : Effect.fail(
                     creationFailure("The folder could not be renamed."),
+                  ),
+            ),
+          ),
+        listFolderMirrors: (input) =>
+          request({ kind: "list-folder-mirrors", ...input }).pipe(
+            Effect.flatMap((result) =>
+              result.kind === "folder-mirrors"
+                ? Effect.succeed(result.result)
+                : Effect.fail(
+                    creationFailure("Synced folders could not be loaded."),
+                  ),
+            ),
+          ),
+        inspectFolderMirror: (input) =>
+          request({ kind: "inspect-folder-mirror", ...input }).pipe(
+            Effect.flatMap((result) =>
+              result.kind === "folder-mirror-inspect"
+                ? Effect.succeed(result.result)
+                : Effect.fail(
+                    creationFailure("The folder path could not be checked."),
+                  ),
+            ),
+          ),
+        bindFolderMirror: (input) =>
+          request({ kind: "bind-folder-mirror", ...input }).pipe(
+            Effect.flatMap((result) =>
+              result.kind === "folder-mirror"
+                ? Effect.succeed(result.mirror)
+                : Effect.fail(
+                    creationFailure("The folder could not be connected."),
+                  ),
+            ),
+          ),
+        unbindFolderMirror: (input) =>
+          request({ kind: "unbind-folder-mirror", ...input }).pipe(
+            Effect.flatMap((result) =>
+              result.kind === "folder-mirror-unbound"
+                ? Effect.succeed(result.unbound)
+                : Effect.fail(creationFailure("Syncing could not be stopped.")),
+            ),
+          ),
+        updateFolderMirror: (input) =>
+          request({ kind: "update-folder-mirror", ...input }).pipe(
+            Effect.flatMap((result) =>
+              result.kind === "folder-mirror"
+                ? Effect.succeed(result.mirror)
+                : Effect.fail(
+                    creationFailure("Sync settings could not be updated."),
+                  ),
+            ),
+          ),
+        syncFolderMirror: (input) =>
+          request({ kind: "sync-folder-mirror", ...input }).pipe(
+            Effect.flatMap((result) =>
+              result.kind === "folder-mirror"
+                ? Effect.succeed(result.mirror)
+                : Effect.fail(creationFailure("Sync could not be started.")),
+            ),
+          ),
+        setFolderAuthority: (input) =>
+          request({ kind: "set-folder-authority", ...input }).pipe(
+            Effect.flatMap((result) =>
+              result.kind === "folder-authority-set"
+                ? Effect.succeed(result.result)
+                : Effect.fail(
+                    creationFailure("Sync mode could not be changed."),
                   ),
             ),
           ),
@@ -1505,30 +1884,38 @@ export const makeCreationGatewayCommand = ({
           )).spaces,
         }
       if (command.kind === "account-folders") {
-        const [spaces, account, available, pairing] = yield* Effect.all(
-          [
-            call(
-              "GET",
-              "/gateway/v1/internal/spaces",
-              Schema.Struct({ spaces: Schema.Array(CreationSpaceSchema) }),
-            ),
-            call("GET", accountPath, AccountSettingsViewSchema),
-            kinds().pipe(
-              Effect.map((result) => result.kinds),
-              Effect.orElseSucceed(
-                (): (typeof SpaceFolderKindListResultSchema.Type)["kinds"] => [],
+        const [spaces, account, available, pairing, allMirrors] =
+          yield* Effect.all(
+            [
+              call(
+                "GET",
+                "/gateway/v1/internal/spaces",
+                Schema.Struct({ spaces: Schema.Array(CreationSpaceSchema) }),
               ),
-            ),
-            call(
-              "GET",
-              "/gateway/v1/computers/pair",
-              ComputerPairingOverviewSchema,
-            ).pipe(Effect.option),
-          ],
-          { concurrency: "unbounded" },
-        )
+              call("GET", accountPath, AccountSettingsViewSchema),
+              kinds().pipe(
+                Effect.map((result) => result.kinds),
+                Effect.orElseSucceed(
+                  (): (typeof SpaceFolderKindListResultSchema.Type)["kinds"] => [],
+                ),
+              ),
+              call(
+                "GET",
+                "/gateway/v1/computers/pair",
+                ComputerPairingOverviewSchema,
+              ).pipe(Effect.option),
+              call(
+                "GET",
+                "/gateway/v1/internal/space-folders/mirrors",
+                FolderMirrorsListResultSchema,
+              ).pipe(Effect.option),
+            ],
+            { concurrency: "unbounded" },
+          )
+        const mirrorsResult = Option.getOrUndefined(allMirrors)
         const gatewayComputer =
-          Option.getOrUndefined(pairing)?.computer.identity.computerId
+          Option.getOrUndefined(pairing)?.computer.identity.computerId ??
+          mirrorsResult?.localComputerId
         const lines = (yield* inventory(account)).folders.filter(
           (line) => !line.mentionHandle.startsWith("plugin-"),
         )
@@ -1547,25 +1934,30 @@ export const makeCreationGatewayCommand = ({
               if (
                 preparation !== undefined &&
                 preparation.state !== "cancelled"
-              )
-                return [
-                  {
-                    folderId: line.folderId,
-                    displayName: line.displayName,
-                    kind,
-                    family: line.family,
-                    owned: line.owned ?? false,
-                    generation: 0,
-                    spaceIds: line.attachTo ?? [],
-                    preparation:
-                      preparation.message === undefined
-                        ? { state: preparation.state }
-                        : {
-                            state: preparation.state,
-                            message: preparation.message,
-                          },
-                  },
-                ]
+              ) {
+                const preparingEntry: Types.Mutable<AccountFolderEntry> = {
+                  folderId: line.folderId,
+                  displayName: line.displayName,
+                  kind,
+                  kindId: line.kindId,
+                  family: line.family,
+                  owned: line.owned ?? false,
+                  generation: 0,
+                  spaceIds: line.attachTo ?? [],
+                  preparation:
+                    preparation.message === undefined
+                      ? { state: preparation.state }
+                      : {
+                          state: preparation.state,
+                          message: preparation.message,
+                        },
+                }
+                if (line.authority !== undefined)
+                  preparingEntry.authority = line.authority
+                if (line.source !== undefined)
+                  preparingEntry.source = line.source
+                return [preparingEntry]
+              }
               const folderId = encodeURIComponent(line.folderId)
               const [folder, sharing] = yield* Effect.all(
                 [
@@ -1576,6 +1968,7 @@ export const makeCreationGatewayCommand = ({
                       status: Schema.String,
                       generation: Schema.Int,
                       registeredAt: Schema.optional(Schema.NonEmptyString),
+                      authority: Schema.optional(FolderAuthoritySchema),
                     }),
                   ),
                   call(
@@ -1591,20 +1984,32 @@ export const makeCreationGatewayCommand = ({
                 { concurrency: 2 },
               )
               if (folder.status !== "active") return []
+              const folderMirrors = (mirrorsResult?.mirrors ?? []).filter(
+                (mirror) => mirror.folderId === line.folderId,
+              )
+              const localMirror = folderMirrors.find(
+                (mirror) => mirror.computerId === gatewayComputer,
+              )
+              const authority = folder.authority ?? line.authority
               const entry: Types.Mutable<AccountFolderEntry> = {
                 folderId: line.folderId,
                 displayName: line.displayName,
                 kind,
+                kindId: line.kindId,
                 family: line.family,
                 owned: line.owned ?? false,
                 generation: folder.generation,
-                folder: line.source !== undefined,
+                folder: line.source !== undefined || localMirror !== undefined,
                 spaceIds: Option.match(sharing, {
                   onNone: () => [],
                   onSome: (value) =>
                     value.attachments.map((attachment) => attachment.spaceId),
                 }),
               }
+              if (authority !== undefined) entry.authority = authority
+              if (line.source !== undefined) entry.source = line.source
+              if (folderMirrors.length > 0)
+                entry.syncedComputerCount = folderMirrors.length
               if (folder.registeredAt !== undefined)
                 entry.addedAt = folder.registeredAt
               if (
@@ -1613,6 +2018,8 @@ export const makeCreationGatewayCommand = ({
                 line.source.computerId === gatewayComputer
               )
                 entry.localFolder = line.source.path
+              else if (localMirror !== undefined)
+                entry.localFolder = localMirror.localPath
               return [entry]
             }),
           { concurrency: 4 },
@@ -1725,6 +2132,115 @@ export const makeCreationGatewayCommand = ({
             ),
           )
         return { kind: "folder-changed", folderId: command.folderId }
+      }
+      if (command.kind === "list-folder-mirrors")
+        return {
+          kind: "folder-mirrors",
+          result: yield* call(
+            "GET",
+            `/gateway/v1/internal/space-folders/mirrors?folderId=${encodeURIComponent(command.folderId)}`,
+            FolderMirrorsListResultSchema,
+          ),
+        }
+      if (command.kind === "inspect-folder-mirror") {
+        const body: Types.Mutable<FolderMirrorInspectRequest> = {
+          folderId: command.folderId,
+          localPath: command.localPath,
+        }
+        if (command.computerId !== undefined)
+          body.computerId = command.computerId
+        return {
+          kind: "folder-mirror-inspect",
+          result: yield* call(
+            "POST",
+            "/gateway/v1/internal/space-folders/mirrors/inspect",
+            FolderMirrorInspectResultSchema,
+            body,
+          ),
+        }
+      }
+      if (command.kind === "bind-folder-mirror") {
+        const body: Types.Mutable<FolderMirrorBindRequest> = {
+          folderId: command.folderId,
+          localPath: command.localPath,
+        }
+        if (command.computerId !== undefined)
+          body.computerId = command.computerId
+        if (command.vcsDivergencePolicy !== undefined)
+          body.vcsDivergencePolicy = command.vcsDivergencePolicy
+        if (command.allowNonEmptyPlain !== undefined)
+          body.allowNonEmptyPlain = command.allowNonEmptyPlain
+        const result = yield* call(
+          "POST",
+          "/gateway/v1/internal/space-folders/mirrors/bind",
+          Schema.Struct({ mirror: FolderLocalMirrorSchema }),
+          body,
+        )
+        return { kind: "folder-mirror", mirror: result.mirror }
+      }
+      if (command.kind === "unbind-folder-mirror") {
+        const body: Types.Mutable<FolderMirrorUnbindRequest> = {
+          folderId: command.folderId,
+        }
+        if (command.computerId !== undefined)
+          body.computerId = command.computerId
+        const result = yield* call(
+          "POST",
+          "/gateway/v1/internal/space-folders/mirrors/unbind",
+          Schema.Struct({ unbound: Schema.Boolean }),
+          body,
+        )
+        return { kind: "folder-mirror-unbound", unbound: result.unbound }
+      }
+      if (command.kind === "update-folder-mirror") {
+        const body: Types.Mutable<FolderMirrorUpdateRequest> = {
+          folderId: command.folderId,
+        }
+        if (command.computerId !== undefined)
+          body.computerId = command.computerId
+        if (command.syncPolicy !== undefined)
+          body.syncPolicy = command.syncPolicy
+        if (command.vcsDivergencePolicy !== undefined)
+          body.vcsDivergencePolicy = command.vcsDivergencePolicy
+        const result = yield* call(
+          "POST",
+          "/gateway/v1/internal/space-folders/mirrors/update",
+          Schema.Struct({ mirror: FolderLocalMirrorSchema }),
+          body,
+        )
+        return { kind: "folder-mirror", mirror: result.mirror }
+      }
+      if (command.kind === "sync-folder-mirror") {
+        const body: Types.Mutable<FolderMirrorSyncRequest> = {
+          folderId: command.folderId,
+        }
+        if (command.computerId !== undefined)
+          body.computerId = command.computerId
+        if (command.confirmMassDelete !== undefined)
+          body.confirmMassDelete = command.confirmMassDelete
+        const result = yield* call(
+          "POST",
+          "/gateway/v1/internal/space-folders/mirrors/sync",
+          Schema.Struct({ mirror: FolderLocalMirrorSchema }),
+          body,
+        )
+        return { kind: "folder-mirror", mirror: result.mirror }
+      }
+      if (command.kind === "set-folder-authority") {
+        const body: Types.Mutable<FolderAuthoritySetRequest> = {
+          folderId: command.folderId,
+          authority: command.authority,
+        }
+        if (command.localPath !== undefined) body.localPath = command.localPath
+        return {
+          kind: "folder-authority-set",
+          result: yield* call(
+            "POST",
+            "/gateway/v1/internal/space-folders/authority",
+            FolderAuthoritySetResultSchema,
+            body,
+          ),
+        }
       }
       if (command.kind === "space-folder") {
         const capabilities = yield* call(
@@ -1941,6 +2457,9 @@ export const makeCreationGatewayCommand = ({
         kindId: kind.kindId,
         descriptorSchemaVersion: kind.descriptorSchemaVersion,
         ...origin,
+        ...(command.authority !== undefined
+          ? { authority: command.authority }
+          : {}),
         boundaryRequirement: null,
         credentialBinding:
           kind.credentialPolicy === "forbidden" ||

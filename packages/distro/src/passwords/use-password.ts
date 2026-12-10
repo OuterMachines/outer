@@ -32,8 +32,8 @@ const UseParamsSchema = Schema.Struct({
   callId: Schema.String,
   site: PasswordSiteSchema,
   username: Schema.optional(PasswordUsernameSchema),
-  environment_variable: Schema.String.check(
-    Schema.isPattern(/^[A-Za-z_][A-Za-z0-9_]*$/u),
+  environment_variable: Schema.optional(
+    Schema.String.check(Schema.isPattern(/^[A-Za-z_][A-Za-z0-9_]*$/u)),
   ),
   command: Schema.String.check(Schema.isMinLength(1)),
   place: Schema.optional(Schema.NonEmptyString),
@@ -47,6 +47,7 @@ const USE_OUTPUT_WAIT_MS = 30_000
 const USE_DEADLINE_MS = 10 * 60 * 1000
 const USE_OUTPUT_KEPT_BYTES = 1_048_576
 const SECRET_FIELD = "password"
+const SESSION_TOKEN_FIELD = "session_token"
 
 function placeRunsAsOwner(input: {
   readonly taskId: string
@@ -90,8 +91,7 @@ function runInPlace(input: {
   readonly placeId: string
   readonly callId: string
   readonly command: string
-  readonly variable: string
-  readonly value: string
+  readonly environment: Readonly<Record<string, string>>
   readonly values: Readonly<Record<string, string>>
   readonly judge: PlaceJudge
   readonly services: Context.Context<PlaceCopyServices>
@@ -106,7 +106,7 @@ function runInPlace(input: {
         kind: "process.start",
         command: input.command,
         shell: "bash",
-        environment: { [input.variable]: input.value },
+        environment: input.environment,
         judge: { permission: "bash", command: input.command },
       },
       judge: input.judge,
@@ -219,6 +219,15 @@ function runInPlace(input: {
   })
 }
 
+export type UseSwapInjection =
+  | { readonly kind: "header"; readonly placeholder: string }
+  | {
+      readonly kind: "aws_sigv4"
+      readonly accessKeyId: string
+      readonly secretAccessKey: string
+      readonly sessionToken?: string
+    }
+
 export function usePassword<E>(input: {
   readonly request: McpHostRequest
   readonly params: UseParams
@@ -226,23 +235,31 @@ export function usePassword<E>(input: {
   readonly authorize: PlaceJudge["authorize"]
   readonly open: (
     use: (login: {
+      readonly kind: "login" | "token" | "aws_sigv4"
       readonly username: string
       readonly secret: string
+      readonly sessionToken?: string
     }) => Effect.Effect<Result.Result<Ran, McpHostRequestRefused>>,
   ) => Effect.Effect<
     {
-      readonly entry: { readonly site: string }
+      readonly entry: {
+        readonly site: string
+        readonly kind: "login" | "token" | "aws_sigv4"
+      }
       readonly ran: Result.Result<Ran, McpHostRequestRefused>
     },
     E
   >
   readonly swap: (
     use: (
-      placeholder: string,
+      injection: UseSwapInjection,
     ) => Effect.Effect<Result.Result<Ran, McpHostRequestRefused>>,
   ) => Effect.Effect<
     {
-      readonly entry: { readonly site: string }
+      readonly entry: {
+        readonly site: string
+        readonly kind: "login" | "token" | "aws_sigv4"
+      }
       readonly ran: Result.Result<Ran, McpHostRequestRefused>
     },
     E
@@ -270,33 +287,67 @@ export function usePassword<E>(input: {
         "command_refused",
         `The command was not run and the saved password was not opened: ${decision.message ?? `${placeName}'s command rules did not approve it.`}`,
       )
-    const run = (value: string, values: Readonly<Record<string, string>>) =>
+    const run = (
+      environment: Readonly<Record<string, string>>,
+      values: Readonly<Record<string, string>>,
+    ) =>
       runInPlace({
         places,
         taskId,
         placeId,
         callId: input.request.callId,
         command: input.params.command,
-        variable: input.params.environment_variable,
-        value,
+        environment,
         values,
         judge,
         services: input.services,
       })
+    const requireVariable = () =>
+      input.params.environment_variable === undefined
+        ? Effect.fail(
+            refused(
+              "invalid_request",
+              "Name environment_variable when using a login or token password.",
+            ),
+          )
+        : Effect.succeed(input.params.environment_variable)
     const owner = yield* placeRunsAsOwner({ taskId, place })
     if (owner) {
       const used = yield* input.open((login) =>
-        run(loginStandIn(SECRET_FIELD), { [SECRET_FIELD]: login.secret }).pipe(
-          Effect.map((ran) => {
-            const scrub = { username: login.username, secrets: [login.secret] }
-            return {
-              ...ran,
-              stdout: scrubbedText(ran.stdout, scrub),
-              stderr: scrubbedText(ran.stderr, scrub),
+        Effect.gen(function* () {
+          const envPairs: Array<readonly [string, string]> = []
+          const valuePairs: Array<readonly [string, string]> = [
+            [SECRET_FIELD, login.secret],
+          ]
+          const secrets = [login.secret]
+          if (login.kind === "aws_sigv4") {
+            envPairs.push(
+              ["AWS_ACCESS_KEY_ID", login.username],
+              ["AWS_SECRET_ACCESS_KEY", loginStandIn(SECRET_FIELD)],
+            )
+            if (login.sessionToken !== undefined) {
+              envPairs.push([
+                "AWS_SESSION_TOKEN",
+                loginStandIn(SESSION_TOKEN_FIELD),
+              ])
+              valuePairs.push([SESSION_TOKEN_FIELD, login.sessionToken])
+              secrets.push(login.sessionToken)
             }
-          }),
-          Effect.result,
-        ),
+          } else {
+            const variable = yield* requireVariable()
+            envPairs.push([variable, loginStandIn(SECRET_FIELD)])
+          }
+          const ran = yield* run(
+            Object.fromEntries(envPairs),
+            Object.fromEntries(valuePairs),
+          )
+          const scrub = { username: login.username, secrets }
+          return {
+            ...ran,
+            stdout: scrubbedText(ran.stdout, scrub),
+            stderr: scrubbedText(ran.stderr, scrub),
+          }
+        }).pipe(Effect.result),
       )
       if (Result.isFailure(used.ran)) return yield* used.ran.failure
       return {
@@ -306,8 +357,20 @@ export function usePassword<E>(input: {
         swapped: false,
       }
     }
-    const used = yield* input.swap((placeholder) =>
-      run(placeholder, {}).pipe(Effect.result),
+    const used = yield* input.swap((injection) =>
+      Effect.gen(function* () {
+        if (injection.kind === "aws_sigv4") {
+          const envPairs: Array<readonly [string, string]> = [
+            ["AWS_ACCESS_KEY_ID", injection.accessKeyId],
+            ["AWS_SECRET_ACCESS_KEY", injection.secretAccessKey],
+          ]
+          if (injection.sessionToken !== undefined)
+            envPairs.push(["AWS_SESSION_TOKEN", injection.sessionToken])
+          return yield* run(Object.fromEntries(envPairs), {})
+        }
+        const variable = yield* requireVariable()
+        return yield* run({ [variable]: injection.placeholder }, {})
+      }).pipe(Effect.result),
     )
     if (Result.isFailure(used.ran)) return yield* used.ran.failure
     return {

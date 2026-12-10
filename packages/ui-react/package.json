@@ -155,6 +155,7 @@
     "src/components/plugin-card/plugin-card.stylex.ts",
     "src/components/folder-card/folder-card.stylex.ts",
     "src/components/folder-table/folder-table.stylex.ts",
+    "src/components/folder-sync-dialog/folder-sync-dialog.stylex.ts",
     "src/components/form-dialog/form-dialog.stylex.ts",
     "src/components/plugin-detail-page/plugin-detail-page.stylex.ts",
     "src/components/marketplace-section/marketplace-section.stylex.ts",

@@ -4,7 +4,10 @@ import { FolderHeads, type FolderHeadInput } from "#outer/folders/folder-heads"
 import { recordVersion } from "#outer/folders/folder-stream"
 import type { FolderSynced } from "#outer/folders/folder-entry"
 import {
+  type FolderAuthority,
   type FolderCaptureSource,
+  type FolderLeadBundleRef,
+  type FolderRemoteRef,
   type PreparedFolderSettlement,
   type FolderCommitOperation,
   type FolderCommitOperationItem,
@@ -136,6 +139,30 @@ export type SpaceFolderRepositoryApi = {
     actor: OwnerPrincipalRef,
     folderId: SpaceFolderId,
   ) => Effect.Effect<FolderCaptureSource | undefined, SpaceFolderError>
+  readonly setAuthority: (
+    actor: OwnerPrincipalRef,
+    input: {
+      readonly folderId: SpaceFolderId
+      readonly authority: FolderAuthority
+      readonly source?: FolderCaptureSource | null
+      readonly remotes?: ReadonlyArray<FolderRemoteRef>
+    },
+  ) => Effect.Effect<SpaceFolder, SpaceFolderError>
+  readonly setRemotes: (
+    actor: OwnerPrincipalRef,
+    input: {
+      readonly folderId: SpaceFolderId
+      readonly remotes: ReadonlyArray<FolderRemoteRef>
+    },
+  ) => Effect.Effect<SpaceFolder, SpaceFolderError>
+  readonly recordVersionLeadBundle: (
+    actor: OwnerPrincipalRef,
+    input: {
+      readonly folderId: SpaceFolderId
+      readonly versionId: SpaceFolderVersionId
+      readonly leadBundle: FolderLeadBundleRef
+    },
+  ) => Effect.Effect<void, SpaceFolderError>
   readonly listReceipts: (
     actor: OwnerPrincipalRef,
     input: SpaceFolderReceiptListInput,
@@ -308,6 +335,7 @@ export type SpaceFolderRepositoryApi = {
       readonly digest: string
       readonly text: string
     } | null
+    readonly leadBundle?: FolderLeadBundleRef
   }) => Effect.Effect<SpaceFolderVersion, SpaceFolderError>
   readonly taskOperationKeys: (input: {
     readonly taskId: string
@@ -425,6 +453,7 @@ export type SpaceFolderRepositoryApi = {
   readonly commitPreparedSettlement: (
     actor: OwnerPrincipalRef,
     settlement: PreparedFolderSettlement,
+    leadBundles?: ReadonlyMap<string, FolderLeadBundleRef>,
   ) => Effect.Effect<FolderCommitOperation, SpaceFolderError>
   readonly recordDecidedSettlement: (settlement: {
     readonly operation: FolderCommitOperation
@@ -550,6 +579,9 @@ function makeRepository(
     commitSpaceFolderVersion,
     taskResults,
     taskOperationKeys,
+    setAuthority,
+    setRemotes,
+    recordVersionLeadBundle,
     recordSealedVersion,
     commitPreparedSettlement,
     recordDecidedSettlement,
@@ -586,6 +618,9 @@ function makeRepository(
     taskResults,
     commitSpaceFolderVersion,
     taskOperationKeys,
+    setAuthority,
+    setRemotes,
+    recordVersionLeadBundle,
     sharing,
     attach,
     detach,

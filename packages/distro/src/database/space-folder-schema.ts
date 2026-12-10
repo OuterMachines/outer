@@ -42,6 +42,9 @@ export const outerSpaceFolders = sqliteTable(
     revocationReceiptId: text("revocation_receipt_id"),
     revokedAt: text("revoked_at"),
     role: text("role"),
+    authorityKind: text("authority_kind"),
+    authorityComputerId: text("authority_computer_id"),
+    remotesJson: text("remotes_json"),
   },
   (table) => [
     index("outer_space_folders_space_handle_idx").on(
@@ -230,6 +233,7 @@ export const outerSpaceFolderVersions = sqliteTable(
     rulesDigest: text("rules_digest"),
     rulesRevision: integer("rules_revision"),
     rulesText: text("rules_text"),
+    leadBundleJson: text("lead_bundle_json"),
     createdAt: text("created_at").notNull(),
   },
   (table) => [
@@ -734,6 +738,43 @@ export const outerFolderCommitSettings = sqliteTable(
   },
 )
 
+export const outerFolderLocalMirrors = sqliteTable(
+  "outer_folder_local_mirrors",
+  {
+    folderId: text("folder_id")
+      .primaryKey()
+      .references(() => outerSpaceFolders.folderId, { onDelete: "cascade" }),
+    localPath: text("local_path").notNull(),
+    syncPolicy: text("sync_policy").notNull(),
+    vcsDivergencePolicy: text("vcs_divergence_policy").notNull(),
+    lastSyncedVersionId: text("last_synced_version_id"),
+    lastSyncedTreeDigest: text("last_synced_tree_digest"),
+    lastSyncedAt: text("last_synced_at"),
+    syncState: text("sync_state").notNull(),
+    stateDetail: text("state_detail"),
+    conflictPathsJson: text("conflict_paths_json").notNull(),
+    sentinelId: text("sentinel_id"),
+    missingSince: text("missing_since"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [
+    uniqueIndex("outer_folder_local_mirrors_path_uidx").on(table.localPath),
+    check(
+      "outer_folder_local_mirrors_policy_check",
+      sql`${table.syncPolicy} IN ('auto', 'paused')`,
+    ),
+    check(
+      "outer_folder_local_mirrors_vcs_policy_check",
+      sql`${table.vcsDivergencePolicy} IN ('smart_rebase', 'merge_commit', 'ask')`,
+    ),
+    check(
+      "outer_folder_local_mirrors_state_check",
+      sql`${table.syncState} IN ('in_sync', 'syncing', 'ahead_local', 'behind_lead', 'dirty_conflict', 'diverged_conflict', 'missing_path', 'paused', 'error')`,
+    ),
+  ],
+)
+
 const spaceFolderTables = {
   outerSpaceFolders,
   outerSpaceFolderRestrictions,
@@ -753,6 +794,7 @@ const spaceFolderTables = {
   outerFolderFetchGrants,
   outerAccountFolderPreparations,
   outerFolderCommitSettings,
+  outerFolderLocalMirrors,
 } as const
 
 export const spaceFolderCurrentSchemaModule =

@@ -178,6 +178,11 @@
       "development": "./src/image/index.ts",
       "default": "./dist/image/index.js"
     },
+    "./password-source": {
+      "types": "./src/password-source/index.ts",
+      "development": "./src/password-source/index.ts",
+      "default": "./dist/password-source/index.js"
+    },
     "./trigger": {
       "types": "./src/trigger/index.ts",
       "development": "./src/trigger/index.ts",
@@ -397,6 +402,10 @@
       "./image": {
         "types": "./dist/image/index.d.ts",
         "default": "./dist/image/index.js"
+      },
+      "./password-source": {
+        "types": "./dist/password-source/index.d.ts",
+        "default": "./dist/password-source/index.js"
       },
       "./trigger": {
         "types": "./dist/trigger/index.d.ts",

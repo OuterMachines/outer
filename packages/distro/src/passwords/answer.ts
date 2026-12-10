@@ -2,6 +2,7 @@ import { personRef } from "@outer/gate/contracts/context-identity"
 import {
   PASSWORD_REQUEST_PAYLOAD_KEY,
   PasswordRequestSchema,
+  passwordApprovalOf,
   passwordScopeOf,
   type PasswordAnswerCommand,
   type PasswordAnswerResult,
@@ -130,6 +131,12 @@ export function answerPasswordRequest(input: {
         secret: Redacted.make(input.command.password),
         fields: Redacted.make(fields),
         name: request.value.name,
+        ...passwordApprovalOf({
+          requireApproval:
+            input.command.requireApproval ?? request.value.requireApproval,
+        }),
+        sourceId: input.command.sourceId ?? request.value.sourceId,
+        personId: input.personId,
       })
     if (request.value.name !== undefined)
       yield* invalidateMcpRunPreflightCache({ personId: input.personId })

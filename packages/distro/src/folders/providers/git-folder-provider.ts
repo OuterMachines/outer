@@ -6,7 +6,6 @@ import {
   excludeUnlandedCopyIn,
   foldingPathsFromGit,
   HOLO_IDENTITY,
-  hostRefusalCode,
   incomingVersionRefs,
   KEPT_CHANGE_SETS,
   lineRefs,
@@ -163,6 +162,10 @@ import {
   type CommandRunnerApi,
 } from "@outermachines/holo/command"
 import { runtimePackHoloRunner } from "#outer/folders/providers/holo-runner"
+import {
+  DEFAULT_RUNTIME_PACK_TIMEOUT_MS,
+  executeRuntimePackCommand,
+} from "#outer/folders/providers/runtime-pack-runner"
 import { RuntimePackCredentialBindingRefSchema } from "@outer/gate/contracts/runtime-packs"
 import type {
   ProtocolBoundaryValue,
@@ -1932,6 +1935,41 @@ function commitIntoRepository(input: {
   )
 }
 
+function applyContextRemotes(
+  gitDir: string,
+  remotes:
+    | ReadonlyArray<{ readonly name: string; readonly url: string }>
+    | undefined,
+) {
+  if (remotes === undefined || remotes.length === 0) return Effect.void
+  return Effect.forEach(
+    remotes,
+    (remote) =>
+      textCommand({
+        args: [
+          "--git-dir",
+          gitDir,
+          "config",
+          `remote.${remote.name}.url`,
+          remote.url,
+        ],
+      }).pipe(
+        Effect.andThen(
+          textCommand({
+            args: [
+              "--git-dir",
+              gitDir,
+              "config",
+              `remote.${remote.name}.fetch`,
+              `+refs/heads/*:refs/remotes/${remote.name}/*`,
+            ],
+          }),
+        ),
+      ),
+    { discard: true },
+  )
+}
+
 function gitEditCopy(input: GitEditCopyInput) {
   return Effect.gen(function* () {
     const fileSystem = yield* FileSystem
@@ -2002,6 +2040,8 @@ function gitEditCopy(input: GitEditCopyInput) {
       gitDir: path.join(staging, ".git"),
       hostedRemotesOnly: owner === undefined,
     })
+    if (owner === undefined)
+      yield* applyContextRemotes(gitDir, input.context.remotes)
     yield* fileSystem.writeFileString(
       path.join(gitDir, "config"),
       "[core]\n\tbare = false\n\tcheckStat = minimal\n\ttrustctime = false\n",
@@ -2383,6 +2423,7 @@ function gitResumeEditCopy(input: GitResumeEditCopyInput) {
       gitDir: path.join(staging, ".git"),
       hostedRemotesOnly: true,
     })
+    yield* applyContextRemotes(gitDir, input.context.remotes)
     yield* fileSystem.writeFileString(
       path.join(gitDir, "config"),
       "[core]\n\tbare = false\n\tcheckStat = minimal\n\ttrustctime = false\n",
@@ -5403,12 +5444,15 @@ function makeGitFolderProvider(options: {
             }),
           { discard: true },
         ).pipe(Effect.as({ outcome: "held" as const }))
-        if (exists && (yield* holdsCommit(mirror, target)))
+        if (exists && (yield* holdsCommit(mirror, target))) {
+          yield* applyContextRemotes(mirror, input.context.remotes)
           return yield* holdRefs
+        }
         if (input.bundle === null) return { outcome: "missing" as const }
         if (!exists) {
           yield* withHolo(initBareCustody(mirror))
         }
+        yield* applyContextRemotes(mirror, input.context.remotes)
         const incoming = incomingVersionRefs(input.version.versionId)
         yield* clearRefs(mirror, incoming)
         yield* withHolo(
@@ -5577,44 +5621,37 @@ function runtimePackGitCommand(input: {
       new Error("Git Folders require runtime-pack host control."),
     )
   }
-  const executed = (command: GitCommandInput) => {
-    const credentialBindings = command.credentialBindings ?? []
-    const request = {
+  const { command } = input
+  return executeRuntimePackCommand({
+    control: runtimePackControl,
+    platformLayer,
+    request: {
       grantRef: input.pack.grantRef,
+      label: "Git",
       args: [...GATEWAY_GIT_FLAGS, ...command.args],
+      workingDirectory: command.cwd,
       environment: { ...command.env },
-    }
-    if (credentialBindings.length > 0) {
-      Object.assign(request, { credentialBindings: [...credentialBindings] })
-    }
-    if (!command.untimed) {
-      Object.assign(request, { timeoutMs: 120_000 })
-    }
-    if (command.cwd !== undefined) {
-      Object.assign(request, { workingDirectory: command.cwd })
-    }
-    if (command.sandbox !== undefined) {
-      Object.assign(request, { sandbox: command.sandbox })
-    }
-    if (command.stdin !== undefined) {
-      Object.assign(request, {
-        stdinBase64: Buffer.from(command.stdin).toString("base64"),
-      })
-    }
-    return Effect.tryPromise({
-      try: () => runtimePackControl.execute(request),
-      catch: (refused) =>
-        hostRefusalCode(refused) === "confinement_unavailable"
-          ? providerFailure(
-              "provider_failed",
-              `Outer runs Git on a Task's copy only inside a sandbox, and this computer cannot make one, so the copy was not read, sealed or merged. ${Predicate.isError(refused) ? refused.message.trim() : ""} Install bubblewrap at /usr/bin/bwrap, then try again.`,
-            )
-          : gitNotRunByHost(refused),
-    }).pipe(
-      Effect.flatMap((result) => runtimePackGitResult({ command, result })),
-    )
-  }
-  return executed(input.command)
+      credentialBindings: command.credentialBindings,
+      sandbox: command.sandbox,
+      stdin: command.stdin,
+      timeoutMs: command.untimed ? null : DEFAULT_RUNTIME_PACK_TIMEOUT_MS,
+      maxOutputBytes: command.maxOutputBytes,
+    },
+  }).pipe(
+    Effect.mapError((refusal) =>
+      refusal.code === "confinement_unavailable"
+        ? providerFailure(
+            "provider_failed",
+            `Outer runs Git on a Task's copy only inside a sandbox, and this computer cannot make one, so the copy was not read, sealed or merged. ${refusal.message} Install bubblewrap at /usr/bin/bwrap, then try again.`,
+          )
+        : providerFailure(
+            "provider_failed",
+            refusal.message,
+            refusal.code === "spawn_failed",
+          ),
+    ),
+    Effect.flatMap((result) => runtimePackGitResult({ command, result })),
+  )
 }
 
 function runtimePackGitResult(input: {
@@ -5622,7 +5659,7 @@ function runtimePackGitResult(input: {
   readonly result: {
     readonly status: number | null
     readonly timedOut: boolean
-    readonly stdoutBase64: string
+    readonly stdout: Buffer
     readonly stderr: string
   }
 }) {
@@ -5631,7 +5668,7 @@ function runtimePackGitResult(input: {
     (result.status === 0 ||
       (result.status !== null &&
         (input.command.answeredStatuses ?? []).includes(result.status)))
-    ? Effect.succeed(Buffer.from(result.stdoutBase64, "base64"))
+    ? Effect.succeed(result.stdout)
     : Effect.fail(
         providerFailure(
           "provider_failed",

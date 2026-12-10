@@ -13,6 +13,7 @@ import {
   FolderContentSources,
 } from "#outer/folders/folder-content-sources"
 import { folderHeadWriterComputer } from "#outer/folders/folder-head-objects"
+import { leadBundleChainForVersion } from "#outer/folders/lead-vcs-bundles"
 import { LeadFeedMembers } from "#outer/lead/lead-feed-members"
 import { LeadClients } from "#outer/lead/lead-client"
 import { LEAD_HOLDS_NO_CONTENT, LeadContent } from "#outer/lead/lead-content"
@@ -401,6 +402,157 @@ export const leadFolderContentSourcesLayer = Layer.effect(
             difference: () =>
               Effect.succeed(Option.none<ReadonlySet<string>>()),
           }
+        }),
+      bundleChain: (input) =>
+        Effect.gen(function* () {
+          const owner = yield* ownerOfSpace(input.spaceId)
+          const ownerId = leadOwnerId(owner)
+          const client = clients.of(owner)
+          const keepsFiles = yield* client.keepsFiles
+          const chainOption = yield* leadBundleChainForVersion(database, {
+            folderId: input.folderId,
+            targetVersionId: input.versionId,
+            heldVersionId: input.heldVersionId,
+          })
+          if (Option.isNone(chainOption)) return Option.none()
+          const chain = chainOption.value
+          if (chain.length === 0) return Option.some([])
+          const pace = paceOf(ownerId)
+          const getPiece = (address: string, offset: number) =>
+            Effect.suspend(() => {
+              const length = pace.pieceBytes()
+              return pace.inWindow(
+                length,
+                asLeadFolderContent(client.get({ address, offset, length })),
+              )
+            })
+          const fetchAddressFromLead = (address: string) =>
+            Effect.scoped(
+              Effect.gen(function* () {
+                const first = yield* getPiece(address, 0)
+                if (first.outcome !== "content") return false
+                const receiving = yield* input.into.receive({
+                  contentDigest: address,
+                  byteLength: first.size,
+                })
+                yield* receiving.append(first.bytes)
+                let offset = first.bytes.length
+                while (offset < first.size) {
+                  const piece = yield* getPiece(address, offset)
+                  if (piece.outcome !== "content" || piece.bytes.length === 0)
+                    return false
+                  yield* receiving.append(piece.bytes)
+                  offset += piece.bytes.length
+                }
+                yield* receiving.commit
+                return true
+              }),
+            ).pipe(Effect.orElseSucceed(() => false))
+          const fetchAddressFromChannel = (
+            address: string,
+            sources: ReadonlyArray<string>,
+          ) =>
+            Option.isNone(contentChannels)
+              ? Effect.succeed(false)
+              : Effect.scoped(
+                  Effect.gen(function* () {
+                    const scope = yield* Effect.scope
+                    let receiving:
+                      | Effect.Success<ReturnType<typeof input.into.receive>>
+                      | undefined
+                    const got = yield* contentChannels.value.get(owner, {
+                      address,
+                      offset: 0,
+                      sources,
+                      sized: (size) =>
+                        input.into
+                          .receive({ contentDigest: address, byteLength: size })
+                          .pipe(
+                            Scope.provide(scope),
+                            Effect.tap((opened) =>
+                              Effect.sync(() => {
+                                receiving = opened
+                              }),
+                            ),
+                            Effect.asVoid,
+                          ),
+                      write: (bytes) =>
+                        receiving === undefined
+                          ? Effect.void
+                          : receiving.append(bytes),
+                    })
+                    if (got.outcome !== "content" || receiving === undefined)
+                      return false
+                    yield* receiving.commit
+                    return true
+                  }),
+                ).pipe(Effect.orElseSucceed(() => false))
+
+          const results: Array<{
+            readonly versionId: string
+            readonly contentDigest: string
+            readonly byteLength: number
+          }> = []
+          const peerSources =
+            owner.kind === "context_identity"
+              ? (yield* pairs
+                  .listActivePairedComputers({
+                    personId: owner.contextIdentityId,
+                  })
+                  .pipe(Effect.orElseSucceed(() => [])))
+                  .filter((pair) => pair.revokedAt === null)
+                  .map((pair) => pair.peer.computerId)
+              : []
+          const leadId = yield* client.lead
+          const selfId = Option.isNone(identity)
+            ? null
+            : yield* identity.value.current().pipe(
+                Effect.map((current) => current.computerId),
+                Effect.orElseSucceed(() => null),
+              )
+          for (const step of chain) {
+            const address = step.bundle.address
+            const already = yield* input.into
+              .has(address)
+              .pipe(Effect.orElseSucceed(() => false))
+            if (!already) {
+              let ok = false
+              if (
+                keepsFiles &&
+                Option.isSome(leadContent) &&
+                leadId !== null &&
+                leadId === selfId
+              ) {
+                const adopted = yield* leadContent.value
+                  .adopt(ownerId, address)
+                  .pipe(Effect.orElseSucceed(() => false))
+                if (adopted) {
+                  ok = yield* input.into
+                    .has(address)
+                    .pipe(Effect.orElseSucceed(() => false))
+                }
+              }
+              if (!ok && keepsFiles) {
+                const leadChannelSources =
+                  leadId !== null && leadId !== selfId ? [leadId] : []
+                if (leadChannelSources.length > 0)
+                  ok = yield* fetchAddressFromChannel(
+                    address,
+                    leadChannelSources,
+                  )
+                if (!ok) ok = yield* fetchAddressFromLead(address)
+              }
+              if (!ok && peerSources.length > 0)
+                ok = yield* fetchAddressFromChannel(address, peerSources)
+              if (!ok) return Option.none()
+            }
+            results.push({
+              versionId: step.versionId,
+              contentDigest: address,
+              byteLength: step.bundle.byteLength,
+            })
+          }
+          return Option.some(results)
         }),
       bundle: (input) =>
         Effect.gen(function* () {

@@ -136,6 +136,44 @@ const spaceRulesTakeNoEffectsOrReach = [
   }),
 ]
 
+const passwordAwsSigV4ReadsAsToken = [
+  ["http:apps.passwords.save", "/kind"],
+  ["http:gateway.internal.passwords.list", "/places/*/passwords/*/kind"],
+  ["http:gateway.internal.passwords.save", "/kind"],
+].map(([message, pointer], index) =>
+  contractRule({
+    id: `password-aws-sigv4-reads-as-token-${index}`,
+    message: message!,
+    direction: "response",
+    pointer: pointer!,
+    change: {
+      kind: "transform",
+      upgrade: (value) => value,
+      downgrade: (value) => (value === "aws_sigv4" ? "token" : value),
+    },
+  }),
+)
+
+const passwordExternalReadsAsKeychain = [
+  ["http:apps.passwords.save", "/holder"],
+  ["http:gateway.internal.passwords.answer", "/holder"],
+  ["http:gateway.internal.passwords.list", "/places/*/kind"],
+  ["http:gateway.internal.passwords.list", "/places/*/passwords/*/holder"],
+  ["http:gateway.internal.passwords.save", "/holder"],
+].map(([message, pointer], index) =>
+  contractRule({
+    id: `password-external-reads-as-keychain-${index}`,
+    message: message!,
+    direction: "response",
+    pointer: pointer!,
+    change: {
+      kind: "transform",
+      upgrade: (value) => value,
+      downgrade: (value) => (value === "external" ? "keychain" : value),
+    },
+  }),
+)
+
 export const CONTRACT_RULES: ReadonlyArray<ContractRule> = [
   ...taskCreateTakesNoDue,
   ...attemptWaitingSummaryReadsAsHost,
@@ -144,4 +182,6 @@ export const CONTRACT_RULES: ReadonlyArray<ContractRule> = [
   ...taskCreateTakesNoOutwardEffects,
   ...taskCreateTakesNoReach,
   ...spaceRulesTakeNoEffectsOrReach,
+  ...passwordAwsSigV4ReadsAsToken,
+  ...passwordExternalReadsAsKeychain,
 ]

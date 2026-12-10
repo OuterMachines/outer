@@ -8,23 +8,32 @@ import {
 } from "#components/form-dialog/form-dialog"
 import { SecretInput } from "#components/secret-input/secret-input"
 
-export type VaultItemKind = "login" | "token" | "secret"
+export type VaultItemKind = "login" | "token" | "aws_sigv4" | "secret"
 
 export interface VaultItemPlace {
   readonly id: string
   readonly label: string
   readonly note: string
   readonly kinds: ReadonlyArray<VaultItemKind>
+  readonly supportsApproval?: boolean
+}
+
+export type VaultCredentialDraft = {
+  readonly kind: "login" | "token" | "aws_sigv4"
+  readonly placeId: string
+  readonly site: string
+  readonly username: string
+  readonly secret: string
+  readonly sessionToken?: string
+  readonly requireApproval?: true
+}
+
+type MutableVaultCredentialDraft = {
+  -readonly [K in keyof VaultCredentialDraft]: VaultCredentialDraft[K]
 }
 
 export type VaultItemDraft =
-  | {
-      readonly kind: "login" | "token"
-      readonly placeId: string
-      readonly site: string
-      readonly username: string
-      readonly secret: string
-    }
+  | VaultCredentialDraft
   | {
       readonly kind: "secret"
       readonly placeId: string
@@ -36,6 +45,7 @@ export type VaultItemDraft =
 const KIND_LABEL = {
   login: "Login",
   token: "Token",
+  aws_sigv4: "AWS SigV4",
   secret: "Named secret",
 } satisfies Record<VaultItemKind, string>
 
@@ -66,6 +76,8 @@ export function VaultItemDialog({
   const [username, setUsername] = useState("")
   const [name, setName] = useState("")
   const [secret, setSecret] = useState("")
+  const [sessionToken, setSessionToken] = useState("")
+  const [requireApproval, setRequireApproval] = useState(false)
   const ready =
     place !== undefined &&
     secret !== "" &&
@@ -82,25 +94,30 @@ export function VaultItemDialog({
       submitLabel="Save"
       error={error}
       onClose={onClose}
-      onSubmit={() =>
-        onSubmit(
-          kind === "secret"
-            ? {
-                kind,
-                placeId,
-                name: name.trim(),
-                site: site.trim().toLowerCase(),
-                secret,
-              }
-            : {
-                kind,
-                placeId,
-                site: site.trim().toLowerCase(),
-                username: username.trim(),
-                secret,
-              },
-        )
-      }
+      onSubmit={() => {
+        if (kind === "secret") {
+          onSubmit({
+            kind,
+            placeId,
+            name: name.trim(),
+            site: site.trim().toLowerCase(),
+            secret,
+          })
+          return
+        }
+        const draft: MutableVaultCredentialDraft = {
+          kind,
+          placeId,
+          site: site.trim().toLowerCase(),
+          username: username.trim(),
+          secret,
+        }
+        if (kind === "aws_sigv4" && sessionToken.trim() !== "")
+          draft.sessionToken = sessionToken.trim()
+        if (requireApproval && place?.supportsApproval !== false)
+          draft.requireApproval = true
+        onSubmit(draft)
+      }}
     >
       <FormDialogField label="Save in" description={place?.note}>
         <FormDialogSelect
@@ -168,7 +185,11 @@ export function VaultItemDialog({
           <FormDialogField
             label="Site"
             htmlFor={`${id}-site`}
-            description="The site's own address, such as github.com or router.local."
+            description={
+              kind === "aws_sigv4"
+                ? "The AWS or S3-compatible host domain, such as amazonaws.com or r2.cloudflarestorage.com."
+                : "The site's own address, such as github.com or router.local."
+            }
           >
             <input
               id={`${id}-site`}
@@ -176,13 +197,21 @@ export function VaultItemDialog({
               value={site}
               autoComplete="off"
               spellCheck={false}
-              placeholder="github.com"
+              placeholder={
+                kind === "aws_sigv4" ? "amazonaws.com" : "github.com"
+              }
               data-autofocus
               onChange={(event) => setSite(event.currentTarget.value)}
             />
           </FormDialogField>
           <FormDialogField
-            label={kind === "token" ? "Account" : "Username"}
+            label={
+              kind === "aws_sigv4"
+                ? "Access key ID"
+                : kind === "token"
+                  ? "Account"
+                  : "Username"
+            }
             htmlFor={`${id}-username`}
           >
             <input
@@ -191,7 +220,13 @@ export function VaultItemDialog({
               value={username}
               autoComplete="off"
               spellCheck={false}
-              placeholder={kind === "token" ? "deploy-bot" : "you@example.com"}
+              placeholder={
+                kind === "aws_sigv4"
+                  ? "AKIA..."
+                  : kind === "token"
+                    ? "deploy-bot"
+                    : "you@example.com"
+              }
               onChange={(event) => setUsername(event.currentTarget.value)}
             />
           </FormDialogField>
@@ -199,14 +234,26 @@ export function VaultItemDialog({
       )}
       <FormDialogField
         label={
-          kind === "login" ? "Password" : kind === "token" ? "Token" : "Value"
+          kind === "login"
+            ? "Password"
+            : kind === "token"
+              ? "Token"
+              : kind === "aws_sigv4"
+                ? "Secret access key"
+                : "Value"
         }
         htmlFor={`${id}-secret`}
       >
         <SecretInput
           id={`${id}-secret`}
           label={
-            kind === "login" ? "password" : kind === "token" ? "token" : "value"
+            kind === "login"
+              ? "password"
+              : kind === "token"
+                ? "token"
+                : kind === "aws_sigv4"
+                  ? "secret access key"
+                  : "value"
           }
           xstyle={s.input}
           value={secret}
@@ -215,6 +262,50 @@ export function VaultItemDialog({
           onChange={(event) => setSecret(event.currentTarget.value)}
         />
       </FormDialogField>
+      {kind === "aws_sigv4" ? (
+        <FormDialogField
+          label="Session token (optional)"
+          htmlFor={`${id}-session-token`}
+          description="Only needed for temporary STS credentials."
+        >
+          <SecretInput
+            id={`${id}-session-token`}
+            label="session token"
+            xstyle={s.input}
+            value={sessionToken}
+            autoComplete="off"
+            spellCheck={false}
+            onChange={(event) => setSessionToken(event.currentTarget.value)}
+          />
+        </FormDialogField>
+      ) : null}
+      {kind !== "secret" && place?.supportsApproval !== false ? (
+        <FormDialogField
+          label="Ask before each use"
+          htmlFor={`${id}-require-approval`}
+          description="Require your approval (and Touch ID on Mac Desktop) every time an agent uses or fills this item."
+        >
+          <label
+            htmlFor={`${id}-require-approval`}
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: "8px",
+              cursor: "pointer",
+            }}
+          >
+            <input
+              id={`${id}-require-approval`}
+              type="checkbox"
+              checked={requireApproval}
+              onChange={(event) =>
+                setRequireApproval(event.currentTarget.checked)
+              }
+            />
+            <span>Require approval before opening</span>
+          </label>
+        </FormDialogField>
+      ) : null}
     </FormDialog>
   )
 }

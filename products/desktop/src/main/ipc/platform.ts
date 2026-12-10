@@ -7,8 +7,10 @@ import {
 import {
   desktopShellCurrentLocationChannel,
   desktopShellOpenLocationSettingsChannel,
+  desktopShellVerifyTouchIdChannel,
+  type DesktopTouchIdResult,
 } from "@outer/client/desktop-shell-contract"
-import { app, BrowserWindow, ipcMain } from "electron"
+import { app, BrowserWindow, ipcMain, systemPreferences } from "electron"
 import { Schema } from "effect"
 import { PlatformIpc } from "@/shared/ipc/platform-ipc"
 import { findDesktopUpdateChannel } from "@/shared/update-config"
@@ -26,6 +28,35 @@ export function registerPlatformIpc() {
 
   ipcMain.handle(desktopShellOpenLocationSettingsChannel, () =>
     openLocationSettings(),
+  )
+
+  ipcMain.handle(
+    desktopShellVerifyTouchIdChannel,
+    async (_event, rawReason): Promise<DesktopTouchIdResult> => {
+      const reason =
+        Schema.is(Schema.String)(rawReason) && rawReason.trim().length > 0
+          ? rawReason.trim()
+          : "approve access to a protected password"
+      if (process.platform !== "darwin") return { status: "unavailable" }
+      try {
+        if (!systemPreferences.canPromptTouchID())
+          return { status: "unavailable" }
+      } catch {
+        return { status: "unavailable" }
+      }
+      try {
+        await systemPreferences.promptTouchID(reason)
+        return { status: "verified" }
+      } catch (cause) {
+        return {
+          status: "cancelled",
+          message:
+            cause instanceof Error && cause.message.trim().length > 0
+              ? cause.message.trim()
+              : "Touch ID verification was cancelled.",
+        }
+      }
+    },
   )
 
   ipcMain.handle(PlatformIpc.getVersion, () => {

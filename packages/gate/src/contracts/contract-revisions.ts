@@ -167,4 +167,20 @@ export const CONTRACT_REVISIONS: ReadonlyArray<{
       "sha256:bb159e1e0ed05b11ca707e8da0212bf6fd22b35d3edb474eadb7d94cbf686857",
     sealed: true,
   },
+  {
+    revision: 7,
+    rules: [
+      "password-aws-sigv4-reads-as-token-0",
+      "password-aws-sigv4-reads-as-token-1",
+      "password-aws-sigv4-reads-as-token-2",
+      "password-external-reads-as-keychain-0",
+      "password-external-reads-as-keychain-1",
+      "password-external-reads-as-keychain-2",
+      "password-external-reads-as-keychain-3",
+      "password-external-reads-as-keychain-4",
+    ],
+    contract:
+      "sha256:5af895e7db741716edbdfecffc7a44b735c9ed297c2e40b3450f614a166f3295",
+    sealed: true,
+  },
 ]

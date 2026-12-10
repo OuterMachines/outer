@@ -1,4 +1,6 @@
 import {
+  type FolderAuthority,
+  type FolderLeadBundleRef,
   decodeSpaceFolder,
   decodeSpaceFolderReceipt,
   decodeSpaceFolderVersion,
@@ -9,9 +11,14 @@ import {
   SpaceFolderError,
   type SpaceFolderVersion,
 } from "@outer/gate/contracts/space-folders"
-import { Effect, Option, Schema } from "effect"
+import { FOLDER_VERSION_BUNDLE_FILE } from "@outer/services/folder-kind"
+import { Effect, Option, Schema, type Types } from "effect"
+import { ChildProcessSpawner } from "effect/process"
 import { FileSystem } from "effect/FileSystem"
+import { outerFolderLocalMirrors } from "#outer/database/space-folder-schema"
 import { openFetchExchangeSpool } from "#outer/folders/fetch-exchange-spool"
+import { announceFolderHead } from "#outer/folders/folder-head-changes"
+import { readHostedRemotesFromLocalFolder } from "#outer/folders/lead-vcs-bundles"
 import { Path } from "effect/Path"
 import * as Semaphore from "effect/Semaphore"
 import { makeKeyedPermits } from "#outer/fleet/keyed-permits"
@@ -31,6 +38,7 @@ import {
   mountGrant,
   assertProviderAttestation,
 } from "#outer/folders/service/shared"
+import type { PreparedFolderRegistration } from "#outer/folders/repository"
 import type { SpaceFolderRuntimeServiceApi } from "#outer/folders/service"
 import type { FolderRuntimeContentScope } from "#outer/folders/service/content"
 
@@ -38,6 +46,7 @@ export function makeFolderRuntimeKinds(scope: FolderRuntimeContentScope) {
   return Effect.gen(function* () {
     const {
       input,
+      database,
       repository,
       registry,
       fileSystem,
@@ -50,6 +59,9 @@ export function makeFolderRuntimeKinds(scope: FolderRuntimeContentScope) {
       callProvider,
       contentGate,
     } = scope
+    const spawner = yield* Effect.serviceOption(
+      ChildProcessSpawner.ChildProcessSpawner,
+    )
 
     const custodyRoot = path.join(input.root, "custody")
 
@@ -210,6 +222,38 @@ export function makeFolderRuntimeKinds(scope: FolderRuntimeContentScope) {
                 options?.source === undefined || folderPath === undefined
                   ? undefined
                   : { computerId: options.source.computerId, path: folderPath }
+              const requestedAuthority =
+                options?.authority ?? registration.authority
+              const hasRemoteDescriptor = Option.isSome(
+                Schema.decodeUnknownOption(
+                  Schema.Struct({ remote: Schema.String }),
+                )(resolved.descriptor),
+              )
+              const effectiveAuthority: FolderAuthority =
+                requestedAuthority !== undefined
+                  ? requestedAuthority
+                  : options?.role === "space_folder"
+                    ? { kind: "lead" }
+                    : hasRemoteDescriptor
+                      ? { kind: "remote" }
+                      : { kind: "lead" }
+              const persistedSource =
+                effectiveAuthority.kind === "computer" ? source : undefined
+              const initialMirrorPath =
+                effectiveAuthority.kind === "lead" && source !== undefined
+                  ? source.path
+                  : undefined
+              const detectedRemotes =
+                folderPath !== undefined &&
+                resolved.kindId !== NativeManagedFileTreeKindMetadata.kindId &&
+                Option.isSome(spawner)
+                  ? yield* readHostedRemotesFromLocalFolder(folderPath).pipe(
+                      Effect.provideService(
+                        ChildProcessSpawner.ChildProcessSpawner,
+                        spawner.value,
+                      ),
+                    )
+                  : []
               if (options?.folderId !== undefined) {
                 const existing = yield* repository
                   .get(actor, options.folderId)
@@ -247,7 +291,7 @@ export function makeFolderRuntimeKinds(scope: FolderRuntimeContentScope) {
                   )
                   if (
                     canonicalJson(heldSource ?? null) !==
-                    canonicalJson(source ?? null)
+                    canonicalJson(persistedSource ?? null)
                   )
                     return yield* runtimeError(
                       "descriptor_invalid",
@@ -275,6 +319,10 @@ export function makeFolderRuntimeKinds(scope: FolderRuntimeContentScope) {
                 revokedAt: null,
                 revocationReceiptId: null,
                 role: options?.role ?? null,
+                authority: effectiveAuthority,
+                ...(detectedRemotes.length > 0
+                  ? { remotes: detectedRemotes }
+                  : {}),
               })
 
               const registrationReceipt = decodeSpaceFolderReceipt({
@@ -313,6 +361,8 @@ export function makeFolderRuntimeKinds(scope: FolderRuntimeContentScope) {
                   : null
               let preparationId = `connected-registration:${crypto.randomUUID()}`
               let baselineVersion: SpaceFolderVersion | null = null
+              let baselineLeadBundle: FolderLeadBundleRef | undefined =
+                undefined
 
               if (folder.family === "materializable_file_tree") {
                 yield* fileSystem.makeDirectory(custodyPath(folder), {
@@ -371,6 +421,73 @@ export function makeFolderRuntimeKinds(scope: FolderRuntimeContentScope) {
                   attestation: response.baseline.attestation,
                 })
                 preparationId = response.preparationId
+                if (
+                  effectiveAuthority.kind === "lead" &&
+                  folder.kindId !== NativeManagedFileTreeKindMetadata.kindId
+                ) {
+                  const bundleDir = path.join(stagingRoot, "lead-bundle")
+                  yield* fileSystem.makeDirectory(bundleDir, {
+                    recursive: true,
+                  })
+                  yield* callProvider({
+                    kindId: folder.kindId,
+                    spaceId: folder.spaceId,
+                    operation: "exportVersion",
+                    payload: {
+                      context: providerContext(folder),
+                      custody: mountGrant(custodyPath(folder), "read_only"),
+                      version: {
+                        folderId: folder.folderId,
+                        versionId,
+                        ordinal: 0,
+                        folderGeneration: folder.generation,
+                        descriptorSchemaVersion: folder.descriptorSchemaVersion,
+                        providerProtocolVersion: folder.providerProtocolVersion,
+                        providerArtifactFingerprint:
+                          folder.providerArtifactFingerprint,
+                        providerRefFormatVersion:
+                          folder.providerRefFormatVersion,
+                        providerRefDigest: response.baseline.providerRefDigest,
+                        providerAttestation: response.baseline.attestation,
+                        kindId: folder.kindId,
+                        providerRef: response.baseline.providerRef,
+                      },
+                      held: null,
+                      output: mountGrant(bundleDir, "read_write"),
+                    },
+                  }).pipe(
+                    Effect.tapError(() => releaseCustodyOf(folder)),
+                    Effect.mapError((cause) =>
+                      mapRuntimeFailure(
+                        cause,
+                        "Could not export initial Synced version bundle for the Lead.",
+                        folder.folderId,
+                      ),
+                    ),
+                  )
+                  const imported = yield* input.content
+                    .importFile(
+                      path.join(bundleDir, FOLDER_VERSION_BUNDLE_FILE),
+                    )
+                    .pipe(
+                      Effect.tapError(() => releaseCustodyOf(folder)),
+                      Effect.mapError((cause) =>
+                        mapRuntimeFailure(
+                          cause,
+                          "Could not store initial Synced version bundle.",
+                          folder.folderId,
+                        ),
+                      ),
+                    )
+                  baselineLeadBundle = {
+                    address: imported.contentDigest,
+                    byteLength: imported.byteLength,
+                    kind: "snapshot",
+                    baseVersionId: null,
+                    snapshotVersionId: versionId,
+                    chainDepth: 0,
+                  }
+                }
                 baselineVersion = decodeSpaceFolderVersion({
                   schemaVersion: SPACE_FOLDER_VERSION_SCHEMA_VERSION,
                   ref: {
@@ -397,11 +514,9 @@ export function makeFolderRuntimeKinds(scope: FolderRuntimeContentScope) {
                 })
               }
 
-              return {
-                kind: "prepared" as const,
-                registration: {
+              const registrationPayload: Types.Mutable<PreparedFolderRegistration> =
+                {
                   folder,
-                  ...(source === undefined ? {} : { source }),
                   role: options?.role ?? null,
                   custody,
                   baselineVersion,
@@ -413,8 +528,21 @@ export function makeFolderRuntimeKinds(scope: FolderRuntimeContentScope) {
                       versionId: baselineVersion?.ref.versionId ?? null,
                     },
                   },
-                },
-              }
+                }
+              if (persistedSource !== undefined)
+                registrationPayload.source = persistedSource
+              if (baselineLeadBundle !== undefined)
+                registrationPayload.baselineLeadBundle = baselineLeadBundle
+              return initialMirrorPath === undefined
+                ? {
+                    kind: "prepared" as const,
+                    registration: registrationPayload,
+                  }
+                : {
+                    kind: "prepared" as const,
+                    initialMirrorPath,
+                    registration: registrationPayload,
+                  }
             }).pipe(registrationFailure),
           (stagingRoot) =>
             fileSystem
@@ -467,10 +595,42 @@ export function makeFolderRuntimeKinds(scope: FolderRuntimeContentScope) {
                 ),
               )
             }
-            return yield* repository.finalizePreparedRegistration(
+            const finalized = yield* repository.finalizePreparedRegistration(
               folder.folderId,
               preparationId,
             )
+            if (prepared.initialMirrorPath !== undefined) {
+              const mirroredAt = new Date().toISOString()
+              yield* database.db
+                .insert(outerFolderLocalMirrors)
+                .values({
+                  folderId: folder.folderId,
+                  localPath: prepared.initialMirrorPath,
+                  syncPolicy: "auto",
+                  vcsDivergencePolicy: "smart_rebase",
+                  lastSyncedVersionId: baselineVersion?.ref.versionId ?? null,
+                  lastSyncedTreeDigest: null,
+                  lastSyncedAt: mirroredAt,
+                  syncState: "in_sync",
+                  stateDetail: null,
+                  conflictPathsJson: "[]",
+                  sentinelId: null,
+                  missingSince: null,
+                  createdAt: mirroredAt,
+                  updatedAt: mirroredAt,
+                })
+                .onConflictDoNothing()
+                .run()
+                .pipe(Effect.ignore)
+              yield* announceFolderHead(database, {
+                folderId: folder.folderId,
+                spaceId: folder.spaceId,
+                versionId: baselineVersion?.ref.versionId ?? "",
+                parentVersionId: null,
+                admittedByComputerId: localComputer.computerId,
+              })
+            }
+            return finalized
           }).pipe(
             Effect.tapError(() =>
               repository

@@ -167,6 +167,7 @@ export function makeTaskBranchRuntime(
     digestCrypto,
     localComputer,
     ownerFolders,
+    captureRemoteFolder,
     prepareMerge,
     repository,
     sealTaskCopies,
@@ -566,16 +567,15 @@ export function makeTaskBranchRuntime(
         }
         const [first] = arrivals
         if (first === undefined)
-          yield* ownerFolders
-            .syncFolderById(input.folderId)
-            .pipe(
-              Effect.catch((cause) =>
-                Effect.logInfo(
-                  "The Space's folder was not read before a Task started from another Task's branch; it starts from the folder's last recorded version.",
-                  { folderId: input.folderId, message: cause.message },
-                ),
+          yield* ownerFolders.syncFolderById(input.folderId).pipe(
+            Effect.catch((cause) =>
+              Effect.logInfo(
+                "The Space's folder was not read before a Task started from another Task's branch; it starts from the folder's last recorded version.",
+                { folderId: input.folderId, message: cause.message },
               ),
-            )
+            ),
+            Effect.andThen(captureRemoteFolder(input.folderId)),
+          )
         const start =
           first === undefined
             ? yield* repository.head(

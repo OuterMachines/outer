@@ -14,8 +14,11 @@ import {
 } from "@outer/gate/contracts/place-call"
 import { DescribedCallSchema } from "@outer/gate/contracts/place-server"
 import {
+  FolderLocalMirrorSchema,
   FolderLogicalMaterializationEntrySchema,
   FolderLogicalMaterializationSetSchema,
+  FolderMirrorInspectResultSchema,
+  FolderVcsDivergencePolicySchema,
   SpaceFolderIdSchema,
   SpaceFolderVersionIdSchema,
   FolderWorkspaceIdSchema,
@@ -512,6 +515,76 @@ export const FolderBundlePeerReplySchema = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("unavailable") }),
 ]).annotate({ identifier: "FolderBundlePeerReply" })
 
+export const FolderMirrorPeerRequestSchema = Schema.Union([
+  Schema.Struct({
+    action: Schema.Literal("inspect"),
+    person: ContextIdentityRefSchema,
+    folderId: SpaceFolderIdSchema,
+    localPath: Text,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("bind"),
+    person: ContextIdentityRefSchema,
+    folderId: SpaceFolderIdSchema,
+    localPath: Text,
+    vcsDivergencePolicy: Schema.optional(FolderVcsDivergencePolicySchema),
+    allowNonEmptyPlain: Schema.optional(Schema.Boolean),
+  }),
+  Schema.Struct({
+    action: Schema.Literal("unbind"),
+    person: ContextIdentityRefSchema,
+    folderId: SpaceFolderIdSchema,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("update"),
+    person: ContextIdentityRefSchema,
+    folderId: SpaceFolderIdSchema,
+    syncPolicy: Schema.optional(Schema.Literals(["auto", "paused"])),
+    vcsDivergencePolicy: Schema.optional(FolderVcsDivergencePolicySchema),
+  }),
+  Schema.Struct({
+    action: Schema.Literal("sync"),
+    person: ContextIdentityRefSchema,
+    folderId: SpaceFolderIdSchema,
+    confirmMassDelete: Schema.optional(Schema.Boolean),
+  }),
+  Schema.Struct({
+    action: Schema.Literal("capture_for_lead"),
+    person: ContextIdentityRefSchema,
+    folderId: SpaceFolderIdSchema,
+  }),
+]).annotate({ identifier: "FolderMirrorPeerRequest" })
+export type FolderMirrorPeerRequest = Schema.Schema.Type<
+  typeof FolderMirrorPeerRequestSchema
+>
+
+export const FolderMirrorPeerReplySchema = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("inspected"),
+    result: FolderMirrorInspectResultSchema,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("mirror"),
+    mirror: FolderLocalMirrorSchema,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("unbound"),
+    unbound: Schema.Boolean,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("captured"),
+    folderId: SpaceFolderIdSchema,
+    localPath: Schema.NullOr(Schema.String),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("refused"),
+    message: Schema.String,
+  }),
+]).annotate({ identifier: "FolderMirrorPeerReply" })
+export type FolderMirrorPeerReply = Schema.Schema.Type<
+  typeof FolderMirrorPeerReplySchema
+>
+
 export const PLACES_CHANNEL_CALLS_AT_ONCE = 64
 
 export const PlacesChannelCallNameSchema = Schema.Literals([
@@ -528,6 +601,7 @@ export const PlacesChannelCallNameSchema = Schema.Literals([
   "computer-storage.request",
   "folder-bundle.request",
   "folder-commits.request",
+  "folder-mirror.request",
   "served-port.request",
   "computer-call-media.request",
   "computer-command.request",

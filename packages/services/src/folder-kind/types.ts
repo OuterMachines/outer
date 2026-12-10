@@ -113,6 +113,14 @@ export const FolderKindProviderContextSchema = Schema.Struct({
   descriptor: FolderDescriptorValueSchema,
   providerProtocolVersion: FolderProviderProtocolVersionSchema,
   providerArtifactFingerprint: FolderProviderArtifactFingerprintSchema,
+  remotes: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        name: GatewayNonEmptyStringSchema,
+        url: GatewayNonEmptyStringSchema,
+      }),
+    ),
+  ),
 }).annotate({ identifier: "FolderKindProviderContext" })
 export type FolderKindProviderContext = Schema.Schema.Type<
   typeof FolderKindProviderContextSchema

@@ -8,7 +8,10 @@ import {
   PhysicalExecutionReceiptSchema,
 } from "@outer/gate/contracts/execution-host"
 import { TaskPlaceBindingSchema } from "@outer/gate/contracts/place"
-import { ComputerIdentityRefSchema } from "@outer/gate/contracts/computer-identity"
+import {
+  ComputerIdSchema,
+  ComputerIdentityRefSchema,
+} from "@outer/gate/contracts/computer-identity"
 import {
   type OwnerPrincipalRef,
   OwnerPrincipalRefSchema,
@@ -412,6 +415,219 @@ export type FolderCaptureSource = Schema.Schema.Type<
   typeof FolderCaptureSourceSchema
 >
 
+export const FolderAuthoritySchema = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("lead"),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("computer"),
+    computerId: ComputerIdSchema,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("remote"),
+  }),
+]).annotate({
+  identifier: "FolderAuthority",
+  description:
+    "Where canonical merges serialize and where durable Folder truth lives: lead (Synced across computers, default), computer (Direct on one computer), or remote (external Git remote).",
+})
+export type FolderAuthority = Schema.Schema.Type<typeof FolderAuthoritySchema>
+
+export const FolderLeadBundleRefSchema = Schema.Struct({
+  address: GatewayContentAddressSchema,
+  byteLength: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  kind: Schema.Literals(["snapshot", "delta"]),
+  baseVersionId: Schema.NullOr(SpaceFolderVersionIdSchema),
+  snapshotVersionId: SpaceFolderVersionIdSchema,
+  chainDepth: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+}).annotate({
+  identifier: "FolderLeadBundleRef",
+  description:
+    "Reference to a VCS version bundle held in LeadContent so any computer can hydrate and merge the Folder while other computers are offline.",
+})
+export type FolderLeadBundleRef = Schema.Schema.Type<
+  typeof FolderLeadBundleRefSchema
+>
+
+export const FolderRemoteRefSchema = Schema.Struct({
+  name: GatewayNonEmptyStringSchema,
+  url: GatewayNonEmptyStringSchema,
+}).annotate({
+  identifier: "FolderRemoteRef",
+  description:
+    "A sanitized hosted VCS remote URL (https or ssh, without credentials or local paths) carried with a synced Folder so Tasks on any computer keep origin configured.",
+})
+export type FolderRemoteRef = Schema.Schema.Type<typeof FolderRemoteRefSchema>
+
+export const FolderLocalMirrorSyncStateSchema = Schema.Literals([
+  "in_sync",
+  "syncing",
+  "ahead_local",
+  "behind_lead",
+  "dirty_conflict",
+  "diverged_conflict",
+  "missing_path",
+  "paused",
+  "error",
+]).annotate({ identifier: "FolderLocalMirrorSyncState" })
+export type FolderLocalMirrorSyncState = Schema.Schema.Type<
+  typeof FolderLocalMirrorSyncStateSchema
+>
+
+export const FolderVcsDivergencePolicySchema = Schema.Literals([
+  "smart_rebase",
+  "merge_commit",
+  "ask",
+]).annotate({ identifier: "FolderVcsDivergencePolicy" })
+export type FolderVcsDivergencePolicy = Schema.Schema.Type<
+  typeof FolderVcsDivergencePolicySchema
+>
+
+export const FolderLocalMirrorSchema = Schema.Struct({
+  folderId: SpaceFolderIdSchema,
+  computerId: ComputerIdSchema,
+  localPath: GatewayNonEmptyStringSchema,
+  syncPolicy: Schema.Literals(["auto", "paused"]),
+  vcsDivergencePolicy: FolderVcsDivergencePolicySchema,
+  lastSyncedVersionId: Schema.NullOr(SpaceFolderVersionIdSchema),
+  lastSyncedAt: Schema.NullOr(IsoTimestampSchema),
+  syncState: FolderLocalMirrorSyncStateSchema,
+  stateDetail: Schema.NullOr(Schema.String),
+  conflictPaths: Schema.Array(Schema.String),
+  missingSince: Schema.NullOr(IsoTimestampSchema),
+  updatedAt: IsoTimestampSchema,
+}).annotate({ identifier: "FolderLocalMirror" })
+export type FolderLocalMirror = Schema.Schema.Type<
+  typeof FolderLocalMirrorSchema
+>
+
+export const FolderComputerMirrorSummarySchema = Schema.Struct({
+  folderId: SpaceFolderIdSchema,
+  computerId: ComputerIdSchema,
+  computerName: Schema.optional(GatewayNonEmptyStringSchema),
+  localPath: GatewayNonEmptyStringSchema,
+  syncPolicy: Schema.Literals(["auto", "paused"]),
+  syncState: FolderLocalMirrorSyncStateSchema,
+  stateDetail: Schema.NullOr(Schema.String),
+  conflictPaths: Schema.Array(Schema.String),
+  lastSyncedVersionId: Schema.NullOr(SpaceFolderVersionIdSchema),
+  lastSyncedAt: Schema.NullOr(IsoTimestampSchema),
+  updatedAt: IsoTimestampSchema,
+}).annotate({ identifier: "FolderComputerMirrorSummary" })
+export type FolderComputerMirrorSummary = Schema.Schema.Type<
+  typeof FolderComputerMirrorSummarySchema
+>
+
+export const FolderMirrorInspectInputSchema = Schema.Struct({
+  folderId: SpaceFolderIdSchema,
+  computerId: Schema.optional(ComputerIdSchema),
+  localPath: GatewayNonEmptyStringSchema,
+}).annotate({ identifier: "FolderMirrorInspectInput" })
+export type FolderMirrorInspectInput = Schema.Schema.Type<
+  typeof FolderMirrorInspectInputSchema
+>
+
+export const FolderMirrorInspectResultSchema = Schema.Struct({
+  status: Schema.Literals([
+    "empty_or_new",
+    "existing_matching_repo",
+    "existing_plain_folder",
+    "refused",
+  ]),
+  resolvedPath: Schema.String,
+  message: Schema.String,
+  fileCount: Schema.optional(
+    Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  ),
+  estimatedBytes: Schema.optional(
+    Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  ),
+}).annotate({ identifier: "FolderMirrorInspectResult" })
+export type FolderMirrorInspectResult = Schema.Schema.Type<
+  typeof FolderMirrorInspectResultSchema
+>
+
+export const FolderMirrorBindInputSchema = Schema.Struct({
+  folderId: SpaceFolderIdSchema,
+  computerId: Schema.optional(ComputerIdSchema),
+  localPath: GatewayNonEmptyStringSchema,
+  vcsDivergencePolicy: Schema.optional(FolderVcsDivergencePolicySchema),
+  allowNonEmptyPlain: Schema.optional(Schema.Boolean),
+}).annotate({ identifier: "FolderMirrorBindInput" })
+export type FolderMirrorBindInput = Schema.Schema.Type<
+  typeof FolderMirrorBindInputSchema
+>
+
+export const FolderMirrorBindResultSchema = Schema.Struct({
+  mirror: FolderLocalMirrorSchema,
+}).annotate({ identifier: "FolderMirrorBindResult" })
+export type FolderMirrorBindResult = Schema.Schema.Type<
+  typeof FolderMirrorBindResultSchema
+>
+
+export const FolderMirrorUnbindInputSchema = Schema.Struct({
+  folderId: SpaceFolderIdSchema,
+  computerId: Schema.optional(ComputerIdSchema),
+}).annotate({ identifier: "FolderMirrorUnbindInput" })
+export type FolderMirrorUnbindInput = Schema.Schema.Type<
+  typeof FolderMirrorUnbindInputSchema
+>
+
+export const FolderMirrorUnbindResultSchema = Schema.Struct({
+  unbound: Schema.Boolean,
+}).annotate({ identifier: "FolderMirrorUnbindResult" })
+export type FolderMirrorUnbindResult = Schema.Schema.Type<
+  typeof FolderMirrorUnbindResultSchema
+>
+
+export const FolderMirrorUpdateInputSchema = Schema.Struct({
+  folderId: SpaceFolderIdSchema,
+  computerId: Schema.optional(ComputerIdSchema),
+  syncPolicy: Schema.optional(Schema.Literals(["auto", "paused"])),
+  vcsDivergencePolicy: Schema.optional(FolderVcsDivergencePolicySchema),
+}).annotate({ identifier: "FolderMirrorUpdateInput" })
+export type FolderMirrorUpdateInput = Schema.Schema.Type<
+  typeof FolderMirrorUpdateInputSchema
+>
+
+export const FolderMirrorUpdateResultSchema = Schema.Struct({
+  mirror: FolderLocalMirrorSchema,
+}).annotate({ identifier: "FolderMirrorUpdateResult" })
+export type FolderMirrorUpdateResult = Schema.Schema.Type<
+  typeof FolderMirrorUpdateResultSchema
+>
+
+export const FolderMirrorSyncInputSchema = Schema.Struct({
+  folderId: SpaceFolderIdSchema,
+  computerId: Schema.optional(ComputerIdSchema),
+  confirmMassDelete: Schema.optional(Schema.Boolean),
+}).annotate({ identifier: "FolderMirrorSyncInput" })
+export type FolderMirrorSyncInput = Schema.Schema.Type<
+  typeof FolderMirrorSyncInputSchema
+>
+
+export const FolderMirrorSyncResultSchema = Schema.Struct({
+  mirror: FolderLocalMirrorSchema,
+}).annotate({ identifier: "FolderMirrorSyncResult" })
+export type FolderMirrorSyncResult = Schema.Schema.Type<
+  typeof FolderMirrorSyncResultSchema
+>
+
+export const FolderMirrorsListInputSchema = Schema.Struct({
+  folderId: Schema.optional(SpaceFolderIdSchema),
+}).annotate({ identifier: "FolderMirrorsListInput" })
+export type FolderMirrorsListInput = Schema.Schema.Type<
+  typeof FolderMirrorsListInputSchema
+>
+
+export const FolderMirrorsListResultSchema = Schema.Struct({
+  localComputerId: ComputerIdSchema,
+  mirrors: Schema.Array(FolderComputerMirrorSummarySchema),
+}).annotate({ identifier: "FolderMirrorsListResult" })
+export type FolderMirrorsListResult = Schema.Schema.Type<
+  typeof FolderMirrorsListResultSchema
+>
+
 export const SpaceFolderRoleSchema = Schema.Literals([
   "space_folder",
   "owner_folder",
@@ -437,6 +653,8 @@ export const SpaceFolderSchema = Schema.Struct({
   providerArtifactFingerprint: FolderProviderArtifactFingerprintSchema,
   providerRefFormatVersion: GatewayNonEmptyStringSchema,
   writerPolicy: FolderKindMetadataSchema.fields.writerPolicy,
+  authority: Schema.optional(FolderAuthoritySchema),
+  remotes: Schema.optional(Schema.Array(FolderRemoteRefSchema)),
 })
   .check(
     Schema.makeFilter((folder) => {
@@ -455,6 +673,23 @@ export const SpaceFolderSchema = Schema.Struct({
   .annotate({ identifier: "SpaceFolder" })
 export type SpaceFolder = Schema.Schema.Type<typeof SpaceFolderSchema>
 
+export const FolderAuthoritySetInputSchema = Schema.Struct({
+  folderId: SpaceFolderIdSchema,
+  authority: FolderAuthoritySchema,
+  localPath: Schema.optional(GatewayNonEmptyStringSchema),
+}).annotate({ identifier: "FolderAuthoritySetInput" })
+export type FolderAuthoritySetInput = Schema.Schema.Type<
+  typeof FolderAuthoritySetInputSchema
+>
+
+export const FolderAuthoritySetResultSchema = Schema.Struct({
+  folder: SpaceFolderSchema,
+  localMirror: Schema.NullOr(FolderLocalMirrorSchema),
+}).annotate({ identifier: "FolderAuthoritySetResult" })
+export type FolderAuthoritySetResult = Schema.Schema.Type<
+  typeof FolderAuthoritySetResultSchema
+>
+
 const SpaceFolderRegistrationCommonFields = {
   spaceId: SpaceFolderSpaceIdSchema,
   displayName: GatewayNonEmptyStringSchema,
@@ -469,6 +704,7 @@ export const SpaceFolderRegistrationInputSchema = Schema.Struct({
   descriptorSchemaVersion: FolderDescriptorSchemaVersionSchema,
   descriptor: FolderDescriptorValueSchema,
   credentialBinding: Schema.NullOr(FolderCredentialBindingRefSchema),
+  authority: Schema.optional(FolderAuthoritySchema),
 }).annotate({ identifier: "SpaceFolderRegistrationInput" })
 export type SpaceFolderRegistrationInput = Schema.Schema.Type<
   typeof SpaceFolderRegistrationInputSchema

@@ -1,9 +1,14 @@
 import { OwnerPrincipalRefSchema } from "@outer/gate/contracts/owner-principal"
 import {
+  FolderAuthoritySchema,
+  FolderCaptureSourceSchema,
+  FolderLeadBundleRefSchema,
+  FolderRemoteRefSchema,
+  SpaceFolderRestrictionSchema,
   SpaceFolderSpaceIdSchema,
   SpaceFolderSchema,
+  SpaceFolderVersionIdSchema,
   SpaceFolderVersionRefSchema,
-  FolderCaptureSourceSchema,
 } from "@outer/gate/contracts/space-folders"
 import { Option, Schema } from "effect"
 import { type JournalEntry } from "#outer/journal/entry"
@@ -14,6 +19,10 @@ export const FOLDER_REVOKED = "folder.revoked"
 export const FOLDER_HANDLE_SET = "folder.handle.set"
 export const FOLDER_VERSION_RECORDED = "folder.version.recorded"
 export const FOLDER_ATTACHMENT_SET = "folder.attachment.set"
+export const FOLDER_RESTRICTION_SET = "folder.restriction.set"
+export const FOLDER_AUTHORITY_SET = "folder.authority.set"
+export const FOLDER_REMOTES_SET = "folder.remotes.set"
+export const FOLDER_VERSION_BUNDLED = "folder.version.bundled"
 export const FOLDER_SYNCED = "folder.folder.synced"
 export const FOLDER_KIND_VERSION = 1
 export const FOLDER_HANDLE_SET_VERSION = 1
@@ -91,6 +100,35 @@ export const FolderAttachmentSetSchema = Schema.Struct({
 })
 export type FolderAttachmentSet = Schema.Schema.Type<
   typeof FolderAttachmentSetSchema
+>
+
+export const FolderRestrictionSetSchema = Schema.Struct({
+  restriction: SpaceFolderRestrictionSchema,
+})
+export type FolderRestrictionSet = Schema.Schema.Type<
+  typeof FolderRestrictionSetSchema
+>
+
+export const FolderAuthoritySetSchema = Schema.Struct({
+  authority: FolderAuthoritySchema,
+  source: Schema.optional(Schema.NullOr(FolderCaptureSourceSchema)),
+  remotes: Schema.optional(Schema.Array(FolderRemoteRefSchema)),
+})
+export type FolderAuthoritySet = Schema.Schema.Type<
+  typeof FolderAuthoritySetSchema
+>
+
+export const FolderRemotesSetSchema = Schema.Struct({
+  remotes: Schema.Array(FolderRemoteRefSchema),
+})
+export type FolderRemotesSet = Schema.Schema.Type<typeof FolderRemotesSetSchema>
+
+export const FolderVersionBundledSchema = Schema.Struct({
+  versionId: SpaceFolderVersionIdSchema,
+  leadBundle: FolderLeadBundleRefSchema,
+})
+export type FolderVersionBundled = Schema.Schema.Type<
+  typeof FolderVersionBundledSchema
 >
 
 export const FolderSyncedSchema = Schema.Struct({

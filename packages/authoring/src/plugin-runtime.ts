@@ -775,6 +775,8 @@ export function createOuterPluginRuntime(plugin, callbacks = {}) {
         return entry?.transcriptionServiceId ?? entry?.id
       case "image":
         return entry?.imageServiceId ?? entry?.id
+      case "passwordSource":
+        return entry?.passwordSourceId ?? entry?.id
       case "processor":
         return entry?.processorId ?? entry?.id
       case "managedApp":
@@ -878,6 +880,13 @@ export function createOuterPluginRuntime(plugin, callbacks = {}) {
           "image_service",
           targetId,
           ["imageServiceId", "id"],
+        )
+      case "passwordSource":
+        return providerDefinitionsForProvide(
+          capabilities,
+          "password_source",
+          targetId,
+          ["passwordSourceId", "id"],
         )
       case "processor":
         return capabilities.processors
@@ -1058,6 +1067,16 @@ export function createOuterPluginRuntime(plugin, callbacks = {}) {
         const { RuntimeImageService } = await import("@outer/services/image")
         return await runtimeServiceFromLayer(
           RuntimeImageService,
+          definition.createRuntimeLayer(runtime),
+          Effect,
+        )
+      }
+      case "passwordSource": {
+        const { Effect } = await import("effect")
+        const { RuntimePasswordSourceService } =
+          await import("@outer/services/password-source")
+        return await runtimeServiceFromLayer(
+          RuntimePasswordSourceService,
           definition.createRuntimeLayer(runtime),
           Effect,
         )
@@ -1304,6 +1323,14 @@ export function createOuterPluginRuntime(plugin, callbacks = {}) {
         return {
           handled: true,
           value: await callWith(RuntimeImageService),
+        }
+      }
+      case "passwordSource": {
+        const { RuntimePasswordSourceService } =
+          await import("@outer/services/password-source")
+        return {
+          handled: true,
+          value: await callWith(RuntimePasswordSourceService),
         }
       }
       case "evidenceSearchProvider": {

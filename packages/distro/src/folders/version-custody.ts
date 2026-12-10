@@ -1,16 +1,21 @@
 import type { ObjectStoreError } from "@outer/services/object-store"
 import {
+  type FolderLeadBundleRef,
   SpaceFolderError,
   SpaceFolderIdSchema,
   SpaceFolderVersionIdSchema,
   type SpaceFolder,
+  type SpaceFolderVersion,
+  type SpaceFolderVersionId,
 } from "@outer/gate/contracts/space-folders"
+import type { SqliteGatewayDatabaseService } from "@outer/gate-adapters/sqlite"
+import { planNextLeadBundle } from "#outer/folders/lead-vcs-bundles"
 import type {
   FolderContentRef,
   FolderContentStore,
 } from "@outer/services/folder-content"
 import { FOLDER_VERSION_BUNDLE_FILE } from "@outer/services/folder-kind"
-import { Deferred, Effect, Schema, type Scope, Semaphore } from "effect"
+import { Deferred, Effect, Option, Schema, type Scope, Semaphore } from "effect"
 import { FileSystem } from "effect/FileSystem"
 import { Path } from "effect/Path"
 import type { FolderKindRegistryApi } from "#outer/folders/kind-registry"
@@ -54,6 +59,8 @@ export function makeVersionCustody(deps: {
     readonly access: "read_only" | "read_write"
   }
   readonly providerContext: (folder: SpaceFolder) => FolderProviderContext
+  readonly database?: SqliteGatewayDatabaseService
+  readonly leadContent?: FolderContentStore
   readonly bundles: FolderContentStore
   readonly collectBundles: (
     live: ReadonlyArray<string>,
@@ -421,6 +428,108 @@ export function makeVersionCustody(deps: {
       }),
     )
 
+  const exportLeadBundle = (input: {
+    readonly folder: SpaceFolder
+    readonly version: SpaceFolderVersion
+    readonly parentVersionId: SpaceFolderVersionId | null
+    readonly forceSnapshot?: boolean
+  }): Effect.Effect<FolderLeadBundleRef, SpaceFolderError> =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        if (deps.leadContent === undefined)
+          return yield* Effect.fail(
+            custodyError(
+              "Lead content store is unavailable for VCS bundle export.",
+              input.folder.folderId,
+            ),
+          )
+        const plan =
+          input.forceSnapshot === true || deps.database === undefined
+            ? ({
+                kind: "snapshot",
+                baseVersionId: null,
+                snapshotVersionId: null,
+                chainDepth: 0,
+              } as const)
+            : yield* planNextLeadBundle(deps.database, {
+                folderId: input.folder.folderId,
+                parentVersionId: input.parentVersionId,
+              })
+        const held =
+          plan.kind === "delta"
+            ? yield* repository.ownerForFolder(input.folder.folderId).pipe(
+                Effect.flatMap((actor) =>
+                  repository.getVersion(actor, plan.baseVersionId),
+                ),
+                Effect.option,
+              )
+            : Option.none<SpaceFolderVersion>()
+        const effectivePlan =
+          plan.kind === "delta" && Option.isSome(held)
+            ? plan
+            : ({
+                kind: "snapshot",
+                baseVersionId: null,
+                snapshotVersionId: null,
+                chainDepth: 0,
+              } as const)
+        const output = yield* scratch
+        yield* deps
+          .callProvider({
+            kindId: input.folder.kindId,
+            spaceId: input.folder.spaceId,
+            operation: "exportVersion",
+            payload: {
+              context: deps.providerContext(input.folder),
+              custody: deps.mountGrant(
+                deps.custodyPath(input.folder),
+                "read_only",
+              ),
+              version: input.version.ref,
+              held:
+                effectivePlan.kind === "delta" && Option.isSome(held)
+                  ? held.value.ref
+                  : null,
+              output: deps.mountGrant(output, "read_write"),
+            },
+          })
+          .pipe(
+            Effect.mapError((cause) =>
+              cause instanceof SpaceFolderError
+                ? cause
+                : custodyError(
+                    "The Folder provider could not bundle the version for the Lead.",
+                    input.folder.folderId,
+                    cause,
+                  ),
+            ),
+          )
+        const imported = yield* deps.leadContent
+          .importFile(deps.path.join(output, FOLDER_VERSION_BUNDLE_FILE))
+          .pipe(
+            Effect.mapError((cause) =>
+              custodyError(
+                "The Lead version bundle could not be stored.",
+                input.folder.folderId,
+                cause,
+              ),
+            ),
+          )
+        return {
+          address: imported.contentDigest,
+          byteLength: imported.byteLength,
+          kind: effectivePlan.kind,
+          baseVersionId:
+            effectivePlan.kind === "delta" ? effectivePlan.baseVersionId : null,
+          snapshotVersionId:
+            effectivePlan.kind === "delta"
+              ? effectivePlan.snapshotVersionId
+              : input.version.ref.versionId,
+          chainDepth: effectivePlan.chainDepth,
+        } satisfies FolderLeadBundleRef
+      }),
+    )
+
   const copying = new Map<string, Deferred.Deferred<void, SpaceFolderError>>()
   const folderCopies = makeKeyedPermits()
   const custodyOf = (
@@ -510,6 +619,89 @@ export function makeVersionCustody(deps: {
           Effect.tap(() => Effect.sync(() => holds.push(contentDigest))),
         )
       yield* Effect.gen(function* () {
+        if (sources.bundleChain !== undefined) {
+          const leadStore = deps.leadContent ?? deps.bundles
+          const chain = yield* sources
+            .bundleChain({
+              spaceId: request.spaceId,
+              folderId: request.folderId,
+              versionId: request.versionId,
+              heldVersionId,
+              preferPairId: request.preferPairId,
+              into: {
+                has: (contentDigest) =>
+                  leadStore
+                    .has(contentDigest)
+                    .pipe(
+                      Effect.flatMap((inLead) =>
+                        inLead
+                          ? Effect.succeed(true)
+                          : hold(contentDigest).pipe(
+                              Effect.andThen(deps.bundles.has(contentDigest)),
+                            ),
+                      ),
+                    ),
+                receive: (expected) => leadStore.receive(expected),
+                receiveWhole: (objects) => leadStore.receiveWhole(objects),
+              },
+            })
+            .pipe(Effect.orElseSucceed(() => Option.none()))
+          if (Option.isSome(chain)) {
+            for (const step of chain.value) {
+              const { folder: stepFolder, version: stepVersion } =
+                yield* resolve({
+                  folderId: request.folderId,
+                  versionId: step.versionId,
+                })
+              yield* Effect.scoped(
+                Effect.gen(function* () {
+                  const bundleDir = yield* scratch
+                  const inLead = yield* leadStore
+                    .has(step.contentDigest)
+                    .pipe(Effect.orElseSucceed(() => false))
+                  const sourceStore = inLead ? leadStore : deps.bundles
+                  yield* sourceStore
+                    .exportFile({
+                      contentDigest: step.contentDigest,
+                      byteLength: step.byteLength,
+                      targetPath: deps.path.join(
+                        bundleDir,
+                        FOLDER_VERSION_BUNDLE_FILE,
+                      ),
+                    })
+                    .pipe(
+                      Effect.mapError((cause) =>
+                        custodyError(
+                          "A Lead version bundle could not be exported from store.",
+                          stepFolder.folderId,
+                          cause,
+                        ),
+                      ),
+                    )
+                  const outcome = yield* importCall(
+                    stepFolder,
+                    stepVersion,
+                    bundleDir,
+                  )
+                  if (outcome !== "held")
+                    return yield* Effect.fail(
+                      custodyError(
+                        "A Lead version bundle did not give this computer its version.",
+                        stepFolder.folderId,
+                      ),
+                    )
+                  return undefined
+                }),
+              )
+              yield* adopt(stepFolder)
+              yield* holdHere({
+                folderId: request.folderId,
+                versionId: step.versionId,
+              })
+            }
+            if ((yield* versionCustody(request)) === "held") return
+          }
+        }
         const bundle = yield* sources.bundle({
           spaceId: request.spaceId,
           folderId: request.folderId,
@@ -544,6 +736,7 @@ export function makeVersionCustody(deps: {
 
   return {
     exportVersionBundle,
+    exportLeadBundle,
     ensureVersionCustody: (
       request: FolderVersionCustodyRequest & {
         readonly spaceId: string

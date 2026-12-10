@@ -30,9 +30,11 @@ import {
   journalRefusal,
   rejectedJournalEntry,
 } from "#outer/journal/entry"
+import { enqueueCommand } from "#outer/journal/command-outbox"
 import { Journal } from "#outer/journal/journal"
 import { defineJournalKind } from "#outer/journal/registry"
 import { readSpaceIdentity } from "#outer/spaces/space-identity"
+import { SPACE_RULES_SYNC_COMMAND } from "#outer/spaces/space-rules-object"
 
 const SPACE_MEMBERSHIP_RECORDED = "space.membership.recorded"
 
@@ -229,6 +231,21 @@ export const spaceMembershipRecordedKind = defineJournalKind({
       )
       return yield* keepSpaceMembership(database, membership)
     }),
+  admitted: ({ entry, value, database }) =>
+    enqueueCommand(database, {
+      commandId: `${SPACE_RULES_SYNC_COMMAND}:${entry.entryId}`,
+      kind: SPACE_RULES_SYNC_COMMAND,
+      sourceEntryId: entry.entryId,
+      sourceTaskId: null,
+      target: value.membership.space.spaceId,
+      payload: { spaceId: value.membership.space.spaceId },
+    }).pipe(
+      Effect.mapError(
+        journalPersistence(
+          "Refreshing the Space's lead rules object after a membership change could not be queued.",
+        ),
+      ),
+    ),
   resetFold: () => Effect.void,
 })
 

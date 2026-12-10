@@ -1243,19 +1243,28 @@ export const makeExecWorkspaceTransfer = (input: {
           recursive: true,
           mode: 0o700,
         })
+        const heldBefore = known.get(workspaceId)
         const sent =
           typeof since === "string" ? sentSince.get(workspaceId) : undefined
-        sentSince.delete(workspaceId)
-        const asked =
+        const requested =
           since === undefined || changesRefused
             ? undefined
             : since === null
               ? inputCursors.get(workspaceId)
               : sent !== undefined &&
                   sent.since === since &&
-                  known.get(workspaceId)?.cursor === sent.cursor
+                  heldBefore?.cursor === sent.cursor
                 ? sent.cursor
                 : since
+        // Only ask for incremental changes when the cursor matches the known
+        // snapshot; otherwise take a full capture so known and the caller
+        // resync together instead of dropping the workspace from known.
+        const asked =
+          requested !== undefined &&
+          heldBefore !== undefined &&
+          heldBefore.cursor !== requested
+            ? undefined
+            : requested
         const tar = makeWorkspaceTarDecoder()
         const entries: Entry[] = []
         const removed: string[] = []
@@ -1478,6 +1487,7 @@ export const makeExecWorkspaceTransfer = (input: {
             refused("Exec server workspace capture ended inside an entry."),
           )
         capturedStreams.set(workspaceId, finalCommand)
+        sentSince.delete(workspaceId)
         const held = known.get(workspaceId)
         if (held !== undefined) {
           if (answered === undefined)

@@ -51,6 +51,11 @@ interface CreateFolderUpload {
   }) => void
 }
 
+export type CreateFolderAuthority =
+  | { readonly kind: "lead" }
+  | { readonly kind: "computer"; readonly computerId: string }
+  | { readonly kind: "remote" }
+
 export interface CreateFolderDraft {
   readonly kind: "folder"
   readonly spaceIds: ReadonlyArray<string>
@@ -58,6 +63,7 @@ export interface CreateFolderDraft {
   readonly displayName: string
   readonly fields: Readonly<Record<string, string | boolean>>
   readonly source?: { readonly computerId: string; readonly path: string }
+  readonly authority?: CreateFolderAuthority
 }
 
 export function CreateFolderDialog({
@@ -115,6 +121,7 @@ export function CreateFolderDialog({
     Readonly<Record<string, Readonly<Record<string, string | boolean>>>>
   >({})
   const [chosenSource, setSource] = useState(initialSource)
+  const [syncMode, setSyncMode] = useState<"synced" | "direct">("synced")
   const [computerId, setComputerId] = useState<string>()
   const [folderDraft, setFolderDraft] = useState<{
     readonly picked?: string
@@ -204,6 +211,18 @@ export function CreateFolderDialog({
     computer?.thisComputer === true && !appHere
       ? "Serves this page."
       : undefined
+  const computerLabel =
+    computer?.thisComputer && appHere
+      ? "this computer"
+      : computer?.name || computer?.computerId || "this computer"
+  const syncModeChoices = [
+    { value: "synced", label: "Synced across your computers" },
+    { value: "direct", label: `Direct on ${computerLabel} only` },
+  ]
+  const syncModeDescription =
+    syncMode === "synced"
+      ? "Keeps a canonical copy in Outer so Tasks work and merge even while this computer is offline, and syncs changes back to this folder and any other computers you connect."
+      : "Only this computer holds the folder. Tasks on other computers cannot merge while this computer is offline."
   return (
     <FormDialog
       title="New folder"
@@ -253,6 +272,13 @@ export function CreateFolderDialog({
                   computerId: computer.computerId,
                   path: folderPath.trim(),
                 },
+                authority:
+                  syncMode === "direct"
+                    ? ({
+                        kind: "computer",
+                        computerId: computer.computerId,
+                      } as const)
+                    : ({ kind: "lead" } as const),
               }
             : {}),
         })
@@ -337,7 +363,11 @@ export function CreateFolderDialog({
       {fromFolder ? (
         <FormDialogField
           label="Folder"
-          description="Changes to this folder stay synchronized with the folder."
+          description={
+            syncMode === "synced"
+              ? "Outer stays in sync with this folder automatically. You can sync additional computers later."
+              : "Changes to this folder stay pinned directly to this computer."
+          }
         >
           <div {...stylex.props(s.input, s.inputGroup)}>
             <input
@@ -366,6 +396,19 @@ export function CreateFolderDialog({
               </Button>
             ) : null}
           </div>
+        </FormDialogField>
+      ) : null}
+      {fromFolder ? (
+        <FormDialogField label="Sync mode" description={syncModeDescription}>
+          <FormDialogSelect
+            label="Sync mode"
+            value={syncMode}
+            onValueChange={(value) =>
+              setSyncMode(value === "direct" ? "direct" : "synced")
+            }
+            disabled={busy || sending}
+            choices={syncModeChoices}
+          />
         </FormDialogField>
       ) : null}
       {kind && !fromFolder && !fromUpload

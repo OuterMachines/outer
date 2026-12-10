@@ -3,11 +3,14 @@ import {
   AttachFolderDialog,
   Button,
   CreateFolderDialog,
+  FolderSyncDialog,
   LogoLoader,
   MarketplacePage,
   RenameFolderDialog,
   FolderTable,
   SectionSidebar,
+  type FolderSyncAuthority,
+  type FolderSyncInspection,
 } from "@outer/ui-react"
 import { FOLDER_UPLOAD_KIND_ID } from "@outer/gate/contracts/folder-upload"
 import { folderNameKey } from "@outer/gate/contracts/account-folders"
@@ -27,7 +30,16 @@ import { SpaceExecutionSettingsResource } from "#internal/space-thread"
 import { installedDesktopShellBridge } from "#internal/desktop-shell-bridge"
 import {
   AccountFoldersResource,
+  ChooseCreationFolderAction,
+  CreationCatalogResource,
   FolderAttachAction,
+  FolderAuthoritySetAction,
+  FolderMirrorBindAction,
+  FolderMirrorInspectAction,
+  FolderMirrorSyncAction,
+  FolderMirrorUnbindAction,
+  FolderMirrorUpdateAction,
+  FolderMirrorsResource,
   FolderRemoveAction,
   FolderRenameAction,
   FolderUploadProgressResource,
@@ -109,9 +121,32 @@ const addedNote = (
   return addedLabel(folder.addedAt, new Set(minutes).size < minutes.length)
 }
 
+const modeNote = (folder: AccountFolderEntry): string | undefined => {
+  if (folder.authority?.kind === "computer") return "Direct on one computer"
+  if (folder.authority?.kind === "remote") return "Git remote"
+  if ((folder.syncedComputerCount ?? 0) > 1)
+    return `Synced on ${folder.syncedComputerCount} computers`
+  if (
+    (folder.syncedComputerCount ?? 0) === 1 ||
+    folder.authority?.kind === "lead"
+  )
+    return "Synced"
+  return undefined
+}
+
+const folderRowNote = (
+  folder: AccountFolderEntry,
+  folders: ReadonlyArray<AccountFolderEntry>,
+) => {
+  const parts = [modeNote(folder), addedNote(folder, folders)].filter(
+    (part): part is string => part !== undefined,
+  )
+  return parts.length === 0 ? undefined : parts.join(" · ")
+}
+
 const deletionDetail = (folder: AccountFolderEntry) =>
-  folder.folder === true
-    ? "It leaves every Space it's in, and Tasks can no longer use it. Its folder stays where it is on your computer."
+  folder.folder === true || folder.localFolder !== undefined
+    ? "It leaves every Space it's in, and Tasks can no longer use it. Any synced folders on your computers stay where they are."
     : "It leaves every Space it's in, and Tasks can no longer use it. This can't be undone."
 
 const useAccountFolders = () => {
@@ -195,6 +230,7 @@ export function OuterAccountFolders(props: {
           )
         }
   const [attaching, setAttaching] = useState<string>()
+  const [syncing, setSyncing] = useState<string>()
   const [confirming, setConfirming] = useState<string>()
   const [renaming, setRenaming] = useState<{
     readonly folderId: string
@@ -275,6 +311,10 @@ export function OuterAccountFolders(props: {
     renaming === undefined
       ? undefined
       : folders.find((folder) => folder.folderId === renaming.folderId)
+  const syncedFolder =
+    syncing === undefined
+      ? undefined
+      : folders.find((folder) => folder.folderId === syncing)
   const kinds = kindsOf(folders)
   const shownKind = kinds.includes(props.kind) ? props.kind : ALL_FOLDER_KINDS
   const needle = query.trim().toLowerCase()
@@ -372,7 +412,7 @@ export function OuterAccountFolders(props: {
                 icon: "folder",
                 kind: folder.kind,
                 spaces: spaceSummary(folder, spaces),
-                note: addedNote(folder, folders),
+                note: folderRowNote(folder, folders),
                 onOpen: () => openAttach(folder.folderId),
                 menu: [
                   {
@@ -381,6 +421,16 @@ export function OuterAccountFolders(props: {
                     icon: "spaces",
                     onPress: () => openAttach(folder.folderId),
                   },
+                  ...(folder.preparation === undefined
+                    ? [
+                        {
+                          id: "sync",
+                          label: "Sync settings",
+                          icon: "computers" as const,
+                          onPress: () => setSyncing(folder.folderId),
+                        },
+                      ]
+                    : []),
                   ...revealItem(folder.localFolder),
                   ...(folder.owned && folder.preparation === undefined
                     ? [
@@ -431,6 +481,15 @@ export function OuterAccountFolders(props: {
             />
           </MarketplacePage>
         )
+      ) : null}
+      {props.listOpen && syncedFolder !== undefined ? (
+        <OuterFolderSyncDialog
+          key={syncedFolder.folderId}
+          folder={syncedFolder}
+          revealLabel={revealLabel}
+          onRevealPath={(path) => reveal.execute({ path })}
+          onClose={() => setSyncing(undefined)}
+        />
       ) : null}
       {props.listOpen && renaming !== undefined && renamed !== undefined ? (
         <RenameFolderDialog
@@ -608,6 +667,272 @@ function UploadingFolderDialog(
             ),
           )
         },
+      }}
+    />
+  )
+}
+
+function OuterFolderSyncDialog(props: {
+  readonly folder: AccountFolderEntry
+  readonly revealLabel?: string | undefined
+  readonly onRevealPath: (path: string) => void
+  readonly onClose: () => void
+}) {
+  const { folder } = props
+  const [refreshKey, setRefreshKey] = useState(0)
+  const catalogState = useResource(CreationCatalogResource, {
+    refreshKey: "folder-sync",
+  })
+  const catalog =
+    catalogState.status === "ready" || catalogState.status === "refreshing"
+      ? catalogState.value
+      : undefined
+  const mirrorsState = useResource(FolderMirrorsResource, {
+    folderId: folder.folderId,
+    refreshKey,
+  })
+  const mirrorsValue =
+    mirrorsState.status === "ready" || mirrorsState.status === "refreshing"
+      ? mirrorsState.value
+      : undefined
+  const chooseFolder = useAction(ChooseCreationFolderAction)
+  const inspect = useAction(FolderMirrorInspectAction)
+  const bind = useAction(FolderMirrorBindAction)
+  const unbind = useAction(FolderMirrorUnbindAction)
+  const update = useAction(FolderMirrorUpdateAction)
+  const sync = useAction(FolderMirrorSyncAction)
+  const setAuthority = useAction(FolderAuthoritySetAction)
+
+  const [seen, setSeen] = useState({
+    choose: chooseFolder.state.latest,
+    inspect: inspect.state.latest,
+    bind: bind.state.latest,
+    unbind: unbind.state.latest,
+    update: update.state.latest,
+    sync: sync.state.latest,
+    authority: setAuthority.state.latest,
+  })
+  const [inspectedTarget, setInspectedTarget] = useState<{
+    readonly computerId: string
+    readonly localPath: string
+  }>()
+
+  const mutated =
+    (bind.state.latest !== seen.bind &&
+      bind.state.latest._tag === "succeeded") ||
+    (unbind.state.latest !== seen.unbind &&
+      unbind.state.latest._tag === "succeeded") ||
+    (update.state.latest !== seen.update &&
+      update.state.latest._tag === "succeeded") ||
+    (sync.state.latest !== seen.sync &&
+      sync.state.latest._tag === "succeeded") ||
+    (setAuthority.state.latest !== seen.authority &&
+      setAuthority.state.latest._tag === "succeeded")
+
+  if (mutated) {
+    setSeen({
+      choose: chooseFolder.state.latest,
+      inspect: inspect.state.latest,
+      bind: bind.state.latest,
+      unbind: unbind.state.latest,
+      update: update.state.latest,
+      sync: sync.state.latest,
+      authority: setAuthority.state.latest,
+    })
+    setRefreshKey((value) => value + 1)
+  }
+
+  const pickedFolder =
+    chooseFolder.state.latest !== seen.choose &&
+    chooseFolder.state.latest._tag === "succeeded" &&
+    chooseFolder.state.latest.value.path
+      ? chooseFolder.state.latest.value.path
+      : undefined
+
+  const localComputerId =
+    mirrorsValue?.localComputerId ??
+    catalog?.computers.find((computer) => computer.thisComputer)?.computerId ??
+    ""
+
+  const inspection: FolderSyncInspection | undefined =
+    inspectedTarget !== undefined &&
+    inspect.state.latest !== seen.inspect &&
+    inspect.state.latest._tag === "succeeded"
+      ? {
+          computerId: inspectedTarget.computerId,
+          localPath: inspectedTarget.localPath,
+          ...inspect.state.latest.value,
+        }
+      : undefined
+
+  type SyncDialogActionLatest =
+    | typeof chooseFolder.state.latest
+    | typeof inspect.state.latest
+    | typeof bind.state.latest
+    | typeof unbind.state.latest
+    | typeof update.state.latest
+    | typeof sync.state.latest
+    | typeof setAuthority.state.latest
+
+  const actionError = (
+    latest: SyncDialogActionLatest,
+    previous: SyncDialogActionLatest,
+  ) =>
+    latest !== previous && latest._tag === "expected-failure"
+      ? latest.presentation.label
+      : undefined
+
+  const error =
+    actionError(chooseFolder.state.latest, seen.choose) ??
+    actionError(inspect.state.latest, seen.inspect) ??
+    actionError(bind.state.latest, seen.bind) ??
+    actionError(unbind.state.latest, seen.unbind) ??
+    actionError(update.state.latest, seen.update) ??
+    actionError(sync.state.latest, seen.sync) ??
+    actionError(setAuthority.state.latest, seen.authority) ??
+    (mirrorsState.status === "failed"
+      ? "Synced folders could not be loaded."
+      : undefined)
+
+  const busy =
+    bind.state.active.length > 0 ||
+    bind.state.queued.length > 0 ||
+    unbind.state.active.length > 0 ||
+    unbind.state.queued.length > 0 ||
+    update.state.active.length > 0 ||
+    update.state.queued.length > 0 ||
+    sync.state.active.length > 0 ||
+    sync.state.queued.length > 0 ||
+    setAuthority.state.active.length > 0 ||
+    setAuthority.state.queued.length > 0
+
+  const pickingFolder =
+    chooseFolder.state.active.length > 0 || chooseFolder.state.queued.length > 0
+  const inspecting =
+    inspect.state.active.length > 0 || inspect.state.queued.length > 0
+
+  const authority: FolderSyncAuthority =
+    folder.authority ??
+    (folder.source !== undefined
+      ? { kind: "computer", computerId: folder.source.computerId }
+      : { kind: "lead" })
+
+  const isVcs =
+    folder.kindId === "outer.vcs.git" || folder.kindId === "outer.vcs.jj"
+
+  return (
+    <FolderSyncDialog
+      folderName={folder.displayName}
+      folderKind={folder.kind}
+      isVcs={isVcs}
+      owned={folder.owned}
+      authority={authority}
+      directSource={folder.source}
+      localComputerId={localComputerId}
+      computers={catalog?.computers ?? []}
+      syncedFolders={mirrorsValue?.mirrors ?? []}
+      loading={
+        mirrorsState.status === "pending" ||
+        mirrorsState.status === "refreshing"
+      }
+      busy={busy}
+      error={error}
+      folderPicker={catalog?.folderPicker ?? false}
+      pickedFolder={pickedFolder}
+      pickingFolder={pickingFolder}
+      inspection={inspection}
+      inspecting={inspecting}
+      revealLabel={props.revealLabel}
+      onClose={props.onClose}
+      onRefresh={() => setRefreshKey((value) => value + 1)}
+      onChooseFolder={() => {
+        setSeen((current) => ({
+          ...current,
+          choose: chooseFolder.state.latest,
+        }))
+        chooseFolder.execute({})
+      }}
+      onInspect={(input) => {
+        setSeen((current) => ({
+          ...current,
+          inspect: inspect.state.latest,
+        }))
+        setInspectedTarget(input)
+        inspect.execute({
+          folderId: folder.folderId,
+          computerId: input.computerId,
+          localPath: input.localPath,
+        })
+      }}
+      onAddSyncedFolder={(input) => {
+        setSeen((current) => ({
+          ...current,
+          bind: bind.state.latest,
+        }))
+        bind.execute({
+          folderId: folder.folderId,
+          computerId: input.computerId,
+          localPath: input.localPath,
+          ...(input.allowNonEmptyPlain !== undefined
+            ? { allowNonEmptyPlain: input.allowNonEmptyPlain }
+            : {}),
+        })
+      }}
+      onStopSyncing={(input) => {
+        setSeen((current) => ({
+          ...current,
+          unbind: unbind.state.latest,
+        }))
+        unbind.execute({
+          folderId: folder.folderId,
+          computerId: input.computerId,
+        })
+      }}
+      onTogglePaused={(input) => {
+        setSeen((current) => ({
+          ...current,
+          update: update.state.latest,
+        }))
+        update.execute({
+          folderId: folder.folderId,
+          computerId: input.computerId,
+          syncPolicy: input.paused ? "paused" : "auto",
+        })
+      }}
+      onSyncNow={(input) => {
+        setSeen((current) => ({
+          ...current,
+          sync: sync.state.latest,
+        }))
+        sync.execute({
+          folderId: folder.folderId,
+          computerId: input.computerId,
+          ...(input.confirmMassDelete !== undefined
+            ? { confirmMassDelete: input.confirmMassDelete }
+            : {}),
+        })
+      }}
+      onRevealPath={props.onRevealPath}
+      onSwitchToSynced={() => {
+        setSeen((current) => ({
+          ...current,
+          authority: setAuthority.state.latest,
+        }))
+        setAuthority.execute({
+          folderId: folder.folderId,
+          authority: { kind: "lead" },
+        })
+      }}
+      onSwitchToDirect={(input) => {
+        setSeen((current) => ({
+          ...current,
+          authority: setAuthority.state.latest,
+        }))
+        setAuthority.execute({
+          folderId: folder.folderId,
+          authority: { kind: "computer", computerId: input.computerId },
+          localPath: input.localPath,
+        })
       }}
     />
   )

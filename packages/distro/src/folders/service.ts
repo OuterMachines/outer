@@ -123,8 +123,11 @@ import {
   SpaceFolderError,
   SpaceFolderIdSchema,
   type SpaceFolderRegistrationInput,
+  type FolderAuthority,
   type FolderCaptureSource,
+  type FolderLeadBundleRef,
   type SpaceFolderVersion,
+  type SpaceFolderVersionId,
   type SpaceFolderVersionRef,
 } from "@outer/gate/contracts/space-folders"
 import type { OwnerPrincipalRef } from "@outer/gate/contracts/owner-principal"
@@ -295,6 +298,7 @@ export type SpaceFolderRegistrationOptions = {
   readonly folder?: string
   readonly folderId?: SpaceFolder["folderId"]
   readonly source?: FolderCaptureSource
+  readonly authority?: FolderAuthority
   readonly author?: OwnerPrincipalRef
 }
 
@@ -302,6 +306,7 @@ export type PreparedSpaceFolderRegistration =
   | { readonly kind: "held"; readonly folder: SpaceFolder }
   | {
       readonly kind: "prepared"
+      readonly initialMirrorPath?: string
       readonly registration: PreparedFolderRegistration
     }
 
@@ -431,6 +436,12 @@ export type SpaceFolderRuntimeServiceApi = RuntimeApiMarker &
         readonly heldVersionId: string | null
       },
     ) => Effect.Effect<FolderContentRef, SpaceFolderError>
+    readonly exportLeadBundle: (input: {
+      readonly folder: SpaceFolder
+      readonly version: SpaceFolderVersion
+      readonly parentVersionId: SpaceFolderVersionId | null
+      readonly forceSnapshot?: boolean
+    }) => Effect.Effect<FolderLeadBundleRef, SpaceFolderError>
     readonly ensureVersionCustody: (
       request: FolderVersionCustodyRequest & {
         readonly spaceId: string
@@ -657,7 +668,7 @@ export type SpaceFolderRuntimeServiceApi = RuntimeApiMarker &
     ) => Effect.Effect<string, SpaceFolderError>
     readonly folderReads: Pick<
       SpaceFolderRepositoryApi,
-      "list" | "listAttached" | "assertFetchAuthorized" | "head"
+      "list" | "listAttached" | "assertFetchAuthorized" | "head" | "getVersion"
     >
     readonly holdTaskSkills: (input: {
       readonly taskId: string
@@ -1052,6 +1063,7 @@ export type SpaceFolderRuntimeServiceApi = RuntimeApiMarker &
     ) => FolderContentStore
     readonly pullTaskCopy: (input: {
       readonly taskId: string
+      readonly folderIds?: ReadonlyArray<string> | undefined
       readonly resolutions: ReadonlyArray<TaskCopyPullResolution>
       readonly line?: TaskCopyPullLine | undefined
       readonly heads?: TaskPullHeads | undefined
@@ -1377,15 +1389,20 @@ function makeRuntime(input: {
         const folderId = yield* Schema.decodeUnknownEffect(SpaceFolderIdSchema)(
           asked.folderId,
         )
-        const copy = yield* liveCopy({
-          taskId: asked.taskId,
-          folderId,
-          attemptId: null,
-        }).pipe(Effect.provideService(SqliteGatewayDatabase, database))
-        if (copy === null) return Option.none<string>()
+        const versionId =
+          asked.versionId ??
+          (asked.taskId === undefined
+            ? null
+            : ((yield* liveCopy({
+                taskId: asked.taskId,
+                folderId,
+                attemptId: null,
+              }).pipe(Effect.provideService(SqliteGatewayDatabase, database)))
+                ?.base.version.versionId ?? null))
+        if (versionId === null) return Option.none<string>()
         const tree = yield* folderVersionTree(
           yield* repository.ownerForFolder(folderId),
-          { folderId, versionId: copy.base.version.versionId },
+          { folderId, versionId },
         )
         return Option.some(tree)
       }).pipe(Effect.orElseSucceed(() => Option.none<string>())),
@@ -2332,19 +2349,21 @@ function makeRuntime(input: {
             ),
           ),
       taskEditCopy: (actor, input) =>
-        taskFolders.editCopy(actor, input).pipe(
-          Effect.tap((made) =>
-            isPrewarmTask(database, input.taskId).pipe(
-              Effect.flatMap((prewarm) =>
-                prewarm
-                  ? Effect.void
-                  : copyAccountFilesInto({
-                      taskId: input.taskId,
-                      folderId: input.folderId,
-                      copy: made.path,
-                    }),
+        isPrewarmTask(database, input.taskId).pipe(
+          Effect.flatMap((prewarm) =>
+            taskFolders
+              .editCopy(actor, { ...input, cleanVersion: prewarm })
+              .pipe(
+                Effect.tap((made) =>
+                  prewarm
+                    ? Effect.void
+                    : copyAccountFilesInto({
+                        taskId: input.taskId,
+                        folderId: input.folderId,
+                        copy: made.path,
+                      }),
+                ),
               ),
-            ),
           ),
           Effect.flatMap((made) =>
             folderBaseInto({
@@ -2426,9 +2445,11 @@ function makeRuntime(input: {
         Ref.get(folderMergePlumbing).pipe(
           Effect.flatMap((plumbing) => plumbing.taskBranches.start(asked)),
         ),
-      branchPullHeads: (taskId) =>
+      branchPullHeads: (taskId, folderIds) =>
         Ref.get(folderMergePlumbing).pipe(
-          Effect.flatMap((plumbing) => plumbing.taskBranches.pullHeads(taskId)),
+          Effect.flatMap((plumbing) =>
+            plumbing.taskBranches.pullHeads(taskId, folderIds),
+          ),
         ),
       deleteNamedLine: (asked) =>
         Ref.get(folderMergePlumbing).pipe(
@@ -2462,6 +2483,7 @@ function makeRuntime(input: {
       ensureManifestContent,
       contentArriving,
       exportVersionBundle: versionCustody.exportVersionBundle,
+      exportLeadBundle: versionCustody.exportLeadBundle,
       ensureVersionCustody: versionCustody.ensureVersionCustody,
       holdsVersion: versionCustody.holdsVersion,
       versionOnThisComputer,

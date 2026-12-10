@@ -18,6 +18,7 @@ import {
 import { useState } from "react"
 
 import { APP_SETTINGS_SECTION_COPY } from "#internal/app-settings-contract"
+import { installedDesktopShellBridge } from "#internal/desktop-shell-bridge"
 import {
   VaultAction,
   type VaultCommand,
@@ -28,18 +29,27 @@ import {
 
 type Password = VaultSnapshotPlace["passwords"][number]
 
-const PASSWORD_KIND_LABEL = { login: "Login", token: "Token" } as const
+const PASSWORD_KIND_LABEL = {
+  login: "Login",
+  token: "Token",
+  aws_sigv4: "AWS SigV4",
+} as const
 
-const placeKey = (place: VaultSnapshotPlace) => `${place.kind}:${place.spaceId}`
+const placeKey = (place: VaultSnapshotPlace) =>
+  place.kind === "external"
+    ? `${place.kind}:${place.spaceId}:${place.sourceId ?? ""}`
+    : `${place.kind}:${place.spaceId}`
 
 const placeNote = (place: VaultSnapshotPlace) =>
   place.kind === "account"
     ? "Named secrets your account's MCP servers and plugins use, in any Space that turns them on."
     : place.kind === "keychain"
       ? "Your logins and tokens, for agents in your personal Spaces. Shared Spaces never reach it."
-      : place.shared
-        ? "Every member's agents in this Space can use these."
-        : "Only this Space's agents can use these."
+      : place.kind === "external"
+        ? `Supplied by ${place.sourceDisplayName ?? "an external password manager"}${place.sourceVault === undefined ? "" : ` (${place.sourceVault})`} and brokered by Outer.`
+        : place.shared
+          ? "Every member's agents in this Space can use these."
+          : "Only this Space's agents can use these."
 
 const placeKinds = (place: VaultSnapshotPlace): ReadonlyArray<VaultItemKind> =>
   !place.available
@@ -47,15 +57,20 @@ const placeKinds = (place: VaultSnapshotPlace): ReadonlyArray<VaultItemKind> =>
     : place.kind === "account"
       ? ["secret"]
       : place.kind === "keychain"
-        ? ["login", "token"]
-        : place.owned
-          ? ["login", "token", "secret"]
-          : ["login", "token"]
+        ? ["login", "token", "aws_sigv4"]
+        : place.kind === "external"
+          ? place.writable === true
+            ? ["login", "token", "aws_sigv4"]
+            : []
+          : place.owned
+            ? ["login", "token", "aws_sigv4", "secret"]
+            : ["login", "token", "aws_sigv4"]
 
 const passwordDetail = (password: Password) =>
   [
     password.username,
     PASSWORD_KIND_LABEL[password.kind],
+    ...(password.requireApproval === true ? ["Asks before use"] : []),
     ...(password.methods === undefined ? [] : [password.methods.join(", ")]),
     ...(password.paths === undefined
       ? []
@@ -117,17 +132,22 @@ type VaultItem = {
   readonly detail: string
   readonly label: string
   readonly remove: VaultCommand | undefined
+  readonly protectedUse?: boolean
+  readonly readOnlyLabel?: string
 }
 
 const itemsOf = (place: VaultSnapshotPlace): ReadonlyArray<VaultItem> =>
   place.passwords.map((password): VaultItem => {
-    const remove: VaultCommand = {
-      kind: "remove_password",
-      spaceId: place.spaceId,
-      holder: place.kind === "keychain" ? "keychain" : "space",
-      site: password.site,
-      username: password.username,
-    }
+    const external = place.kind === "external"
+    const remove: VaultCommand | undefined = external
+      ? undefined
+      : {
+          kind: "remove_password",
+          spaceId: place.spaceId,
+          holder: place.kind === "keychain" ? "keychain" : "space",
+          site: password.site,
+          username: password.username,
+        }
     return password.name === undefined
       ? {
           key: `${placeKey(place)}:password:${password.site}:${password.username}`,
@@ -137,6 +157,12 @@ const itemsOf = (place: VaultSnapshotPlace): ReadonlyArray<VaultItem> =>
           detail: passwordDetail(password),
           label: `${password.username} on ${password.site}`,
           remove,
+          protectedUse: password.requireApproval === true,
+          ...(external
+            ? {
+                readOnlyLabel: `Managed in ${place.sourceDisplayName ?? "external vault"}`,
+              }
+            : {}),
         }
       : {
           key: `${placeKey(place)}:secret:${password.name}`,
@@ -166,6 +192,12 @@ const KIND_GROUPS: ReadonlyArray<{
     label: "Tokens",
     empty: "No tokens yet.",
     note: "A token is swapped in only on the way to its own site, so agents never read it.",
+  },
+  {
+    kind: "aws_sigv4",
+    label: "AWS SigV4",
+    empty: "No AWS SigV4 credentials yet.",
+    note: "Outer signs outbound AWS4-HMAC-SHA256 requests to the credential's site so agents never read the secret key.",
   },
   {
     kind: "secret",
@@ -226,7 +258,7 @@ const VaultItemRow = ({
         : {})}
       control={
         remove === undefined
-          ? { kind: "value", value: "Owner only" }
+          ? { kind: "value", value: item.readOnlyLabel ?? "Owner only" }
           : {
               kind: "custom",
               node: (
@@ -258,30 +290,51 @@ const VaultSkeleton = () => (
   </SettingsSkeleton>
 )
 
+type SavePasswordVaultCommand = Extract<
+  VaultCommand,
+  { readonly kind: "save_password" }
+>
+
+type MutableSavePasswordVaultCommand = {
+  -readonly [K in keyof SavePasswordVaultCommand]: SavePasswordVaultCommand[K]
+}
+
 const commandOf = (
   place: VaultSnapshotPlace,
   draft: VaultItemDraft,
-): VaultCommand =>
-  draft.kind === "secret"
-    ? {
-        kind: "save_password",
-        spaceId: place.spaceId,
-        holder: place.kind === "keychain" ? "keychain" : "space",
-        site: draft.site,
-        username: draft.name,
-        passwordKind: "token",
-        password: draft.secret,
-        name: draft.name,
-      }
-    : {
-        kind: "save_password",
-        spaceId: place.spaceId,
-        holder: place.kind === "keychain" ? "keychain" : "space",
-        site: draft.site,
-        username: draft.username,
-        passwordKind: draft.kind,
-        password: draft.secret,
-      }
+): VaultCommand => {
+  if (draft.kind === "secret")
+    return {
+      kind: "save_password",
+      spaceId: place.spaceId,
+      holder: place.kind === "keychain" ? "keychain" : "space",
+      site: draft.site,
+      username: draft.name,
+      passwordKind: "token",
+      password: draft.secret,
+      name: draft.name,
+    }
+  const command: MutableSavePasswordVaultCommand = {
+    kind: "save_password",
+    spaceId: place.spaceId,
+    holder:
+      place.kind === "keychain"
+        ? "keychain"
+        : place.kind === "external"
+          ? "external"
+          : "space",
+    site: draft.site,
+    username: draft.username,
+    passwordKind: draft.kind,
+    password: draft.secret,
+  }
+  if (draft.requireApproval === true) command.requireApproval = true
+  if (place.kind === "external" && place.sourceId !== undefined)
+    command.sourceId = place.sourceId
+  if (draft.sessionToken !== undefined)
+    command.fieldValues = { session_token: draft.sessionToken }
+  return command
+}
 
 const ALL = "all"
 
@@ -368,8 +421,19 @@ const VaultContent = ({
               key={placeKey(place)}
               variant="page"
               title={place.name}
+              {...(place.sourceReason === undefined
+                ? {}
+                : { description: place.sourceReason })}
               leading={<PlaceMark place={place} size="heading" />}
-              control={{ kind: "value", value: "" }}
+              control={{
+                kind: "value",
+                value:
+                  place.sourceStatus === "locked"
+                    ? "Locked"
+                    : place.kind === "external"
+                      ? "Unavailable"
+                      : "",
+              }}
             />
           ))}
         </SettingsGroup>
@@ -383,6 +447,7 @@ export function VaultSettingsPage() {
   const action = useAction(VaultAction)
   const latest = action.state.latest
   const [adding, setAdding] = useState<{ readonly seen: unknown }>()
+  const [touchIdError, setTouchIdError] = useState<string>()
   const snapshot =
     latest._tag === "succeeded"
       ? latest.value
@@ -397,6 +462,30 @@ export function VaultSettingsPage() {
     !busy
   )
     setAdding(undefined)
+  const executeCommand = (command: VaultCommand, promptReason?: string) => {
+    setTouchIdError(undefined)
+    const verifyTouchId =
+      promptReason === undefined
+        ? undefined
+        : installedDesktopShellBridge()?.verifyTouchId
+    if (promptReason === undefined || verifyTouchId === undefined) {
+      action.execute(command)
+      return
+    }
+    void verifyTouchId(promptReason)
+      .then((result) => {
+        if (result.status === "cancelled") {
+          setTouchIdError(
+            result.message ?? "Touch ID verification was cancelled.",
+          )
+          return
+        }
+        action.execute(command)
+      })
+      .catch(() => {
+        setTouchIdError("Touch ID verification could not finish.")
+      })
+  }
   const places: ReadonlyArray<VaultItemPlace> =
     snapshot?.places.flatMap((place) => {
       const kinds = placeKinds(place)
@@ -408,6 +497,7 @@ export function VaultSettingsPage() {
               label: place.name,
               note: placeNote(place),
               kinds,
+              supportsApproval: place.kind !== "external",
             },
           ]
     }) ?? []
@@ -421,12 +511,18 @@ export function VaultSettingsPage() {
           size="settings"
           variant="native"
           disabled={places.length === 0 || busy}
-          onPress={() => setAdding({ seen: latest })}
+          onPress={() => {
+            setTouchIdError(undefined)
+            setAdding({ seen: latest })
+          }}
         >
           New item
         </Button>
       }
     >
+      {touchIdError !== undefined && adding === undefined ? (
+        <p role="alert">{touchIdError}</p>
+      ) : null}
       {latest._tag === "expected-failure" && adding === undefined ? (
         <p role="alert">{latest.presentation.label}</p>
       ) : null}
@@ -434,7 +530,14 @@ export function VaultSettingsPage() {
         <VaultContent
           snapshot={snapshot}
           busy={busy}
-          onCommand={(command) => action.execute(command)}
+          onCommand={(command) =>
+            executeCommand(
+              command,
+              command.kind === "remove_password"
+                ? `remove saved password for ${command.site}`
+                : undefined,
+            )
+          }
         />
       ) : resource.status === "pending" ? (
         <VaultSkeleton />
@@ -448,16 +551,26 @@ export function VaultSettingsPage() {
           places={places}
           busy={busy}
           error={
-            latest !== adding.seen && latest._tag === "expected-failure"
+            touchIdError ??
+            (latest !== adding.seen && latest._tag === "expected-failure"
               ? latest.presentation.label
-              : undefined
+              : undefined)
           }
-          onClose={() => setAdding(undefined)}
+          onClose={() => {
+            setTouchIdError(undefined)
+            setAdding(undefined)
+          }}
           onSubmit={(draft) => {
             const place = snapshot.places.find(
               (candidate) => placeKey(candidate) === draft.placeId,
             )
-            if (place) action.execute(commandOf(place, draft))
+            if (place)
+              executeCommand(
+                commandOf(place, draft),
+                draft.kind !== "secret" && draft.requireApproval === true
+                  ? `save a protected password for ${draft.site}`
+                  : undefined,
+              )
           }}
         />
       ) : null}

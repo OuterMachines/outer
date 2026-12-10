@@ -1,5 +1,5 @@
 import {
-  PasswordHolderSchema,
+  PasswordCustodyHolderSchema,
   PasswordSiteSchema,
 } from "@outer/gate/contracts/passwords"
 import { Effect, Schema } from "effect"
@@ -11,7 +11,7 @@ export const PASSWORD_USED = "password.used"
 const PasswordUsedSchema = Schema.Struct({
   spaceId: Schema.NonEmptyString,
   site: PasswordSiteSchema,
-  holder: PasswordHolderSchema,
+  holder: PasswordCustodyHolderSchema,
   purpose: Schema.Literals(["fill", "use", "enroll"]),
 })
 

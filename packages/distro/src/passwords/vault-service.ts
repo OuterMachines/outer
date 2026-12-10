@@ -5,6 +5,10 @@ import type {
 import type { SqliteGatewayDatabaseService } from "@outer/gate-adapters/sqlite"
 import { Context, Data, Effect, Option, type Redacted } from "effect"
 import type { makePasswordVault } from "#outer/passwords/vault"
+import type { LoadedPlugins } from "#outer/plugins/loaded-plugins-service"
+import type { PluginArtifactHost } from "#outer/runtime/services/plugin-runtime/artifact-host"
+import type { PluginRuntimeLogger } from "#outer/runtime/services/plugin-runtime/plugin-runtime-logger"
+import type { RequestTaskService } from "#outer/task/core/request-task"
 
 export class PasswordRefused extends Data.TaggedError("PasswordRefused")<{
   readonly code: PasswordRefusalCode
@@ -29,6 +33,32 @@ export class PasswordVault extends Context.Service<
 >()("@outer/distro/PasswordVault") {}
 
 const vaultsByDatabase = new WeakMap<object, PasswordVault["Service"]>()
+
+export type PasswordVaultRuntimeServices = {
+  readonly loadedPlugins?: LoadedPlugins["Service"]
+  readonly artifactHost?: PluginArtifactHost["Service"]
+  readonly runtimeLogger?: PluginRuntimeLogger["Service"]
+  readonly requestTasks?: RequestTaskService["Service"]
+}
+
+const runtimeServicesByDatabase = new WeakMap<
+  object,
+  PasswordVaultRuntimeServices
+>()
+
+export const holdPasswordVaultRuntimeServices = (
+  database: SqliteGatewayDatabaseService,
+  services: PasswordVaultRuntimeServices,
+) =>
+  Effect.sync(() => {
+    const existing = runtimeServicesByDatabase.get(database.db)
+    runtimeServicesByDatabase.set(database.db, { ...existing, ...services })
+  })
+
+export const passwordVaultRuntimeServicesOf = (
+  database: SqliteGatewayDatabaseService,
+): PasswordVaultRuntimeServices =>
+  runtimeServicesByDatabase.get(database.db) ?? {}
 
 export const holdPasswordVault = (
   database: SqliteGatewayDatabaseService,

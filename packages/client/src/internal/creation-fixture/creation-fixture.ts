@@ -1,4 +1,5 @@
-import { Effect, Layer } from "effect"
+import { ComputerIdSchema } from "@outer/gate/contracts/computer-identity"
+import { Effect, Layer, Schema } from "effect"
 import {
   makeCreationLayer,
   makeFolderMentionHandle,
@@ -264,6 +265,41 @@ export const makeCreationFixtureLayer = (
                 folderId: command.folderId,
               }
             }
+            if (command.kind === "list-folder-mirrors")
+              return {
+                kind: "folder-mirrors",
+                result: {
+                  localComputerId:
+                    Schema.decodeUnknownSync(ComputerIdSchema)(
+                      "computer:fixture",
+                    ),
+                  mirrors: [],
+                },
+              }
+            if (command.kind === "inspect-folder-mirror")
+              return {
+                kind: "folder-mirror-inspect",
+                result: {
+                  status: "empty_or_new",
+                  resolvedPath: command.localPath,
+                  message: "Ready to sync to this folder.",
+                },
+              }
+            if (
+              command.kind === "bind-folder-mirror" ||
+              command.kind === "update-folder-mirror" ||
+              command.kind === "sync-folder-mirror" ||
+              command.kind === "set-folder-authority"
+            )
+              return {
+                kind: "failed",
+                failure: {
+                  _tag: "CreationFailure",
+                  message: "Sync changes are not part of this preview.",
+                },
+              }
+            if (command.kind === "unbind-folder-mirror")
+              return { kind: "folder-mirror-unbound", unbound: true }
             if (command.kind === "remove-folder") {
               folders.delete(command.folderId)
               return {

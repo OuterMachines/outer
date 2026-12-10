@@ -364,6 +364,11 @@ function gatewayServiceTargets(
       records: providerCapabilities(source.providers, "image_service"),
     },
     {
+      kind: "passwordSource",
+      fields: ["passwordSourceId", "id"],
+      records: providerCapabilities(source.providers, "password_source"),
+    },
+    {
       kind: "modelProvider",
       fields: ["providerId", "id"],
       records: providerCapabilities(source.providers, "model_provider"),

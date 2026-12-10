@@ -27,6 +27,7 @@ import {
   rememberedFolders,
 } from "#outer/folders/copy-on-edit/place-copies"
 import { makeOwnerFolders } from "#outer/folders/owner-folder"
+import { captureRemoteFolder as captureFolderOnPeer } from "#outer/folders/peer-folder-capture"
 import { fileDigestsOf } from "#outer/folders/content-collection"
 import { makeVersionCustody } from "#outer/folders/version-custody"
 import { SEALED_VERSION_PREFIX } from "#outer/folders/task-version-changes"
@@ -46,6 +47,7 @@ import {
   type SpaceFolderReceiptId,
   SpaceFolderReceiptIdSchema,
   type SpaceFolderVersion,
+  type SpaceFolderVersionId,
   SpaceFolderVersionIdSchema,
   type SpaceFolderVersionRef,
 } from "@outer/gate/contracts/space-folders"
@@ -320,6 +322,20 @@ export function makeFolderRuntimeCopies(scope: FolderRuntimeKindsScope) {
         Effect.orElseSucceed(() => true),
       )
 
+    const captureRemoteFolder = (folderId: SpaceFolder["folderId"]) =>
+      captureFolderOnPeer(
+        {
+          folders: repository,
+          localComputer: scope.localComputerIdentity,
+          database,
+          pairings: scope.pairings,
+          availability: scope.availability,
+          computerKey: scope.computerKey,
+          folderOnThisComputer: ownerFolders.folderOnThisComputer,
+        },
+        folderId,
+      )
+
     const taskFolders = makeTaskFolders({
       workspaceRoot: workspaceRootForComputer,
       computer: localComputer,
@@ -335,6 +351,7 @@ export function makeFolderRuntimeCopies(scope: FolderRuntimeKindsScope) {
       folderOnThisComputer: ownerFolders.folderOnThisComputer,
       captureHeldFolder: (folderId) =>
         ownerFolders.syncFolderById(folderId).pipe(Effect.asVoid),
+      captureRemoteFolder,
       taskCommits,
       versionHere: (version) =>
         pairedHere.pipe(
@@ -1008,6 +1025,8 @@ export function makeFolderRuntimeCopies(scope: FolderRuntimeKindsScope) {
 
     const versionCustody = makeVersionCustody({
       repository,
+      database: scope.database,
+      leadContent: input.content,
       resolveKind: (folder) =>
         registry.resolve(folder.kindId).pipe(inSpacePlugins(folder.spaceId)),
       callProvider,
@@ -1103,6 +1122,25 @@ export function makeFolderRuntimeCopies(scope: FolderRuntimeKindsScope) {
         ),
       )
 
+    const ignoredForPlaceCapture = (
+      root: string,
+      versionTree: Effect.Effect<Option.Option<string>>,
+    ) => {
+      const ignored = ignoredBelow(root)
+      return (relative: string, directory: boolean) =>
+        relative === TASK_OUTER || relative.startsWith(`${TASK_OUTER}/`)
+          ? Effect.succeed(false)
+          : ignored(relative, directory).pipe(
+              Effect.flatMap((skipped) =>
+                skipped
+                  ? trackedIn(versionTree, relative).pipe(
+                      Effect.map((tracked) => !tracked),
+                    )
+                  : Effect.succeed(false),
+              ),
+            )
+    }
+
     const copyIntoPlace: SpaceFolderRuntimeServiceApi["copyIntoPlace"] = (
       held,
     ) =>
@@ -1113,7 +1151,6 @@ export function makeFolderRuntimeCopies(scope: FolderRuntimeKindsScope) {
             entries: [],
           })
         const plumbing = yield* Ref.get(folderMergePlumbing)
-        const ignored = ignoredBelow(held.folder)
         const treeScope = yield* Scope.Scope
         const versionTree = yield* Effect.cached(
           (yield* Ref.get(copyVersionTree))({
@@ -1126,18 +1163,7 @@ export function makeFolderRuntimeCopies(scope: FolderRuntimeKindsScope) {
           content: input.content,
           writableModes: true,
           remembered: rememberedFolder(held.folder),
-          ignored: (relative, directory) =>
-            relative === TASK_OUTER || relative.startsWith(`${TASK_OUTER}/`)
-              ? Effect.succeed(false)
-              : ignored(relative, directory).pipe(
-                  Effect.flatMap((skipped) =>
-                    skipped
-                      ? trackedIn(versionTree, relative).pipe(
-                          Effect.map((tracked) => !tracked),
-                        )
-                      : Effect.succeed(false),
-                  ),
-                ),
+          ignored: ignoredForPlaceCapture(held.folder, versionTree),
         }).pipe(Effect.withSpan("copy_on_edit.place.capture"))
         const prewarm = yield* isPrewarmTask(database, held.taskId)
         const accountFiles = prewarm
@@ -1273,11 +1299,23 @@ export function makeFolderRuntimeCopies(scope: FolderRuntimeKindsScope) {
                 PREWARM_STAGING_RESERVE_BYTES,
             },
             (copy) =>
-              captureFolderTreeEntries({
-                root: copy,
-                content: input.content,
-                writableModes: true,
-              }).pipe(
+              Effect.scoped(
+                Effect.gen(function* () {
+                  const treeScope = yield* Scope.Scope
+                  const versionTree = yield* Effect.cached(
+                    (yield* Ref.get(copyVersionTree))({
+                      folderId,
+                      versionId: version.versionId,
+                    }).pipe(Effect.provideService(Scope.Scope, treeScope)),
+                  )
+                  return yield* captureFolderTreeEntries({
+                    root: copy,
+                    content: input.content,
+                    writableModes: true,
+                    ignored: ignoredForPlaceCapture(copy, versionTree),
+                  })
+                }),
+              ).pipe(
                 Effect.withSpan("copy_on_edit.prewarm.capture"),
                 Effect.map((entries) => {
                   const contents = new Map<string, number>()
@@ -1393,6 +1431,7 @@ export function makeFolderRuntimeCopies(scope: FolderRuntimeKindsScope) {
       inTaskFolder,
       taskAccountBasePath,
       ownerFolders,
+      captureRemoteFolder,
       pairedHere,
       taskFolders,
       taskCommits,
@@ -1419,8 +1458,9 @@ export function makeFolderRuntimeCopies(scope: FolderRuntimeKindsScope) {
 }
 
 type CopyVersionTree = (copy: {
-  readonly taskId: string
+  readonly taskId?: string | undefined
   readonly folderId: string
+  readonly versionId?: SpaceFolderVersionId | undefined
 }) => Effect.Effect<Option.Option<string>, never, Scope.Scope>
 
 export type FolderRuntimeCopiesScope = Effect.Success<

@@ -29,7 +29,10 @@ import type {
   SpaceDeclaration,
   TaskDeclaration,
 } from "@outer/gate/contracts/space-declaration"
-import { SPACE_WIDE_TASK_FOLDER_SCOPE } from "@outer/gate/contracts/space-folders"
+import {
+  SPACE_WIDE_TASK_FOLDER_SCOPE,
+  SpaceFolderIdSchema,
+} from "@outer/gate/contracts/space-folders"
 import {
   isAccountSpace,
   type SpaceRules,
@@ -51,9 +54,10 @@ import {
   Predicate,
   Queue,
   Result,
-  Semaphore,
+  Schema,
   type Types,
 } from "effect"
+import { makeKeyedPermits } from "#outer/fleet/keyed-permits"
 import { messageFromUnknown } from "#outer/shared/message-from-unknown"
 import { currentCollectiveMembers } from "#outer/collectives/collective-standing"
 import { sha256Hex } from "#outer/crypto/hash"
@@ -113,6 +117,7 @@ import {
 } from "@outer/gate/contracts/space-declaration"
 import {
   prewarmDeclarations,
+  prewarmFolderIdOfDeclaration,
   prewarmLookAgain,
 } from "#outer/folders/prewarm-tasks"
 import { spaceStanders } from "#outer/spaces/space-standing"
@@ -210,7 +215,7 @@ export const spaceConvergeLayer = Layer.effect(
         Effect.Services<ReturnType<typeof admitTaskTriggerSources>>
       >()
     const scheduleProvider = yield* scheduleProviderOrUnavailable
-    const serial = yield* Semaphore.make(1)
+    const serial = makeKeyedPermits()
     const pinServices =
       yield* Effect.context<
         Effect.Services<ReturnType<typeof homeSharedPins>>
@@ -424,6 +429,21 @@ export const spaceConvergeLayer = Layer.effect(
             task.metadata,
             declaration.receives,
           )
+        const prewarmFolderId =
+          gathered.plugin === PREWARM_PLUGIN_ID
+            ? prewarmFolderIdOfDeclaration(declaration)
+            : undefined
+        const resourceScope =
+          prewarmFolderId === undefined
+            ? SPACE_WIDE_TASK_FOLDER_SCOPE
+            : {
+                kind: "restricted" as const,
+                folderIds: [
+                  Schema.decodeUnknownSync(SpaceFolderIdSchema)(
+                    prewarmFolderId,
+                  ),
+                ] as const,
+              }
         const command: AdmitSubmissionCommand = {
           schemaVersion: ADMIT_SUBMISSION_SCHEMA_VERSION,
           idempotencyKey,
@@ -443,7 +463,7 @@ export const spaceConvergeLayer = Layer.effect(
             metadata: { idempotencyKey },
           },
           submission,
-          resourceScope: SPACE_WIDE_TASK_FOLDER_SCOPE,
+          resourceScope,
           task,
           originEvidence: {
             kind: "fact",
@@ -1259,6 +1279,7 @@ export const spaceConvergeLayer = Layer.effect(
 
     const homedThenConvergedAt = (spaceId: string, rankWaited: boolean) =>
       serial.withPermit(
+        spaceId,
         homePins(spaceId).pipe(
           Effect.provideService(SpaceConverge, convergedByThisRun),
           Effect.andThen(convergeOnce(spaceId, rankWaited)),

@@ -1,6 +1,7 @@
 import { Schema } from "effect"
 import { GatewayNonEmptyStringSchema } from "@outer/gate/contracts/common"
 import {
+  FolderAuthoritySchema,
   SpaceFolderIdSchema,
   SpaceFolderMemberAccessSchema,
   SpaceFolderRegistrationInputSchema,
@@ -15,6 +16,7 @@ export const AccountFolderDefinitionSchema = Schema.Struct({
     SpaceFolderRegistrationInputSchema.fields.descriptor,
   ),
   source: Schema.optional(FolderCaptureSourceSchema),
+  authority: Schema.optional(FolderAuthoritySchema),
 })
 export type AccountFolderDefinition = Schema.Schema.Type<
   typeof AccountFolderDefinitionSchema

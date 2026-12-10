@@ -66,6 +66,9 @@
       "path": "capabilities/plugins/passwords"
     },
     {
+      "path": "capabilities/plugins/onepassword"
+    },
+    {
       "path": "capabilities/plugins/local-computer"
     },
     {

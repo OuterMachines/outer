@@ -1,7 +1,7 @@
 {
   "schemaId": "outer.product-store",
-  "generation": 16,
-  "objectCount": 618,
+  "generation": 17,
+  "objectCount": 620,
   "generations": [
     {
       "generation": 1,
@@ -160,6 +160,19 @@
       "catalogFingerprint": "sha256:bae54c9edae831613bf1e7f9101578bc30a6d31546401ac32de7601851b72b88",
       "statements": [
         "ALTER TABLE `outer_user_spaces` ADD `derived_rules_version_id` text;"
+      ]
+    },
+    {
+      "generation": 17,
+      "name": "20261210035430_blue_whiplash",
+      "catalogFingerprint": "sha256:c7aae6e7798738abf2b033a63d2e6e89082e3db029eed7af6d8159a4cb97614f",
+      "statements": [
+        "CREATE TABLE `outer_folder_local_mirrors` (\n\t`folder_id` text PRIMARY KEY NOT NULL,\n\t`local_path` text NOT NULL,\n\t`sync_policy` text NOT NULL,\n\t`vcs_divergence_policy` text NOT NULL,\n\t`last_synced_version_id` text,\n\t`last_synced_tree_digest` text,\n\t`last_synced_at` text,\n\t`sync_state` text NOT NULL,\n\t`state_detail` text,\n\t`conflict_paths_json` text NOT NULL,\n\t`sentinel_id` text,\n\t`missing_since` text,\n\t`created_at` text NOT NULL,\n\t`updated_at` text NOT NULL,\n\tCONSTRAINT `fk_outer_folder_local_mirrors_folder_id_outer_space_folders_folder_id_fk` FOREIGN KEY (`folder_id`) REFERENCES `outer_space_folders`(`folder_id`) ON DELETE CASCADE,\n\tCONSTRAINT \"outer_folder_local_mirrors_policy_check\" CHECK(\"sync_policy\" IN ('auto', 'paused')),\n\tCONSTRAINT \"outer_folder_local_mirrors_vcs_policy_check\" CHECK(\"vcs_divergence_policy\" IN ('smart_rebase', 'merge_commit', 'ask')),\n\tCONSTRAINT \"outer_folder_local_mirrors_state_check\" CHECK(\"sync_state\" IN ('in_sync', 'syncing', 'ahead_local', 'behind_lead', 'dirty_conflict', 'diverged_conflict', 'missing_path', 'paused', 'error'))\n);",
+        "ALTER TABLE `outer_space_folders` ADD `authority_kind` text;",
+        "ALTER TABLE `outer_space_folders` ADD `authority_computer_id` text;",
+        "ALTER TABLE `outer_space_folders` ADD `remotes_json` text;",
+        "ALTER TABLE `outer_space_folder_versions` ADD `lead_bundle_json` text;",
+        "CREATE UNIQUE INDEX `outer_folder_local_mirrors_path_uidx` ON `outer_folder_local_mirrors` (`local_path`);"
       ]
     }
   ],
@@ -2038,6 +2051,12 @@
         },
         {
           "type": "index",
+          "name": "outer_folder_local_mirrors_path_uidx",
+          "tableName": "outer_folder_local_mirrors",
+          "sql": "CREATE UNIQUE INDEX `outer_folder_local_mirrors_path_uidx` ON `outer_folder_local_mirrors` (`local_path`)"
+        },
+        {
+          "type": "index",
           "name": "outer_folder_provider_preparations_status_idx",
           "tableName": "outer_folder_provider_preparations",
           "sql": "CREATE INDEX \"outer_folder_provider_preparations_status_idx\" ON \"outer_folder_provider_preparations\" (\"status\", \"updated_at\")"
@@ -2206,6 +2225,12 @@
         },
         {
           "type": "table",
+          "name": "outer_folder_local_mirrors",
+          "tableName": "outer_folder_local_mirrors",
+          "sql": "CREATE TABLE `outer_folder_local_mirrors` (\n\t`folder_id` text PRIMARY KEY NOT NULL,\n\t`local_path` text NOT NULL,\n\t`sync_policy` text NOT NULL,\n\t`vcs_divergence_policy` text NOT NULL,\n\t`last_synced_version_id` text,\n\t`last_synced_tree_digest` text,\n\t`last_synced_at` text,\n\t`sync_state` text NOT NULL,\n\t`state_detail` text,\n\t`conflict_paths_json` text NOT NULL,\n\t`sentinel_id` text,\n\t`missing_since` text,\n\t`created_at` text NOT NULL,\n\t`updated_at` text NOT NULL,\n\tCONSTRAINT `fk_outer_folder_local_mirrors_folder_id_outer_space_folders_folder_id_fk` FOREIGN KEY (`folder_id`) REFERENCES `outer_space_folders`(`folder_id`) ON DELETE CASCADE,\n\tCONSTRAINT \"outer_folder_local_mirrors_policy_check\" CHECK(\"sync_policy\" IN ('auto', 'paused')),\n\tCONSTRAINT \"outer_folder_local_mirrors_vcs_policy_check\" CHECK(\"vcs_divergence_policy\" IN ('smart_rebase', 'merge_commit', 'ask')),\n\tCONSTRAINT \"outer_folder_local_mirrors_state_check\" CHECK(\"sync_state\" IN ('in_sync', 'syncing', 'ahead_local', 'behind_lead', 'dirty_conflict', 'diverged_conflict', 'missing_path', 'paused', 'error'))\n)"
+        },
+        {
+          "type": "table",
           "name": "outer_folder_provider_preparations",
           "tableName": "outer_folder_provider_preparations",
           "sql": "CREATE TABLE \"outer_folder_provider_preparations\" (\"preparation_id\" text PRIMARY KEY NOT NULL, \"folder_id\" text, \"operation_id\" text, \"kind_id\" text NOT NULL, \"provider_id\" text NOT NULL, \"operation\" text NOT NULL, \"status\" text NOT NULL, \"preparation_json\" text NOT NULL, \"created_at\" text NOT NULL, \"updated_at\" text NOT NULL, CONSTRAINT \"outer_folder_provider_preparations_folder_id_outer_space_folders_folder_id_fk\" FOREIGN KEY (\"folder_id\") REFERENCES \"outer_space_folders\" (\"folder_id\") ON DELETE RESTRICT, CONSTRAINT \"outer_folder_provider_preparations_operation_id_outer_folder_commit_operations_operation_id_fk\" FOREIGN KEY (\"operation_id\") REFERENCES \"outer_folder_commit_operations\" (\"operation_id\") ON DELETE RESTRICT, CONSTRAINT \"outer_folder_provider_preparations_operation_check\" CHECK (\"outer_folder_provider_preparations\".\"operation\" IN ('registration', 'settlement', 'action')), CONSTRAINT \"outer_folder_provider_preparations_status_check\" CHECK (\"outer_folder_provider_preparations\".\"status\" IN ('prepared', 'cas_committed', 'finalizing', 'completed', 'aborted', 'recovery_required')))"
@@ -2256,13 +2281,13 @@
           "type": "table",
           "name": "outer_space_folder_versions",
           "tableName": "outer_space_folder_versions",
-          "sql": "CREATE TABLE \"outer_space_folder_versions\" (\"version_id\" text PRIMARY KEY NOT NULL, \"folder_id\" text NOT NULL, \"ordinal\" integer NOT NULL, \"folder_generation\" integer NOT NULL, \"parent_version_id\" text, \"kind_id\" text NOT NULL, \"descriptor_schema_version\" text NOT NULL, \"provider_protocol_version\" text NOT NULL, \"provider_artifact_fingerprint\" text NOT NULL, \"provider_ref_format_version\" text NOT NULL, \"provider_ref_digest\" text NOT NULL, \"provider_ref_json\" text NOT NULL, \"provider_attestation_json\" text NOT NULL, \"producer_task_id\" text, \"producer_root_id\" text, \"settlement_receipt_id\" text NOT NULL, \"restored_from_version_id\" text, \"rules_digest\" text, \"rules_revision\" integer, \"rules_text\" text, \"created_at\" text NOT NULL, CONSTRAINT \"outer_space_folder_versions_folder_id_outer_space_folders_folder_id_fk\" FOREIGN KEY (\"folder_id\") REFERENCES \"outer_space_folders\" (\"folder_id\") ON DELETE RESTRICT, CONSTRAINT \"outer_space_folder_versions_parent_fk\" FOREIGN KEY (\"parent_version_id\") REFERENCES \"outer_space_folder_versions\" (\"version_id\") ON DELETE RESTRICT, CONSTRAINT \"outer_space_folder_versions_ordinal_check\" CHECK (\"outer_space_folder_versions\".\"ordinal\" >= 0))"
+          "sql": "CREATE TABLE \"outer_space_folder_versions\" (\"version_id\" text PRIMARY KEY NOT NULL, \"folder_id\" text NOT NULL, \"ordinal\" integer NOT NULL, \"folder_generation\" integer NOT NULL, \"parent_version_id\" text, \"kind_id\" text NOT NULL, \"descriptor_schema_version\" text NOT NULL, \"provider_protocol_version\" text NOT NULL, \"provider_artifact_fingerprint\" text NOT NULL, \"provider_ref_format_version\" text NOT NULL, \"provider_ref_digest\" text NOT NULL, \"provider_ref_json\" text NOT NULL, \"provider_attestation_json\" text NOT NULL, \"producer_task_id\" text, \"producer_root_id\" text, \"settlement_receipt_id\" text NOT NULL, \"restored_from_version_id\" text, \"rules_digest\" text, \"rules_revision\" integer, \"rules_text\" text, \"created_at\" text NOT NULL, `lead_bundle_json` text, CONSTRAINT \"outer_space_folder_versions_folder_id_outer_space_folders_folder_id_fk\" FOREIGN KEY (\"folder_id\") REFERENCES \"outer_space_folders\" (\"folder_id\") ON DELETE RESTRICT, CONSTRAINT \"outer_space_folder_versions_parent_fk\" FOREIGN KEY (\"parent_version_id\") REFERENCES \"outer_space_folder_versions\" (\"version_id\") ON DELETE RESTRICT, CONSTRAINT \"outer_space_folder_versions_ordinal_check\" CHECK (\"outer_space_folder_versions\".\"ordinal\" >= 0))"
         },
         {
           "type": "table",
           "name": "outer_space_folders",
           "tableName": "outer_space_folders",
-          "sql": "CREATE TABLE \"outer_space_folders\" (\"folder_id\" text PRIMARY KEY NOT NULL, \"space_id\" text NOT NULL, \"family\" text NOT NULL, \"kind_id\" text NOT NULL, \"mention_handle\" text NOT NULL, \"display_name\" text NOT NULL, \"descriptor_json\" text NOT NULL, \"descriptor_schema_version\" text NOT NULL, \"provider_protocol_version\" text NOT NULL, \"provider_artifact_fingerprint\" text NOT NULL, \"provider_ref_format_version\" text NOT NULL, \"writer_policy\" text NOT NULL, \"boundary_requirement_json\" text, \"status\" text NOT NULL, \"generation\" integer NOT NULL, \"registered_by_json\" text NOT NULL, \"registration_receipt_id\" text NOT NULL, \"registered_at\" text NOT NULL, \"revocation_receipt_id\" text, \"revoked_at\" text, \"role\" text, CONSTRAINT \"outer_space_folders_space_id_outer_user_spaces_id_fk\" FOREIGN KEY (\"space_id\") REFERENCES \"outer_user_spaces\" (\"id\") ON DELETE CASCADE, CONSTRAINT \"outer_space_folders_family_check\" CHECK (\"outer_space_folders\".\"family\" = 'materializable_file_tree'), CONSTRAINT \"outer_space_folders_status_check\" CHECK (\"outer_space_folders\".\"status\" IN ('active', 'revoked')), CONSTRAINT \"outer_space_folders_writer_policy_check\" CHECK (\"outer_space_folders\".\"writer_policy\" IN ('none', 'serial', 'optimistic_cas')), CONSTRAINT \"outer_space_folders_generation_check\" CHECK (\"outer_space_folders\".\"generation\" >= 0), CONSTRAINT \"outer_space_folders_revocation_check\" CHECK ((\"outer_space_folders\".\"status\" = 'active' AND \"outer_space_folders\".\"revoked_at\" IS NULL AND \"outer_space_folders\".\"revocation_receipt_id\" IS NULL) OR (\"outer_space_folders\".\"status\" = 'revoked' AND \"outer_space_folders\".\"revoked_at\" IS NOT NULL AND \"outer_space_folders\".\"revocation_receipt_id\" IS NOT NULL)))"
+          "sql": "CREATE TABLE \"outer_space_folders\" (\"folder_id\" text PRIMARY KEY NOT NULL, \"space_id\" text NOT NULL, \"family\" text NOT NULL, \"kind_id\" text NOT NULL, \"mention_handle\" text NOT NULL, \"display_name\" text NOT NULL, \"descriptor_json\" text NOT NULL, \"descriptor_schema_version\" text NOT NULL, \"provider_protocol_version\" text NOT NULL, \"provider_artifact_fingerprint\" text NOT NULL, \"provider_ref_format_version\" text NOT NULL, \"writer_policy\" text NOT NULL, \"boundary_requirement_json\" text, \"status\" text NOT NULL, \"generation\" integer NOT NULL, \"registered_by_json\" text NOT NULL, \"registration_receipt_id\" text NOT NULL, \"registered_at\" text NOT NULL, \"revocation_receipt_id\" text, \"revoked_at\" text, \"role\" text, `authority_kind` text, `authority_computer_id` text, `remotes_json` text, CONSTRAINT \"outer_space_folders_space_id_outer_user_spaces_id_fk\" FOREIGN KEY (\"space_id\") REFERENCES \"outer_user_spaces\" (\"id\") ON DELETE CASCADE, CONSTRAINT \"outer_space_folders_family_check\" CHECK (\"outer_space_folders\".\"family\" = 'materializable_file_tree'), CONSTRAINT \"outer_space_folders_status_check\" CHECK (\"outer_space_folders\".\"status\" IN ('active', 'revoked')), CONSTRAINT \"outer_space_folders_writer_policy_check\" CHECK (\"outer_space_folders\".\"writer_policy\" IN ('none', 'serial', 'optimistic_cas')), CONSTRAINT \"outer_space_folders_generation_check\" CHECK (\"outer_space_folders\".\"generation\" >= 0), CONSTRAINT \"outer_space_folders_revocation_check\" CHECK ((\"outer_space_folders\".\"status\" = 'active' AND \"outer_space_folders\".\"revoked_at\" IS NULL AND \"outer_space_folders\".\"revocation_receipt_id\" IS NULL) OR (\"outer_space_folders\".\"status\" = 'revoked' AND \"outer_space_folders\".\"revoked_at\" IS NOT NULL AND \"outer_space_folders\".\"revocation_receipt_id\" IS NOT NULL)))"
         },
         {
           "type": "table",

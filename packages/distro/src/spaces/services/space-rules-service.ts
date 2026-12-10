@@ -722,6 +722,7 @@ const makeSpaceRulesService = Effect.gen(function* () {
     readonly spaceId: string
     readonly mutations: SpaceModuleMutationsInput
     readonly refreshRuntime?: boolean
+    readonly declarationsInBackground?: boolean
     readonly executionDefaultsBase?: {
       readonly defaults: SpaceExecutionDefaults | undefined
       readonly target: SpaceExecutionDefaults | undefined
@@ -983,6 +984,9 @@ const makeSpaceRulesService = Effect.gen(function* () {
             : { kind: "attempt", attemptId: submittedBy },
         base: { digest: current.revision.digest },
         refreshRuntime: input.refreshRuntime,
+        ...(input.declarationsInBackground === undefined
+          ? {}
+          : { declarationsInBackground: input.declarationsInBackground }),
       })
       return {
         spaceSlug: space.slug,

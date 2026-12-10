@@ -4,7 +4,9 @@ import {
   leadFolderOfHeadKey,
   LeadFolderHeadValueSchema,
   leadOwnerId,
+  leadSpaceOfRulesKey,
   leadSpaceRulesKey,
+  LeadSpaceRulesValueSchema,
 } from "@outer/gate/contracts/lead"
 import { isTerminalTaskStatus, type TaskView } from "@outer/gate/contracts/task"
 import {
@@ -13,8 +15,11 @@ import {
   spaceRulesText,
 } from "@outer/gate/contracts/space-rules"
 import {
+  decodeSpaceFolderVersion,
+  FolderCommitOperationIdSchema,
   SpaceFolderError,
   SpaceFolderIdSchema,
+  SpaceFolderReceiptIdSchema,
   SpaceFolderSpaceIdSchema,
   SpaceFolderVersionIdSchema,
 } from "@outer/gate/contracts/space-folders"
@@ -88,7 +93,6 @@ import {
   queueObjectWrite,
 } from "#outer/lead/lead-record-sender"
 
-const SPACE_RULES_KEY = /^space\/([^/]+)\/rules$/u
 const LINEAGE_STEPS_MAX = 100_000
 const MERGE_TRIES_MAX = 24
 
@@ -96,9 +100,7 @@ const MAKER_STEPS_MAX = 64
 const MERGE_DEADLINE_MILLIS = 600_000
 
 const decodeHeadEntry = Schema.decodeUnknownOption(LeadFolderHeadValueSchema)
-const decodeRulesVersion = Schema.decodeUnknownOption(
-  Schema.Struct({ versionId: Schema.String }),
-)
+const decodeRulesValue = Schema.decodeUnknownOption(LeadSpaceRulesValueSchema)
 const decodeHeadAdvanced = Schema.decodeUnknownOption(FolderHeadAdvancedSchema)
 const decodeRulesJson = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Json),
@@ -682,11 +684,179 @@ export const folderHeadRefusals = Effect.gen(function* () {
         Option.isNone(originalRoot) ||
         Option.isNone(proposalRoot) ||
         Option.isNone(canonicalRoot)
-      )
-        return yield* abandon(
-          refused,
-          "the Folder is not a managed file tree, so it has no merge here",
+      ) {
+        const folder = yield* repository
+          .get(actor, folderRef.value)
+          .pipe(Effect.option)
+        if (Option.isNone(folder) || folder.value.authority?.kind !== "lead")
+          return yield* abandon(
+            refused,
+            "the Folder is not a managed file tree or Synced Lead VCS folder, so it has no merge here",
+          )
+        const vcsFolder = folder.value
+        const now = yield* Clock.currentTimeMillis
+        const since = firstRefusedAt.get(refused.sent.id) ?? now
+        firstRefusedAt.set(refused.sent.id, since)
+        if (
+          (failedTries.get(refused.sent.id) ?? 0) >= MERGE_TRIES_MAX ||
+          now - since >= MERGE_DEADLINE_MILLIS
+        ) {
+          failedTries.delete(refused.sent.id)
+          firstRefusedAt.delete(refused.sent.id)
+          yield* toldWith(takeWinner(owner, refused.key, folderId), {
+            producerTaskId: proposal.producerTaskRef?.taskId,
+            spaceId: vcsFolder.spaceId,
+            owner: refused.owner,
+            summary: `Another computer changed ${vcsFolder.displayName} first, and this change could not be merged onto it after ${MERGE_TRIES_MAX} tries or ten minutes. It was kept as version ${localHead}; the folder keeps the other computer's version.`,
+            key: `folder-head-kept:${refused.sent.id}`,
+          })
+          return settled
+        }
+        for (const ver of [original, proposal, canonical]) {
+          yield* runtime.ensureVersionCustody({
+            spaceId: vcsFolder.spaceId,
+            folderId: vcsFolder.folderId,
+            versionId: ver.ref.versionId,
+            preferPairId: null,
+          })
+        }
+        const at = new Date(yield* Clock.currentTimeMillis).toISOString()
+        const mergeTaskId =
+          proposal.producerTaskRef?.taskId ?? `folder-head-again:${folderId}`
+        const mergeKey = `folder-head-again:${refused.sent.id}`
+        const operationId = Schema.decodeUnknownSync(
+          FolderCommitOperationIdSchema,
+        )(`folder_commit:${crypto.randomUUID()}`)
+        const nextVersionId = Schema.decodeUnknownSync(
+          SpaceFolderVersionIdSchema,
+        )(`folder_version:${crypto.randomUUID()}`)
+        const settlementReceiptId = Schema.decodeUnknownSync(
+          SpaceFolderReceiptIdSchema,
+        )(`receipt:${crypto.randomUUID()}`)
+        const prepared = yield* runtime.prepareMerge(actor, {
+          operationId,
+          taskRef: { kind: "task", taskId: mergeTaskId },
+          original: original.ref,
+          proposal: proposal.ref,
+          canonical: canonical.ref,
+          nextVersionId,
+          settlementReceiptId,
+          maxPaths: 500,
+          maxBytes: 1024 * 1024,
+          occurredAt: at,
+        })
+        if (prepared.outcome !== "prepared") {
+          yield* runtime
+            .discardMerge(actor, mergeTaskId, mergeKey)
+            .pipe(Effect.ignore)
+          const conflictPaths =
+            prepared.outcome === "content_conflict" ? prepared.paths : []
+          const won = yield* computerThatWon(
+            winnerEntry.value.entry,
+            refused.owner,
+          )
+          return yield* withSqliteTransaction(
+            Effect.gen(function* () {
+              if ((yield* readFolderHead(database, folderId)) !== localHead)
+                return waits(
+                  "this computer moved the Folder again while merging onto the winner",
+                )
+              yield* takeWinner(owner, refused.key, folderId)
+              firstRefusedAt.delete(refused.sent.id)
+              yield* noticeTo({
+                producerTaskId: proposal.producerTaskRef?.taskId,
+                spaceId: vcsFolder.spaceId,
+                owner: refused.owner,
+                summary:
+                  conflictPaths.length > 0
+                    ? clashSummary({
+                        won,
+                        paths: conflictPaths,
+                        clashes: [],
+                        kept: localHead,
+                      })
+                    : `${won} changed ${vcsFolder.displayName} first, and this change could not be automatically combined with it. Its version is kept; this change was kept as version ${localHead}.`,
+                key: `folder-head-clash:${refused.sent.id}`,
+              })
+              return settled
+            }),
+            database,
+          )
+        }
+        const mergedBase = decodeSpaceFolderVersion({
+          ...canonical,
+          ref: {
+            ...canonical.ref,
+            versionId: nextVersionId,
+            ordinal: canonical.ref.ordinal + 1,
+            providerRef: prepared.version.providerRef,
+            providerRefDigest: prepared.version.providerRefDigest,
+            providerAttestation: prepared.version.attestation,
+            providerRefFormatVersion:
+              prepared.version.attestation.providerRefFormatVersion,
+          },
+          state: "available",
+          parentVersionRef: canonical.ref,
+          producerTaskRef: proposal.producerTaskRef,
+          settlementReceiptId,
+          restoredFromVersionRef: null,
+          createdAt: at,
+        })
+        const leadBundle = yield* runtime.exportLeadBundle({
+          folder: vcsFolder,
+          version: mergedBase,
+          parentVersionId: canonical.ref.versionId,
+        })
+        const author = yield* authorOfLineage({
+          announced: winner.value.entry,
+          folderId,
+          head: localHead,
+          base,
+          actor,
+        })
+        const vcsOutcome = yield* withSqliteTransaction(
+          Effect.gen(function* () {
+            if ((yield* readFolderHead(database, folderId)) !== localHead)
+              return waits(
+                "this computer moved the Folder again while merging onto the winner",
+              )
+            yield* takeWinner(owner, refused.key, folderId)
+            firstRefusedAt.delete(refused.sent.id)
+            yield* repository.commitSpaceFolderVersion({
+              folder: vcsFolder,
+              version: mergedBase,
+              expectedVersionId: canonical.ref.versionId,
+              operationId: mergeKey,
+              taskId: proposal.producerTaskRef?.taskId ?? null,
+              author,
+              rules: null,
+              leadBundle,
+            })
+            yield* Effect.logInfo(
+              `${HEAD_MOVED_FIRST} The VCS change made here was merged again onto the head that won.`,
+              {
+                code: "folder_head_merged_again",
+                folderId,
+                change: localHead,
+                head: winnerVersion.ref.versionId,
+                merged: mergedBase.ref.versionId,
+              },
+            )
+            return settled
+          }),
+          database,
         )
+        if (vcsOutcome.kind === "settled") {
+          yield* runtime
+            .finalizeMerge(mergeTaskId, mergeKey)
+            .pipe(Effect.ignore)
+        } else {
+          yield* runtime
+            .discardMerge(actor, mergeTaskId, mergeKey)
+            .pipe(Effect.ignore)
+        }
+        return vcsOutcome
+      }
       const row = yield* database.db
         .select({
           spaceId: outerSpaceFolders.spaceId,
@@ -934,7 +1104,7 @@ export const folderHeadRefusals = Effect.gen(function* () {
     )
   const settleRules = (refused: RefusedHeadWrite) =>
     Effect.gen(function* () {
-      const spaceId = SPACE_RULES_KEY.exec(refused.key)?.[1]
+      const spaceId = leadSpaceOfRulesKey(refused.key)
       if (spaceId === undefined)
         return yield* abandon(refused, "the key names no Space")
       const owner = leadOwnerId(refused.owner)
@@ -975,20 +1145,7 @@ export const folderHeadRefusals = Effect.gen(function* () {
         return settled
       }
       const head = yield* readFolderHead(database, folder.folderId)
-      const named = decodeRulesVersion(current.value)
-      const sent = decodeRulesVersion(refused.sent.body.value)
-      const winnerHolds =
-        Option.isSome(sent) &&
-        Option.isSome(named) &&
-        Option.contains(
-          yield* meet(named.value.versionId, sent.value.versionId),
-          sent.value.versionId,
-        )
-      if (
-        head === null ||
-        (Option.isSome(named) && named.value.versionId === head) ||
-        winnerHolds
-      ) {
+      if (head === null) {
         yield* dropQueued(owner, leadSpaceRulesKey(spaceId))
         return settled
       }
@@ -998,6 +1155,26 @@ export const folderHeadRefusals = Effect.gen(function* () {
         owner: spaceOwner,
         versionId: head,
       })
+      const named = decodeRulesValue(current.value)
+      const sent = decodeRulesValue(refused.sent.body.value)
+      const sameAccess =
+        Option.isSome(named) &&
+        canonicalJson(named.value.access) === canonicalJson(value.access)
+      const winnerHolds =
+        Option.isSome(sent) &&
+        Option.isSome(named) &&
+        Option.contains(
+          yield* meet(named.value.versionId, sent.value.versionId),
+          sent.value.versionId,
+        )
+      if (
+        sameAccess &&
+        ((Option.isSome(named) && named.value.versionId === head) ||
+          winnerHolds)
+      ) {
+        yield* dropQueued(owner, leadSpaceRulesKey(spaceId))
+        return settled
+      }
       yield* withSqliteTransaction(
         dropQueued(owner, leadSpaceRulesKey(spaceId)).pipe(
           Effect.andThen(
@@ -1064,7 +1241,7 @@ export const folderHeadRefusals = Effect.gen(function* () {
     )
   const dropRulesWrite = (dropped: DroppedHeadWrite) =>
     Effect.gen(function* () {
-      const spaceId = SPACE_RULES_KEY.exec(dropped.key)?.[1]
+      const spaceId = leadSpaceOfRulesKey(dropped.key)
       if (spaceId === undefined) return
       yield* tellMaker({
         producerTaskId: undefined,
@@ -1081,7 +1258,7 @@ export const folderHeadRefusals = Effect.gen(function* () {
       drop: dropFolderWrite,
     },
     {
-      owns: (key) => SPACE_RULES_KEY.test(key),
+      owns: (key) => leadSpaceOfRulesKey(key) !== undefined,
       settle: settleRules,
       drop: dropRulesWrite,
     },

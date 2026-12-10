@@ -1,6 +1,7 @@
 import { answerServedPort } from "#outer/network-options/served-port-answer"
 import { answerFolderBundle } from "#outer/folders/folder-bundle-answer"
 import { answerFolderCommits } from "#outer/commits/folder-commits"
+import { FolderMirrors } from "#outer/folders/folder-mirrors"
 import { JournalCommandRelay } from "#outer/fleet/journal-command-relay"
 import type {
   ComputerSetupPeerReplySchema,
@@ -53,6 +54,7 @@ export const COMPUTER_SERVICE_CALL_NAMES: ReadonlySet<PlacesChannelCallName> =
     "computer-storage.request",
     "folder-bundle.request",
     "folder-commits.request",
+    "folder-mirror.request",
     "served-port.request",
     "computer-call-media.request",
     "computer-command.request",
@@ -261,6 +263,19 @@ export const answerComputerServiceCall = (input: {
           yield* answerFolderCommits({ personId, folderId: request.folderId }),
           agreed,
         )
+      }
+      case "folder-mirror.request": {
+        const request = yield* decodePeerMessage(input.name)(body, agreed)
+        const mirrors = yield* Effect.serviceOption(FolderMirrors)
+        const reply =
+          mirrors._tag === "Some"
+            ? yield* mirrors.value.answerPeer(personId, request)
+            : ({
+                kind: "refused",
+                message:
+                  "Folder mirror service is unavailable on this computer.",
+              } as const)
+        return yield* encodePeerMessage("folder-mirror.reply")(reply, agreed)
       }
       case "computer-storage.request": {
         const request = yield* decodePeerMessage(input.name)(body, agreed)

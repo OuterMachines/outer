@@ -1,11 +1,14 @@
 import { SecretNameSchema } from "@outer/gate/contracts/account-settings"
 import {
+  PasswordApprovalFields,
   PasswordFieldNamesSchema,
   PasswordHolderSchema,
   PasswordKindSchema,
   PasswordScopeFields,
+  passwordApprovalOf,
   passwordScopeOf,
   PasswordSiteSchema,
+  PasswordSourceIdSchema,
   PasswordUsernameSchema,
 } from "@outer/gate/contracts/passwords"
 import { GatewayEventBus } from "@outer/gate"
@@ -54,7 +57,9 @@ const SaveParamsSchema = Schema.Struct({
   site: PasswordSiteSchema,
   username: PasswordUsernameSchema,
   holder: Schema.optional(PasswordHolderSchema),
+  sourceId: Schema.optional(PasswordSourceIdSchema),
   ...PasswordScopeFields,
+  ...PasswordApprovalFields,
   fields: Schema.optional(PasswordFieldNamesSchema),
 })
 
@@ -64,7 +69,9 @@ const RequestParamsSchema = Schema.Struct({
   username: Schema.optional(PasswordUsernameSchema),
   kind: PasswordKindSchema,
   holder: Schema.optional(PasswordHolderSchema),
+  sourceId: Schema.optional(PasswordSourceIdSchema),
   ...PasswordScopeFields,
+  ...PasswordApprovalFields,
   fields: Schema.optional(PasswordFieldNamesSchema),
   name: Schema.optional(SecretNameSchema),
 })
@@ -241,6 +248,8 @@ export const passwordMcpHostRequestsLayer = Layer.effect(
                 username: params.username,
                 scope: passwordScopeOf(params),
                 fields: params.fields,
+                ...passwordApprovalOf(params),
+                sourceId: params.sourceId,
               }),
             )
           }
@@ -301,10 +310,13 @@ export const passwordMcpHostRequestsLayer = Layer.effect(
                   site: params.site,
                   username: params.username,
                   purpose: "use",
-                  use: (entry, secret) =>
+                  optionalFields: ["session_token"],
+                  use: (entry, secret, fields) =>
                     use({
+                      kind: entry.kind,
                       username: entry.username,
                       secret: Redacted.value(secret),
+                      sessionToken: Redacted.value(fields).session_token,
                     }).pipe(Effect.map((ran) => ({ entry, ran }))),
                 }),
               swap: (use) =>
@@ -320,27 +332,70 @@ export const passwordMcpHostRequestsLayer = Layer.effect(
                     site: params.site,
                     username: params.username,
                     purpose: "use",
-                    use: (entry, secret) =>
-                      swaps
-                        .swapIn({
-                          taskId,
-                          site: entry.site,
-                          secret,
-                          ...passwordScopeOf(entry),
-                        })
-                        .pipe(
-                          Effect.flatMap((swapped) =>
-                            swapped === null
-                              ? Effect.fail(
-                                  refused(
-                                    "needs_this_computer",
-                                    NO_OUTBOUND_CONNECTION,
-                                  ),
-                                )
-                              : use(swapped.placeholder),
-                          ),
-                          Effect.map((ran) => ({ entry, ran })),
-                        ),
+                    optionalFields: ["session_token"],
+                    use: (entry, secret, fields) =>
+                      entry.kind === "aws_sigv4"
+                        ? swaps
+                            .swapInAwsSigV4({
+                              taskId,
+                              site: entry.site,
+                              accessKeyId: entry.username,
+                              secretAccessKey: secret,
+                              ...(Redacted.value(fields).session_token ===
+                              undefined
+                                ? {}
+                                : {
+                                    sessionToken: Redacted.make(
+                                      Redacted.value(fields).session_token!,
+                                    ),
+                                  }),
+                              ...passwordScopeOf(entry),
+                            })
+                            .pipe(
+                              Effect.flatMap((swapped) =>
+                                swapped === null
+                                  ? Effect.fail(
+                                      refused(
+                                        "needs_this_computer",
+                                        NO_OUTBOUND_CONNECTION,
+                                      ),
+                                    )
+                                  : use({
+                                      kind: "aws_sigv4",
+                                      accessKeyId: swapped.accessKeyId,
+                                      secretAccessKey: swapped.secretAccessKey,
+                                      ...(swapped.sessionToken === undefined
+                                        ? {}
+                                        : {
+                                            sessionToken: swapped.sessionToken,
+                                          }),
+                                    }),
+                              ),
+                              Effect.map((ran) => ({ entry, ran })),
+                            )
+                        : swaps
+                            .swapIn({
+                              taskId,
+                              site: entry.site,
+                              secret,
+                              ...passwordScopeOf(entry),
+                            })
+                            .pipe(
+                              Effect.flatMap((swapped) =>
+                                swapped === null
+                                  ? Effect.fail(
+                                      refused(
+                                        "needs_this_computer",
+                                        NO_OUTBOUND_CONNECTION,
+                                      ),
+                                    )
+                                  : use({
+                                      kind: "header",
+                                      placeholder: swapped.placeholder,
+                                    }),
+                              ),
+                              Effect.map((ran) => ({ entry, ran })),
+                            ),
                   })
                 }),
             })
@@ -367,6 +422,8 @@ export const passwordMcpHostRequestsLayer = Layer.effect(
                 scope: passwordScopeOf(params),
                 fields: params.fields,
                 name: params.name,
+                ...passwordApprovalOf(params),
+                sourceId: params.sourceId,
               }),
             )
           }

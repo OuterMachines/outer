@@ -142,8 +142,14 @@ export function streamRuntimePackCommand(input: {
   readonly command: Parameters<RuntimePackSessions["openSession"]>[0]
   readonly stdinPath: string | null
   readonly stdoutPath: string
+  readonly acceptedExitCodes?: ReadonlyArray<number> | "any"
+  readonly maxOutputBytes?: number
 }): Effect.Effect<
-  { readonly byteLength: number },
+  {
+    readonly byteLength: number
+    readonly exitCode: number
+    readonly stderr: string
+  },
   FetchExchangeError,
   FileSystem | Path
 > {
@@ -178,7 +184,7 @@ export function streamRuntimePackCommand(input: {
       const requestInput = { refused: false, ended: false, taken: 0 }
       const requestRead = yield* (
         requestPath === null
-          ? Effect.void
+          ? taken(new Uint8Array(0), true).pipe(Effect.asVoid)
           : Effect.gen(function* () {
               yield* fileSystem
                 .stream(requestPath, {
@@ -207,10 +213,15 @@ export function streamRuntimePackCommand(input: {
               if (!requestInput.refused) yield* taken(new Uint8Array(0), true)
             })
       ).pipe(Effect.result, Effect.forkScoped)
+      const acceptedExit = (exitCode: number) =>
+        input.acceptedExitCodes === "any"
+          ? true
+          : (input.acceptedExitCodes ?? [0]).includes(exitCode)
       let heardAt = yield* Clock.currentTimeMillis
       let inputTakenWhenHeard = 0
       let afterSequence = -1
       let stderr = Buffer.alloc(0)
+      let stdoutBytes = 0
       let idleMs = 1
       while (true) {
         const polled = yield* Effect.tryPromise({
@@ -225,22 +236,41 @@ export function streamRuntimePackCommand(input: {
           if (frame.sequence <= afterSequence) continue
           afterSequence = frame.sequence
           const bytes = Buffer.from(frame.payloadBase64, "base64")
-          if (frame.stream === "stdout") yield* output.write(bytes)
-          else
+          if (frame.stream === "stdout") {
+            stdoutBytes += bytes.byteLength
+            if (
+              input.maxOutputBytes !== undefined &&
+              stdoutBytes > input.maxOutputBytes
+            )
+              return yield* Effect.fail(
+                new FetchExchangeError({
+                  code: "command_failed",
+                  message: `The runtime-pack command output exceeded the ${input.maxOutputBytes}-byte limit.`,
+                }),
+              )
+            yield* output.write(bytes)
+          } else
             stderr = Buffer.concat([stderr, bytes]).subarray(-STDERR_TAIL_BYTES)
         }
         if (polled.status !== "running") {
           const read = yield* Fiber.join(requestRead)
-          if (polled.status === "exited" && polled.exitCode === 0) {
+          const stderrText = stderr.toString("utf8")
+          if (
+            polled.status === "exited" &&
+            polled.exitCode !== null &&
+            acceptedExit(polled.exitCode)
+          ) {
             if (read._tag === "Failure") return yield* Effect.fail(read.failure)
-            return { byteLength: yield* output.written }
+            return {
+              byteLength: yield* output.written,
+              exitCode: polled.exitCode,
+              stderr: stderrText,
+            }
           }
           return yield* Effect.fail(
             new FetchExchangeError({
               code: "command_failed",
-              message:
-                stderr.toString("utf8").trim() ||
-                "The runtime-pack command failed.",
+              message: stderrText.trim() || "The runtime-pack command failed.",
             }),
           )
         }

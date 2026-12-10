@@ -223,6 +223,13 @@ export type PluginProviderServiceCapability =
       }>
       defaultModel?: string
     } & PluginProviderCapabilityLifecycle)
+  | (PluginProviderCapabilityBase<"password_source"> & {
+      passwordSourceId: string
+      serviceId?: string
+      displayName?: string | null
+      description?: string | null
+      writable?: boolean
+    } & PluginProviderCapabilityLifecycle)
   | (PluginProviderCapabilityBase<"dictation_service"> & {
       dictationServiceId: string
       serviceId?: string

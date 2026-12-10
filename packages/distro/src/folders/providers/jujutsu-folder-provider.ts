@@ -7,7 +7,6 @@ import {
   excludeUnlandedCopyIn,
   foldingPathsFromGit,
   HOLO_IDENTITY,
-  hostRefusalCode,
   incomingVersionRefs,
   KEPT_CHANGE_SETS,
   lineRefs,
@@ -27,6 +26,10 @@ import type { GatewayJsonValue } from "@outer/gate/contracts/common"
 import { CopySubstrate } from "@outermachines/holo/copy/substrate"
 import { outerCopySubstrate } from "#outer/folders/providers/copy-substrate"
 import { runtimePackHoloRunner } from "#outer/folders/providers/holo-runner"
+import {
+  DEFAULT_RUNTIME_PACK_TIMEOUT_MS,
+  executeRuntimePackCommand,
+} from "#outer/folders/providers/runtime-pack-runner"
 import type { AdapterContext } from "@outermachines/holo/adapter"
 import { gitAdapter } from "@outermachines/holo/adapters/git"
 import { jujutsuAdapter } from "@outermachines/holo/adapters/jujutsu"
@@ -39,7 +42,7 @@ import {
   CommandRunner,
   type CommandRunnerApi,
 } from "@outermachines/holo/command"
-import { cloneFiles, cloneTree } from "@outer/services/clone-tree"
+import { cloneTree } from "@outer/services/clone-tree"
 import {
   bringIntoCopy,
   checkedCopyRoot,
@@ -1974,6 +1977,41 @@ function jujutsuWidenEditCopy(input: JujutsuWidenEditCopyInput) {
   }).pipe(Effect.scoped)
 }
 
+function applyContextRemotes(
+  gitDir: string,
+  remotes:
+    | ReadonlyArray<{ readonly name: string; readonly url: string }>
+    | undefined,
+) {
+  if (remotes === undefined || remotes.length === 0) return Effect.void
+  return Effect.forEach(
+    remotes,
+    (remote) =>
+      gitText({
+        args: [
+          "--git-dir",
+          gitDir,
+          "config",
+          `remote.${remote.name}.url`,
+          remote.url,
+        ],
+      }).pipe(
+        Effect.andThen(
+          gitText({
+            args: [
+              "--git-dir",
+              gitDir,
+              "config",
+              `remote.${remote.name}.fetch`,
+              `+refs/heads/*:refs/remotes/${remote.name}/*`,
+            ],
+          }),
+        ),
+      ),
+    { discard: true },
+  )
+}
+
 function jujutsuVersionEditCopy(input: JujutsuEditCopyInput) {
   return Effect.gen(function* () {
     const fileSystem = yield* FileSystem
@@ -1989,6 +2027,7 @@ function jujutsuVersionEditCopy(input: JujutsuEditCopyInput) {
       gitDir: path.join(staging, ".git"),
       hostedRemotesOnly: true,
     })
+    yield* applyContextRemotes(gitDir, input.context.remotes)
     yield* excludeUnlandedCopyIn(path.join(gitDir, "info", "exclude"))
     yield* gitText({
       args: ["--git-dir", gitDir, "config", "core.bare", "false"],
@@ -2020,271 +2059,8 @@ function jujutsuVersionEditCopy(input: JujutsuEditCopyInput) {
   })
 }
 
-const COPIED_METADATA = new Set(["working_copy", ".gitignore"])
-const INDEX_SEGMENT_FORMAT = 6
-const MOST_FILES_IN_A_STACK = 4096
-const MOST_OPERATIONS_TO_WORKING_COPY = 64
-const OPERATION_VIEW_FIELD = 1
-const OPERATION_PARENT_FIELD = 2
-const CHECKOUT_OPERATION_FIELD = 2
-
-function lengthDelimitedFields(bytes: Uint8Array) {
-  const fields: Array<{ readonly field: number; readonly value: string }> = []
-  let at = 0
-  const varint = () => {
-    let value = 0
-    let shift = 0
-    while (at < bytes.length) {
-      const byte = bytes[at]!
-      at += 1
-      value += (byte & 0x7f) * 2 ** shift
-      if ((byte & 0x80) === 0) return value
-      shift += 7
-    }
-    return value
-  }
-  while (at < bytes.length) {
-    const tag = varint()
-    const wire = tag % 8
-    if (wire === 0) varint()
-    else if (wire === 1) at += 8
-    else if (wire === 5) at += 4
-    else if (wire === 2) {
-      const length = varint()
-      fields.push({
-        field: Math.floor(tag / 8),
-        value: Buffer.from(bytes.subarray(at, at + length)).toString("hex"),
-      })
-      at += length
-    } else return []
-  }
-  return fields
-}
-
-function stackedFiles(input: {
-  readonly directory: string
-  readonly newest: string
-  readonly header: number
-  readonly format?: number
-}) {
-  return Effect.gen(function* () {
-    const fileSystem = yield* FileSystem
-    const path = yield* Path
-    const names: Array<string> = []
-    let name = input.newest
-    while (name !== "") {
-      if (names.length >= MOST_FILES_IN_A_STACK) return Option.none()
-      const bytes = yield* fileSystem.readFile(path.join(input.directory, name))
-      const view = new DataView(
-        bytes.buffer,
-        bytes.byteOffset,
-        bytes.byteLength,
-      )
-      if (
-        input.format !== undefined &&
-        view.getUint32(0, true) !== input.format
-      )
-        return Option.none()
-      const length = view.getUint32(input.header, true)
-      if (length > 256) return Option.none()
-      names.push(name)
-      name = Buffer.from(
-        bytes.subarray(input.header + 4, input.header + 4 + length),
-      ).toString()
-    }
-    return Option.some(names)
-  })
-}
-
-function operationsToWorkingCopy(input: {
-  readonly operations: string
-  readonly head: string
-  readonly workingCopy: string
-}) {
-  return Effect.gen(function* () {
-    const fileSystem = yield* FileSystem
-    const path = yield* Path
-    const kept = new Map<string, string>()
-    let name = input.head
-    while (true) {
-      if (kept.size >= MOST_OPERATIONS_TO_WORKING_COPY) return Option.none()
-      const fields = lengthDelimitedFields(
-        yield* fileSystem.readFile(path.join(input.operations, name)),
-      )
-      const view = fields.find((entry) => entry.field === OPERATION_VIEW_FIELD)
-      if (view === undefined) return Option.none()
-      kept.set(name, view.value)
-      if (name === input.workingCopy) return Option.some(kept)
-      const parents = fields.filter(
-        (entry) => entry.field === OPERATION_PARENT_FIELD,
-      )
-      if (parents.length !== 1) return Option.none()
-      name = parents[0]!.value
-    }
-  })
-}
-
-function filesOfRepositoryNow(input: {
-  readonly source: string
-  readonly workingCopy: string
-}) {
-  return Effect.gen(function* () {
-    const fileSystem = yield* FileSystem
-    const path = yield* Path
-    const at = (...parts: ReadonlyArray<string>) =>
-      path.join(input.source, ...parts)
-    const heads = yield* fileSystem.readDirectory(at("op_heads", "heads"))
-    const checkoutOperation = lengthDelimitedFields(
-      yield* fileSystem.readFile(input.workingCopy),
-    ).find((entry) => entry.field === CHECKOUT_OPERATION_FIELD)
-    if (heads.length !== 1 || checkoutOperation === undefined)
-      return Option.none()
-    const head = heads[0]!
-    const operations = yield* operationsToWorkingCopy({
-      operations: at("op_store", "operations"),
-      head,
-      workingCopy: checkoutOperation.value,
-    })
-    if (Option.isNone(operations)) return Option.none()
-    const segment = (yield* fileSystem.readFileString(
-      at("index", "operations", head),
-    )).trim()
-    const segments = yield* stackedFiles({
-      directory: at("index", "segments"),
-      newest: segment,
-      header: 4,
-      format: INDEX_SEGMENT_FORMAT,
-    })
-    const extraHeads = yield* fileSystem.readDirectory(
-      at("store", "extra", "heads"),
-    )
-    const extraStacks = yield* Effect.forEach(extraHeads, (newest) =>
-      stackedFiles({
-        directory: at("store", "extra"),
-        newest,
-        header: 0,
-      }),
-    )
-    if (Option.isNone(segments) || extraStacks.some(Option.isNone))
-      return Option.none()
-    const others = (
-      directory: ReadonlyArray<string>,
-      known: ReadonlySet<string>,
-    ) =>
-      fileSystem
-        .readDirectory(at(...directory))
-        .pipe(
-          Effect.map((names) =>
-            names
-              .filter((name) => !known.has(name))
-              .map((name) => path.join(...directory, name)),
-          ),
-        )
-    return Option.some({
-      folders: [
-        "op_store/operations",
-        "op_store/views",
-        "index/operations",
-        "index/op_links",
-        "index/segments",
-        "store/extra",
-      ],
-      files: [
-        ...(yield* others([], new Set(["op_store", "index", "store"]))),
-        ...(yield* others(["op_store"], new Set(["operations", "views"]))),
-        ...(yield* others(
-          ["index"],
-          new Set(["operations", "op_links", "segments"]),
-        )),
-        ...(yield* others(["store"], new Set(["git", "extra"]))),
-        ...[...operations.value].flatMap(([operation, view]) => [
-          path.join("op_store", "operations", operation),
-          path.join("op_store", "views", view),
-        ]),
-        path.join("index", "operations", head),
-        path.join("index", "op_links", head),
-        ...segments.value.map((name) => path.join("index", "segments", name)),
-        path.join("store", "extra", "heads"),
-        ...extraStacks.flatMap((stack) =>
-          Option.isSome(stack)
-            ? stack.value.map((name) => path.join("store", "extra", name))
-            : [],
-        ),
-      ],
-    })
-  })
-}
-
-function cloneRepositoryForCopy(input: {
-  readonly source: string
-  readonly target: string
-  readonly workingCopy: string
-}) {
-  return Effect.gen(function* () {
-    const fileSystem = yield* FileSystem
-    const path = yield* Path
-    const now = yield* filesOfRepositoryNow(input).pipe(
-      Effect.orElseSucceed(() => Option.none()),
-    )
-    if (Option.isNone(now)) return yield* cloneTree(input.source, input.target)
-    yield* Effect.forEach(
-      now.value.folders,
-      (folderPath) =>
-        fileSystem.makeDirectory(path.join(input.target, folderPath), {
-          recursive: true,
-        }),
-      { discard: true },
-    )
-    return yield* cloneFiles(
-      [...new Set(now.value.files)].map((file) => ({
-        from: path.join(input.source, file),
-        to: path.join(input.target, file),
-      })),
-    )
-  })
-}
-
 const COPY_START_REF = "refs/remotes/outer/start"
-
-function startCopyAt(input: {
-  readonly copy: string
-  readonly gitDir: string
-  readonly custody: string
-  readonly commitId: string
-}) {
-  return Effect.gen(function* () {
-    const inCopy = (args: ReadonlyArray<string>) =>
-      textCommand({ executable: "jj", cwd: input.copy, args })
-    const owners = yield* inCopy([
-      "log",
-      "-r",
-      "@",
-      "--no-graph",
-      "-T",
-      "commit_id",
-    ])
-    const known = yield* commandAnswer(
-      commitIds(input.copy, `present(${input.commitId})`),
-    )
-    if (Option.isNone(known) || known.value.length === 0) {
-      yield* fetchCommit({
-        into: input.gitDir,
-        from: input.custody,
-        commitId: input.commitId,
-        ref: COPY_START_REF,
-      })
-      yield* inCopy(["--ignore-working-copy", "git", "import"])
-    }
-    yield* inCopy(["new", input.commitId])
-    yield* commandAnswer(
-      inCopy([
-        "abandon",
-        "-r",
-        `present(${owners}) & description(exact:"") ~ bookmarks() ~ ::@`,
-      ]),
-    )
-  })
-}
+const ZERO_COMMIT_ID = /^0+$/u
 
 function jujutsuEditCopy(input: JujutsuEditCopyInput) {
   return Effect.gen(function* () {
@@ -2297,43 +2073,81 @@ function jujutsuEditCopy(input: JujutsuEditCopyInput) {
       cwd: folderPath,
       args: ["--ignore-working-copy", "root"],
     })
-    const ownerMarker = path.join(root, ".jj", "repo")
-    const ownerRepository =
-      (yield* fileSystem.stat(ownerMarker)).type === "File"
-        ? path.resolve(
-            root,
-            ".jj",
-            (yield* fileSystem.readFileString(ownerMarker)).trim(),
-          )
-        : ownerMarker
     const sourceGit = yield* workspaceGitDir(root)
     const staging = input.staging.mountPath
     for (const place of [staging, input.target.mountPath])
       yield* fileSystem.remove(place, { recursive: true, force: true })
+    const checkoutLeftOut = input.leftOutOfCheckout ?? []
+    if (input.startsAtVersion === true) {
+      const { commitId } = yield* decodeProviderRef(input.version.providerRef)
+      yield* fileSystem.makeDirectory(staging, { recursive: true })
+      const gitDir = yield* privateGitRepository({
+        git: gitText,
+        source: sourceGit,
+        gitDir: path.join(staging, ".git"),
+      })
+      yield* excludeUnlandedCopyIn(path.join(gitDir, "info", "exclude"))
+      yield* gitText({
+        args: ["--git-dir", gitDir, "config", "core.bare", "false"],
+      })
+      if (!(yield* gitCommitPresent(gitDir, commitId))) {
+        yield* fetchCommit({
+          into: gitDir,
+          from: gitPath(input.custody.mountPath),
+          commitId,
+          ref: COPY_START_REF,
+        })
+      }
+      yield* gitText({
+        cwd: staging,
+        args: ["checkout", "--quiet", "--detach", commitId],
+      })
+      yield* textCommand({
+        executable: "jj",
+        untimed: true,
+        cwd: staging,
+        args: [
+          ...commitsAs(input.author ?? OUTER_COMMIT_IDENTITY),
+          "git",
+          "init",
+          "--colocate",
+        ],
+      })
+      yield* sparseWithout({ copy: staging, leftOut: checkoutLeftOut })
+      if (checkoutLeftOut.length > 0)
+        yield* gitIndexWithout(staging, checkoutLeftOut)
+      yield* fileSystem.rename(staging, input.target.mountPath)
+      return {
+        path: input.target.mountPath,
+        baseVersion: { kind: "jj_commit", commitId },
+        leftOutOfCheckout: checkoutLeftOut,
+      }
+    }
+    const [ownerCommit = "", ...ownerParents] = (yield* textCommand({
+      executable: "jj",
+      cwd: root,
+      args: [
+        "--ignore-working-copy",
+        "log",
+        "-r",
+        "@",
+        "--no-graph",
+        "-T",
+        'commit_id ++ parents.map(|parent| " " ++ parent.commit_id()).join("")',
+      ],
+    }))
+      .split(" ")
+      .filter((id) => isCommitId(id))
+    const realParents = ownerParents.filter((id) => !ZERO_COMMIT_ID.test(id))
     const scratchIndex = `${staging}.tracked-index`
     const ownerGit = ["--git-dir", sourceGit, "--work-tree", root]
     const scratchEnv = { GIT_INDEX_FILE: scratchIndex }
-    yield* gitText({
-      cwd: root,
-      env: scratchEnv,
-      args: [
-        ...ownerGit,
-        "read-tree",
-        yield* textCommand({
-          executable: "jj",
-          cwd: root,
-          args: [
-            "--ignore-working-copy",
-            "log",
-            "-r",
-            "@",
-            "--no-graph",
-            "-T",
-            "commit_id",
-          ],
-        }),
-      ],
-    })
+    if (ownerCommit !== "" && !ZERO_COMMIT_ID.test(ownerCommit))
+      yield* gitText({
+        cwd: root,
+        env: scratchEnv,
+        args: [...ownerGit, "read-tree", ownerCommit],
+      })
     const leftOut = yield* leftOutOfEditCopy({
       git: gitText,
       folder: root,
@@ -2348,63 +2162,60 @@ function jujutsuEditCopy(input: JujutsuEditCopyInput) {
       gitText,
       cloneTree(root, staging, [".jj", ".git", ...leftOut]),
     )
-    const metadata = path.join(staging, ".jj")
-    const ownerMetadata = yield* fileSystem.realPath(path.join(root, ".jj"))
-    yield* cloneTree(
-      ownerMetadata,
-      metadata,
-      (yield* fileSystem.readDirectory(ownerMetadata)).filter(
-        (name) => !COPIED_METADATA.has(name),
-      ),
-    )
-    const repository = path.join(metadata, "repo")
-    yield* cloneRepositoryForCopy({
-      source: yield* fileSystem.realPath(ownerRepository),
-      target: repository,
-      workingCopy: path.join(ownerMetadata, "working_copy", "checkout"),
+    const gitDir = yield* privateGitRepository({
+      git: gitText,
+      source: sourceGit,
+      gitDir: path.join(staging, ".git"),
     })
-    const store = path.join(repository, "store")
-    yield* fileSystem.remove(path.join(store, "git"), {
-      recursive: true,
-      force: true,
-    })
-    const colocated =
-      (yield* fileSystem.realPath(sourceGit)) ===
-      (yield* fileSystem
-        .realPath(path.join(root, ".git"))
-        .pipe(Effect.orElseSucceed(() => "")))
-    const gitDir = colocated
-      ? path.join(staging, ".git")
-      : path.join(store, "git")
-    yield* privateGitRepository({ git: gitText, source: sourceGit, gitDir })
     yield* excludeUnlandedCopyIn(path.join(gitDir, "info", "exclude"))
-    if (colocated)
+    yield* gitText({
+      args: ["--git-dir", gitDir, "config", "core.bare", "false"],
+    })
+    const headCommit =
+      realParents.length === 1
+        ? realParents[0]
+        : realParents.length > 1 &&
+            ownerCommit !== "" &&
+            !ZERO_COMMIT_ID.test(ownerCommit)
+          ? ownerCommit
+          : undefined
+    if (headCommit !== undefined) {
       yield* gitText({
-        args: ["--git-dir", gitDir, "config", "core.bare", "false"],
+        args: [
+          "--git-dir",
+          gitDir,
+          "update-ref",
+          "--no-deref",
+          "HEAD",
+          headCommit,
+        ],
       })
-    yield* fileSystem.writeFileString(
-      path.join(store, "git_target"),
-      path.relative(store, gitDir),
-    )
-    const checkoutLeftOut = input.leftOutOfCheckout ?? []
-    yield* sparseWithout({ copy: staging, leftOut: checkoutLeftOut })
-    if (input.startsAtVersion === true) {
-      const { commitId } = yield* decodeProviderRef(input.version.providerRef)
-      yield* startCopyAt({
-        copy: staging,
-        gitDir,
-        custody: gitPath(input.custody.mountPath),
-        commitId,
+      yield* gitText({
+        args: ["--git-dir", gitDir, "read-tree", headCommit],
       })
-      if (colocated && checkoutLeftOut.length > 0)
-        yield* gitIndexWithout(staging, checkoutLeftOut)
-      yield* fileSystem.rename(staging, input.target.mountPath)
-      return {
-        path: input.target.mountPath,
-        baseVersion: { kind: "jj_commit", commitId },
-        leftOutOfCheckout: checkoutLeftOut,
-      }
+    } else {
+      yield* gitText({
+        args: [
+          "--git-dir",
+          gitDir,
+          "symbolic-ref",
+          "HEAD",
+          "refs/heads/outer-internal-unborn",
+        ],
+      })
     }
+    yield* textCommand({
+      executable: "jj",
+      untimed: true,
+      cwd: staging,
+      args: [
+        ...commitsAs(input.author ?? OUTER_COMMIT_IDENTITY),
+        "git",
+        "init",
+        "--colocate",
+      ],
+    })
+    yield* sparseWithout({ copy: staging, leftOut: checkoutLeftOut })
     const [onlyParent = "", ...others] = (yield* textCommand({
       executable: "jj",
       cwd: staging,
@@ -2416,33 +2227,30 @@ function jujutsuEditCopy(input: JujutsuEditCopyInput) {
         "-T",
         'if(empty, parents.map(|parent| parent.commit_id()).join(" "))',
       ],
-    })).split(" ")
-    const unedited = isCommitId(onlyParent) && others.length === 0
-    yield* textCommand({
-      executable: "jj",
-      cwd: staging,
-      args: unedited
-        ? [
-            ...commitsAs(input.author ?? OUTER_COMMIT_IDENTITY),
-            "new",
-            onlyParent,
-          ]
-        : [
-            ...commitsAs(input.committer),
-            "describe",
-            "-m",
-            EDIT_COPY_BASE_DESCRIPTION,
-          ],
-    })
-    if (!unedited)
+    }))
+      .split(" ")
+      .filter((id) => id !== "")
+    const cleanAtParent = isCommitId(onlyParent) && others.length === 0
+    if (!cleanAtParent) {
+      yield* textCommand({
+        executable: "jj",
+        cwd: staging,
+        args: [
+          ...commitsAs(input.committer),
+          "describe",
+          "-m",
+          EDIT_COPY_BASE_DESCRIPTION,
+        ],
+      })
       yield* textCommand({
         executable: "jj",
         cwd: staging,
         args: [...commitsAs(input.author ?? OUTER_COMMIT_IDENTITY), "new"],
       })
-    if (colocated && checkoutLeftOut.length > 0)
+    }
+    if (checkoutLeftOut.length > 0)
       yield* gitIndexWithout(staging, checkoutLeftOut)
-    const base = unedited
+    const base = cleanAtParent
       ? onlyParent
       : yield* textCommand({
           executable: "jj",
@@ -2531,6 +2339,7 @@ function jujutsuResumeEditCopy(input: JujutsuResumeEditCopyInput) {
       gitDir: path.join(staging, ".git"),
       hostedRemotesOnly: true,
     })
+    yield* applyContextRemotes(gitDir, input.context.remotes)
     yield* excludeUnlandedCopyIn(path.join(gitDir, "info", "exclude"))
     yield* gitText({
       args: ["--git-dir", gitDir, "config", "core.bare", "false"],
@@ -5533,8 +5342,10 @@ function makeJujutsuFolderProvider(options: {
             }),
           { discard: true },
         ).pipe(Effect.as({ outcome: "held" as const }))
-        if (exists && (yield* holdsCommit(store, target)))
+        if (exists && (yield* holdsCommit(store, target))) {
+          yield* applyContextRemotes(store, input.context.remotes)
           return yield* holdRefs
+        }
         if (input.bundle === null) return { outcome: "missing" as const }
         if (!exists) {
           yield* fileSystem.makeDirectory(repository, { recursive: true })
@@ -5545,6 +5356,7 @@ function makeJujutsuFolderProvider(options: {
             args: ["git", "init", "--colocate"],
           })
         }
+        yield* applyContextRemotes(store, input.context.remotes)
         const incoming = incomingVersionRefs(input.version.versionId)
         yield* clearRefs(store, incoming)
         yield* withHolo(
@@ -6885,55 +6697,40 @@ function runtimePackJujutsuCommand(input: {
       new Error("Jujutsu Folders require runtime-pack host control."),
     )
   }
-  const credentialBindings = input.command.credentialBindings ?? []
-  const pack = input.command.executable === "jj" ? input.jjPack : input.gitPack
-  const args = jujutsuCommandArguments(
-    input.command.executable,
-    input.command.args,
-    "git",
-  )
-  let executionInput: Parameters<typeof runtimePackControl.execute>[0] = {
-    grantRef: pack.grantRef,
-    args,
-    environment: { ...input.command.env },
-  }
-  if (credentialBindings.length > 0) {
-    executionInput = {
-      ...executionInput,
-      credentialBindings: [...credentialBindings],
-    }
-  }
-  if (!input.command.untimed) {
-    executionInput = { ...executionInput, timeoutMs: 120_000 }
-  }
-  if (input.command.cwd) {
-    executionInput = {
-      ...executionInput,
-      workingDirectory: input.command.cwd,
-    }
-  }
-  if (input.command.sandbox) {
-    executionInput = { ...executionInput, sandbox: input.command.sandbox }
-  }
-  if (input.command.stdin) {
-    executionInput = {
-      ...executionInput,
-      stdinBase64: Buffer.from(input.command.stdin).toString("base64"),
-    }
-  }
-  return Effect.tryPromise({
-    try: () => runtimePackControl.execute(executionInput),
-    catch: (refused) =>
-      hostRefusalCode(refused) === "confinement_unavailable"
+  const { command } = input
+  const pack = command.executable === "jj" ? input.jjPack : input.gitPack
+  const args = jujutsuCommandArguments(command.executable, command.args, "git")
+  return executeRuntimePackCommand({
+    control: runtimePackControl,
+    platformLayer,
+    request: {
+      grantRef: pack.grantRef,
+      label: command.executable === "jj" ? "Jujutsu" : "Git",
+      args,
+      workingDirectory: command.cwd,
+      environment: { ...command.env },
+      credentialBindings: command.credentialBindings,
+      sandbox: command.sandbox,
+      stdin: command.stdin,
+      timeoutMs: command.untimed ? null : DEFAULT_RUNTIME_PACK_TIMEOUT_MS,
+      maxOutputBytes: command.maxOutputBytes,
+    },
+  }).pipe(
+    Effect.mapError((refusal) =>
+      refusal.code === "confinement_unavailable"
         ? providerFailure(
             "provider_failed",
-            `Outer runs Jujutsu on a Task's copy only inside a sandbox, and this computer cannot make one, so the copy was not read, sealed or merged. ${Predicate.isError(refused) ? refused.message.trim() : ""} Install bubblewrap at /usr/bin/bwrap, then try again.`,
+            `Outer runs Jujutsu on a Task's copy only inside a sandbox, and this computer cannot make one, so the copy was not read, sealed or merged. ${refusal.message} Install bubblewrap at /usr/bin/bwrap, then try again.`,
           )
-        : commandNotRunByHost(refused),
-  }).pipe(
+        : providerFailure(
+            "provider_failed",
+            refusal.message,
+            refusal.code === "spawn_failed",
+          ),
+    ),
     Effect.flatMap((result) =>
       result.status === 0 && !result.timedOut
-        ? Effect.succeed(Buffer.from(result.stdoutBase64, "base64"))
+        ? Effect.succeed(result.stdout)
         : Effect.fail(
             providerFailure(
               "provider_failed",

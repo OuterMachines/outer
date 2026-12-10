@@ -270,6 +270,33 @@ export function Message({
     },
     [outgoing, deferBody, bodyRendered],
   )
+  const [singleLineBubble, setSingleLineBubble] = useState(true)
+  const attachBubble = useCallback(
+    (bubble: HTMLDivElement | null) => {
+      if (bubble === null) return undefined
+      const stopFocus = focusIncomingField(bubble)
+      const style = getComputedStyle(bubble)
+      const lineHeight = Number.parseFloat(style.lineHeight)
+      const verticalPadding =
+        Number.parseFloat(style.paddingTop) +
+        Number.parseFloat(style.paddingBottom)
+      const measure = () =>
+        setSingleLineBubble(
+          bubble.clientHeight - verticalPadding < lineHeight * 1.5,
+        )
+      measure()
+      const resizes =
+        typeof ResizeObserver === "undefined"
+          ? undefined
+          : new ResizeObserver(measure)
+      resizes?.observe(bubble)
+      return () => {
+        stopFocus?.()
+        resizes?.disconnect()
+      }
+    },
+    [focusIncomingField],
+  )
   return (
     <article
       {...stylex.props(
@@ -376,9 +403,10 @@ export function Message({
           )}
           {hasBubble ? (
             <div
-              ref={focusIncomingField}
+              ref={attachBubble}
               {...stylex.props(
                 s0.content,
+                singleLineBubble && s0.singleLineContent,
                 s0.fullBubble,
                 outgoing && s0.outgoingContent,
                 outgoing &&

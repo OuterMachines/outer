@@ -1,5 +1,5 @@
 {
-  "revision": 6,
+  "revision": 7,
   "peerProtocol": 104,
   "messages": {
     "http:appPlaces.pair request": {
@@ -299,6 +299,21 @@
     "http:spaceFolders.liftRestriction request": {
       "$ref": "#/components/schemas/SpaceFolderRestrictionInput"
     },
+    "http:spaceFolders.mirrors.bind request": {
+      "$ref": "#/components/schemas/FolderMirrorBindInput"
+    },
+    "http:spaceFolders.mirrors.inspect request": {
+      "$ref": "#/components/schemas/FolderMirrorInspectInput"
+    },
+    "http:spaceFolders.mirrors.sync request": {
+      "$ref": "#/components/schemas/FolderMirrorSyncInput"
+    },
+    "http:spaceFolders.mirrors.unbind request": {
+      "$ref": "#/components/schemas/FolderMirrorUnbindInput"
+    },
+    "http:spaceFolders.mirrors.update request": {
+      "$ref": "#/components/schemas/FolderMirrorUpdateInput"
+    },
     "http:spaceFolders.proposeTaskBindings request": {
       "$ref": "#/components/schemas/TaskFolderBindingProposal"
     },
@@ -313,6 +328,9 @@
     },
     "http:spaceFolders.revoke request": {
       "$ref": "#/components/schemas/SpaceFolderRevocationInput"
+    },
+    "http:spaceFolders.setAuthority request": {
+      "$ref": "#/components/schemas/FolderAuthoritySetInput"
     },
     "http:spaces.instructions.update request": {
       "$ref": "#/components/schemas/SpaceInstructionsUpdateInput"
@@ -2752,6 +2770,18 @@
     "journal:folder.attachment.set.v1 request": {
       "$ref": "#/components/schemas/contract:stored:journal:folder.attachment.set.v1"
     },
+    "journal:folder.restriction.set.v1 request": {
+      "$ref": "#/components/schemas/contract:stored:journal:folder.restriction.set.v1"
+    },
+    "journal:folder.authority.set.v1 request": {
+      "$ref": "#/components/schemas/contract:stored:journal:folder.authority.set.v1"
+    },
+    "journal:folder.remotes.set.v1 request": {
+      "$ref": "#/components/schemas/contract:stored:journal:folder.remotes.set.v1"
+    },
+    "journal:folder.version.bundled.v1 request": {
+      "$ref": "#/components/schemas/contract:stored:journal:folder.version.bundled.v1"
+    },
     "journal:folder.folder.synced.v1 request": {
       "$ref": "#/components/schemas/contract:stored:journal:folder.folder.synced.v1"
     },
@@ -2826,6 +2856,9 @@
     },
     "journal:task.retention.rested.v1 request": {
       "$ref": "#/components/schemas/contract:stored:journal:task.retention.rested.v1"
+    },
+    "journal:password.policy.v1 request": {
+      "$ref": "#/components/schemas/contract:stored:journal:password.policy.v1"
     },
     "journal:password.used.v1 request": {
       "$ref": "#/components/schemas/contract:stored:journal:password.used.v1"
@@ -3096,6 +3129,12 @@
     },
     "peer:folder-commits.reply request": {
       "$ref": "#/components/schemas/contract:peer:folder-commits.reply"
+    },
+    "peer:folder-mirror.request request": {
+      "$ref": "#/components/schemas/contract:peer:folder-mirror.request"
+    },
+    "peer:folder-mirror.reply request": {
+      "$ref": "#/components/schemas/contract:peer:folder-mirror.reply"
     },
     "peer:task-branch.request request": {
       "$ref": "#/components/schemas/contract:peer:task-branch.request"
@@ -3901,6 +3940,24 @@
     "http:spaceFolders.lookupMentions response": {
       "$ref": "#/components/schemas/InternalSpaceFolderMentionLookupResponse"
     },
+    "http:spaceFolders.mirrors.bind response": {
+      "$ref": "#/components/schemas/InternalFolderMirrorBindResponse"
+    },
+    "http:spaceFolders.mirrors.inspect response": {
+      "$ref": "#/components/schemas/InternalFolderMirrorInspectResponse"
+    },
+    "http:spaceFolders.mirrors.list response": {
+      "$ref": "#/components/schemas/InternalFolderMirrorsListResponse"
+    },
+    "http:spaceFolders.mirrors.sync response": {
+      "$ref": "#/components/schemas/InternalFolderMirrorSyncResponse"
+    },
+    "http:spaceFolders.mirrors.unbind response": {
+      "$ref": "#/components/schemas/InternalFolderMirrorUnbindResponse"
+    },
+    "http:spaceFolders.mirrors.update response": {
+      "$ref": "#/components/schemas/InternalFolderMirrorUpdateResponse"
+    },
     "http:spaceFolders.proposeTaskBindings response": {
       "$ref": "#/components/schemas/InternalTaskFolderBindingSetResponse"
     },
@@ -3915,6 +3972,9 @@
     },
     "http:spaceFolders.revoke response": {
       "$ref": "#/components/schemas/InternalSpaceFolderResponse"
+    },
+    "http:spaceFolders.setAuthority response": {
+      "$ref": "#/components/schemas/InternalFolderAuthoritySetResponse"
     },
     "http:spaceFolders.sharing response": {
       "$ref": "#/components/schemas/InternalSpaceFolderSharingResponse"
@@ -9401,8 +9461,16 @@
           "type": "string",
           "enum": [
             "space",
-            "keychain"
+            "keychain",
+            "external"
           ]
+        },
+        "sourceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "pattern": "^[a-z0-9][a-z0-9._:-]*$",
+          "description": "An external password source identifier (<pluginId>:<providerId>)."
         },
         "paths": {
           "type": "array",
@@ -9427,6 +9495,13 @@
           "maxItems": 16,
           "description": "The HTTP methods the password may be sent with. Left out, any method."
         },
+        "requireApproval": {
+          "type": "boolean",
+          "enum": [
+            true
+          ],
+          "description": "When true, the person must approve each agent use or fill of this password before it is opened."
+        },
         "fields": {
           "type": "object",
           "additionalProperties": true,
@@ -9448,7 +9523,8 @@
           "type": "string",
           "enum": [
             "space",
-            "keychain"
+            "keychain",
+            "external"
           ]
         },
         "site": {
@@ -9467,7 +9543,8 @@
           "type": "string",
           "enum": [
             "login",
-            "token"
+            "token",
+            "aws_sigv4"
           ]
         },
         "password": {
@@ -9498,8 +9575,36 @@
           "maxItems": 16,
           "description": "The HTTP methods the password may be sent with. Left out, any method."
         },
+        "fields": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,31}$"
+          },
+          "minItems": 1,
+          "maxItems": 16
+        },
         "name": {
           "type": "string"
+        },
+        "requireApproval": {
+          "type": "boolean",
+          "enum": [
+            true
+          ],
+          "description": "When true, the person must approve each agent use or fill of this password before it is opened."
+        },
+        "sourceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "pattern": "^[a-z0-9][a-z0-9._:-]*$",
+          "description": "An external password source identifier (<pluginId>:<providerId>)."
+        },
+        "fieldValues": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "Optional extra secret fields saved with the password, such as session_token for AWS SigV4 or one_time_code for TOTP."
         }
       },
       "required": [
@@ -9549,7 +9654,8 @@
           "type": "string",
           "enum": [
             "space",
-            "keychain"
+            "keychain",
+            "external"
           ]
         },
         "site": {
@@ -18237,7 +18343,8 @@
           "type": "string",
           "enum": [
             "space",
-            "keychain"
+            "keychain",
+            "external"
           ]
         }
       },
@@ -18269,14 +18376,16 @@
           "type": "string",
           "enum": [
             "login",
-            "token"
+            "token",
+            "aws_sigv4"
           ]
         },
         "holder": {
           "type": "string",
           "enum": [
             "space",
-            "keychain"
+            "keychain",
+            "external"
           ]
         },
         "paths": {
@@ -18313,6 +18422,30 @@
         },
         "name": {
           "type": "string"
+        },
+        "requireApproval": {
+          "type": "boolean",
+          "enum": [
+            true
+          ],
+          "description": "When true, the person must approve each agent use or fill of this password before it is opened."
+        },
+        "sourceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "pattern": "^[a-z0-9][a-z0-9._:-]*$",
+          "description": "The external password source that holds this password when holder is external."
+        },
+        "sourceDisplayName": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Display name of the external password source."
+        },
+        "sourceVault": {
+          "type": "string",
+          "minLength": 1,
+          "description": "External vault or collection name holding this password."
         }
       },
       "required": [
@@ -43945,6 +44078,26 @@
                       "type": "string"
                     }
                   },
+                  "authority": {
+                    "$ref": "#/components/schemas/FolderAuthority"
+                  },
+                  "source": {
+                    "type": "object",
+                    "properties": {
+                      "computerId": {
+                        "type": "string"
+                      },
+                      "path": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "computerId",
+                      "path"
+                    ],
+                    "additionalProperties": true,
+                    "description": "The persistent local folder bound to the Folder on its named computer. Folder edits enter Folder versions and accepted Folder changes are written back through the provider's synchronization and conflict handling. This path is never resolved on another computer."
+                  },
                   "preparation": {
                     "type": "object",
                     "properties": {
@@ -50176,6 +50329,139 @@
         },
         "data": {
           "$ref": "#/components/schemas/SpaceFolderSharing"
+        }
+      },
+      "required": [
+        "ok",
+        "data"
+      ],
+      "additionalProperties": true
+    },
+    "InternalFolderMirrorsListResponse": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "enum": [
+            true
+          ]
+        },
+        "data": {
+          "$ref": "#/components/schemas/FolderMirrorsListResult"
+        }
+      },
+      "required": [
+        "ok",
+        "data"
+      ],
+      "additionalProperties": true
+    },
+    "InternalFolderMirrorInspectResponse": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "enum": [
+            true
+          ]
+        },
+        "data": {
+          "$ref": "#/components/schemas/FolderMirrorInspectResult"
+        }
+      },
+      "required": [
+        "ok",
+        "data"
+      ],
+      "additionalProperties": true
+    },
+    "InternalFolderMirrorBindResponse": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "enum": [
+            true
+          ]
+        },
+        "data": {
+          "$ref": "#/components/schemas/FolderMirrorBindResult"
+        }
+      },
+      "required": [
+        "ok",
+        "data"
+      ],
+      "additionalProperties": true
+    },
+    "InternalFolderMirrorUnbindResponse": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "enum": [
+            true
+          ]
+        },
+        "data": {
+          "$ref": "#/components/schemas/FolderMirrorUnbindResult"
+        }
+      },
+      "required": [
+        "ok",
+        "data"
+      ],
+      "additionalProperties": true
+    },
+    "InternalFolderMirrorUpdateResponse": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "enum": [
+            true
+          ]
+        },
+        "data": {
+          "$ref": "#/components/schemas/FolderMirrorUpdateResult"
+        }
+      },
+      "required": [
+        "ok",
+        "data"
+      ],
+      "additionalProperties": true
+    },
+    "InternalFolderMirrorSyncResponse": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "enum": [
+            true
+          ]
+        },
+        "data": {
+          "$ref": "#/components/schemas/FolderMirrorSyncResult"
+        }
+      },
+      "required": [
+        "ok",
+        "data"
+      ],
+      "additionalProperties": true
+    },
+    "InternalFolderAuthoritySetResponse": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "enum": [
+            true
+          ]
+        },
+        "data": {
+          "$ref": "#/components/schemas/FolderAuthoritySetResult"
         }
       },
       "required": [
@@ -59383,6 +59669,9 @@
                     }
                   ]
                 },
+                "authority": {
+                  "$ref": "#/components/schemas/FolderAuthority"
+                },
                 "source": {
                   "type": "object",
                   "properties": {
@@ -60853,6 +61142,9 @@
                   "type": "null"
                 }
               ]
+            },
+            "authority": {
+              "$ref": "#/components/schemas/FolderAuthority"
             },
             "source": {
               "type": "object",
@@ -63805,6 +64097,127 @@
       ],
       "additionalProperties": true
     },
+    "FolderAuthoritySetInput": {
+      "type": "object",
+      "properties": {
+        "folderId": {
+          "type": "string"
+        },
+        "authority": {
+          "$ref": "#/components/schemas/FolderAuthority"
+        },
+        "localPath": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "folderId",
+        "authority"
+      ],
+      "additionalProperties": true
+    },
+    "FolderMirrorInspectInput": {
+      "type": "object",
+      "properties": {
+        "folderId": {
+          "type": "string"
+        },
+        "computerId": {
+          "type": "string"
+        },
+        "localPath": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "folderId",
+        "localPath"
+      ],
+      "additionalProperties": true
+    },
+    "FolderMirrorBindInput": {
+      "type": "object",
+      "properties": {
+        "folderId": {
+          "type": "string"
+        },
+        "computerId": {
+          "type": "string"
+        },
+        "localPath": {
+          "type": "string"
+        },
+        "vcsDivergencePolicy": {
+          "$ref": "#/components/schemas/FolderVcsDivergencePolicy"
+        },
+        "allowNonEmptyPlain": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "folderId",
+        "localPath"
+      ],
+      "additionalProperties": true
+    },
+    "FolderMirrorUnbindInput": {
+      "type": "object",
+      "properties": {
+        "folderId": {
+          "type": "string"
+        },
+        "computerId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "folderId"
+      ],
+      "additionalProperties": true
+    },
+    "FolderMirrorUpdateInput": {
+      "type": "object",
+      "properties": {
+        "folderId": {
+          "type": "string"
+        },
+        "computerId": {
+          "type": "string"
+        },
+        "syncPolicy": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "paused"
+          ]
+        },
+        "vcsDivergencePolicy": {
+          "$ref": "#/components/schemas/FolderVcsDivergencePolicy"
+        }
+      },
+      "required": [
+        "folderId"
+      ],
+      "additionalProperties": true
+    },
+    "FolderMirrorSyncInput": {
+      "type": "object",
+      "properties": {
+        "folderId": {
+          "type": "string"
+        },
+        "computerId": {
+          "type": "string"
+        },
+        "confirmMassDelete": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "folderId"
+      ],
+      "additionalProperties": true
+    },
     "SpaceFolderAttachmentInput": {
       "type": "object",
       "properties": {
@@ -63957,6 +64370,9 @@
               "type": "null"
             }
           ]
+        },
+        "authority": {
+          "$ref": "#/components/schemas/FolderAuthority"
         }
       },
       "required": [
@@ -74459,6 +74875,91 @@
       ],
       "additionalProperties": true
     },
+    "contract:stored:journal:folder.restriction.set.v1": {
+      "type": "object",
+      "properties": {
+        "restriction": {
+          "$ref": "#/components/schemas/SpaceFolderRestriction"
+        }
+      },
+      "required": [
+        "restriction"
+      ],
+      "additionalProperties": true
+    },
+    "contract:stored:journal:folder.authority.set.v1": {
+      "type": "object",
+      "properties": {
+        "authority": {
+          "$ref": "#/components/schemas/FolderAuthority"
+        },
+        "source": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "computerId": {
+                  "type": "string"
+                },
+                "path": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "computerId",
+                "path"
+              ],
+              "additionalProperties": true,
+              "description": "The persistent local folder bound to the Folder on its named computer. Folder edits enter Folder versions and accepted Folder changes are written back through the provider's synchronization and conflict handling. This path is never resolved on another computer."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "remotes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/FolderRemoteRef"
+          }
+        }
+      },
+      "required": [
+        "authority"
+      ],
+      "additionalProperties": true
+    },
+    "contract:stored:journal:folder.remotes.set.v1": {
+      "type": "object",
+      "properties": {
+        "remotes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/FolderRemoteRef"
+          }
+        }
+      },
+      "required": [
+        "remotes"
+      ],
+      "additionalProperties": true
+    },
+    "contract:stored:journal:folder.version.bundled.v1": {
+      "type": "object",
+      "properties": {
+        "versionId": {
+          "type": "string"
+        },
+        "leadBundle": {
+          "$ref": "#/components/schemas/FolderLeadBundleRef"
+        }
+      },
+      "required": [
+        "versionId",
+        "leadBundle"
+      ],
+      "additionalProperties": true
+    },
     "contract:stored:journal:folder.folder.synced.v1": {
       "type": "object",
       "properties": {
@@ -76421,6 +76922,27 @@
         "commandId",
         "revisionId",
         "parentRevisionId"
+      ],
+      "additionalProperties": true
+    },
+    "contract:stored:journal:password.policy.v1": {
+      "type": "object",
+      "properties": {
+        "credentialId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "awsSigV4": {
+          "type": "boolean"
+        },
+        "requireApproval": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "credentialId",
+        "awsSigV4",
+        "requireApproval"
       ],
       "additionalProperties": true
     },
@@ -84351,6 +84873,12 @@
     },
     "contract:peer:folder-commits.reply": {
       "$ref": "#/components/schemas/FolderCommitsPeerReply"
+    },
+    "contract:peer:folder-mirror.request": {
+      "$ref": "#/components/schemas/FolderMirrorPeerRequest"
+    },
+    "contract:peer:folder-mirror.reply": {
+      "$ref": "#/components/schemas/FolderMirrorPeerReply"
     },
     "contract:peer:task-branch.request": {
       "$ref": "#/components/schemas/TaskBranchPeerRequest"
@@ -108004,6 +108532,7 @@
             "computer-storage.request",
             "folder-bundle.request",
             "folder-commits.request",
+            "folder-mirror.request",
             "served-port.request",
             "computer-call-media.request",
             "computer-command.request",
@@ -122487,7 +123016,8 @@
           "enum": [
             "account",
             "keychain",
-            "space"
+            "space",
+            "external"
           ]
         },
         "owned": {
@@ -122520,14 +123050,16 @@
                 "type": "string",
                 "enum": [
                   "login",
-                  "token"
+                  "token",
+                  "aws_sigv4"
                 ]
               },
               "holder": {
                 "type": "string",
                 "enum": [
                   "space",
-                  "keychain"
+                  "keychain",
+                  "external"
                 ]
               },
               "paths": {
@@ -122564,6 +123096,30 @@
               },
               "name": {
                 "type": "string"
+              },
+              "requireApproval": {
+                "type": "boolean",
+                "enum": [
+                  true
+                ],
+                "description": "When true, the person must approve each agent use or fill of this password before it is opened."
+              },
+              "sourceId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 160,
+                "pattern": "^[a-z0-9][a-z0-9._:-]*$",
+                "description": "The external password source that holds this password when holder is external."
+              },
+              "sourceDisplayName": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Display name of the external password source."
+              },
+              "sourceVault": {
+                "type": "string",
+                "minLength": 1,
+                "description": "External vault or collection name holding this password."
               }
             },
             "required": [
@@ -122574,6 +123130,35 @@
             ],
             "additionalProperties": true
           }
+        },
+        "sourceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "pattern": "^[a-z0-9][a-z0-9._:-]*$",
+          "description": "An external password source identifier (<pluginId>:<providerId>)."
+        },
+        "sourceDisplayName": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sourceVault": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sourceStatus": {
+          "type": "string",
+          "enum": [
+            "ready",
+            "locked",
+            "unavailable"
+          ]
+        },
+        "sourceReason": {
+          "type": "string"
+        },
+        "writable": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -141091,6 +141676,60 @@
       "additionalProperties": true,
       "description": "The earlier build of an installed marketplace plugin this computer still holds. Going back to it moves every Space on this Outer, except a Space running a Task-edited copy."
     },
+    "FolderAuthority": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "lead"
+              ]
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "computer"
+              ]
+            },
+            "computerId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "computerId"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "remote"
+              ]
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": true
+        }
+      ],
+      "description": "Where canonical merges serialize and where durable Folder truth lives: lead (Synced across computers, default), computer (Direct on one computer), or remote (external Git remote)."
+    },
     "FolderFamily": {
       "type": "string",
       "enum": [
@@ -142020,6 +142659,23 @@
         }
       ]
     },
+    "FolderRemoteRef": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "url"
+      ],
+      "additionalProperties": true,
+      "description": "A sanitized hosted VCS remote URL (https or ssh, without credentials or local paths) carried with a synced Folder so Tasks on any computer keep origin configured."
+    },
     "SpaceFolder": {
       "type": "object",
       "properties": {
@@ -142257,6 +142913,15 @@
             "optimistic_cas",
             "none"
           ]
+        },
+        "authority": {
+          "$ref": "#/components/schemas/FolderAuthority"
+        },
+        "remotes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/FolderRemoteRef"
+          }
         }
       },
       "required": [
@@ -142764,6 +143429,324 @@
         "spaceId",
         "owner",
         "attachments"
+      ],
+      "additionalProperties": true
+    },
+    "FolderLocalMirrorSyncState": {
+      "type": "string",
+      "enum": [
+        "in_sync",
+        "syncing",
+        "ahead_local",
+        "behind_lead",
+        "dirty_conflict",
+        "diverged_conflict",
+        "missing_path",
+        "paused",
+        "error"
+      ]
+    },
+    "FolderComputerMirrorSummary": {
+      "type": "object",
+      "properties": {
+        "folderId": {
+          "type": "string"
+        },
+        "computerId": {
+          "type": "string"
+        },
+        "computerName": {
+          "type": "string"
+        },
+        "localPath": {
+          "type": "string"
+        },
+        "syncPolicy": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "paused"
+          ]
+        },
+        "syncState": {
+          "$ref": "#/components/schemas/FolderLocalMirrorSyncState"
+        },
+        "stateDetail": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "conflictPaths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "lastSyncedVersionId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "lastSyncedAt": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "updatedAt": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "folderId",
+        "computerId",
+        "localPath",
+        "syncPolicy",
+        "syncState",
+        "stateDetail",
+        "conflictPaths",
+        "lastSyncedVersionId",
+        "lastSyncedAt",
+        "updatedAt"
+      ],
+      "additionalProperties": true
+    },
+    "FolderMirrorsListResult": {
+      "type": "object",
+      "properties": {
+        "localComputerId": {
+          "type": "string"
+        },
+        "mirrors": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/FolderComputerMirrorSummary"
+          }
+        }
+      },
+      "required": [
+        "localComputerId",
+        "mirrors"
+      ],
+      "additionalProperties": true
+    },
+    "FolderMirrorInspectResult": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": [
+            "empty_or_new",
+            "existing_matching_repo",
+            "existing_plain_folder",
+            "refused"
+          ]
+        },
+        "resolvedPath": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "fileCount": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "estimatedBytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "status",
+        "resolvedPath",
+        "message"
+      ],
+      "additionalProperties": true
+    },
+    "FolderVcsDivergencePolicy": {
+      "type": "string",
+      "enum": [
+        "smart_rebase",
+        "merge_commit",
+        "ask"
+      ]
+    },
+    "FolderLocalMirror": {
+      "type": "object",
+      "properties": {
+        "folderId": {
+          "type": "string"
+        },
+        "computerId": {
+          "type": "string"
+        },
+        "localPath": {
+          "type": "string"
+        },
+        "syncPolicy": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "paused"
+          ]
+        },
+        "vcsDivergencePolicy": {
+          "$ref": "#/components/schemas/FolderVcsDivergencePolicy"
+        },
+        "lastSyncedVersionId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "lastSyncedAt": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "syncState": {
+          "$ref": "#/components/schemas/FolderLocalMirrorSyncState"
+        },
+        "stateDetail": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "conflictPaths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "missingSince": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "updatedAt": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "folderId",
+        "computerId",
+        "localPath",
+        "syncPolicy",
+        "vcsDivergencePolicy",
+        "lastSyncedVersionId",
+        "lastSyncedAt",
+        "syncState",
+        "stateDetail",
+        "conflictPaths",
+        "missingSince",
+        "updatedAt"
+      ],
+      "additionalProperties": true
+    },
+    "FolderMirrorBindResult": {
+      "type": "object",
+      "properties": {
+        "mirror": {
+          "$ref": "#/components/schemas/FolderLocalMirror"
+        }
+      },
+      "required": [
+        "mirror"
+      ],
+      "additionalProperties": true
+    },
+    "FolderMirrorUnbindResult": {
+      "type": "object",
+      "properties": {
+        "unbound": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "unbound"
+      ],
+      "additionalProperties": true
+    },
+    "FolderMirrorUpdateResult": {
+      "type": "object",
+      "properties": {
+        "mirror": {
+          "$ref": "#/components/schemas/FolderLocalMirror"
+        }
+      },
+      "required": [
+        "mirror"
+      ],
+      "additionalProperties": true
+    },
+    "FolderMirrorSyncResult": {
+      "type": "object",
+      "properties": {
+        "mirror": {
+          "$ref": "#/components/schemas/FolderLocalMirror"
+        }
+      },
+      "required": [
+        "mirror"
+      ],
+      "additionalProperties": true
+    },
+    "FolderAuthoritySetResult": {
+      "type": "object",
+      "properties": {
+        "folder": {
+          "$ref": "#/components/schemas/SpaceFolder"
+        },
+        "localMirror": {
+          "anyOf": [
+            {
+              "$ref": "#/components/schemas/FolderLocalMirror"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "folder",
+        "localMirror"
       ],
       "additionalProperties": true
     },
@@ -145777,6 +146760,54 @@
       "additionalProperties": true,
       "description": "The channel's own id for a message a Task sent to it, recorded when the channel says it delivered it."
     },
+    "FolderLeadBundleRef": {
+      "type": "object",
+      "properties": {
+        "address": {
+          "type": "string"
+        },
+        "byteLength": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "snapshot",
+            "delta"
+          ]
+        },
+        "baseVersionId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "snapshotVersionId": {
+          "type": "string"
+        },
+        "chainDepth": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "address",
+        "byteLength",
+        "kind",
+        "baseVersionId",
+        "snapshotVersionId",
+        "chainDepth"
+      ],
+      "additionalProperties": true,
+      "description": "Reference to a VCS version bundle held in LeadContent so any computer can hydrate and merge the Folder while other computers are offline."
+    },
     "TaskTriggerInput": {
       "type": "object",
       "properties": {
@@ -146829,6 +147860,383 @@
         }
       ],
       "description": "What a Folder's folder says about commits made in it; read with commits null when its kind makes none, and with no identity when the computer is not the person's own, whom the asking computer is paired as."
+    },
+    "FolderMirrorPeerRequest": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "action": {
+              "type": "string",
+              "enum": [
+                "inspect"
+              ]
+            },
+            "person": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "context_identity"
+                  ]
+                },
+                "contextIdentityId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "contextIdentityId"
+              ],
+              "additionalProperties": true
+            },
+            "folderId": {
+              "type": "string"
+            },
+            "localPath": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "action",
+            "person",
+            "folderId",
+            "localPath"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {
+              "type": "string",
+              "enum": [
+                "bind"
+              ]
+            },
+            "person": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "context_identity"
+                  ]
+                },
+                "contextIdentityId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "contextIdentityId"
+              ],
+              "additionalProperties": true
+            },
+            "folderId": {
+              "type": "string"
+            },
+            "localPath": {
+              "type": "string",
+              "minLength": 1
+            },
+            "vcsDivergencePolicy": {
+              "$ref": "#/components/schemas/FolderVcsDivergencePolicy"
+            },
+            "allowNonEmptyPlain": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "action",
+            "person",
+            "folderId",
+            "localPath"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {
+              "type": "string",
+              "enum": [
+                "unbind"
+              ]
+            },
+            "person": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "context_identity"
+                  ]
+                },
+                "contextIdentityId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "contextIdentityId"
+              ],
+              "additionalProperties": true
+            },
+            "folderId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "action",
+            "person",
+            "folderId"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {
+              "type": "string",
+              "enum": [
+                "update"
+              ]
+            },
+            "person": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "context_identity"
+                  ]
+                },
+                "contextIdentityId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "contextIdentityId"
+              ],
+              "additionalProperties": true
+            },
+            "folderId": {
+              "type": "string"
+            },
+            "syncPolicy": {
+              "type": "string",
+              "enum": [
+                "auto",
+                "paused"
+              ]
+            },
+            "vcsDivergencePolicy": {
+              "$ref": "#/components/schemas/FolderVcsDivergencePolicy"
+            }
+          },
+          "required": [
+            "action",
+            "person",
+            "folderId"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {
+              "type": "string",
+              "enum": [
+                "sync"
+              ]
+            },
+            "person": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "context_identity"
+                  ]
+                },
+                "contextIdentityId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "contextIdentityId"
+              ],
+              "additionalProperties": true
+            },
+            "folderId": {
+              "type": "string"
+            },
+            "confirmMassDelete": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "action",
+            "person",
+            "folderId"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {
+              "type": "string",
+              "enum": [
+                "capture_for_lead"
+              ]
+            },
+            "person": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "context_identity"
+                  ]
+                },
+                "contextIdentityId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "contextIdentityId"
+              ],
+              "additionalProperties": true
+            },
+            "folderId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "action",
+            "person",
+            "folderId"
+          ],
+          "additionalProperties": true
+        }
+      ]
+    },
+    "FolderMirrorPeerReply": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "inspected"
+              ]
+            },
+            "result": {
+              "$ref": "#/components/schemas/FolderMirrorInspectResult"
+            }
+          },
+          "required": [
+            "kind",
+            "result"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "mirror"
+              ]
+            },
+            "mirror": {
+              "$ref": "#/components/schemas/FolderLocalMirror"
+            }
+          },
+          "required": [
+            "kind",
+            "mirror"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "unbound"
+              ]
+            },
+            "unbound": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "kind",
+            "unbound"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "captured"
+              ]
+            },
+            "folderId": {
+              "type": "string"
+            },
+            "localPath": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "folderId",
+            "localPath"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "refused"
+              ]
+            },
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "message"
+          ],
+          "additionalProperties": true
+        }
+      ]
     },
     "TaskBranchPeerRequest": {
       "type": "object",
@@ -153927,6 +155335,21 @@
     "http:spaceFolders.liftRestriction request": {
       "$ref": "#/components/schemas/SpaceFolderRestrictionInput"
     },
+    "http:spaceFolders.mirrors.bind request": {
+      "$ref": "#/components/schemas/FolderMirrorBindInput"
+    },
+    "http:spaceFolders.mirrors.inspect request": {
+      "$ref": "#/components/schemas/FolderMirrorInspectInput"
+    },
+    "http:spaceFolders.mirrors.sync request": {
+      "$ref": "#/components/schemas/FolderMirrorSyncInput"
+    },
+    "http:spaceFolders.mirrors.unbind request": {
+      "$ref": "#/components/schemas/FolderMirrorUnbindInput"
+    },
+    "http:spaceFolders.mirrors.update request": {
+      "$ref": "#/components/schemas/FolderMirrorUpdateInput"
+    },
     "http:spaceFolders.proposeTaskBindings request": {
       "$ref": "#/components/schemas/TaskFolderBindingProposal"
     },
@@ -153941,6 +155364,9 @@
     },
     "http:spaceFolders.revoke request": {
       "$ref": "#/components/schemas/SpaceFolderRevocationInput"
+    },
+    "http:spaceFolders.setAuthority request": {
+      "$ref": "#/components/schemas/FolderAuthoritySetInput"
     },
     "http:spaces.instructions.update request": {
       "$ref": "#/components/schemas/SpaceInstructionsUpdateInput"
@@ -156713,6 +158139,18 @@
     "journal:folder.attachment.set.v1 request": {
       "$ref": "#/components/schemas/contract:stored:journal:folder.attachment.set.v1"
     },
+    "journal:folder.restriction.set.v1 request": {
+      "$ref": "#/components/schemas/contract:stored:journal:folder.restriction.set.v1"
+    },
+    "journal:folder.authority.set.v1 request": {
+      "$ref": "#/components/schemas/contract:stored:journal:folder.authority.set.v1"
+    },
+    "journal:folder.remotes.set.v1 request": {
+      "$ref": "#/components/schemas/contract:stored:journal:folder.remotes.set.v1"
+    },
+    "journal:folder.version.bundled.v1 request": {
+      "$ref": "#/components/schemas/contract:stored:journal:folder.version.bundled.v1"
+    },
     "journal:folder.folder.synced.v1 request": {
       "$ref": "#/components/schemas/contract:stored:journal:folder.folder.synced.v1"
     },
@@ -156787,6 +158225,9 @@
     },
     "journal:task.retention.rested.v1 request": {
       "$ref": "#/components/schemas/contract:stored:journal:task.retention.rested.v1"
+    },
+    "journal:password.policy.v1 request": {
+      "$ref": "#/components/schemas/contract:stored:journal:password.policy.v1"
     },
     "journal:password.used.v1 request": {
       "$ref": "#/components/schemas/contract:stored:journal:password.used.v1"
@@ -157057,6 +158498,12 @@
     },
     "peer:folder-commits.reply request": {
       "$ref": "#/components/schemas/contract:peer:folder-commits.reply"
+    },
+    "peer:folder-mirror.request request": {
+      "$ref": "#/components/schemas/contract:peer:folder-mirror.request"
+    },
+    "peer:folder-mirror.reply request": {
+      "$ref": "#/components/schemas/contract:peer:folder-mirror.reply"
     },
     "peer:task-branch.request request": {
       "$ref": "#/components/schemas/contract:peer:task-branch.request"
@@ -160767,6 +162214,9 @@
                     }
                   ]
                 },
+                "authority": {
+                  "$ref": "#/components/schemas/FolderAuthority"
+                },
                 "source": {
                   "type": "object",
                   "properties": {
@@ -160975,6 +162425,9 @@
                   "type": "null"
                 }
               ]
+            },
+            "authority": {
+              "$ref": "#/components/schemas/FolderAuthority"
             },
             "source": {
               "type": "object",
@@ -167154,8 +168607,16 @@
           "type": "string",
           "enum": [
             "space",
-            "keychain"
+            "keychain",
+            "external"
           ]
+        },
+        "sourceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "pattern": "^[a-z0-9][a-z0-9._:-]*$",
+          "description": "An external password source identifier (<pluginId>:<providerId>)."
         },
         "paths": {
           "type": "array",
@@ -167180,6 +168641,13 @@
           "maxItems": 16,
           "description": "The HTTP methods the password may be sent with. Left out, any method."
         },
+        "requireApproval": {
+          "type": "boolean",
+          "enum": [
+            true
+          ],
+          "description": "When true, the person must approve each agent use or fill of this password before it is opened."
+        },
         "fields": {
           "type": "object",
           "additionalProperties": true,
@@ -167203,7 +168671,8 @@
           "type": "string",
           "enum": [
             "space",
-            "keychain"
+            "keychain",
+            "external"
           ]
         },
         "site": {
@@ -167240,7 +168709,8 @@
           "type": "string",
           "enum": [
             "space",
-            "keychain"
+            "keychain",
+            "external"
           ]
         },
         "site": {
@@ -167259,7 +168729,8 @@
           "type": "string",
           "enum": [
             "login",
-            "token"
+            "token",
+            "aws_sigv4"
           ]
         },
         "password": {
@@ -167290,6 +168761,15 @@
           "maxItems": 16,
           "description": "The HTTP methods the password may be sent with. Left out, any method."
         },
+        "fields": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,31}$"
+          },
+          "minItems": 1,
+          "maxItems": 16
+        },
         "name": {
           "type": "string",
           "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
@@ -167301,6 +168781,25 @@
               "description": "The name settings refer to this token by, such as an MCP server's auth secret or a plugin setting's secret. Only a token takes one, and its username is its name."
             }
           ]
+        },
+        "requireApproval": {
+          "type": "boolean",
+          "enum": [
+            true
+          ],
+          "description": "When true, the person must approve each agent use or fill of this password before it is opened."
+        },
+        "sourceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "pattern": "^[a-z0-9][a-z0-9._:-]*$",
+          "description": "An external password source identifier (<pluginId>:<providerId>)."
+        },
+        "fieldValues": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "Optional extra secret fields saved with the password, such as session_token for AWS SigV4 or one_time_code for TOTP."
         }
       },
       "required": [
@@ -168747,6 +170246,122 @@
       ],
       "additionalProperties": true
     },
+    "FolderMirrorBindInput": {
+      "type": "object",
+      "properties": {
+        "folderId": {
+          "type": "string",
+          "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
+          "minLength": 1
+        },
+        "computerId": {
+          "type": "string"
+        },
+        "localPath": {
+          "type": "string",
+          "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
+          "minLength": 1
+        },
+        "vcsDivergencePolicy": {
+          "$ref": "#/components/schemas/FolderVcsDivergencePolicy"
+        },
+        "allowNonEmptyPlain": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "folderId",
+        "localPath"
+      ],
+      "additionalProperties": true
+    },
+    "FolderMirrorInspectInput": {
+      "type": "object",
+      "properties": {
+        "folderId": {
+          "type": "string",
+          "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
+          "minLength": 1
+        },
+        "computerId": {
+          "type": "string"
+        },
+        "localPath": {
+          "type": "string",
+          "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "folderId",
+        "localPath"
+      ],
+      "additionalProperties": true
+    },
+    "FolderMirrorSyncInput": {
+      "type": "object",
+      "properties": {
+        "folderId": {
+          "type": "string",
+          "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
+          "minLength": 1
+        },
+        "computerId": {
+          "type": "string"
+        },
+        "confirmMassDelete": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "folderId"
+      ],
+      "additionalProperties": true
+    },
+    "FolderMirrorUnbindInput": {
+      "type": "object",
+      "properties": {
+        "folderId": {
+          "type": "string",
+          "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
+          "minLength": 1
+        },
+        "computerId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "folderId"
+      ],
+      "additionalProperties": true
+    },
+    "FolderMirrorUpdateInput": {
+      "type": "object",
+      "properties": {
+        "folderId": {
+          "type": "string",
+          "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
+          "minLength": 1
+        },
+        "computerId": {
+          "type": "string"
+        },
+        "syncPolicy": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "paused"
+          ]
+        },
+        "vcsDivergencePolicy": {
+          "$ref": "#/components/schemas/FolderVcsDivergencePolicy"
+        }
+      },
+      "required": [
+        "folderId"
+      ],
+      "additionalProperties": true
+    },
     "TaskFolderBindingProposal": {
       "type": "object",
       "properties": {
@@ -169013,6 +170628,9 @@
               "type": "null"
             }
           ]
+        },
+        "authority": {
+          "$ref": "#/components/schemas/FolderAuthority"
         }
       },
       "required": [
@@ -169069,6 +170687,29 @@
         "folderId",
         "expectedGeneration",
         "reason"
+      ],
+      "additionalProperties": true
+    },
+    "FolderAuthoritySetInput": {
+      "type": "object",
+      "properties": {
+        "folderId": {
+          "type": "string",
+          "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
+          "minLength": 1
+        },
+        "authority": {
+          "$ref": "#/components/schemas/FolderAuthority"
+        },
+        "localPath": {
+          "type": "string",
+          "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "folderId",
+        "authority"
       ],
       "additionalProperties": true
     },
@@ -182251,6 +183892,97 @@
       ],
       "additionalProperties": true
     },
+    "contract:stored:journal:folder.restriction.set.v1": {
+      "type": "object",
+      "properties": {
+        "restriction": {
+          "$ref": "#/components/schemas/SpaceFolderRestriction"
+        }
+      },
+      "required": [
+        "restriction"
+      ],
+      "additionalProperties": true
+    },
+    "contract:stored:journal:folder.authority.set.v1": {
+      "type": "object",
+      "properties": {
+        "authority": {
+          "$ref": "#/components/schemas/FolderAuthority"
+        },
+        "source": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "computerId": {
+                  "type": "string",
+                  "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
+                  "minLength": 1
+                },
+                "path": {
+                  "type": "string",
+                  "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "computerId",
+                "path"
+              ],
+              "additionalProperties": true,
+              "description": "The persistent local folder bound to the Folder on its named computer. Folder edits enter Folder versions and accepted Folder changes are written back through the provider's synchronization and conflict handling. This path is never resolved on another computer."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "remotes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/FolderRemoteRef"
+          }
+        }
+      },
+      "required": [
+        "authority"
+      ],
+      "additionalProperties": true
+    },
+    "contract:stored:journal:folder.remotes.set.v1": {
+      "type": "object",
+      "properties": {
+        "remotes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/FolderRemoteRef"
+          }
+        }
+      },
+      "required": [
+        "remotes"
+      ],
+      "additionalProperties": true
+    },
+    "contract:stored:journal:folder.version.bundled.v1": {
+      "type": "object",
+      "properties": {
+        "versionId": {
+          "type": "string",
+          "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
+          "minLength": 1
+        },
+        "leadBundle": {
+          "$ref": "#/components/schemas/FolderLeadBundleRef"
+        }
+      },
+      "required": [
+        "versionId",
+        "leadBundle"
+      ],
+      "additionalProperties": true
+    },
     "contract:stored:journal:folder.folder.synced.v1": {
       "type": "object",
       "properties": {
@@ -184009,6 +185741,27 @@
         "commandId",
         "revisionId",
         "parentRevisionId"
+      ],
+      "additionalProperties": true
+    },
+    "contract:stored:journal:password.policy.v1": {
+      "type": "object",
+      "properties": {
+        "credentialId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "awsSigV4": {
+          "type": "boolean"
+        },
+        "requireApproval": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "credentialId",
+        "awsSigV4",
+        "requireApproval"
       ],
       "additionalProperties": true
     },
@@ -192465,6 +194218,12 @@
     },
     "contract:peer:folder-commits.reply": {
       "$ref": "#/components/schemas/FolderCommitsPeerReply"
+    },
+    "contract:peer:folder-mirror.request": {
+      "$ref": "#/components/schemas/FolderMirrorPeerRequest"
+    },
+    "contract:peer:folder-mirror.reply": {
+      "$ref": "#/components/schemas/FolderMirrorPeerReply"
     },
     "contract:peer:task-branch.request": {
       "$ref": "#/components/schemas/TaskBranchPeerRequest"
@@ -212300,6 +214059,7 @@
             "computer-storage.request",
             "folder-bundle.request",
             "folder-commits.request",
+            "folder-mirror.request",
             "served-port.request",
             "computer-call-media.request",
             "computer-command.request",
@@ -214310,6 +216070,60 @@
           "additionalProperties": true
         }
       ]
+    },
+    "FolderAuthority": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "lead"
+              ]
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "computer"
+              ]
+            },
+            "computerId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "computerId"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "remote"
+              ]
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": true
+        }
+      ],
+      "description": "Where canonical merges serialize and where durable Folder truth lives: lead (Synced across computers, default), computer (Direct on one computer), or remote (external Git remote)."
     },
     "UserPluginAccountsChangeInput": {
       "anyOf": [
@@ -216365,6 +218179,14 @@
         }
       ]
     },
+    "FolderVcsDivergencePolicy": {
+      "type": "string",
+      "enum": [
+        "smart_rebase",
+        "merge_commit",
+        "ask"
+      ]
+    },
     "TaskStatusLine": {
       "type": "string",
       "description": "What the Task is doing, as a person glances at it under the conversation's name while it runs: one emoji, a single space, and then one or two words, such as \"🔎 Tracing models\" or \"📦 Packaging\". A status line of any other shape is dropped."
@@ -217427,6 +219249,158 @@
         "providerRef"
       ],
       "additionalProperties": true
+    },
+    "SpaceFolderRestriction": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "type": "string",
+          "enum": [
+            "space-folder.v2"
+          ]
+        },
+        "restrictionId": {
+          "type": "string",
+          "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
+          "minLength": 1
+        },
+        "spaceId": {
+          "type": "string",
+          "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
+          "minLength": 1
+        },
+        "folderId": {
+          "type": "string",
+          "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
+          "minLength": 1
+        },
+        "effect": {
+          "type": "string",
+          "enum": [
+            "deny"
+          ]
+        },
+        "subject": {
+          "$ref": "#/components/schemas/SpaceFolderRestrictionSubject"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "active",
+            "revoked"
+          ]
+        },
+        "receiptId": {
+          "type": "string",
+          "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
+          "minLength": 1
+        },
+        "createdAt": {
+          "type": "string",
+          "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
+          "minLength": 1
+        },
+        "revokedAt": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "restrictionId",
+        "spaceId",
+        "folderId",
+        "effect",
+        "subject",
+        "status",
+        "receiptId",
+        "createdAt",
+        "revokedAt"
+      ],
+      "additionalProperties": true
+    },
+    "FolderRemoteRef": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
+          "minLength": 1
+        },
+        "url": {
+          "type": "string",
+          "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "name",
+        "url"
+      ],
+      "additionalProperties": true,
+      "description": "A sanitized hosted VCS remote URL (https or ssh, without credentials or local paths) carried with a synced Folder so Tasks on any computer keep origin configured."
+    },
+    "FolderLeadBundleRef": {
+      "type": "object",
+      "properties": {
+        "address": {
+          "type": "string",
+          "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
+          "minLength": 1
+        },
+        "byteLength": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "snapshot",
+            "delta"
+          ]
+        },
+        "baseVersionId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "snapshotVersionId": {
+          "type": "string",
+          "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
+          "minLength": 1
+        },
+        "chainDepth": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "address",
+        "byteLength",
+        "kind",
+        "baseVersionId",
+        "snapshotVersionId",
+        "chainDepth"
+      ],
+      "additionalProperties": true,
+      "description": "Reference to a VCS version bundle held in LeadContent so any computer can hydrate and merge the Folder while other computers are offline."
     },
     "TaskDependency": {
       "type": "object",
@@ -220363,6 +222337,550 @@
         }
       ],
       "description": "What a Folder's folder says about commits made in it; read with commits null when its kind makes none, and with no identity when the computer is not the person's own, whom the asking computer is paired as."
+    },
+    "FolderMirrorPeerRequest": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "action": {
+              "type": "string",
+              "enum": [
+                "inspect"
+              ]
+            },
+            "person": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "context_identity"
+                  ]
+                },
+                "contextIdentityId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "contextIdentityId"
+              ],
+              "additionalProperties": true
+            },
+            "folderId": {
+              "type": "string",
+              "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
+              "minLength": 1
+            },
+            "localPath": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "action",
+            "person",
+            "folderId",
+            "localPath"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {
+              "type": "string",
+              "enum": [
+                "bind"
+              ]
+            },
+            "person": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "context_identity"
+                  ]
+                },
+                "contextIdentityId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "contextIdentityId"
+              ],
+              "additionalProperties": true
+            },
+            "folderId": {
+              "type": "string",
+              "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
+              "minLength": 1
+            },
+            "localPath": {
+              "type": "string",
+              "minLength": 1
+            },
+            "vcsDivergencePolicy": {
+              "$ref": "#/components/schemas/FolderVcsDivergencePolicy"
+            },
+            "allowNonEmptyPlain": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "action",
+            "person",
+            "folderId",
+            "localPath"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {
+              "type": "string",
+              "enum": [
+                "unbind"
+              ]
+            },
+            "person": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "context_identity"
+                  ]
+                },
+                "contextIdentityId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "contextIdentityId"
+              ],
+              "additionalProperties": true
+            },
+            "folderId": {
+              "type": "string",
+              "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "action",
+            "person",
+            "folderId"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {
+              "type": "string",
+              "enum": [
+                "update"
+              ]
+            },
+            "person": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "context_identity"
+                  ]
+                },
+                "contextIdentityId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "contextIdentityId"
+              ],
+              "additionalProperties": true
+            },
+            "folderId": {
+              "type": "string",
+              "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
+              "minLength": 1
+            },
+            "syncPolicy": {
+              "type": "string",
+              "enum": [
+                "auto",
+                "paused"
+              ]
+            },
+            "vcsDivergencePolicy": {
+              "$ref": "#/components/schemas/FolderVcsDivergencePolicy"
+            }
+          },
+          "required": [
+            "action",
+            "person",
+            "folderId"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {
+              "type": "string",
+              "enum": [
+                "sync"
+              ]
+            },
+            "person": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "context_identity"
+                  ]
+                },
+                "contextIdentityId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "contextIdentityId"
+              ],
+              "additionalProperties": true
+            },
+            "folderId": {
+              "type": "string",
+              "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
+              "minLength": 1
+            },
+            "confirmMassDelete": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "action",
+            "person",
+            "folderId"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {
+              "type": "string",
+              "enum": [
+                "capture_for_lead"
+              ]
+            },
+            "person": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "context_identity"
+                  ]
+                },
+                "contextIdentityId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "contextIdentityId"
+              ],
+              "additionalProperties": true
+            },
+            "folderId": {
+              "type": "string",
+              "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "action",
+            "person",
+            "folderId"
+          ],
+          "additionalProperties": true
+        }
+      ]
+    },
+    "FolderMirrorInspectResult": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": [
+            "empty_or_new",
+            "existing_matching_repo",
+            "existing_plain_folder",
+            "refused"
+          ]
+        },
+        "resolvedPath": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "fileCount": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "estimatedBytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "status",
+        "resolvedPath",
+        "message"
+      ],
+      "additionalProperties": true
+    },
+    "FolderLocalMirrorSyncState": {
+      "type": "string",
+      "enum": [
+        "in_sync",
+        "syncing",
+        "ahead_local",
+        "behind_lead",
+        "dirty_conflict",
+        "diverged_conflict",
+        "missing_path",
+        "paused",
+        "error"
+      ]
+    },
+    "FolderLocalMirror": {
+      "type": "object",
+      "properties": {
+        "folderId": {
+          "type": "string",
+          "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
+          "minLength": 1
+        },
+        "computerId": {
+          "type": "string"
+        },
+        "localPath": {
+          "type": "string",
+          "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
+          "minLength": 1
+        },
+        "syncPolicy": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "paused"
+          ]
+        },
+        "vcsDivergencePolicy": {
+          "$ref": "#/components/schemas/FolderVcsDivergencePolicy"
+        },
+        "lastSyncedVersionId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "lastSyncedAt": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "syncState": {
+          "$ref": "#/components/schemas/FolderLocalMirrorSyncState"
+        },
+        "stateDetail": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "conflictPaths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "missingSince": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "updatedAt": {
+          "type": "string",
+          "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "folderId",
+        "computerId",
+        "localPath",
+        "syncPolicy",
+        "vcsDivergencePolicy",
+        "lastSyncedVersionId",
+        "lastSyncedAt",
+        "syncState",
+        "stateDetail",
+        "conflictPaths",
+        "missingSince",
+        "updatedAt"
+      ],
+      "additionalProperties": true
+    },
+    "FolderMirrorPeerReply": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "inspected"
+              ]
+            },
+            "result": {
+              "$ref": "#/components/schemas/FolderMirrorInspectResult"
+            }
+          },
+          "required": [
+            "kind",
+            "result"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "mirror"
+              ]
+            },
+            "mirror": {
+              "$ref": "#/components/schemas/FolderLocalMirror"
+            }
+          },
+          "required": [
+            "kind",
+            "mirror"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "unbound"
+              ]
+            },
+            "unbound": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "kind",
+            "unbound"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "captured"
+              ]
+            },
+            "folderId": {
+              "type": "string",
+              "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
+              "minLength": 1
+            },
+            "localPath": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "folderId",
+            "localPath"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "refused"
+              ]
+            },
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "message"
+          ],
+          "additionalProperties": true
+        }
+      ]
     },
     "TaskBranchPeerRequest": {
       "type": "object",

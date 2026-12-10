@@ -218,6 +218,9 @@ export function providerContext(folder: SpaceFolder) {
     descriptor: folder.descriptor,
     providerProtocolVersion: folder.providerProtocolVersion,
     providerArtifactFingerprint: folder.providerArtifactFingerprint,
+    ...(folder.remotes !== undefined && folder.remotes.length > 0
+      ? { remotes: folder.remotes }
+      : {}),
   } as const
 }
 

@@ -15,10 +15,12 @@ export {
   DesktopFolderChoiceSchema,
   DesktopCurrentLocationSchema,
   DesktopPathRevealResultSchema,
+  DesktopTouchIdResultSchema,
   desktopFolderChoiceFailure,
   type DesktopFolderChoice,
   type DesktopPathRevealResult,
   type DesktopCurrentLocation,
+  type DesktopTouchIdResult,
 } from "#internal/desktop-shell-bridge"
 export {
   DESKTOP_SHELL_BRIDGE_GLOBAL,
@@ -37,3 +39,5 @@ export const desktopShellOpenLocationSettingsChannel =
   "outer:desktop-shell:open-location-settings"
 export const desktopShellPathExistsChannel = "outer:desktop-shell:path-exists"
 export const desktopShellRevealPathChannel = "outer:desktop-shell:reveal-path"
+export const desktopShellVerifyTouchIdChannel =
+  "outer:desktop-shell:verify-touch-id"

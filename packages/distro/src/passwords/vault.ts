@@ -1,3 +1,4 @@
+import { BunFileSystem, BunPath } from "@effect/platform-bun"
 import { SqliteGatewayDatabase } from "@outer/gate-adapters/sqlite"
 import type { FleetOwnerRef } from "@outer/gate/contracts/fleet-fact"
 import type { FleetSpaceCredentialGrantV2 } from "@outer/gate/contracts/fleet-space-credential"
@@ -5,12 +6,15 @@ import {
   PASSWORD_ONE_TIME_CODE_FIELD,
   PASSWORD_REQUEST_ANSWER_TYPE,
   PASSWORD_REQUEST_PAYLOAD_KEY,
+  type PasswordCustodyHolder,
   type PasswordEntry,
+  type PasswordExternalSourceSummary,
   type PasswordHolder,
   type PasswordKind,
   type PasswordRefusalCode,
   type PasswordRequest,
   type PasswordScope,
+  passwordApprovalOf,
   passwordFieldsOf,
   passwordNameOf,
   passwordScopeOf,
@@ -20,7 +24,15 @@ import {
 } from "@outer/gate/contracts/passwords"
 import { canonicalJson } from "@outer/utils/canonical-json"
 import { parse } from "tldts"
-import { Clock, Effect, Layer, Option, Redacted, Schema } from "effect"
+import {
+  Clock,
+  Effect,
+  Layer,
+  Option,
+  Redacted,
+  Schema,
+  type Types,
+} from "effect"
 import { ConversationReader } from "#outer/conversation/conversation-reader"
 import { sha256Hex } from "#outer/crypto/hash"
 import {
@@ -31,11 +43,29 @@ import {
 import { makeSpaceCredentialUpkeep } from "#outer/fleet/space-credential-upkeep"
 import { Journal } from "#outer/journal/journal"
 import { LocalComputerIdentity } from "#outer/computers/local-computer-identity"
+import {
+  discoverExternalPasswordSources,
+  inspectExternalPasswordSource,
+  openExternalPassword,
+  saveExternalPassword,
+  type ExternalHeldPassword,
+  type ExternalSourceSnapshot,
+} from "#outer/passwords/external-sources"
+import {
+  readPasswordPolicies,
+  recordPasswordPolicy,
+  type PasswordPolicy,
+} from "#outer/passwords/password-policy"
 import { PASSWORD_USED, passwordUsedKind } from "#outer/passwords/password-used"
 import { oneTimeCode, oneTimeCodeSetup } from "#outer/passwords/one-time-code"
+import { askPasswordUseApproval } from "#outer/passwords/use-approval"
+import { LoadedPlugins } from "#outer/plugins/loaded-plugins-service"
+import { PluginArtifactHost } from "#outer/runtime/services/plugin-runtime/artifact-host"
+import { PluginRuntimeLogger } from "#outer/runtime/services/plugin-runtime/plugin-runtime-logger"
 import { personAccountSpace, personMainMount } from "#outer/spaces/main-mount"
 import { activeSpaceMemberships } from "#outer/spaces/permissions/space-permission-sources"
 import { resolveSpaceOwner } from "#outer/spaces/task-space-access"
+import { RequestTaskService } from "#outer/task/core/request-task"
 import { TaskInteractionService } from "#outer/task/ingress/interaction-delivery"
 import { commitTaskEntry } from "#outer/task/persistence/task-stream"
 import { TaskQueryService } from "#outer/task/queries/service"
@@ -45,6 +75,7 @@ import {
   isAccountToken,
   PasswordRefused,
   PasswordVault,
+  passwordVaultRuntimeServicesOf,
 } from "#outer/passwords/vault-service"
 import * as Crypto from "@outer/utils/crypto"
 
@@ -94,18 +125,25 @@ const GENERATED_PASSWORD_ALPHABET =
 const GENERATED_PASSWORD_LENGTH = 24
 
 type HolderPlace = {
-  readonly holder: PasswordHolder
+  readonly holder: PasswordCustodyHolder
   readonly owner: FleetOwnerRef
   readonly spaceId: string
 }
 
 type HeldPassword = {
+  readonly kind: "custody"
   readonly place: HolderPlace
   readonly identity: SpaceCredentialIdentity
   readonly grantFactId: string
   readonly sharedTo: ReadonlyArray<string>
   readonly entry: PasswordEntry
 }
+
+type ExternalVaultPassword = ExternalHeldPassword & {
+  readonly kind: "external"
+}
+
+type ReachablePassword = HeldPassword | ExternalVaultPassword
 
 type FieldValues = Readonly<Record<string, string>>
 
@@ -131,6 +169,140 @@ export const makePasswordVault = Effect.gen(function* () {
   const interactions = yield* TaskInteractionService
   const crypto = yield* Crypto.Crypto
   const computers = yield* Effect.serviceOption(LocalComputerIdentity)
+  const requestTasks = yield* Effect.serviceOption(RequestTaskService)
+  const loadedPlugins = yield* Effect.serviceOption(LoadedPlugins)
+  const artifactHost = yield* Effect.serviceOption(PluginArtifactHost)
+  const runtimeLogger = yield* Effect.serviceOption(PluginRuntimeLogger)
+
+  const externalSnapshots = (input: {
+    readonly personId: string
+    readonly spaceId: string
+  }): Effect.Effect<ReadonlyArray<ExternalSourceSnapshot>> => {
+    const heldServices = passwordVaultRuntimeServicesOf(database)
+    const loaded = Option.isSome(loadedPlugins)
+      ? loadedPlugins.value
+      : heldServices.loadedPlugins
+    const host = Option.isSome(artifactHost)
+      ? artifactHost.value
+      : heldServices.artifactHost
+    const logger = Option.isSome(runtimeLogger)
+      ? runtimeLogger.value
+      : heldServices.runtimeLogger
+    if (loaded === undefined || host === undefined || logger === undefined)
+      return Effect.succeed([])
+    return Effect.gen(function* () {
+      const handles = yield* discoverExternalPasswordSources(input)
+      return yield* Effect.forEach(
+        handles,
+        (handle) =>
+          inspectExternalPasswordSource({
+            handle,
+            personId: input.personId,
+            spaceId: input.spaceId,
+          }),
+        { concurrency: 4 },
+      )
+    }).pipe(
+      Effect.provideService(LoadedPlugins, loaded),
+      Effect.provideService(PluginArtifactHost, host),
+      Effect.provideService(PluginRuntimeLogger, logger),
+      Effect.provideService(Crypto.Crypto, crypto),
+      Effect.provide(BunFileSystem.layer),
+      Effect.provide(BunPath.layer),
+    )
+  }
+
+  const runOpenExternal = (input: {
+    readonly held: ExternalHeldPassword
+    readonly personId: string
+    readonly spaceId: string
+    readonly wantedFields: ReadonlyArray<string>
+  }): Effect.Effect<
+    {
+      readonly secret: Redacted.Redacted
+      readonly fields: Redacted.Redacted<FieldValues>
+    },
+    PasswordRefused
+  > => {
+    const heldServices = passwordVaultRuntimeServicesOf(database)
+    const loaded = Option.isSome(loadedPlugins)
+      ? loadedPlugins.value
+      : heldServices.loadedPlugins
+    const host = Option.isSome(artifactHost)
+      ? artifactHost.value
+      : heldServices.artifactHost
+    const logger = Option.isSome(runtimeLogger)
+      ? runtimeLogger.value
+      : heldServices.runtimeLogger
+    if (loaded === undefined || host === undefined || logger === undefined)
+      return refuse(
+        "source_unavailable",
+        `${input.held.handle.displayName} is not reachable right now, so the password was not opened.`,
+      )
+    return openExternalPassword(input).pipe(
+      Effect.provideService(LoadedPlugins, loaded),
+      Effect.provideService(PluginArtifactHost, host),
+      Effect.provideService(PluginRuntimeLogger, logger),
+      Effect.provideService(Crypto.Crypto, crypto),
+      Effect.provide(BunFileSystem.layer),
+      Effect.provide(BunPath.layer),
+    )
+  }
+
+  const runSaveExternal = (input: {
+    readonly handle: ExternalHeldPassword["handle"]
+    readonly personId: string
+    readonly spaceId: string
+    readonly site: string
+    readonly username: string
+    readonly kind: PasswordKind
+    readonly secret: Redacted.Redacted
+    readonly fields: Redacted.Redacted<FieldValues>
+    readonly vault?: string | undefined
+  }): Effect.Effect<PasswordEntry, PasswordRefused> => {
+    const heldServices = passwordVaultRuntimeServicesOf(database)
+    const loaded = Option.isSome(loadedPlugins)
+      ? loadedPlugins.value
+      : heldServices.loadedPlugins
+    const host = Option.isSome(artifactHost)
+      ? artifactHost.value
+      : heldServices.artifactHost
+    const logger = Option.isSome(runtimeLogger)
+      ? runtimeLogger.value
+      : heldServices.runtimeLogger
+    if (loaded === undefined || host === undefined || logger === undefined)
+      return refuse(
+        "source_unavailable",
+        `${input.handle.displayName} is not reachable right now, so nothing was saved.`,
+      )
+    return saveExternalPassword(input).pipe(
+      Effect.provideService(LoadedPlugins, loaded),
+      Effect.provideService(PluginArtifactHost, host),
+      Effect.provideService(PluginRuntimeLogger, logger),
+      Effect.provideService(Crypto.Crypto, crypto),
+      Effect.provide(BunFileSystem.layer),
+      Effect.provide(BunPath.layer),
+    )
+  }
+
+  const runUseApproval = (input: {
+    readonly taskId: string
+    readonly entry: PasswordEntry
+    readonly purpose: "fill" | "use" | "enroll"
+  }): Effect.Effect<void, PasswordRefused> => {
+    const heldServices = passwordVaultRuntimeServicesOf(database)
+    const reqTasks = Option.isSome(requestTasks)
+      ? requestTasks.value
+      : heldServices.requestTasks
+    const base = askPasswordUseApproval(input).pipe(
+      Effect.provideService(TaskInteractionService, interactions),
+      Effect.provideService(TaskQueryService, tasks),
+      Effect.provideService(Crypto.Crypto, crypto),
+    )
+    return reqTasks === undefined
+      ? base
+      : base.pipe(Effect.provideService(RequestTaskService, reqTasks))
+  }
   const refuseUnlessSharedHere = (password: HeldPassword) =>
     Option.isNone(computers)
       ? Effect.void
@@ -248,6 +420,7 @@ export const makePasswordVault = Effect.gen(function* () {
   const entryOf = (
     place: HolderPlace,
     record: FleetSpaceCredentialGrantV2,
+    policy?: PasswordPolicy,
   ): PasswordEntry | null =>
     record.subject.kind === "password" &&
     record.subject.holder === place.holder &&
@@ -255,11 +428,17 @@ export const makePasswordVault = Effect.gen(function* () {
       ? {
           site: record.subject.site,
           username: record.subject.username,
-          kind: record.subject.passwordKind,
+          kind:
+            policy?.awsSigV4 === true
+              ? "aws_sigv4"
+              : record.subject.passwordKind,
           holder: place.holder,
           ...passwordScopeOf(record.subject),
           ...passwordFieldsOf(record.subject),
           ...passwordNameOf(record.subject),
+          ...(policy?.requireApproval === true
+            ? { requireApproval: true as const }
+            : {}),
         }
       : null
 
@@ -269,6 +448,11 @@ export const makePasswordVault = Effect.gen(function* () {
     renew: boolean,
   ) =>
     Effect.gen(function* () {
+      const policies = yield* readPasswordPolicies({
+        database,
+        owner: place.owner,
+        spaceId: place.spaceId,
+      })
       const found: Array<HeldPassword> = []
       for (const credentialId of credentialIds) {
         const identity = {
@@ -279,9 +463,14 @@ export const makePasswordVault = Effect.gen(function* () {
         if (renew) yield* renewIfDue(identity)
         const current = yield* custody.current(identity).pipe(Effect.option)
         if (Option.isNone(current)) continue
-        const entry = entryOf(place, current.value.record)
+        const entry = entryOf(
+          place,
+          current.value.record,
+          policies.get(credentialId),
+        )
         if (entry === null) continue
         found.push({
+          kind: "custody",
           place,
           identity,
           grantFactId: current.value.factId,
@@ -341,23 +530,40 @@ export const makePasswordVault = Effect.gen(function* () {
   const heldForTask = (taskId: string, renew: boolean) =>
     Effect.gen(function* () {
       const reached = yield* taskPlaces(taskId)
-      const passwords = yield* Effect.forEach(reachedPlaces(reached), (place) =>
-        held(place, renew).pipe(
-          Effect.map((found) =>
-            place === reached.keychain
-              ? found.map((password) => ({
-                  ...password,
-                  entry: { ...password.entry, holder: "keychain" as const },
-                }))
-              : found,
+      const custodyPasswords = yield* Effect.forEach(
+        reachedPlaces(reached),
+        (place) =>
+          held(place, renew).pipe(
+            Effect.map((found) =>
+              place === reached.keychain
+                ? found.map((password) => ({
+                    ...password,
+                    entry: { ...password.entry, holder: "keychain" as const },
+                  }))
+                : found,
+            ),
           ),
-        ),
       )
-      return { ...reached, passwords: passwords.flat() }
+      const snapshots = yield* externalSnapshots({
+        personId: reached.task.identity.personId,
+        spaceId: reached.task.spaceRef.spaceId,
+      })
+      const externalPasswords: ReadonlyArray<ExternalVaultPassword> = snapshots
+        .flatMap((snapshot) => snapshot.passwords)
+        .map((password) => ({ ...password, kind: "external" as const }))
+      const passwords: ReadonlyArray<ReachablePassword> = [
+        ...custodyPasswords.flat(),
+        ...externalPasswords,
+      ]
+      return {
+        ...reached,
+        snapshots,
+        passwords,
+      }
     })
 
   const choose = (input: {
-    readonly passwords: ReadonlyArray<HeldPassword>
+    readonly passwords: ReadonlyArray<ReachablePassword>
     readonly site: string
     readonly username?: string | undefined
   }) =>
@@ -372,7 +578,9 @@ export const makePasswordVault = Effect.gen(function* () {
         (password) => password.entry.holder === "space",
       )
         ? matching.filter((password) => password.entry.holder === "space")
-        : matching
+        : matching.some((password) => password.entry.holder === "keychain")
+          ? matching.filter((password) => password.entry.holder === "keychain")
+          : matching
       if (preferred.length === 0)
         return yield* refuse(
           "password_not_found",
@@ -390,7 +598,7 @@ export const makePasswordVault = Effect.gen(function* () {
 
   const placeOf = (input: {
     readonly spaceId: string
-    readonly holder: PasswordHolder
+    readonly holder: PasswordCustodyHolder
   }) =>
     places(input.spaceId).pipe(
       Effect.flatMap((reached) =>
@@ -402,6 +610,66 @@ export const makePasswordVault = Effect.gen(function* () {
       ),
     )
 
+  const resolveWritableExternalSource = (input: {
+    readonly personId: string
+    readonly spaceId: string
+    readonly sourceId?: string | undefined
+  }) =>
+    Effect.gen(function* () {
+      const snapshots = yield* externalSnapshots({
+        personId: input.personId,
+        spaceId: input.spaceId,
+      })
+      const writable = snapshots.filter((snapshot) => snapshot.writable)
+      if (input.sourceId !== undefined) {
+        const match = snapshots.find(
+          (snapshot) => snapshot.handle.sourceId === input.sourceId,
+        )
+        if (match === undefined)
+          return yield* refuse(
+            "source_unavailable",
+            `No external password source named ${input.sourceId} is enabled in this Space.`,
+          )
+        if (match.status === "locked")
+          return yield* refuse(
+            "source_locked",
+            `${match.handle.displayName} is locked; unlock it before saving.`,
+          )
+        if (match.status !== "ready")
+          return yield* refuse(
+            "source_unavailable",
+            `${match.handle.displayName} is not available right now${match.reason === undefined ? "." : `: ${match.reason}`}`,
+          )
+        if (!match.writable)
+          return yield* refuse(
+            "invalid_request",
+            `${match.handle.displayName} is read-only and cannot save passwords.`,
+          )
+        return match
+      }
+      if (writable.length === 0) {
+        const locked = snapshots.find(
+          (snapshot) =>
+            snapshot.status === "locked" && snapshot.handle.writableDeclared,
+        )
+        if (locked !== undefined)
+          return yield* refuse(
+            "source_locked",
+            `${locked.handle.displayName} is locked; unlock it before saving.`,
+          )
+        return yield* refuse(
+          "source_unavailable",
+          "No writable external password source is enabled in this Space.",
+        )
+      }
+      if (writable.length > 1)
+        return yield* refuse(
+          "invalid_request",
+          "Several external password sources are enabled in this Space; name sourceId to save into one.",
+        )
+      return writable[0]!
+    })
+
   const save = (input: {
     readonly spaceId: string
     readonly holder: PasswordHolder
@@ -412,6 +680,9 @@ export const makePasswordVault = Effect.gen(function* () {
     readonly secret: Redacted.Redacted
     readonly fields: Redacted.Redacted<FieldValues>
     readonly name?: string | undefined
+    readonly requireApproval?: true | undefined
+    readonly sourceId?: string | undefined
+    readonly personId?: string | undefined
   }) =>
     Effect.gen(function* () {
       yield* requireOwnSite(input.site)
@@ -427,7 +698,44 @@ export const makePasswordVault = Effect.gen(function* () {
           "invalid_request",
           `Only a token takes a name, and its username is its name, so ${input.name} was not saved.`,
         )
-      const place = yield* placeOf(input)
+      if (input.holder === "external") {
+        if (input.name !== undefined)
+          return yield* refuse(
+            "invalid_request",
+            "Named secrets belong to Outer's vault or your keychain, not an external password source.",
+          )
+        const owner = yield* ownerOfSpace(input.spaceId)
+        const personId =
+          input.personId ??
+          (owner.kind === "context_identity"
+            ? owner.contextIdentityId
+            : undefined)
+        if (personId === undefined)
+          return yield* refuse(
+            "source_unavailable",
+            "Saving to an external password source requires a person.",
+          )
+        const snapshot = yield* resolveWritableExternalSource({
+          personId,
+          spaceId: input.spaceId,
+          sourceId: input.sourceId,
+        })
+        return yield* runSaveExternal({
+          handle: snapshot.handle,
+          personId,
+          spaceId: input.spaceId,
+          site: input.site,
+          username: input.username,
+          kind: input.kind,
+          secret: input.secret,
+          fields: input.fields,
+          vault: snapshot.vault,
+        })
+      }
+      const place = yield* placeOf({
+        spaceId: input.spaceId,
+        holder: input.holder,
+      })
       const named =
         input.name === undefined
           ? undefined
@@ -454,7 +762,7 @@ export const makePasswordVault = Effect.gen(function* () {
             holder: place.holder,
             site: input.site,
             username: input.username,
-            passwordKind: input.kind,
+            passwordKind: input.kind === "login" ? "login" : "token",
             ...input.scope,
             ...fieldNames(fields),
             ...passwordNameOf(input),
@@ -466,6 +774,36 @@ export const makePasswordVault = Effect.gen(function* () {
           }),
         })
         .pipe(Effect.mapError(custodyRefused))
+      const existingPolicies = yield* readPasswordPolicies({
+        database,
+        owner: place.owner,
+        spaceId: place.spaceId,
+      })
+      const priorPolicy = existingPolicies.get(identity.credentialId)
+      const nextAwsSigV4 = input.kind === "aws_sigv4"
+      const nextRequireApproval = input.requireApproval === true
+      if (
+        nextAwsSigV4 ||
+        nextRequireApproval ||
+        priorPolicy?.awsSigV4 === true ||
+        priorPolicy?.requireApproval === true
+      ) {
+        const authorPersonId =
+          input.personId ??
+          (place.owner.kind === "context_identity"
+            ? place.owner.contextIdentityId
+            : undefined)
+        if (authorPersonId !== undefined)
+          yield* recordPasswordPolicy({
+            journal,
+            owner: place.owner,
+            spaceId: place.spaceId,
+            credentialId: identity.credentialId,
+            awsSigV4: nextAwsSigV4,
+            requireApproval: nextRequireApproval,
+            authorPersonId,
+          }).pipe(Effect.mapError(custodyRefused))
+      }
       return {
         site: input.site,
         username: input.username,
@@ -474,6 +812,7 @@ export const makePasswordVault = Effect.gen(function* () {
         ...input.scope,
         ...fieldNames(fields),
         ...passwordNameOf(input),
+        ...passwordApprovalOf(input),
       } satisfies PasswordEntry
     })
 
@@ -501,6 +840,7 @@ export const makePasswordVault = Effect.gen(function* () {
     readonly holder?: PasswordHolder | undefined
     readonly purpose: "fill" | "use" | "enroll"
     readonly fields?: ReadonlyArray<string> | undefined
+    readonly optionalFields?: ReadonlyArray<string> | undefined
     readonly use: (
       entry: PasswordEntry,
       secret: Redacted.Redacted,
@@ -519,8 +859,8 @@ export const makePasswordVault = Effect.gen(function* () {
         site: input.site,
         username: input.username,
       })
-      const wanted = input.fields ?? []
-      const missing = wanted.find(
+      const requiredFields = input.fields ?? []
+      const missing = requiredFields.find(
         (name) => !(chosen.entry.fields ?? []).includes(name),
       )
       if (missing !== undefined)
@@ -528,10 +868,20 @@ export const makePasswordVault = Effect.gen(function* () {
           "password_not_found",
           `The saved login ${chosen.entry.username} on ${chosen.entry.site} keeps no ${missing}.`,
         )
-      yield* refuseUnlessSharedHere(chosen)
-      yield* custody
-        .install(chosen.identity)
-        .pipe(Effect.mapError(custodyRefused))
+      const wanted = [
+        ...new Set([
+          ...requiredFields,
+          ...(input.optionalFields ?? []).filter((name) =>
+            (chosen.entry.fields ?? []).includes(name),
+          ),
+        ]),
+      ]
+      if (chosen.entry.requireApproval === true)
+        yield* runUseApproval({
+          taskId: input.taskId,
+          entry: chosen.entry,
+          purpose: input.purpose,
+        })
       const record = Effect.gen(function* () {
         yield* commitTaskEntry({
           journal,
@@ -541,7 +891,7 @@ export const makePasswordVault = Effect.gen(function* () {
           value: {
             spaceId: reached.task.spaceRef.spaceId,
             site: chosen.entry.site,
-            holder: chosen.entry.holder,
+            holder: chosen.entry.holder === "space" ? "space" : "keychain",
             purpose: input.purpose,
           },
           content: [],
@@ -558,6 +908,20 @@ export const makePasswordVault = Effect.gen(function* () {
             }),
         ),
       )
+      if (chosen.kind === "external") {
+        const opened = yield* runOpenExternal({
+          held: chosen,
+          personId: reached.task.identity.personId,
+          spaceId: reached.task.spaceRef.spaceId,
+          wantedFields: wanted,
+        })
+        yield* record
+        return yield* input.use(chosen.entry, opened.secret, opened.fields)
+      }
+      yield* refuseUnlessSharedHere(chosen)
+      yield* custody
+        .install(chosen.identity)
+        .pipe(Effect.mapError(custodyRefused))
       return yield* custody
         .withPassword({
           ...chosen.identity,
@@ -605,6 +969,8 @@ export const makePasswordVault = Effect.gen(function* () {
     readonly fields?: ReadonlyArray<string> | undefined
     readonly keepsPassword?: true | undefined
     readonly name?: string | undefined
+    readonly requireApproval?: true | undefined
+    readonly sourceId?: string | undefined
   }) =>
     Effect.gen(function* () {
       yield* requireOwnSite(input.site)
@@ -620,6 +986,26 @@ export const makePasswordVault = Effect.gen(function* () {
       const reached = yield* taskPlaces(input.taskId)
       if (input.holder === "keychain" && reached.keychain === null)
         return yield* refuse("keychain_not_reachable", KEYCHAIN_NOT_REACHABLE)
+      const snapshots =
+        input.name !== undefined
+          ? []
+          : yield* externalSnapshots({
+              personId: reached.task.identity.personId,
+              spaceId: reached.task.spaceRef.spaceId,
+            })
+      const writableExternal: ReadonlyArray<PasswordExternalSourceSummary> =
+        snapshots
+          .filter((snapshot) => snapshot.writable)
+          .map((snapshot) => ({
+            sourceId: snapshot.handle.sourceId,
+            displayName: snapshot.handle.displayName,
+            ...(snapshot.vault === undefined ? {} : { vault: snapshot.vault }),
+          }))
+      if (input.holder === "external" && writableExternal.length === 0)
+        return yield* refuse(
+          "source_unavailable",
+          "No writable external password source is enabled in this Space.",
+        )
       const author = yield* tasks.getTaskAuthor(input.taskId).pipe(
         Effect.mapError(
           () =>
@@ -638,22 +1024,27 @@ export const makePasswordVault = Effect.gen(function* () {
                 "invalid_request",
                 "A password request needs a person to answer it.",
               )
-      const passwordRequest: PasswordRequest = {
+      const defaultHolders: ReadonlyArray<PasswordHolder> = [
+        "space",
+        ...(reachedPlaces(reached).length > 1 ? (["keychain"] as const) : []),
+        ...(writableExternal.length > 0 ? (["external"] as const) : []),
+      ]
+      const passwordRequest: Types.Mutable<PasswordRequest> = {
         answerType: PASSWORD_REQUEST_ANSWER_TYPE,
         site: input.site,
         username: input.name ?? input.username ?? null,
         kind: input.kind,
-        holders:
-          input.holder === undefined
-            ? reachedPlaces(reached).length === 1
-              ? ["space"]
-              : ["space", "keychain"]
-            : [input.holder],
+        holders: input.holder === undefined ? defaultHolders : [input.holder],
         ...input.scope,
         ...passwordFieldsOf(input),
         ...passwordNameOf(input),
-        ...(input.keepsPassword === true ? { keepsPassword: true } : {}),
+        ...passwordApprovalOf(input),
       }
+      if (writableExternal.length > 0)
+        passwordRequest.externalSources = writableExternal
+      if (input.sourceId !== undefined)
+        passwordRequest.sourceId = input.sourceId
+      if (input.keepsPassword === true) passwordRequest.keepsPassword = true
       let asking = 0
       let requestId = ""
       while (true) {
@@ -754,8 +1145,16 @@ export const makePasswordVault = Effect.gen(function* () {
     readonly username: string
   }) =>
     Effect.gen(function* () {
+      if (input.holder === "external")
+        return yield* refuse(
+          "invalid_request",
+          "Remove passwords in your external password manager directly.",
+        )
       const identity = yield* credentialIdentity({
-        place: yield* placeOf(input),
+        place: yield* placeOf({
+          spaceId: input.spaceId,
+          holder: input.holder,
+        }),
         site: input.site,
         username: input.username,
       })
@@ -772,7 +1171,15 @@ export const makePasswordVault = Effect.gen(function* () {
     readonly fields: Redacted.Redacted<FieldValues>
   }) =>
     Effect.gen(function* () {
-      const place = yield* placeOf(input)
+      if (input.holder === "external")
+        return yield* refuse(
+          "invalid_request",
+          "Additional fields for an external password must be saved when creating it or edited in the external password manager.",
+        )
+      const place = yield* placeOf({
+        spaceId: input.spaceId,
+        holder: input.holder,
+      })
       const found = (yield* held(place, false)).find(
         (password) =>
           password.entry.site === input.site &&
@@ -805,6 +1212,7 @@ export const makePasswordVault = Effect.gen(function* () {
         kind: found.entry.kind,
         scope: passwordScopeOf(found.entry),
         ...passwordNameOf(found.entry),
+        ...passwordApprovalOf(found.entry),
         secret: current.secret,
         fields: Redacted.make({
           ...Redacted.value(current.fields),
@@ -908,7 +1316,11 @@ export const makePasswordVault = Effect.gen(function* () {
     readonly username: string
   }) =>
     Effect.gen(function* () {
-      const place = yield* placeOf(input)
+      if (input.holder === "external") return false
+      const place = yield* placeOf({
+        spaceId: input.spaceId,
+        holder: input.holder,
+      })
       const identity = yield* credentialIdentity({
         place,
         site: input.site,
@@ -922,6 +1334,7 @@ export const makePasswordVault = Effect.gen(function* () {
 
   return {
     places,
+    externalSnapshots,
     savedHere,
     holdsNamed,
     openNamed,
@@ -950,6 +1363,8 @@ export const makePasswordVault = Effect.gen(function* () {
       readonly username: string
       readonly scope: PasswordScope
       readonly fields?: ReadonlyArray<string> | undefined
+      readonly requireApproval?: true | undefined
+      readonly sourceId?: string | undefined
     }) =>
       Effect.gen(function* () {
         const reached = yield* taskPlaces(input.taskId)
@@ -973,6 +1388,9 @@ export const makePasswordVault = Effect.gen(function* () {
           scope: input.scope,
           secret: Redacted.make(characters.join("")),
           fields: Redacted.make(NO_FIELDS),
+          ...passwordApprovalOf(input),
+          sourceId: input.sourceId,
+          personId: reached.task.identity.personId,
         })
         if (input.fields === undefined) return { saved, asked: null }
         const asked = yield* request({
@@ -985,6 +1403,8 @@ export const makePasswordVault = Effect.gen(function* () {
           scope: input.scope,
           fields: input.fields,
           keepsPassword: true,
+          ...passwordApprovalOf(input),
+          sourceId: input.sourceId,
         })
         return { saved, asked }
       }),

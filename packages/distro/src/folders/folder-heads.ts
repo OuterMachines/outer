@@ -54,6 +54,7 @@ type FolderHeadContent = {
   readonly base: string | null
   readonly parentVersionId: string | null
   readonly content?: ReadonlyArray<string>
+  readonly opaqueContent?: ReadonlyArray<string>
 }
 
 const HEAD_FOLLOW_BOUND = Duration.seconds(5)
@@ -124,22 +125,37 @@ export const folderHeadsLayer = Layer.effect(
     const sender = yield* LeadRecordSender
     const database = yield* SqliteGatewayDatabase
     const leadContent = yield* Effect.serviceOption(LeadContent)
+    const allContentOf = (input: FolderHeadContent): ReadonlyArray<string> => {
+      const merged = [...(input.content ?? []), ...(input.opaqueContent ?? [])]
+      return merged.length <= 1 ? merged : [...new Set(merged)]
+    }
     const holdHere = (
       input: FolderHeadInput & FolderHeadRecord & FolderHeadContent,
     ) =>
       Effect.gen(function* () {
         const owner = ownerOf(input.ownerPrincipal)
         if (!(yield* clients.of(owner).keepsFiles)) return true
+        if (Option.isNone(leadContent)) return true
+        const ownerId = leadOwnerId(owner)
         const root = input.content?.[0]
-        if (root === undefined || Option.isNone(leadContent)) return true
-        const parent = yield* parentRootOfVersion(
-          database,
-          input.parentVersionId,
-        )
-        yield* leadContent.value.holdVersion(leadOwnerId(owner), {
-          root,
-          parent,
-        })
+        if (root !== undefined) {
+          const parent = yield* parentRootOfVersion(
+            database,
+            input.parentVersionId,
+          )
+          yield* leadContent.value.holdVersion(ownerId, {
+            root,
+            parent,
+          })
+        }
+        const opaque = input.opaqueContent
+        if (opaque !== undefined && opaque.length > 0) {
+          const heldCount = yield* leadContent.value.holdAddresses(
+            ownerId,
+            opaque,
+          )
+          if (heldCount < new Set(opaque).size) return false
+        }
         return true
       }).pipe(
         Effect.catch((failed) =>
@@ -315,7 +331,7 @@ export const folderHeadsLayer = Layer.effect(
             key: leadFolderHeadKey(input.folderId),
             expected: input.base,
             value: { entry: input.entry, kind: input.kind },
-            content: [...(input.content ?? [])],
+            content: [...allContentOf(input)],
             writtenAt: new Date(yield* Clock.currentTimeMillis).toISOString(),
           })
           .pipe(Effect.mapError(unreachable))
@@ -338,15 +354,23 @@ export const folderHeadsLayer = Layer.effect(
     ) =>
       Effect.gen(function* () {
         const owner = ownerOf(input.ownerPrincipal)
+        const allContent = allContentOf(input)
         const queued = queueObjectWrite(
           { sender, signer, author: clients.computer },
-          {
-            owner,
-            key: leadFolderHeadKey(input.folderId),
-            base: input.base,
-            value: { entry: input.entry, kind: input.kind },
-            ...(input.content === undefined ? {} : { content: input.content }),
-          },
+          allContent.length === 0
+            ? {
+                owner,
+                key: leadFolderHeadKey(input.folderId),
+                base: input.base,
+                value: { entry: input.entry, kind: input.kind },
+              }
+            : {
+                owner,
+                key: leadFolderHeadKey(input.folderId),
+                base: input.base,
+                value: { entry: input.entry, kind: input.kind },
+                content: allContent,
+              },
         ).pipe(
           Effect.catch((failed) =>
             Effect.logWarning(

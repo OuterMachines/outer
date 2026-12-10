@@ -37,6 +37,14 @@ import { deliverSpaceTreeJoins } from "#outer/spaces/designations"
 import { deliverSpaceResumes } from "#outer/spaces/space-resume"
 import { SPACE_ERASE_COMMAND } from "#outer/spaces/space-deleted-stream"
 import { deliverSpaceErasures } from "#outer/spaces/space-erase"
+import {
+  COLLECTIVE_SPACE_MOUNTS_COMMAND,
+  deliverCollectiveSpaceMounts,
+} from "#outer/collectives/collective-space-mounts"
+import {
+  deliverSpaceRulesSyncs,
+  SPACE_RULES_SYNC_COMMAND,
+} from "#outer/spaces/space-rules-object"
 import { PersonAccountCustody } from "#outer/plugins/person-account-custody"
 import { FleetSpaceCredentialAuthority } from "#outer/fleet/space-credential-authority"
 import { openAccountCustodyDue } from "#outer/plugins/account-changes"
@@ -183,6 +191,8 @@ function reconcileCommandDelivery() {
       attempt(SPACE_RESUME_COMMAND, deliverSpaceResumes()),
       attempt(SPACE_TREE_JOINS_COMMAND, deliverSpaceTreeJoins()),
       attempt(SPACE_ERASE_COMMAND, deliverSpaceErasures()),
+      attempt(SPACE_RULES_SYNC_COMMAND, deliverSpaceRulesSyncs()),
+      attempt(COLLECTIVE_SPACE_MOUNTS_COMMAND, deliverCollectiveSpaceMounts()),
     ]
     const consulted = queued === null ? null : new ConsultedOutboxKinds(queued)
     const delivered = yield* Effect.all(deliveries, {
@@ -216,6 +226,7 @@ const COMMAND_DELIVERY_TABLES = [
   "outer_paired_computers",
   "outer_plugin_accounts",
   "outer_plugin_account_removals",
+  "outer_user_spaces",
 ]
 
 export function startCommandDelivery() {

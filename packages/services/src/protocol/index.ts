@@ -200,6 +200,8 @@ export type ProtocolProviderRuntimePackHostControl = {
     readonly args: ReadonlyArray<string>
     readonly workingDirectory?: string
     readonly environment: Readonly<Record<string, string>>
+    readonly credentialBindings?: ReadonlyArray<ProtocolProviderRuntimePackCredentialBinding>
+    readonly sandbox?: ProtocolProviderRuntimePackSandbox
     readonly timeoutMs?: number
   }) => Promise<{ readonly sessionId: string; readonly processId: number }>
   readonly writeSession?: (input: {

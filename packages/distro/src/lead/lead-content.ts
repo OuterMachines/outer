@@ -66,6 +66,10 @@ type LeadContentApi = {
     owner: string,
     version: { readonly root: string; readonly parent: Option.Option<string> },
   ) => Effect.Effect<number, LeadContentError>
+  readonly holdAddresses: (
+    owner: string,
+    addresses: ReadonlyArray<LeadContentAddress>,
+  ) => Effect.Effect<number, LeadContentError>
   readonly keepMany: (
     owner: string,
     contents: ReadonlyArray<{
@@ -929,6 +933,37 @@ export const leadContentLayer = Layer.effect(
           failed("The lead could not hold a Folder version for its owner."),
         ),
       )
+    const holdAddresses = (
+      owner: string,
+      addresses: ReadonlyArray<LeadContentAddress>,
+    ) =>
+      Effect.gen(function* () {
+        const unique = [...new Set(addresses)]
+        if (unique.length === 0) return 0
+        const held: Array<LeadContentAddress> = []
+        for (const address of unique) {
+          if (Option.isSome(yield* presentSize(address))) held.push(address)
+        }
+        if (held.length === 0) return 0
+        yield* withSqliteTransaction(
+          Effect.forEach(
+            chunksOfAddresses(held),
+            (chunk) =>
+              database.db
+                .insert(outerLeadContentHolders)
+                .values(chunk.map((address) => ({ owner, address })))
+                .onConflictDoNothing()
+                .run(),
+            { discard: true },
+          ),
+          database,
+        )
+        return held.length
+      }).pipe(
+        Effect.mapError(
+          failed("The lead could not hold Folder content for its owner."),
+        ),
+      )
     const dropStaleUploads = Effect.gen(function* () {
       const root = path.join(folder, "uploads")
       if (!(yield* fs.exists(root))) return
@@ -1087,6 +1122,7 @@ export const leadContentLayer = Layer.effect(
       journalTook,
       adopt,
       holdVersion,
+      holdAddresses,
       keepMany,
       letGoOf,
       carryLabels,

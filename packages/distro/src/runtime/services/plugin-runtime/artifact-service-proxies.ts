@@ -44,6 +44,17 @@ import {
   RuntimeImageService,
 } from "@outer/services/image"
 import {
+  type RuntimePasswordSourceListInput,
+  type RuntimePasswordSourceListResult,
+  type RuntimePasswordSourceOpenInput,
+  type RuntimePasswordSourceOpenResult,
+  type RuntimePasswordSourceSaveInput,
+  type RuntimePasswordSourceSaveResult,
+  RuntimePasswordSourceService,
+  type RuntimePasswordSourceStatusInput,
+  type RuntimePasswordSourceStatusResult,
+} from "@outer/services/password-source"
+import {
   Clock,
   Effect,
   Fiber,
@@ -614,6 +625,7 @@ type ArtifactProviderCallInput<R = never> = {
     | "workspace"
     | "transcription"
     | "image"
+    | "passwordSource"
     | "processor"
     | "evidenceSearchProvider"
     | "managedApp"
@@ -1591,6 +1603,65 @@ export function artifactImageRuntime(input: {
               },
             )
           }),
+        ),
+    })
+  })
+}
+
+export function artifactPasswordSourceRuntime(input: {
+  readonly source: GatewayPluginArtifactRuntimeSource
+  readonly personId: string
+  readonly spaceId: string
+  readonly passwordSourceId: string
+}) {
+  return Effect.gen(function* () {
+    const host = yield* PluginArtifactHost
+    const runtimeLogger = yield* PluginRuntimeLogger
+    const scopeKey = pluginArtifactScopeKey({
+      scope: "user",
+      personId: input.personId,
+    })
+    const context = yield* buildArtifactServiceContext({
+      source: input.source,
+      personId: input.personId,
+      spaceId: input.spaceId,
+    })
+    const invoke = <A>(
+      operation: string,
+      serviceInput:
+        | RuntimePasswordSourceStatusInput
+        | RuntimePasswordSourceListInput
+        | RuntimePasswordSourceOpenInput
+        | RuntimePasswordSourceSaveInput,
+    ) =>
+      callArtifactProvider<A>({
+        host,
+        source: input.source,
+        scopeKey,
+        kind: "passwordSource",
+        providerId: input.passwordSourceId,
+        operation,
+        serviceInput,
+        executionBoundary: "declared",
+        context,
+        runtimeLogger,
+      })
+    return RuntimePasswordSourceService.of({
+      status: (serviceInput) =>
+        Effect.runPromise(
+          invoke<RuntimePasswordSourceStatusResult>("status", serviceInput),
+        ),
+      list: (serviceInput) =>
+        Effect.runPromise(
+          invoke<RuntimePasswordSourceListResult>("list", serviceInput),
+        ),
+      open: (serviceInput) =>
+        Effect.runPromise(
+          invoke<RuntimePasswordSourceOpenResult>("open", serviceInput),
+        ),
+      save: (serviceInput) =>
+        Effect.runPromise(
+          invoke<RuntimePasswordSourceSaveResult>("save", serviceInput),
         ),
     })
   })

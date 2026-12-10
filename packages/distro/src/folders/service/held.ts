@@ -176,6 +176,7 @@ export function makeFolderRuntimeHeld(scope: FolderRuntimeVersionsScope) {
     versionChangedPaths,
     commitTaskFiles,
     sealTaskCopies: sealWorkingCopies,
+    captureRemoteFolder,
   } = scope
 
   const recorded = <A, E>(effect: Effect.Effect<A, E, SqliteGatewayDatabase>) =>
@@ -245,6 +246,7 @@ export function makeFolderRuntimeHeld(scope: FolderRuntimeVersionsScope) {
           path: here,
         }
       }
+      yield* captureRemoteFolder(folderId)
       const head = yield* repository.head(actor, folderId)
       return {
         versionId: head.ref.versionId,

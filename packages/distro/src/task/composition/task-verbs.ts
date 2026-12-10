@@ -6526,17 +6526,25 @@ function taskFilesAction(
         return answer
       }
       case "pull": {
-        yield* picked(["resolve", "options"])
+        yield* picked(["resolve", "options", "folders"])
         const line = yield* pullLineOf(args.action, args.options)
         if (deps.pull === undefined)
           return yield* refusal(
             "Pulling into a Task's copy is unavailable here.",
           )
+        const folderIds =
+          args.folders === undefined || args.folders === "all"
+            ? undefined
+            : yield* branchFolderIds(
+                yield* ownView(deps, invocation),
+                args.folders,
+              )
         const answer = yield* pullTaskFiles(
           deps.pull,
           invocation,
           args.resolve ?? [],
           line,
+          folderIds,
         )
         if (deps.places !== undefined)
           yield* deps.places.copyChanged(invocation.task.taskId)

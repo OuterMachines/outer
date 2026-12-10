@@ -32,10 +32,12 @@ import {
   DesktopFolderChoiceSchema,
   DesktopPathRevealResultSchema,
   DesktopCurrentLocationSchema,
+  DesktopTouchIdResultSchema,
   desktopShellCurrentLocationChannel,
   desktopShellOpenLocationSettingsChannel,
   desktopShellPathExistsChannel,
   desktopShellRevealPathChannel,
+  desktopShellVerifyTouchIdChannel,
   desktopShellConnectOuterChannel,
   desktopShellOuterConnectionStatusChannel,
   desktopShellSuggestedOuterAddressChannel,
@@ -312,6 +314,10 @@ export const desktopShellBridge: DesktopShellBridge = {
   openLocationSettings: async () => {
     await ipcRenderer.invoke(desktopShellOpenLocationSettingsChannel)
   },
+  verifyTouchId: async (reason: string) =>
+    Schema.decodeUnknownSync(DesktopTouchIdResultSchema)(
+      await ipcRenderer.invoke(desktopShellVerifyTouchIdChannel, reason),
+    ),
   pathReveal: {
     label: pathRevealLabel(),
     exists: async (path: string) =>

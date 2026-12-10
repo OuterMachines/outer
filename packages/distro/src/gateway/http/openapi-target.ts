@@ -628,6 +628,113 @@ const spaceFolderPaths = {
       },
     },
   },
+  "/gateway/v1/internal/space-folders/mirrors": {
+    get: {
+      tags: ["space folders"],
+      operationId: "spaceFolders.mirrors.list",
+      summary: "List synced local folders across your computers",
+      parameters: [optionalQueryParameter("folderId", "Optional Folder id.")],
+      responses: {
+        "200": requiredJsonResponse(
+          "Synced folders across paired computers",
+          schemaRef("InternalFolderMirrorsListResponse"),
+        ),
+        ...errorResponses,
+      },
+    },
+  },
+  "/gateway/v1/internal/space-folders/mirrors/inspect": {
+    post: {
+      tags: ["space folders"],
+      operationId: "spaceFolders.mirrors.inspect",
+      summary:
+        "Preflight-check a local path on this or another paired computer",
+      requestBody: jsonRequestBody(schemaRef("FolderMirrorInspectInput")),
+      responses: {
+        "200": requiredJsonResponse(
+          "Preflight inspection result",
+          schemaRef("InternalFolderMirrorInspectResponse"),
+        ),
+        ...errorResponses,
+      },
+    },
+  },
+  "/gateway/v1/internal/space-folders/mirrors/bind": {
+    post: {
+      tags: ["space folders"],
+      operationId: "spaceFolders.mirrors.bind",
+      summary:
+        "Sync a Folder to a local path on this or another paired computer",
+      requestBody: jsonRequestBody(schemaRef("FolderMirrorBindInput")),
+      responses: {
+        "200": requiredJsonResponse(
+          "Bound local mirror",
+          schemaRef("InternalFolderMirrorBindResponse"),
+        ),
+        ...errorResponses,
+      },
+    },
+  },
+  "/gateway/v1/internal/space-folders/mirrors/unbind": {
+    post: {
+      tags: ["space folders"],
+      operationId: "spaceFolders.mirrors.unbind",
+      summary: "Stop syncing a Folder to disk without deleting local files",
+      requestBody: jsonRequestBody(schemaRef("FolderMirrorUnbindInput")),
+      responses: {
+        "200": requiredJsonResponse(
+          "Unbind result",
+          schemaRef("InternalFolderMirrorUnbindResponse"),
+        ),
+        ...errorResponses,
+      },
+    },
+  },
+  "/gateway/v1/internal/space-folders/mirrors/update": {
+    post: {
+      tags: ["space folders"],
+      operationId: "spaceFolders.mirrors.update",
+      summary: "Pause, resume, or change sync settings on a local mirror",
+      requestBody: jsonRequestBody(schemaRef("FolderMirrorUpdateInput")),
+      responses: {
+        "200": requiredJsonResponse(
+          "Updated local mirror",
+          schemaRef("InternalFolderMirrorUpdateResponse"),
+        ),
+        ...errorResponses,
+      },
+    },
+  },
+  "/gateway/v1/internal/space-folders/mirrors/sync": {
+    post: {
+      tags: ["space folders"],
+      operationId: "spaceFolders.mirrors.sync",
+      summary: "Trigger an immediate sync for a local mirror",
+      requestBody: jsonRequestBody(schemaRef("FolderMirrorSyncInput")),
+      responses: {
+        "200": requiredJsonResponse(
+          "Synced local mirror state",
+          schemaRef("InternalFolderMirrorSyncResponse"),
+        ),
+        ...errorResponses,
+      },
+    },
+  },
+  "/gateway/v1/internal/space-folders/authority": {
+    post: {
+      tags: ["space folders"],
+      operationId: "spaceFolders.setAuthority",
+      summary: "Convert a Folder between Synced (Lead) and Direct modes",
+      requestBody: jsonRequestBody(schemaRef("FolderAuthoritySetInput")),
+      responses: {
+        "200": requiredJsonResponse(
+          "Updated Folder authority and local mirror",
+          schemaRef("InternalFolderAuthoritySetResponse"),
+        ),
+        ...errorResponses,
+      },
+    },
+  },
   "/gateway/v1/internal/space-folders/attach": {
     post: {
       tags: ["space folders"],

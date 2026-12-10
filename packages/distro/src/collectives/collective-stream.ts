@@ -48,6 +48,8 @@ import {
   outerCollectivePolicies,
 } from "#outer/database/collective-context-schema"
 import { readContextIdentity } from "#outer/database/context-identity-repository"
+import { COLLECTIVE_SPACE_MOUNTS_COMMAND } from "#outer/collectives/collective-space-mounts"
+import { enqueueCommand } from "#outer/journal/command-outbox"
 import {
   journalPersistence,
   journalRefusal,
@@ -535,6 +537,31 @@ export const collectiveInviteAnsweredKind = defineCollectiveKind({
         )
       return yield* Effect.void
     }),
+  admitted: ({ entry, value, database }) =>
+    Effect.gen(function* () {
+      if (value.answer !== "accepted") return
+      const collective = yield* collectiveOf(entry)
+      const actor = yield* entryPerson(entry)
+      yield* enqueueCommand(database, {
+        commandId: `${COLLECTIVE_SPACE_MOUNTS_COMMAND}:${entry.entryId}`,
+        kind: COLLECTIVE_SPACE_MOUNTS_COMMAND,
+        sourceEntryId: entry.entryId,
+        sourceTaskId: null,
+        target: `${collective.collectiveContextId}:${actor.contextIdentityId}`,
+        payload: {
+          action: "mount_member",
+          collectiveContextId: collective.collectiveContextId,
+          personId: actor.contextIdentityId,
+          createdAt: entry.authoredAt,
+        },
+      }).pipe(
+        Effect.mapError(
+          journalPersistence(
+            "Mounting the collective's Spaces for its accepted member could not be queued.",
+          ),
+        ),
+      )
+    }),
   resetFold: resetCollectiveFolds,
 })
 
@@ -568,6 +595,29 @@ export const collectivePersonSetKind = defineCollectiveKind({
         record: value.record,
         keep: true,
       })
+    }),
+  admitted: ({ entry, value, database }) =>
+    Effect.gen(function* () {
+      if (value.record.role !== null) return
+      const collective = yield* collectiveOf(entry)
+      yield* enqueueCommand(database, {
+        commandId: `${COLLECTIVE_SPACE_MOUNTS_COMMAND}:${entry.entryId}`,
+        kind: COLLECTIVE_SPACE_MOUNTS_COMMAND,
+        sourceEntryId: entry.entryId,
+        sourceTaskId: null,
+        target: `${collective.collectiveContextId}:${value.record.person.contextIdentityId}`,
+        payload: {
+          action: "unmount",
+          collectiveContextId: collective.collectiveContextId,
+          personId: value.record.person.contextIdentityId,
+        },
+      }).pipe(
+        Effect.mapError(
+          journalPersistence(
+            "Unmounting the collective's Spaces for a removed member could not be queued.",
+          ),
+        ),
+      )
     }),
   resetFold: resetCollectiveFolds,
 })
@@ -647,6 +697,29 @@ export const collectiveSpaceCreatedKind = defineCollectiveKind({
   summary: ({ value }) =>
     `Created the Space ${value.spaceId} for the collective.`,
   fold: ({ entry, database }) => actingAdmin({ database, entry }),
+  admitted: ({ entry, value, database }) =>
+    Effect.gen(function* () {
+      const collective = yield* collectiveOf(entry)
+      yield* enqueueCommand(database, {
+        commandId: `${COLLECTIVE_SPACE_MOUNTS_COMMAND}:${entry.entryId}`,
+        kind: COLLECTIVE_SPACE_MOUNTS_COMMAND,
+        sourceEntryId: entry.entryId,
+        sourceTaskId: null,
+        target: value.spaceId,
+        payload: {
+          action: "mount",
+          collectiveContextId: collective.collectiveContextId,
+          spaceId: value.spaceId,
+          createdAt: entry.authoredAt,
+        },
+      }).pipe(
+        Effect.mapError(
+          journalPersistence(
+            "Mounting the new collective Space for local members could not be queued.",
+          ),
+        ),
+      )
+    }),
   resetFold: () => Effect.void,
 })
 

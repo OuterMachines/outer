@@ -3,7 +3,6 @@ import https from "node:https"
 import net from "node:net"
 import type { Duplex } from "node:stream"
 import tls from "node:tls"
-import { Redacted } from "effect"
 import {
   egressCallMeter,
   egressResponse,
@@ -19,7 +18,7 @@ import {
 import {
   type CarriedSecret,
   type SecretTable,
-  swappedHeaders,
+  swapRequestHeaders,
 } from "#visor/swap/secret-table"
 import { type SwapTarget, targetAuthority } from "#visor/swap/target"
 import type { TrustAuthority } from "#visor/swap/trust-authority"
@@ -206,14 +205,11 @@ const unlimitedBudget = (): InspectorBudget => ({
 })
 
 const credentialOf = (
-  carried: ReadonlyArray<CarriedSecret>,
   headers: Readonly<Record<string, string>>,
+  secrets: ReadonlyArray<string>,
 ): UpstreamCredential => ({
   headers,
-  secrets: [
-    ...carried.map(({ entry }) => Redacted.value(entry.secret)),
-    ...Object.values(headers),
-  ],
+  secrets,
 })
 
 export function makeSwapInspector(
@@ -739,10 +735,24 @@ export function makeSwapInspector(
         })
         return
       }
-      const credential = credentialOf(
+      const swapped = swapRequestHeaders({
+        method,
+        url,
+        headers: request.headers,
+        body: held?.body,
         carried,
-        swappedHeaders(request.headers, carried),
-      )
+      })
+      if (!swapped.ok) {
+        request.resume()
+        refuse(response, 403, swapped.refusal, swapped.message)
+        record({
+          ...base,
+          outcome: "credential_refused",
+          refusalReason: swapped.refusal,
+        })
+        return
+      }
+      const credential = credentialOf(swapped.headers, swapped.secrets)
       if (
         plain &&
         options.plainRelay !== undefined &&
@@ -902,11 +912,23 @@ export function makeSwapInspector(
         "secret_placeholder_upgrade_elsewhere",
         "credential_refused",
       )
+    let swappedUpgrade: ReturnType<typeof swapRequestHeaders> | undefined
+    if (offered === undefined && carried.length > 0) {
+      swappedUpgrade = swapRequestHeaders({
+        method,
+        url,
+        headers: request.headers,
+        body: undefined,
+        carried,
+      })
+      if (!swappedUpgrade.ok)
+        return refuseUpgrade(403, swappedUpgrade.refusal, "credential_refused")
+    }
     const credential =
       offered ??
-      (carried.length === 0
-        ? undefined
-        : credentialOf(carried, swappedHeaders(request.headers, carried)))
+      (swappedUpgrade !== undefined && swappedUpgrade.ok
+        ? credentialOf(swappedUpgrade.headers, swappedUpgrade.secrets)
+        : undefined)
     if (credential === undefined) {
       const uncredentialed =
         options.uncredentialedUpgradeRefusal?.(target) ?? null

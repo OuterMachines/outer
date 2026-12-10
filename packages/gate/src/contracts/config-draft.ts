@@ -301,6 +301,15 @@ const CONFIG_DRAFT_FORM_TABLE = {
           placeholder: "The folder's full path",
         },
         {
+          id: "sync_mode",
+          label: "Sync mode",
+          kind: "choice",
+          options: [
+            { value: "synced", label: "Synced across your computers" },
+            { value: "direct", label: "Direct on this computer only" },
+          ],
+        },
+        {
           id: "connection_type",
           label: "Saved connection type",
           kind: "choice",

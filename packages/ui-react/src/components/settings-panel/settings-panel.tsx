@@ -71,6 +71,11 @@ export function SettingsPanel({
       aria-label={label}
     >
       <header {...stylex.props(s0.header)}>
+        <span
+          {...stylex.props(s0.headerDragLayer)}
+          aria-hidden="true"
+          data-outer-window-drag-layer="settings-panel-header"
+        />
         {back !== undefined ? (
           <IconButton
             icon="back"

@@ -321,7 +321,15 @@ export {
 } from "#components/create-space-dialog/create-space-dialog"
 export {
   CreateFolderDialog,
+  type CreateFolderAuthority,
   type CreateFolderDraft,
   type CreateFolderField,
   type CreateFolderKind,
 } from "#components/create-folder-dialog/create-folder-dialog"
+export {
+  FolderSyncDialog,
+  type FolderSyncAuthority,
+  type FolderSyncInspection,
+  type FolderSyncState,
+  type SyncedComputerFolder,
+} from "#components/folder-sync-dialog/folder-sync-dialog"

@@ -335,6 +335,7 @@ const LEAD_GATE_IMPORTS: ReadonlyMap<string, ReadonlyArray<string>> = new Map<
     [
       "LEAD_HANDOFF_KEY",
       "LeadHandoffSchema",
+      "leadComputerOfStatusKey",
       "leadComputerStatusKey",
       "LEAD_CONNECTION_KEY_PREFIX",
       "LEAD_HOLDER_GRACE_MS",
@@ -355,6 +356,7 @@ const LEAD_GATE_IMPORTS: ReadonlyMap<string, ReadonlyArray<string>> = new Map<
       "leadJsonDepthWithin",
       "leadOwnerId",
       "leadSignedText",
+      "leadSpaceOfRulesKey",
       "leadSpaceRulesKey",
       "leadTaskHolderKey",
       "leadTaskOfHolderKey",
@@ -443,9 +445,9 @@ const WRITERS: ReadonlyMap<Schema.Top, WrittenBy> = new Map<
   [
     LeadClear.LeadSpaceRulesClearSchema,
     {
-      writtenIn: `${DISTRO}src/spaces/space-rules-object.ts`,
-      writes: "access: { owner, members: members.flatMap(memberOf) }",
-      why: "a Space's rules are written as a typed object, not through a schema",
+      writers: [
+        ["LeadSpaceRulesValueSchema", LeadContract.LeadSpaceRulesValueSchema],
+      ],
     },
   ],
   [
@@ -1017,6 +1019,22 @@ const program = Effect.gen(function* () {
     if (!text.includes(writes))
       findings.push(
         `${where}: WRITERS says ${file} writes ${writes}, which it no longer does; compare what it writes with what the lead reads.`,
+      )
+  }
+  const leadServiceText = yield* fs.readFileString(
+    path.join(repoRoot, `${DISTRO}src/lead/lead-service.ts`),
+  )
+  const leadServiceDecoded = new Set(
+    [...leadServiceText.matchAll(SCHEMA_DECODE)].map((match) => match[2] ?? ""),
+  )
+  for (const entry of LeadClear.LEAD_CLEAR_VALUES) {
+    if (entry.on !== "write") continue
+    const schemaName = Object.entries(LeadClear).find(
+      ([, value]) => value === entry.schema,
+    )?.[0]
+    if (schemaName === undefined || !leadServiceDecoded.has(schemaName))
+      findings.push(
+        `${entry.where}: write-key clear schema ${schemaName ?? "(unnamed)"} is not decoded in ${DISTRO}src/lead/lead-service.ts; every clear write key must be schema-validated by the lead.`,
       )
   }
   const extractable = listedEnvelopePaths()

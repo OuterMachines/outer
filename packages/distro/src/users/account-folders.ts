@@ -39,8 +39,12 @@ import {
   Ref,
   Schedule,
   Schema,
+  type Types,
 } from "effect"
-import { outerAccountFolderPreparations } from "#outer/database/space-folder-schema"
+import {
+  outerAccountFolderPreparations,
+  outerSpaceFolders,
+} from "#outer/database/space-folder-schema"
 import { providerCouldNotRun } from "#outer/folders/kind-registry"
 import { durableIdentityDigest } from "#outer/crypto/hash"
 import { SpaceFolderRepository } from "#outer/folders/repository"
@@ -198,11 +202,13 @@ const decodeDefinition = Schema.decodeUnknownEffect(
 function accountFolderIdOf(input: {
   readonly owner: ContextIdentityRef
   readonly definition: PreparedDefinition
+  readonly attempt?: number | undefined
 }) {
   const { attachTo: _, ...identity } = input.definition
-  return durableIdentityDigest("account-folder-create.v1", [
-    canonicalJson({ owner: input.owner, definition: identity }),
-  ]).pipe(
+  const parts = [canonicalJson({ owner: input.owner, definition: identity })]
+  if (input.attempt !== undefined && input.attempt > 0)
+    parts.push(String(input.attempt))
+  return durableIdentityDigest("account-folder-create.v1", parts).pipe(
     Effect.flatMap((digest) =>
       Schema.decodeUnknownEffect(SpaceFolderIdSchema)(
         `folder:account:${digest}`,
@@ -445,15 +451,14 @@ export const makeAccountFolders = Effect.gen(function* () {
       const registration = yield* Schema.decodeUnknownEffect(
         SpaceFolderRegistrationInputSchema,
       )({ ...definition, descriptor, spaceId: accountSpaceId })
-      yield* runtime.register(
-        input.owner,
-        registration,
-        source !== undefined
-          ? { folderId: input.folderId, source }
-          : uploaded !== undefined
-            ? { folderId: input.folderId, folder: uploaded }
-            : { folderId: input.folderId },
-      )
+      const registerOptions: Types.Mutable<
+        NonNullable<Parameters<typeof runtime.register>[2]>
+      > = { folderId: input.folderId }
+      if (source !== undefined) registerOptions.source = source
+      if (uploaded !== undefined) registerOptions.folder = uploaded
+      if (definition.authority !== undefined)
+        registerOptions.authority = definition.authority
+      yield* runtime.register(input.owner, registration, registerOptions)
       yield* Effect.forEach(
         attachTo ?? [],
         (spaceId) =>
@@ -557,6 +562,26 @@ export const makeAccountFolders = Effect.gen(function* () {
       ),
     )
 
+  const nextAccountFolderId = (input: {
+    readonly owner: ContextIdentityRef
+    readonly definition: PreparedDefinition
+  }) =>
+    Effect.gen(function* () {
+      for (let attempt = 0; ; attempt += 1) {
+        const folderId = yield* accountFolderIdOf({
+          ...input,
+          attempt,
+        }).pipe(Effect.provideService(Crypto.Crypto, crypto))
+        const existing = yield* db
+          .select({ folderId: outerSpaceFolders.folderId })
+          .from(outerSpaceFolders)
+          .where(eq(outerSpaceFolders.folderId, folderId))
+          .get()
+          .pipe(Effect.mapError(storeRefused))
+        if (existing === undefined) return folderId
+      }
+    })
+
   const create = (input: {
     readonly owner: ContextIdentityRef
     readonly definition: PreparedDefinition
@@ -582,9 +607,7 @@ export const makeAccountFolders = Effect.gen(function* () {
         return yield* new AccountFolderRefused({
           message: `You already have a folder named ${taken.displayName}. Choose another name.`,
         })
-      const folderId = yield* accountFolderIdOf(input).pipe(
-        Effect.provideService(Crypto.Crypto, crypto),
-      )
+      const folderId = yield* nextAccountFolderId(input)
       const fiber = yield* prepare({
         owner: input.owner,
         folderId,

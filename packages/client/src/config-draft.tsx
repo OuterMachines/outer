@@ -928,6 +928,7 @@ const folderDraftCurrent = (input: {
 }) => {
   const present = [
     ["source", input.source],
+    ["sync_mode", "synced"],
     ["connection_type", "app_connection"],
     ["computer", input.computer],
     ["name", input.name],
@@ -2132,7 +2133,7 @@ function ConfigDraftEditor({
   const credentialFields = new Set(["connection_type", "connection"])
   const folderFields = new Set(
     form.fields.some((field) => field.id === "source")
-      ? ["computer", "folder"]
+      ? ["computer", "folder", "sync_mode"]
       : [],
   )
   const uploadable =

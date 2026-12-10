@@ -16,11 +16,14 @@ import {
 import { Cause, Effect, Option, Ref, Schema } from "effect"
 import { FileSystem } from "effect/FileSystem"
 import { Path } from "effect/Path"
+import { inArray } from "drizzle-orm"
+import { outerSpaceFolders } from "#outer/database/space-folder-schema"
 import {
   type EditCopy,
   type EditCopyBase,
   liveCopiesOf,
   recordCopyFetched,
+  retireCopies,
 } from "#outer/folders/copy-on-edit/copies"
 import {
   planPull,
@@ -201,6 +204,7 @@ export function makeFolderRuntimePulls(
     copyBases,
     custodyPath,
     ownerFolders,
+    captureRemoteFolder,
     folderVersionTree,
     versionChangedPaths,
     workspaceRootForComputer,
@@ -235,25 +239,78 @@ export function makeFolderRuntimePulls(
       Effect.orElseSucceed(() => Option.none<ReadonlyArray<string>>()),
     )
 
-  const hereCopies = (taskId: string) =>
-    liveCopiesOf(taskId).pipe(
-      Effect.provideService(SqliteGatewayDatabase, database),
-      Effect.mapError((cause) =>
-        runtimeError(
-          "folder_missing",
-          "The Task's copies could not be read.",
-          undefined,
-          cause,
+  const hereCopies = (taskId: string, folderIds?: ReadonlyArray<string>) =>
+    Effect.gen(function* () {
+      const requested = folderIds === undefined ? undefined : new Set(folderIds)
+      const copies = (yield* liveCopiesOf(taskId).pipe(
+        Effect.provideService(SqliteGatewayDatabase, database),
+        Effect.mapError((cause) =>
+          runtimeError(
+            "folder_missing",
+            "The Task's copies could not be read.",
+            undefined,
+            cause,
+          ),
         ),
-      ),
-      Effect.map((copies) =>
-        copies.filter(
-          (copy) =>
-            copy.scope === "task" &&
-            copy.computerId === localComputer.computerId,
-        ),
-      ),
-    )
+      )).filter(
+        (copy) =>
+          copy.scope === "task" &&
+          copy.computerId === localComputer.computerId &&
+          (requested === undefined || requested.has(copy.folderId)),
+      )
+      if (copies.length === 0) return copies
+      const uniqueFolderIds = [...new Set(copies.map((copy) => copy.folderId))]
+      const rows = yield* database.db
+        .select({
+          folderId: outerSpaceFolders.folderId,
+          status: outerSpaceFolders.status,
+        })
+        .from(outerSpaceFolders)
+        .where(inArray(outerSpaceFolders.folderId, uniqueFolderIds))
+        .all()
+        .pipe(
+          Effect.mapError((cause) =>
+            runtimeError(
+              "folder_missing",
+              "The Folders of the Task's copies could not be read.",
+              undefined,
+              cause,
+            ),
+          ),
+        )
+      const active = new Set(
+        rows
+          .filter((row) => row.status === "active")
+          .map((row) => row.folderId),
+      )
+      const retired = copies.filter((copy) => !active.has(copy.folderId))
+      if (retired.length > 0) {
+        yield* retireCopies({
+          where: {
+            kind: "copies",
+            copyIds: retired.map((copy) => copy.copyId),
+          },
+          at: new Date().toISOString(),
+        }).pipe(
+          Effect.provideService(SqliteGatewayDatabase, database),
+          Effect.catch((cause) =>
+            Effect.logWarning(
+              "Live edit copies of revoked Folders could not be retired before reading copies.",
+              { taskId, copyIds: retired.map((copy) => copy.copyId), cause },
+            ),
+          ),
+        )
+        yield* Effect.logInfo(
+          "Retired live edit copies whose Space Folders are no longer active.",
+          {
+            code: "revoked_folder_copies_retired",
+            taskId,
+            folderIds: [...new Set(retired.map((copy) => copy.folderId))],
+          },
+        )
+      }
+      return copies.filter((copy) => active.has(copy.folderId))
+    })
 
   const opened = (copy: EditCopy) =>
     Effect.gen(function* () {
@@ -267,16 +324,15 @@ export function makeFolderRuntimePulls(
     })
 
   const synced = (folderId: SpaceFolder["folderId"]) =>
-    ownerFolders
-      .syncFolderById(folderId)
-      .pipe(
-        Effect.catch((cause) =>
-          Effect.logInfo(
-            "The Space's folder on this computer was not read before the pull; the pull takes its last recorded version.",
-            { folderId, message: cause.message },
-          ),
+    ownerFolders.syncFolderById(folderId).pipe(
+      Effect.catch((cause) =>
+        Effect.logInfo(
+          "The Space's folder on this computer was not read before the pull; the pull takes its last recorded version.",
+          { folderId, message: cause.message },
         ),
-      )
+      ),
+      Effect.andThen(captureRemoteFolder(folderId)),
+    )
 
   const fetchedFolder = (input: {
     readonly copy: EditCopy
@@ -471,6 +527,16 @@ export function makeFolderRuntimePulls(
         const copy = aside.copy
         const actor = yield* repository.ownerForFolder(folderId)
         const folder: SpaceFolder = yield* repository.get(actor, folderId)
+        if (folder.status !== "active") {
+          yield* retireCopies({
+            where: { kind: "copies", copyIds: [copy.copyId] },
+            at: new Date().toISOString(),
+          }).pipe(
+            Effect.provideService(SqliteGatewayDatabase, database),
+            Effect.ignore,
+          )
+          return null
+        }
         if (input.line !== undefined)
           return yield* pullLine({
             copy,
@@ -749,19 +815,20 @@ export function makeFolderRuntimePulls(
 
   const pullTaskCopy = (input: {
     readonly taskId: string
+    readonly folderIds?: ReadonlyArray<string> | undefined
     readonly resolutions: ReadonlyArray<TaskCopyPullResolution>
     readonly line?: TaskCopyPullLine | undefined
     readonly heads?: TaskPullHeads | undefined
   }) =>
     Effect.gen(function* () {
-      const copies = yield* hereCopies(input.taskId)
+      const copies = yield* hereCopies(input.taskId, input.folderIds)
       const resolutions = new Map(
         input.resolutions.map((resolution) => [
           resolution.path,
           resolution.take,
         ]),
       )
-      return yield* Effect.forEach(copies, (copy) =>
+      const pulled = yield* Effect.forEach(copies, (copy) =>
         underCopyLock(copy, (now) =>
           pullCopy({
             copy: now,
@@ -799,6 +866,9 @@ export function makeFolderRuntimePulls(
                 ),
           ),
         ),
+      )
+      return pulled.filter(
+        (folderPath): folderPath is TaskCopyPulled => folderPath !== null,
       )
     })
 

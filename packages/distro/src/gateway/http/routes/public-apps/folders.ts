@@ -4,11 +4,12 @@ import { ACCOUNT_FOLDERS_PATH } from "@outer/gate/contracts/account-settings"
 import {
   AppFolderCommandSchema,
   AppFolderCreateInputSchema,
+  type AppFolderEntrySchema,
   AppFoldersSnapshotSchema,
 } from "@outer/gate/contracts/app-management"
 import { personRef } from "@outer/gate/contracts/context-identity"
 import { SpaceFolderService } from "@outer/gate/contracts/space-folders"
-import { Effect, Schema } from "effect"
+import { Effect, Schema, type Types } from "effect"
 import { decodeRequest } from "#outer/gateway/http/request-decode"
 import {
   badRequest,
@@ -86,7 +87,7 @@ function appFolderRoute(
             const folder = yield* folders.get(actor, entry.folderId)
             if (folder.status !== "active") return []
             const sharing = yield* folders.sharing(actor, entry.folderId)
-            return [
+            const appEntry: Types.Mutable<typeof AppFolderEntrySchema.Encoded> =
               {
                 folderId: entry.folderId,
                 displayName: entry.displayName,
@@ -98,8 +99,11 @@ function appFolderRoute(
                 spaceIds: sharing.attachments
                   .map((attachment) => attachment.spaceId)
                   .filter((spaceId) => auth.appSpaceIds?.includes(spaceId)),
-              },
-            ]
+              }
+            if (folder.authority !== undefined)
+              appEntry.authority = folder.authority
+            if (entry.source !== undefined) appEntry.source = entry.source
+            return [appEntry]
           }),
         { concurrency: 4 },
       )

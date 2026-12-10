@@ -32,6 +32,7 @@ import { makeTableReadCache } from "#outer/database/table-read-cache"
 import { PersonMembers } from "#outer/fleet/person-members"
 import { followFolderHeadObject } from "#outer/folders/folder-head-objects"
 import { storedJournalContentBytes } from "#outer/journal/content-transfer"
+import { isLeadBundleAddress } from "#outer/folders/lead-vcs-bundles"
 import { makeFolderPeerAccess } from "#outer/folders/folder-peer-access"
 import { openLeadFolderStore } from "#outer/lead/lead-folder-store"
 import {
@@ -388,22 +389,34 @@ export const leadContentHereLayer = Layer.effect(
             ])
             .pipe(Effect.mapError(storeFailed)),
         versionObjects: (root: string, from: Option.Option<string>) =>
-          (Option.isSome(from)
-            ? store.trees
-                .difference(from.value, root)
-                .pipe(
-                  Effect.map((listed) => [...listed.trees, ...listed.files]),
-                )
-            : store.trees
-                .objectsOf(root)
-                .pipe(
-                  Effect.map((listed) => [
-                    root,
-                    ...listed.trees,
-                    ...listed.files.keys(),
-                  ]),
-                )
-          ).pipe(Effect.mapError(storeFailed)),
+          isLeadBundleAddress(database, root).pipe(
+            Effect.flatMap((isBundle) => {
+              if (isBundle) {
+                const objects: ReadonlyArray<string> = [root]
+                return Effect.succeed(objects)
+              }
+              return (
+                Option.isSome(from)
+                  ? store.trees
+                      .difference(from.value, root)
+                      .pipe(
+                        Effect.map((listed) => [
+                          ...listed.trees,
+                          ...listed.files,
+                        ]),
+                      )
+                  : store.trees
+                      .objectsOf(root)
+                      .pipe(
+                        Effect.map((listed) => [
+                          root,
+                          ...listed.trees,
+                          ...listed.files.keys(),
+                        ]),
+                      )
+              ).pipe(Effect.mapError(storeFailed))
+            }),
+          ),
       })),
     })
   }),

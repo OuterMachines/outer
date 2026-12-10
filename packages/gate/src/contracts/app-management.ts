@@ -12,6 +12,8 @@ import {
   ComputerPairingOverviewSchema,
 } from "@outer/gate/contracts/computer-pairing"
 import {
+  FolderAuthoritySchema,
+  FolderCaptureSourceSchema,
   SpaceFolderAttachmentInputSchema,
   SpaceFolderKindListResultSchema,
   SpaceFolderRevocationInputSchema,
@@ -61,6 +63,8 @@ export const AppFolderEntrySchema = Schema.Struct({
   owned: Schema.Boolean,
   generation: Schema.Int,
   spaceIds: Schema.Array(Schema.String),
+  authority: Schema.optional(FolderAuthoritySchema),
+  source: Schema.optional(FolderCaptureSourceSchema),
   preparation: Schema.optional(
     Schema.Struct({
       state: Schema.Literals(["preparing", "failed"]),

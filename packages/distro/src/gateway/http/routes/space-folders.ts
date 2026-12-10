@@ -1,8 +1,15 @@
 import { personRef } from "@outer/gate/contracts/context-identity"
 import { forgetDetachedFolderPrewarm } from "#outer/spaces/detached-folder-prewarm"
 import { ConfigureFolderCredentialBindingInputSchema } from "@outer/gate/contracts/folder-credential-binding"
+import { FolderMirrors } from "#outer/folders/folder-mirrors"
 import { RepositoryRouteCredentialAuthority } from "#outer/folders/repository-route-grant-credentials"
 import {
+  FolderAuthoritySetInputSchema,
+  FolderMirrorBindInputSchema,
+  FolderMirrorInspectInputSchema,
+  FolderMirrorSyncInputSchema,
+  FolderMirrorUnbindInputSchema,
+  FolderMirrorUpdateInputSchema,
   IssueFolderFetchGrantInputSchema,
   FolderCustodyFetchInputSchema,
   FolderDiffArtifactInputSchema,
@@ -536,6 +543,127 @@ export const spaceFoldersOperations = {
             })(body),
           ),
           201,
+        )
+      }),
+    ),
+  "spaceFolders.mirrors.list": (input) =>
+    spaceFolderControl(input, (control) =>
+      Effect.gen(function* () {
+        const mirrors = yield* FolderMirrors
+        const rawFolderId = input.url.searchParams.get("folderId")
+        const folderId =
+          rawFolderId === null
+            ? undefined
+            : yield* decodeRequest(SpaceFolderIdSchema)(rawFolderId)
+        return ok(
+          input.request,
+          input.options,
+          yield* mirrors.list(
+            control.actor,
+            folderId === undefined ? {} : { folderId },
+          ),
+        )
+      }),
+    ),
+  "spaceFolders.mirrors.inspect": (input) =>
+    spaceFolderControl(input, (control) =>
+      Effect.gen(function* () {
+        const mirrors = yield* FolderMirrors
+        const body = yield* spaceFolderBody(input, control)
+        return ok(
+          input.request,
+          input.options,
+          yield* mirrors.inspect(
+            control.actor,
+            yield* decodeRequest(FolderMirrorInspectInputSchema, {
+              onExcessProperty: "error",
+            })(body),
+          ),
+        )
+      }),
+    ),
+  "spaceFolders.mirrors.bind": (input) =>
+    spaceFolderControl(input, (control) =>
+      Effect.gen(function* () {
+        const mirrors = yield* FolderMirrors
+        const body = yield* spaceFolderBody(input, control)
+        return ok(
+          input.request,
+          input.options,
+          yield* mirrors.bind(
+            control.actor,
+            yield* decodeRequest(FolderMirrorBindInputSchema, {
+              onExcessProperty: "error",
+            })(body),
+          ),
+        )
+      }),
+    ),
+  "spaceFolders.mirrors.unbind": (input) =>
+    spaceFolderControl(input, (control) =>
+      Effect.gen(function* () {
+        const mirrors = yield* FolderMirrors
+        const body = yield* spaceFolderBody(input, control)
+        return ok(
+          input.request,
+          input.options,
+          yield* mirrors.unbind(
+            control.actor,
+            yield* decodeRequest(FolderMirrorUnbindInputSchema, {
+              onExcessProperty: "error",
+            })(body),
+          ),
+        )
+      }),
+    ),
+  "spaceFolders.mirrors.update": (input) =>
+    spaceFolderControl(input, (control) =>
+      Effect.gen(function* () {
+        const mirrors = yield* FolderMirrors
+        const body = yield* spaceFolderBody(input, control)
+        return ok(
+          input.request,
+          input.options,
+          yield* mirrors.update(
+            control.actor,
+            yield* decodeRequest(FolderMirrorUpdateInputSchema, {
+              onExcessProperty: "error",
+            })(body),
+          ),
+        )
+      }),
+    ),
+  "spaceFolders.mirrors.sync": (input) =>
+    spaceFolderControl(input, (control) =>
+      Effect.gen(function* () {
+        const mirrors = yield* FolderMirrors
+        const body = yield* spaceFolderBody(input, control)
+        return ok(
+          input.request,
+          input.options,
+          yield* mirrors.sync(
+            control.actor,
+            yield* decodeRequest(FolderMirrorSyncInputSchema, {
+              onExcessProperty: "error",
+            })(body),
+          ),
+        )
+      }),
+    ),
+  "spaceFolders.setAuthority": (input) =>
+    spaceFolderControl(input, (control) =>
+      Effect.gen(function* () {
+        const mirrors = yield* FolderMirrors
+        const body = yield* spaceFolderBody(input, control)
+        return ok(
+          input.request,
+          input.options,
+          yield* mirrors.convertAuthority(
+            control.actor,
+            yield* decodeRequest(FolderAuthoritySetInputSchema, {
+              onExcessProperty: "error",
+            })(body),
+          ),
         )
       }),
     ),

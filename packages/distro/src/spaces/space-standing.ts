@@ -85,6 +85,37 @@ function activeMemberships(
   )
 }
 
+export function activeSpaceMembers(
+  database: SqliteGatewayDatabaseService,
+  spaceId: string,
+) {
+  return database.db
+    .select({
+      principalKind: outerSpaceCurrentMemberships.principalKind,
+      principalId: outerSpaceCurrentMemberships.principalId,
+    })
+    .from(outerSpaceCurrentMemberships)
+    .innerJoin(
+      outerSpaceMembershipRevisions,
+      eq(
+        outerSpaceMembershipRevisions.membershipRevisionId,
+        outerSpaceCurrentMemberships.membershipRevisionId,
+      ),
+    )
+    .where(
+      and(
+        eq(outerSpaceCurrentMemberships.spaceId, spaceId),
+        eq(outerSpaceMembershipRevisions.status, "active"),
+        isNull(outerSpaceMembershipRevisions.revokedAt),
+      ),
+    )
+    .orderBy(
+      outerSpaceCurrentMemberships.principalKind,
+      outerSpaceCurrentMemberships.principalId,
+    )
+    .all()
+}
+
 export function spaceOwnerOf(
   database: SqliteGatewayDatabaseService,
   spaceId: string,

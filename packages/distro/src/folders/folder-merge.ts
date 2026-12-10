@@ -1,3 +1,4 @@
+import { NativeManagedFileTreeKindMetadata } from "#outer/folders/kind-registry"
 import { folderComputerOf } from "#outer/folders/folder-computer"
 import { SqliteGatewayDatabase } from "@outer/gate-adapters/sqlite"
 import type { OwnerPrincipalRef } from "@outer/gate/contracts/owner-principal"
@@ -778,6 +779,10 @@ export const folderMergeLayer = Layer.effect(
                     ? ("proposal" as const)
                     : ("canonical" as const),
               }))
+        const leadBundles = new Map<
+          string,
+          import("@outer/gate/contracts/space-folders").FolderLeadBundleRef
+        >()
         const conflicts: Array<FolderMergeConflict> = []
         const changes: Array<
           Extract<
@@ -871,13 +876,32 @@ export const folderMergeLayer = Layer.effect(
           const folder = yield* folders
             .getTaskRegisteredFolder(actor, task.taskId, version.ref.folderId)
             .pipe(readingOnce)
+          if (
+            input.preview !== true &&
+            folder.authority?.kind === "lead" &&
+            folder.kindId !== NativeManagedFileTreeKindMetadata.kindId
+          ) {
+            const bundle = yield* runtime
+              .exportLeadBundle({
+                folder,
+                version: prepared,
+                parentVersionId: head.ref.versionId,
+              })
+              .pipe(Effect.withSpan("folder_merge.export_lead_bundle"))
+            leadBundles.set(prepared.ref.versionId, bundle)
+          }
+          const preparedForCommit = prepared
           const edited =
             input.preview === true ||
             (head.ref.versionId === original.versionId &&
-              prepared.ref.providerRefDigest === version.ref.providerRefDigest)
+              preparedForCommit.ref.providerRefDigest ===
+                version.ref.providerRefDigest)
               ? []
               : yield* runtime
-                  .uncommittedEdits({ before: head.ref, after: prepared.ref })
+                  .uncommittedEdits({
+                    before: head.ref,
+                    after: preparedForCommit.ref,
+                  })
                   .pipe(Effect.withSpan("folder_merge.uncommitted_edits"))
           if (edited.length > 0) {
             yield* runtime.discardMerge(actor, task.taskId, idempotencyKey)
@@ -889,7 +913,7 @@ export const folderMergeLayer = Layer.effect(
               (yield* runtime.mergedChangeSet(
                 folder,
                 head.ref,
-                prepared.ref,
+                preparedForCommit.ref,
                 change.copyId,
               ))
             changes.push({
@@ -933,14 +957,14 @@ export const folderMergeLayer = Layer.effect(
                 folderId: version.ref.folderId,
                 kindId: folder.kindId,
                 expectedHead: head.ref,
-                preparedVersion: prepared,
+                preparedVersion: preparedForCommit,
                 workspaceId: null,
                 preparationId: response.preparationId,
                 status: "prepared",
                 changeSet: {
                   folderId: version.ref.folderId,
                   previousVersionRef: head.ref,
-                  nextVersionRef: prepared.ref,
+                  nextVersionRef: preparedForCommit.ref,
                   ...(response.changeSet ?? {
                     changes: [],
                     textDiffs: [],
@@ -1029,6 +1053,7 @@ export const folderMergeLayer = Layer.effect(
                     },
                     items: durable.items,
                   }),
+                  leadBundles.size > 0 ? leadBundles : undefined,
                 )
                 .pipe(
                   Effect.provideService(FolderMergeAuthority, {

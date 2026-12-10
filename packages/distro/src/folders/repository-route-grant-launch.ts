@@ -87,7 +87,12 @@ type RepositoryRouteGrantLaunchRead = {
   readonly binding: WorkspaceLaunchBinding
   readonly folder: Pick<
     SpaceFolder,
-    "folderId" | "family" | "descriptor" | "credentialBinding" | "generation"
+    | "folderId"
+    | "family"
+    | "descriptor"
+    | "remotes"
+    | "credentialBinding"
+    | "generation"
   >
 }
 
@@ -256,7 +261,11 @@ function resolveRepositoryRouteGrantLaunchFolders(input: {
     for (const read of input.reads) {
       if (read.binding.kind !== "workspace") continue
       if (read.folder.family !== "materializable_file_tree") continue
-      const remote = repositoryRemoteFromDescriptor(read.folder.descriptor)
+      const remote =
+        repositoryRemoteFromDescriptor(read.folder.descriptor) ??
+        read.folder.remotes?.find((entry) => entry.name === "origin")?.url ??
+        read.folder.remotes?.[0]?.url ??
+        null
       if (remote === null) continue
       const folderId = String(read.folder.folderId)
       const credentialBinding = read.folder.credentialBinding

@@ -118,7 +118,7 @@ import { hostProcessEnvironment } from "#visor/shared/host-process"
 import {
   type CarriedSecret,
   DEFAULT_PLACEHOLDER_PREFIX,
-  type SecretEntry,
+  type HeaderSecretEntry,
 } from "#visor/swap/secret-table"
 import type { KeptTrustAuthority } from "#visor/swap/trust-authority"
 import {
@@ -2449,7 +2449,7 @@ export const makeVisor = (options: VisorOptions = {}) =>
                 `A placeholder of ${entry.info.id} is ${prefix} and 32 lowercase hex digits, as visor makes them, not ${decoded.placeholder}.`,
               ),
             )
-          const scoped: Types.Mutable<SecretEntry> = {
+          const scoped: Types.Mutable<HeaderSecretEntry> = {
             site: decoded.site,
             secret: Redacted.make(decoded.value),
           }

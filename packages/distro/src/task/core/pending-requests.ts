@@ -46,6 +46,7 @@ type RequestQuestion = {
 const HOLDER_LABELS = {
   space: "This Space's passwords",
   keychain: "My keychain",
+  external: "External password manager",
 } as const
 
 function passwordQuestion(payload: GatewayRecord, prompt: string) {

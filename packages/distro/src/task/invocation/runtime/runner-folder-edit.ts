@@ -397,6 +397,7 @@ export function taskFetch(input: {
 
 export function taskPull(input: {
   readonly taskId: string
+  readonly folderIds?: ReadonlyArray<string> | undefined
   readonly resolutions: ReadonlyArray<TaskCopyPullResolution>
   readonly line?: TaskCopyPullLine | undefined
 }) {
@@ -413,11 +414,12 @@ export function taskPull(input: {
     const runtime = yield* SpaceFolderRuntimeService
     const pulled = yield* runtime.pullTaskCopy({
       taskId: holderTaskId,
+      folderIds: input.folderIds,
       resolutions: input.resolutions,
       line: input.line,
       heads:
         input.line === undefined
-          ? yield* runtime.branchPullHeads(holderTaskId)
+          ? yield* runtime.branchPullHeads(holderTaskId, input.folderIds)
           : undefined,
     })
     const folderPaths = pulled.map(

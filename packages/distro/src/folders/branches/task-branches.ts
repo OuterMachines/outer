@@ -714,19 +714,21 @@ const makeTaskBranches = Effect.gen(function* () {
       return Option.none()
     }).pipe(Effect.withSpan("task_branch.head"))
 
-  const pullHeads: TaskBranchesApi["pullHeads"] = (taskId) =>
+  const pullHeads: TaskBranchesApi["pullHeads"] = (taskId, folderIds) =>
     Effect.gen(function* () {
       const here = yield* local.current().pipe(
         Effect.map((computer) => computer.computerId),
         Effect.mapError(asRefused("This computer could not be read.")),
       )
+      const requested = folderIds === undefined ? undefined : new Set(folderIds)
       const copies = (yield* stored(liveCopiesOf(taskId)).pipe(
         Effect.mapError(asRefused("The Task's copies could not be read.")),
       )).filter(
         (copy) =>
           copy.startedFrom !== null &&
           copy.scope === "task" &&
-          copy.computerId === here,
+          copy.computerId === here &&
+          (requested === undefined || requested.has(copy.folderId)),
       )
       const heads = new Map<string, TaskPullHead>()
       for (const copy of copies) {

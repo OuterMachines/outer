@@ -35,7 +35,16 @@ export const styles = stylex.create({
     height: 40,
     flexShrink: 0,
     paddingInline: 4,
+    position: "relative",
+    isolation: "isolate",
+  },
+  headerDragLayer: {
+    position: "absolute",
+    inset: 0,
+    zIndex: -1,
     WebkitAppRegion: "drag",
+    userSelect: "none",
+    pointerEvents: "none",
   },
   headerTitle: {
     flex: 1,

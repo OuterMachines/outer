@@ -9,6 +9,9 @@ import { Predicate, Result, Schema } from "effect"
 export const leadComputerStatusKey = (computerId: string) =>
   `computer/${computerId}/status`
 
+export const leadComputerFolderMirrorsKey = (computerId: string) =>
+  `computer/${computerId}/folder-mirrors`
+
 export const LEAD_PROTOCOL = 5
 export const LEAD_RECORD_SCHEMA = "lead-record.v1" as const
 export const LEAD_WRITE_SCHEMA = "lead-write.v1" as const
@@ -360,6 +363,59 @@ export type LeadHandoff = Schema.Schema.Type<typeof LeadHandoffSchema>
 
 export const leadSpaceRulesKey = (spaceId: string) => `space/${spaceId}/rules`
 
+const SPACE_RULES_KEY_PATTERN = /^space\/([^/]+)\/rules$/u
+
+export const leadSpaceOfRulesKey = (key: string) =>
+  SPACE_RULES_KEY_PATTERN.exec(key)?.[1]
+
+const COMPUTER_STATUS_KEY_PATTERN = /^computer\/([^/]+)\/status$/u
+
+export const leadComputerOfStatusKey = (key: string) =>
+  COMPUTER_STATUS_KEY_PATTERN.exec(key)?.[1]
+
+const COMPUTER_FOLDER_MIRRORS_KEY_PATTERN =
+  /^computer\/([^/]+)\/folder-mirrors$/u
+
+export const leadComputerOfFolderMirrorsKey = (key: string) =>
+  COMPUTER_FOLDER_MIRRORS_KEY_PATTERN.exec(key)?.[1]
+
+export const LeadComputerFolderMirrorEntrySchema = Schema.Struct({
+  folderId: Schema.String.check(Schema.isMinLength(1)),
+  localPath: Schema.String.check(Schema.isMinLength(1)),
+  syncPolicy: Schema.Literals(["auto", "paused"]),
+  syncState: Schema.Literals([
+    "in_sync",
+    "syncing",
+    "ahead_local",
+    "behind_lead",
+    "dirty_conflict",
+    "diverged_conflict",
+    "missing_path",
+    "paused",
+    "error",
+  ]),
+  stateDetail: Schema.NullOr(Schema.String),
+  conflictPaths: Schema.Array(Schema.String),
+  lastSyncedVersionId: Schema.NullOr(Schema.String),
+  lastSyncedAt: Schema.NullOr(Schema.String),
+  updatedAt: Schema.String,
+})
+export type LeadComputerFolderMirrorEntry = Schema.Schema.Type<
+  typeof LeadComputerFolderMirrorEntrySchema
+>
+
+export const LeadComputerFolderMirrorsSchema = Schema.Struct({
+  computerId: ComputerIdSchema,
+  mirrors: Schema.Array(LeadComputerFolderMirrorEntrySchema),
+  updatedAt: Schema.String,
+}).annotate({
+  description:
+    "Read-only status summary of local disk folders synced by one computer, written exclusively by that computer.",
+})
+export type LeadComputerFolderMirrors = Schema.Schema.Type<
+  typeof LeadComputerFolderMirrorsSchema
+>
+
 export const leadFolderHeadKey = (folderId: string) => `folder/${folderId}/head`
 
 const FOLDER_HEAD_KEY_PATTERN = /^folder\/([^/]+)\/head$/u
@@ -390,6 +446,17 @@ export const LeadSpaceAccessSchema = Schema.Struct({
   description:
     "What the lead reads of a Space's rules object, under access, to check that an author who is not one of the owner's own computers may write in that Space: its owner and its members. A record by one of the owner's own computers passes, and an absent rules object sets nothing aside. No such author exists until a member's computer connects in a later stage.",
 })
+
+export const LeadSpaceRulesValueSchema = Schema.Struct({
+  versionId: Schema.String.check(Schema.isMinLength(1)),
+  access: LeadSpaceAccessSchema,
+}).annotate({
+  description:
+    "A Space's rules object at its lead: the Space folder version id holding the Space's current rules and the active owner and member access list.",
+})
+export type LeadSpaceRulesValue = Schema.Schema.Type<
+  typeof LeadSpaceRulesValueSchema
+>
 
 export const leadDigest = (text: string) =>
   `sha256:${bytesToHex(sha256(utf8ToBytes(text)))}`

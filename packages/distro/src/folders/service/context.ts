@@ -17,7 +17,9 @@ import {
   stagingFolderOf,
 } from "#outer/folders/staging-folders"
 import { Path } from "effect/Path"
+import { ComputerKeyService } from "#outer/computers/computer-key"
 import { LocalComputerIdentity } from "#outer/computers/local-computer-identity"
+import { OuterComputerPairingRepository } from "#outer/computers/pairing-repository"
 import { FolderKindRegistry } from "#outer/folders/kind-registry"
 import { NativeManagedFolderProvider } from "#outer/folders/native-managed-folder-provider"
 import { SpaceFolderRepository } from "#outer/folders/repository"
@@ -146,6 +148,8 @@ export function makeFolderRuntimeContext(input: {
       )
 
     const availability = yield* Effect.serviceOption(ComputerAvailability)
+    const pairings = yield* Effect.serviceOption(OuterComputerPairingRepository)
+    const computerKey = yield* Effect.serviceOption(ComputerKeyService)
     return {
       input,
       digestCrypto,
@@ -172,6 +176,8 @@ export function makeFolderRuntimeContext(input: {
       inSpacePlugins,
       contentFailure,
       availability,
+      pairings,
+      computerKey,
     }
   })
 }

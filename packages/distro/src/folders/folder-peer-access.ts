@@ -9,6 +9,7 @@ import {
 import { outerUserSpaces } from "#outer/database/space-ownership-schema"
 import { makeTableReadCache } from "#outer/database/table-read-cache"
 import { folderEntryVersion } from "#outer/folders/folder-entry"
+import { decodeLeadBundleJson } from "#outer/folders/lead-vcs-bundles"
 import { storedEntryHeader } from "#outer/journal/record-reads"
 import type { LeadFolderStore } from "#outer/lead/lead-folder-store"
 import { outerLeadContentHolders } from "#outer/lead/lead-schema"
@@ -85,6 +86,7 @@ export const makeFolderPeerAccess = (
             folder: outerSpaceFolders.folderId,
             version: outerSpaceFolderVersions.versionId,
             ref: outerSpaceFolderVersions.providerRefJson,
+            leadBundle: outerSpaceFolderVersions.leadBundleJson,
           })
           .from(outerSpaceFolderVersions)
           .innerJoin(
@@ -146,20 +148,25 @@ export const makeFolderPeerAccess = (
         const result = new Map<string, boolean>()
         for (const version of versions) {
           const ref = decodeStoredRef(version.ref)
-          if (Option.isNone(ref)) continue
-          const address = ref.value.manifestAddress
-          result.set(
-            address,
-            result.get(address) === true ||
-              local.has(
-                JSON.stringify([
-                  version.space,
-                  version.folder,
-                  version.version,
-                  address,
-                ]),
-              ),
-          )
+          if (Option.isSome(ref)) {
+            const address = ref.value.manifestAddress
+            result.set(
+              address,
+              result.get(address) === true ||
+                local.has(
+                  JSON.stringify([
+                    version.space,
+                    version.folder,
+                    version.version,
+                    address,
+                  ]),
+                ),
+            )
+          }
+          const bundle = decodeLeadBundleJson(version.leadBundle)
+          if (bundle !== null) {
+            result.set(bundle.address, true)
+          }
         }
         return [...result].map(([address, writtenHere]) => ({
           address,

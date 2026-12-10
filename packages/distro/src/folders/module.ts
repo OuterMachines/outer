@@ -7,6 +7,7 @@ import { spaceFolderGatewayServiceLayer } from "#outer/folders/gateway-service"
 import { taskBranchesLayer } from "#outer/folders/branches/task-branches"
 import { folderMergeLayer } from "#outer/folders/folder-merge"
 import { folderMergeRuntimeLayer } from "#outer/folders/folder-merge-runtime"
+import { folderMirrorsLayer } from "#outer/folders/folder-mirrors"
 import { FolderContentCollector } from "#outer/folders/content-collection"
 import { SpaceFolderRuntimeService } from "#outer/folders/service"
 
@@ -22,6 +23,9 @@ export function outerSpaceFolderServices() {
       Effect.succeed(FolderContentCollector.of(runtime.contentCollector)),
     ),
   ).pipe(Layer.provide(spaceFolderGatewayServiceLayer))
+  const mirrors = folderMirrorsLayer.pipe(
+    Layer.provide(spaceFolderGatewayServiceLayer),
+  )
   return composedGatewayModule(
     {
       id: "space-folders",
@@ -37,7 +41,12 @@ export function outerSpaceFolderServices() {
     },
     gatewayServiceStack().with({
       id: "service:outer-space-folders",
-      layer: Layer.mergeAll(spaceFolderGatewayServiceLayer, merges, collector),
+      layer: Layer.mergeAll(
+        spaceFolderGatewayServiceLayer,
+        merges,
+        collector,
+        mirrors,
+      ),
     }),
   )
 }

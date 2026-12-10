@@ -17919,6 +17919,707 @@
         }
       }
     },
+    "/gateway/v1/internal/space-folders/mirrors": {
+      "get": {
+        "tags": [
+          "space folders"
+        ],
+        "operationId": "spaceFolders.mirrors.list",
+        "summary": "List synced local folders across your computers",
+        "parameters": [
+          {
+            "name": "folderId",
+            "in": "query",
+            "required": false,
+            "description": "Optional Folder id.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Synced folders across paired computers",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InternalFolderMirrorsListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request"
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/OuterUnauthorizedError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/OuterRefusedResult"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/OuterForbiddenError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/OuterRefusedResult"
+                    },
+                    {
+                      "$ref": "#/components/schemas/OuterCodedRefusal"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OuterConflictError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "OuterContractRevisionRefused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OuterContractRevisionRefused"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error"
+          },
+          "503": {
+            "description": "Service unavailable"
+          }
+        }
+      }
+    },
+    "/gateway/v1/internal/space-folders/mirrors/inspect": {
+      "post": {
+        "tags": [
+          "space folders"
+        ],
+        "operationId": "spaceFolders.mirrors.inspect",
+        "summary": "Preflight-check a local path on this or another paired computer",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FolderMirrorInspectInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Preflight inspection result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InternalFolderMirrorInspectResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request"
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/OuterUnauthorizedError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/OuterRefusedResult"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/OuterForbiddenError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/OuterRefusedResult"
+                    },
+                    {
+                      "$ref": "#/components/schemas/OuterCodedRefusal"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OuterConflictError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "OuterContractRevisionRefused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OuterContractRevisionRefused"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error"
+          },
+          "503": {
+            "description": "Service unavailable"
+          }
+        }
+      }
+    },
+    "/gateway/v1/internal/space-folders/mirrors/bind": {
+      "post": {
+        "tags": [
+          "space folders"
+        ],
+        "operationId": "spaceFolders.mirrors.bind",
+        "summary": "Sync a Folder to a local path on this or another paired computer",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FolderMirrorBindInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Bound local mirror",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InternalFolderMirrorBindResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request"
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/OuterUnauthorizedError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/OuterRefusedResult"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/OuterForbiddenError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/OuterRefusedResult"
+                    },
+                    {
+                      "$ref": "#/components/schemas/OuterCodedRefusal"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OuterConflictError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "OuterContractRevisionRefused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OuterContractRevisionRefused"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error"
+          },
+          "503": {
+            "description": "Service unavailable"
+          }
+        }
+      }
+    },
+    "/gateway/v1/internal/space-folders/mirrors/unbind": {
+      "post": {
+        "tags": [
+          "space folders"
+        ],
+        "operationId": "spaceFolders.mirrors.unbind",
+        "summary": "Stop syncing a Folder to disk without deleting local files",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FolderMirrorUnbindInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Unbind result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InternalFolderMirrorUnbindResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request"
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/OuterUnauthorizedError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/OuterRefusedResult"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/OuterForbiddenError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/OuterRefusedResult"
+                    },
+                    {
+                      "$ref": "#/components/schemas/OuterCodedRefusal"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OuterConflictError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "OuterContractRevisionRefused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OuterContractRevisionRefused"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error"
+          },
+          "503": {
+            "description": "Service unavailable"
+          }
+        }
+      }
+    },
+    "/gateway/v1/internal/space-folders/mirrors/update": {
+      "post": {
+        "tags": [
+          "space folders"
+        ],
+        "operationId": "spaceFolders.mirrors.update",
+        "summary": "Pause, resume, or change sync settings on a local mirror",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FolderMirrorUpdateInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated local mirror",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InternalFolderMirrorUpdateResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request"
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/OuterUnauthorizedError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/OuterRefusedResult"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/OuterForbiddenError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/OuterRefusedResult"
+                    },
+                    {
+                      "$ref": "#/components/schemas/OuterCodedRefusal"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OuterConflictError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "OuterContractRevisionRefused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OuterContractRevisionRefused"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error"
+          },
+          "503": {
+            "description": "Service unavailable"
+          }
+        }
+      }
+    },
+    "/gateway/v1/internal/space-folders/mirrors/sync": {
+      "post": {
+        "tags": [
+          "space folders"
+        ],
+        "operationId": "spaceFolders.mirrors.sync",
+        "summary": "Trigger an immediate sync for a local mirror",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FolderMirrorSyncInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Synced local mirror state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InternalFolderMirrorSyncResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request"
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/OuterUnauthorizedError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/OuterRefusedResult"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/OuterForbiddenError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/OuterRefusedResult"
+                    },
+                    {
+                      "$ref": "#/components/schemas/OuterCodedRefusal"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OuterConflictError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "OuterContractRevisionRefused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OuterContractRevisionRefused"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error"
+          },
+          "503": {
+            "description": "Service unavailable"
+          }
+        }
+      }
+    },
+    "/gateway/v1/internal/space-folders/authority": {
+      "post": {
+        "tags": [
+          "space folders"
+        ],
+        "operationId": "spaceFolders.setAuthority",
+        "summary": "Convert a Folder between Synced (Lead) and Direct modes",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FolderAuthoritySetInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated Folder authority and local mirror",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InternalFolderAuthoritySetResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request"
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/OuterUnauthorizedError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/OuterRefusedResult"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/OuterForbiddenError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/OuterRefusedResult"
+                    },
+                    {
+                      "$ref": "#/components/schemas/OuterCodedRefusal"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OuterConflictError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "OuterContractRevisionRefused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OuterContractRevisionRefused"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error"
+          },
+          "503": {
+            "description": "Service unavailable"
+          }
+        }
+      }
+    },
     "/gateway/v1/internal/space-folders/attach": {
       "post": {
         "tags": [
@@ -53190,6 +53891,15 @@
               "optimistic_cas",
               "none"
             ]
+          },
+          "authority": {
+            "$ref": "#/components/schemas/FolderAuthority"
+          },
+          "remotes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FolderRemoteRef"
+            }
           }
         },
         "required": [
@@ -59989,8 +60699,16 @@
             "type": "string",
             "enum": [
               "space",
-              "keychain"
+              "keychain",
+              "external"
             ]
+          },
+          "sourceId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160,
+            "pattern": "^[a-z0-9][a-z0-9._:-]*$",
+            "description": "An external password source identifier (<pluginId>:<providerId>)."
           },
           "paths": {
             "type": "array",
@@ -60015,6 +60733,13 @@
             "maxItems": 16,
             "description": "The HTTP methods the password may be sent with. Left out, any method."
           },
+          "requireApproval": {
+            "type": "boolean",
+            "enum": [
+              true
+            ],
+            "description": "When true, the person must approve each agent use or fill of this password before it is opened."
+          },
           "fields": {
             "type": "object",
             "additionalProperties": true,
@@ -60036,7 +60761,8 @@
             "type": "string",
             "enum": [
               "space",
-              "keychain"
+              "keychain",
+              "external"
             ]
           },
           "site": {
@@ -60055,7 +60781,8 @@
             "type": "string",
             "enum": [
               "login",
-              "token"
+              "token",
+              "aws_sigv4"
             ]
           },
           "password": {
@@ -60086,8 +60813,36 @@
             "maxItems": 16,
             "description": "The HTTP methods the password may be sent with. Left out, any method."
           },
+          "fields": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]{0,31}$"
+            },
+            "minItems": 1,
+            "maxItems": 16
+          },
           "name": {
             "type": "string"
+          },
+          "requireApproval": {
+            "type": "boolean",
+            "enum": [
+              true
+            ],
+            "description": "When true, the person must approve each agent use or fill of this password before it is opened."
+          },
+          "sourceId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160,
+            "pattern": "^[a-z0-9][a-z0-9._:-]*$",
+            "description": "An external password source identifier (<pluginId>:<providerId>)."
+          },
+          "fieldValues": {
+            "type": "object",
+            "additionalProperties": true,
+            "description": "Optional extra secret fields saved with the password, such as session_token for AWS SigV4 or one_time_code for TOTP."
           }
         },
         "required": [
@@ -60137,7 +60892,8 @@
             "type": "string",
             "enum": [
               "space",
-              "keychain"
+              "keychain",
+              "external"
             ]
           },
           "site": {
@@ -68676,7 +69432,8 @@
             "type": "string",
             "enum": [
               "space",
-              "keychain"
+              "keychain",
+              "external"
             ]
           }
         },
@@ -68708,14 +69465,16 @@
             "type": "string",
             "enum": [
               "login",
-              "token"
+              "token",
+              "aws_sigv4"
             ]
           },
           "holder": {
             "type": "string",
             "enum": [
               "space",
-              "keychain"
+              "keychain",
+              "external"
             ]
           },
           "paths": {
@@ -68752,6 +69511,30 @@
           },
           "name": {
             "type": "string"
+          },
+          "requireApproval": {
+            "type": "boolean",
+            "enum": [
+              true
+            ],
+            "description": "When true, the person must approve each agent use or fill of this password before it is opened."
+          },
+          "sourceId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160,
+            "pattern": "^[a-z0-9][a-z0-9._:-]*$",
+            "description": "The external password source that holds this password when holder is external."
+          },
+          "sourceDisplayName": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Display name of the external password source."
+          },
+          "sourceVault": {
+            "type": "string",
+            "minLength": 1,
+            "description": "External vault or collection name holding this password."
           }
         },
         "required": [
@@ -92526,6 +93309,26 @@
                         "type": "string"
                       }
                     },
+                    "authority": {
+                      "$ref": "#/components/schemas/FolderAuthority"
+                    },
+                    "source": {
+                      "type": "object",
+                      "properties": {
+                        "computerId": {
+                          "type": "string"
+                        },
+                        "path": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "computerId",
+                        "path"
+                      ],
+                      "additionalProperties": true,
+                      "description": "The persistent local folder bound to the Folder on its named computer. Folder edits enter Folder versions and accepted Folder changes are written back through the provider's synchronization and conflict handling. This path is never resolved on another computer."
+                    },
                     "preparation": {
                       "type": "object",
                       "properties": {
@@ -98752,6 +99555,139 @@
           },
           "data": {
             "$ref": "#/components/schemas/SpaceFolderSharing"
+          }
+        },
+        "required": [
+          "ok",
+          "data"
+        ],
+        "additionalProperties": true
+      },
+      "InternalFolderMirrorsListResponse": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          },
+          "data": {
+            "$ref": "#/components/schemas/FolderMirrorsListResult"
+          }
+        },
+        "required": [
+          "ok",
+          "data"
+        ],
+        "additionalProperties": true
+      },
+      "InternalFolderMirrorInspectResponse": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          },
+          "data": {
+            "$ref": "#/components/schemas/FolderMirrorInspectResult"
+          }
+        },
+        "required": [
+          "ok",
+          "data"
+        ],
+        "additionalProperties": true
+      },
+      "InternalFolderMirrorBindResponse": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          },
+          "data": {
+            "$ref": "#/components/schemas/FolderMirrorBindResult"
+          }
+        },
+        "required": [
+          "ok",
+          "data"
+        ],
+        "additionalProperties": true
+      },
+      "InternalFolderMirrorUnbindResponse": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          },
+          "data": {
+            "$ref": "#/components/schemas/FolderMirrorUnbindResult"
+          }
+        },
+        "required": [
+          "ok",
+          "data"
+        ],
+        "additionalProperties": true
+      },
+      "InternalFolderMirrorUpdateResponse": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          },
+          "data": {
+            "$ref": "#/components/schemas/FolderMirrorUpdateResult"
+          }
+        },
+        "required": [
+          "ok",
+          "data"
+        ],
+        "additionalProperties": true
+      },
+      "InternalFolderMirrorSyncResponse": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          },
+          "data": {
+            "$ref": "#/components/schemas/FolderMirrorSyncResult"
+          }
+        },
+        "required": [
+          "ok",
+          "data"
+        ],
+        "additionalProperties": true
+      },
+      "InternalFolderAuthoritySetResponse": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          },
+          "data": {
+            "$ref": "#/components/schemas/FolderAuthoritySetResult"
           }
         },
         "required": [
@@ -109586,6 +110522,9 @@
                       }
                     ]
                   },
+                  "authority": {
+                    "$ref": "#/components/schemas/FolderAuthority"
+                  },
                   "source": {
                     "type": "object",
                     "properties": {
@@ -111055,6 +111994,9 @@
                     "type": "null"
                   }
                 ]
+              },
+              "authority": {
+                "$ref": "#/components/schemas/FolderAuthority"
               },
               "source": {
                 "type": "object",
@@ -114007,6 +114949,127 @@
         ],
         "additionalProperties": true
       },
+      "FolderAuthoritySetInput": {
+        "type": "object",
+        "properties": {
+          "folderId": {
+            "type": "string"
+          },
+          "authority": {
+            "$ref": "#/components/schemas/FolderAuthority"
+          },
+          "localPath": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "folderId",
+          "authority"
+        ],
+        "additionalProperties": true
+      },
+      "FolderMirrorInspectInput": {
+        "type": "object",
+        "properties": {
+          "folderId": {
+            "type": "string"
+          },
+          "computerId": {
+            "type": "string"
+          },
+          "localPath": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "folderId",
+          "localPath"
+        ],
+        "additionalProperties": true
+      },
+      "FolderMirrorBindInput": {
+        "type": "object",
+        "properties": {
+          "folderId": {
+            "type": "string"
+          },
+          "computerId": {
+            "type": "string"
+          },
+          "localPath": {
+            "type": "string"
+          },
+          "vcsDivergencePolicy": {
+            "$ref": "#/components/schemas/FolderVcsDivergencePolicy"
+          },
+          "allowNonEmptyPlain": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "folderId",
+          "localPath"
+        ],
+        "additionalProperties": true
+      },
+      "FolderMirrorUnbindInput": {
+        "type": "object",
+        "properties": {
+          "folderId": {
+            "type": "string"
+          },
+          "computerId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "folderId"
+        ],
+        "additionalProperties": true
+      },
+      "FolderMirrorUpdateInput": {
+        "type": "object",
+        "properties": {
+          "folderId": {
+            "type": "string"
+          },
+          "computerId": {
+            "type": "string"
+          },
+          "syncPolicy": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "paused"
+            ]
+          },
+          "vcsDivergencePolicy": {
+            "$ref": "#/components/schemas/FolderVcsDivergencePolicy"
+          }
+        },
+        "required": [
+          "folderId"
+        ],
+        "additionalProperties": true
+      },
+      "FolderMirrorSyncInput": {
+        "type": "object",
+        "properties": {
+          "folderId": {
+            "type": "string"
+          },
+          "computerId": {
+            "type": "string"
+          },
+          "confirmMassDelete": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "folderId"
+        ],
+        "additionalProperties": true
+      },
       "SpaceFolderAttachmentInput": {
         "type": "object",
         "properties": {
@@ -114159,6 +115222,9 @@
                 "type": "null"
               }
             ]
+          },
+          "authority": {
+            "$ref": "#/components/schemas/FolderAuthority"
           }
         },
         "required": [
@@ -125060,6 +126126,77 @@
           }
         ]
       },
+      "FolderAuthority": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "lead"
+                ]
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "additionalProperties": true
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "computer"
+                ]
+              },
+              "computerId": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "computerId"
+            ],
+            "additionalProperties": true
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "remote"
+                ]
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "additionalProperties": true
+          }
+        ],
+        "description": "Where canonical merges serialize and where durable Folder truth lives: lead (Synced across computers, default), computer (Direct on one computer), or remote (external Git remote)."
+      },
+      "FolderRemoteRef": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "url"
+        ],
+        "additionalProperties": true,
+        "description": "A sanitized hosted VCS remote URL (https or ssh, without credentials or local paths) carried with a synced Folder so Tasks on any computer keep origin configured."
+      },
       "FolderKindRegistrationOption": {
         "type": "object",
         "properties": {
@@ -129225,7 +130362,8 @@
             "enum": [
               "account",
               "keychain",
-              "space"
+              "space",
+              "external"
             ]
           },
           "owned": {
@@ -129258,14 +130396,16 @@
                   "type": "string",
                   "enum": [
                     "login",
-                    "token"
+                    "token",
+                    "aws_sigv4"
                   ]
                 },
                 "holder": {
                   "type": "string",
                   "enum": [
                     "space",
-                    "keychain"
+                    "keychain",
+                    "external"
                   ]
                 },
                 "paths": {
@@ -129302,6 +130442,30 @@
                 },
                 "name": {
                   "type": "string"
+                },
+                "requireApproval": {
+                  "type": "boolean",
+                  "enum": [
+                    true
+                  ],
+                  "description": "When true, the person must approve each agent use or fill of this password before it is opened."
+                },
+                "sourceId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 160,
+                  "pattern": "^[a-z0-9][a-z0-9._:-]*$",
+                  "description": "The external password source that holds this password when holder is external."
+                },
+                "sourceDisplayName": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "Display name of the external password source."
+                },
+                "sourceVault": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "External vault or collection name holding this password."
                 }
               },
               "required": [
@@ -129312,6 +130476,35 @@
               ],
               "additionalProperties": true
             }
+          },
+          "sourceId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160,
+            "pattern": "^[a-z0-9][a-z0-9._:-]*$",
+            "description": "An external password source identifier (<pluginId>:<providerId>)."
+          },
+          "sourceDisplayName": {
+            "type": "string",
+            "minLength": 1
+          },
+          "sourceVault": {
+            "type": "string",
+            "minLength": 1
+          },
+          "sourceStatus": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "locked",
+              "unavailable"
+            ]
+          },
+          "sourceReason": {
+            "type": "string"
+          },
+          "writable": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -137190,6 +138383,324 @@
           "spaceId",
           "owner",
           "attachments"
+        ],
+        "additionalProperties": true
+      },
+      "FolderLocalMirrorSyncState": {
+        "type": "string",
+        "enum": [
+          "in_sync",
+          "syncing",
+          "ahead_local",
+          "behind_lead",
+          "dirty_conflict",
+          "diverged_conflict",
+          "missing_path",
+          "paused",
+          "error"
+        ]
+      },
+      "FolderComputerMirrorSummary": {
+        "type": "object",
+        "properties": {
+          "folderId": {
+            "type": "string"
+          },
+          "computerId": {
+            "type": "string"
+          },
+          "computerName": {
+            "type": "string"
+          },
+          "localPath": {
+            "type": "string"
+          },
+          "syncPolicy": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "paused"
+            ]
+          },
+          "syncState": {
+            "$ref": "#/components/schemas/FolderLocalMirrorSyncState"
+          },
+          "stateDetail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "conflictPaths": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "lastSyncedVersionId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "lastSyncedAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "updatedAt": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "folderId",
+          "computerId",
+          "localPath",
+          "syncPolicy",
+          "syncState",
+          "stateDetail",
+          "conflictPaths",
+          "lastSyncedVersionId",
+          "lastSyncedAt",
+          "updatedAt"
+        ],
+        "additionalProperties": true
+      },
+      "FolderMirrorsListResult": {
+        "type": "object",
+        "properties": {
+          "localComputerId": {
+            "type": "string"
+          },
+          "mirrors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FolderComputerMirrorSummary"
+            }
+          }
+        },
+        "required": [
+          "localComputerId",
+          "mirrors"
+        ],
+        "additionalProperties": true
+      },
+      "FolderMirrorInspectResult": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "empty_or_new",
+              "existing_matching_repo",
+              "existing_plain_folder",
+              "refused"
+            ]
+          },
+          "resolvedPath": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "fileCount": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "estimatedBytes": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "status",
+          "resolvedPath",
+          "message"
+        ],
+        "additionalProperties": true
+      },
+      "FolderVcsDivergencePolicy": {
+        "type": "string",
+        "enum": [
+          "smart_rebase",
+          "merge_commit",
+          "ask"
+        ]
+      },
+      "FolderLocalMirror": {
+        "type": "object",
+        "properties": {
+          "folderId": {
+            "type": "string"
+          },
+          "computerId": {
+            "type": "string"
+          },
+          "localPath": {
+            "type": "string"
+          },
+          "syncPolicy": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "paused"
+            ]
+          },
+          "vcsDivergencePolicy": {
+            "$ref": "#/components/schemas/FolderVcsDivergencePolicy"
+          },
+          "lastSyncedVersionId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "lastSyncedAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "syncState": {
+            "$ref": "#/components/schemas/FolderLocalMirrorSyncState"
+          },
+          "stateDetail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "conflictPaths": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "missingSince": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "updatedAt": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "folderId",
+          "computerId",
+          "localPath",
+          "syncPolicy",
+          "vcsDivergencePolicy",
+          "lastSyncedVersionId",
+          "lastSyncedAt",
+          "syncState",
+          "stateDetail",
+          "conflictPaths",
+          "missingSince",
+          "updatedAt"
+        ],
+        "additionalProperties": true
+      },
+      "FolderMirrorBindResult": {
+        "type": "object",
+        "properties": {
+          "mirror": {
+            "$ref": "#/components/schemas/FolderLocalMirror"
+          }
+        },
+        "required": [
+          "mirror"
+        ],
+        "additionalProperties": true
+      },
+      "FolderMirrorUnbindResult": {
+        "type": "object",
+        "properties": {
+          "unbound": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "unbound"
+        ],
+        "additionalProperties": true
+      },
+      "FolderMirrorUpdateResult": {
+        "type": "object",
+        "properties": {
+          "mirror": {
+            "$ref": "#/components/schemas/FolderLocalMirror"
+          }
+        },
+        "required": [
+          "mirror"
+        ],
+        "additionalProperties": true
+      },
+      "FolderMirrorSyncResult": {
+        "type": "object",
+        "properties": {
+          "mirror": {
+            "$ref": "#/components/schemas/FolderLocalMirror"
+          }
+        },
+        "required": [
+          "mirror"
+        ],
+        "additionalProperties": true
+      },
+      "FolderAuthoritySetResult": {
+        "type": "object",
+        "properties": {
+          "folder": {
+            "$ref": "#/components/schemas/SpaceFolder"
+          },
+          "localMirror": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FolderLocalMirror"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "folder",
+          "localMirror"
         ],
         "additionalProperties": true
       },

@@ -2,6 +2,7 @@ import { FolderMergeAuthority } from "#outer/folders/folder-merge-authority"
 import { Journal } from "#outer/journal/journal"
 import {
   folderHeadAdvancedKind,
+  folderVersionBundledKind,
   recordTaskLineageVersion,
 } from "#outer/folders/folder-stream"
 import {
@@ -30,6 +31,7 @@ import {
   decodeFolderSettlementChangeSet,
   decodeFolderId,
   failure,
+  folderBundleIdempotencyKey,
   parseVersionRef,
   versionRecord,
   parseCommitOperation,
@@ -100,7 +102,7 @@ export function makeRepositoryMerges(scope: RepositoryFoldersScope) {
     })
 
   const commitPreparedSettlement: SpaceFolderRepositoryApi["commitPreparedSettlement"] =
-    (actor, settlement) =>
+    (actor, settlement, leadBundles) =>
       withSqliteTransaction(
         Effect.gen(function* () {
           const existingRow = yield* db
@@ -350,6 +352,7 @@ export function makeRepositoryMerges(scope: RepositoryFoldersScope) {
               }
               continue
             }
+            const leadBundle = leadBundles?.get(version.ref.versionId)
             yield* recordFolderHead({
               head: {
                 folderId: version.ref.folderId,
@@ -364,6 +367,9 @@ export function makeRepositoryMerges(scope: RepositoryFoldersScope) {
                 versionId: version.ref.versionId,
                 expectedVersionId: participant.expectedVersionId,
               },
+              ...(leadBundle === undefined
+                ? {}
+                : { extraContent: [leadBundle.address] }),
               decide: Effect.gen(function* () {
                 const head = yield* db
                   .select({
@@ -407,6 +413,35 @@ export function makeRepositoryMerges(scope: RepositoryFoldersScope) {
                 }
               }),
             }).pipe(Effect.mapError(folderStreamFailure))
+            if (leadBundle !== undefined) {
+              yield* scope
+                .recordFolderStream({
+                  folder: {
+                    folderId: version.ref.folderId,
+                    spaceId: folder.spaceId,
+                    ownerPrincipal: owner,
+                  },
+                  kind: folderVersionBundledKind,
+                  author,
+                  idempotencyKey: folderBundleIdempotencyKey(
+                    version.ref.folderId,
+                    version.ref.versionId,
+                  ),
+                  input: {
+                    folderId: version.ref.folderId,
+                    versionId: version.ref.versionId,
+                  },
+                  decide: Effect.gen(function* () {
+                    return {
+                      value: yield* folderVersionBundledKind.encode({
+                        versionId: version.ref.versionId,
+                        leadBundle,
+                      }),
+                    }
+                  }),
+                })
+                .pipe(Effect.mapError(folderStreamFailure))
+            }
           }
           const taskId = settlement.operation.taskRef.taskId
           const completed = decodeFolderCommitOperation({
