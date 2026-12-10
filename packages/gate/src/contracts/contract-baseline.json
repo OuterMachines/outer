@@ -1,5 +1,5 @@
 {
-  "revision": 8,
+  "revision": 9,
   "peerProtocol": 104,
   "messages": {
     "http:appPlaces.pair request": {
@@ -145,6 +145,9 @@
     },
     "http:computers.pair.remove request": {
       "$ref": "#/components/schemas/ComputerRemoveInput"
+    },
+    "http:computers.pair.resync request": {
+      "$ref": "#/components/schemas/ComputerResyncInput"
     },
     "http:computers.pair.update request": {
       "$ref": "#/components/schemas/ComputerUpdateOuterInput"
@@ -3064,6 +3067,12 @@
     "peer:computer-update.reply request": {
       "$ref": "#/components/schemas/contract:peer:computer-update.reply"
     },
+    "peer:computer-resync.request request": {
+      "$ref": "#/components/schemas/contract:peer:computer-resync.request"
+    },
+    "peer:computer-resync.reply request": {
+      "$ref": "#/components/schemas/contract:peer:computer-resync.reply"
+    },
     "peer:computer-password-check.request request": {
       "$ref": "#/components/schemas/contract:peer:computer-password-check.request"
     },
@@ -3654,6 +3663,9 @@
     },
     "http:computers.pair.remove response": {
       "$ref": "#/components/schemas/ComputerRemoveResult"
+    },
+    "http:computers.pair.resync response": {
+      "$ref": "#/components/schemas/ComputerResyncResult"
     },
     "http:computers.pair.update response": {
       "$ref": "#/components/schemas/ComputerUpdateOuterResult"
@@ -45057,6 +45069,25 @@
                           ]
                         }
                       },
+                      "syncCatchingUp": {
+                        "type": "object",
+                        "properties": {
+                          "taskCount": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 9007199254740991
+                          },
+                          "since": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "taskCount",
+                          "since"
+                        ],
+                        "additionalProperties": true,
+                        "description": "Open Tasks on this computer still catching up on feed history while sync is actively making progress."
+                      },
                       "version": {
                         "type": "string",
                         "pattern": "^sha256:[a-f0-9]{64}$",
@@ -45500,6 +45531,25 @@
                     ]
                   }
                 },
+                "syncCatchingUp": {
+                  "type": "object",
+                  "properties": {
+                    "taskCount": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9007199254740991
+                    },
+                    "since": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "taskCount",
+                    "since"
+                  ],
+                  "additionalProperties": true,
+                  "description": "Open Tasks on this computer still catching up on feed history while sync is actively making progress."
+                },
                 "version": {
                   "type": "string",
                   "pattern": "^sha256:[a-f0-9]{64}$",
@@ -45737,6 +45787,25 @@
                       }
                     ]
                   }
+                },
+                "syncCatchingUp": {
+                  "type": "object",
+                  "properties": {
+                    "taskCount": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9007199254740991
+                    },
+                    "since": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "taskCount",
+                    "since"
+                  ],
+                  "additionalProperties": true,
+                  "description": "Open Tasks on this computer still catching up on feed history while sync is actively making progress."
                 },
                 "waitingRecords": {
                   "type": "integer",
@@ -46648,6 +46717,25 @@
                                   ]
                                 }
                               },
+                              "syncCatchingUp": {
+                                "type": "object",
+                                "properties": {
+                                  "taskCount": {
+                                    "type": "integer",
+                                    "minimum": 1,
+                                    "maximum": 9007199254740991
+                                  },
+                                  "since": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "taskCount",
+                                  "since"
+                                ],
+                                "additionalProperties": true,
+                                "description": "Open Tasks on this computer still catching up on feed history while sync is actively making progress."
+                              },
                               "version": {
                                 "type": "string",
                                 "pattern": "^sha256:[a-f0-9]{64}$",
@@ -47091,6 +47179,25 @@
                             ]
                           }
                         },
+                        "syncCatchingUp": {
+                          "type": "object",
+                          "properties": {
+                            "taskCount": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 9007199254740991
+                            },
+                            "since": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "taskCount",
+                            "since"
+                          ],
+                          "additionalProperties": true,
+                          "description": "Open Tasks on this computer still catching up on feed history while sync is actively making progress."
+                        },
                         "version": {
                           "type": "string",
                           "pattern": "^sha256:[a-f0-9]{64}$",
@@ -47328,6 +47435,25 @@
                               }
                             ]
                           }
+                        },
+                        "syncCatchingUp": {
+                          "type": "object",
+                          "properties": {
+                            "taskCount": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 9007199254740991
+                            },
+                            "since": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "taskCount",
+                            "since"
+                          ],
+                          "additionalProperties": true,
+                          "description": "Open Tasks on this computer still catching up on feed history while sync is actively making progress."
                         },
                         "waitingRecords": {
                           "type": "integer",
@@ -48239,6 +48365,25 @@
                                       }
                                     ]
                                   }
+                                },
+                                "syncCatchingUp": {
+                                  "type": "object",
+                                  "properties": {
+                                    "taskCount": {
+                                      "type": "integer",
+                                      "minimum": 1,
+                                      "maximum": 9007199254740991
+                                    },
+                                    "since": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "taskCount",
+                                    "since"
+                                  ],
+                                  "additionalProperties": true,
+                                  "description": "Open Tasks on this computer still catching up on feed history while sync is actively making progress."
                                 },
                                 "version": {
                                   "type": "string",
@@ -52087,6 +52232,25 @@
                       ]
                     }
                   },
+                  "syncCatchingUp": {
+                    "type": "object",
+                    "properties": {
+                      "taskCount": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 9007199254740991
+                      },
+                      "since": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "taskCount",
+                      "since"
+                    ],
+                    "additionalProperties": true,
+                    "description": "Open Tasks on this computer still catching up on feed history while sync is actively making progress."
+                  },
                   "version": {
                     "type": "string",
                     "pattern": "^sha256:[a-f0-9]{64}$",
@@ -52530,6 +52694,25 @@
                 ]
               }
             },
+            "syncCatchingUp": {
+              "type": "object",
+              "properties": {
+                "taskCount": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                },
+                "since": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "taskCount",
+                "since"
+              ],
+              "additionalProperties": true,
+              "description": "Open Tasks on this computer still catching up on feed history while sync is actively making progress."
+            },
             "version": {
               "type": "string",
               "pattern": "^sha256:[a-f0-9]{64}$",
@@ -52767,6 +52950,25 @@
                   }
                 ]
               }
+            },
+            "syncCatchingUp": {
+              "type": "object",
+              "properties": {
+                "taskCount": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                },
+                "since": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "taskCount",
+                "since"
+              ],
+              "additionalProperties": true,
+              "description": "Open Tasks on this computer still catching up on feed history while sync is actively making progress."
             },
             "waitingRecords": {
               "type": "integer",
@@ -53651,6 +53853,25 @@
                         ]
                       }
                     },
+                    "syncCatchingUp": {
+                      "type": "object",
+                      "properties": {
+                        "taskCount": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 9007199254740991
+                        },
+                        "since": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "taskCount",
+                        "since"
+                      ],
+                      "additionalProperties": true,
+                      "description": "Open Tasks on this computer still catching up on feed history while sync is actively making progress."
+                    },
                     "version": {
                       "type": "string",
                       "pattern": "^sha256:[a-f0-9]{64}$",
@@ -53729,6 +53950,30 @@
       "additionalProperties": true
     },
     "ComputerUpdateOuterResult": {
+      "type": "object",
+      "properties": {
+        "requested": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "requested"
+      ],
+      "additionalProperties": true
+    },
+    "ComputerResyncInput": {
+      "type": "object",
+      "properties": {
+        "computerId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "computerId"
+      ],
+      "additionalProperties": true
+    },
+    "ComputerResyncResult": {
       "type": "object",
       "properties": {
         "requested": {
@@ -84620,6 +84865,73 @@
         }
       ]
     },
+    "contract:peer:computer-resync.request": {
+      "type": "object",
+      "properties": {
+        "person": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "context_identity"
+              ]
+            },
+            "contextIdentityId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "contextIdentityId"
+          ],
+          "additionalProperties": true
+        }
+      },
+      "required": [
+        "person"
+      ],
+      "additionalProperties": true,
+      "description": "A computer of the person asks this one to resync its lagging or stalled Tasks from its lead: clearing intake backoffs, releasing stale holds, pulling missing Task history, and retrying intake."
+    },
+    "contract:peer:computer-resync.reply": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "accepted"
+              ]
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "refused"
+              ]
+            },
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "message"
+          ],
+          "additionalProperties": true
+        }
+      ]
+    },
     "contract:peer:computer-password-check.request": {
       "type": "object",
       "properties": {
@@ -108662,7 +108974,8 @@
             "served-port.request",
             "computer-call-media.request",
             "computer-command.request",
-            "computer-update.request"
+            "computer-update.request",
+            "computer-resync.request"
           ]
         },
         "before": {
@@ -155375,6 +155688,9 @@
     "http:computers.pair.remove request": {
       "$ref": "#/components/schemas/ComputerRemoveInput"
     },
+    "http:computers.pair.resync request": {
+      "$ref": "#/components/schemas/ComputerResyncInput"
+    },
     "http:computers.pair.update request": {
       "$ref": "#/components/schemas/ComputerUpdateOuterInput"
     },
@@ -158625,6 +158941,12 @@
     },
     "peer:computer-update.reply request": {
       "$ref": "#/components/schemas/contract:peer:computer-update.reply"
+    },
+    "peer:computer-resync.request request": {
+      "$ref": "#/components/schemas/contract:peer:computer-resync.request"
+    },
+    "peer:computer-resync.reply request": {
+      "$ref": "#/components/schemas/contract:peer:computer-resync.reply"
     },
     "peer:computer-password-check.request request": {
       "$ref": "#/components/schemas/contract:peer:computer-password-check.request"
@@ -168329,6 +168651,20 @@
       "additionalProperties": true
     },
     "ComputerRemoveInput": {
+      "type": "object",
+      "properties": {
+        "computerId": {
+          "type": "string",
+          "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "computerId"
+      ],
+      "additionalProperties": true
+    },
+    "ComputerResyncInput": {
       "type": "object",
       "properties": {
         "computerId": {
@@ -194094,6 +194430,75 @@
         }
       ]
     },
+    "contract:peer:computer-resync.request": {
+      "type": "object",
+      "properties": {
+        "person": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "context_identity"
+              ]
+            },
+            "contextIdentityId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "contextIdentityId"
+          ],
+          "additionalProperties": true
+        }
+      },
+      "required": [
+        "person"
+      ],
+      "additionalProperties": true,
+      "description": "A computer of the person asks this one to resync its lagging or stalled Tasks from its lead: clearing intake backoffs, releasing stale holds, pulling missing Task history, and retrying intake."
+    },
+    "contract:peer:computer-resync.reply": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "accepted"
+              ]
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "refused"
+              ]
+            },
+            "message": {
+              "type": "string",
+              "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "kind",
+            "message"
+          ],
+          "additionalProperties": true
+        }
+      ]
+    },
     "contract:peer:computer-password-check.request": {
       "type": "object",
       "properties": {
@@ -214332,7 +214737,8 @@
             "served-port.request",
             "computer-call-media.request",
             "computer-command.request",
-            "computer-update.request"
+            "computer-update.request",
+            "computer-resync.request"
           ]
         },
         "before": {

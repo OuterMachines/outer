@@ -39702,6 +39702,121 @@
         }
       }
     },
+    "/gateway/v1/computers/pair/resync": {
+      "post": {
+        "tags": [
+          "computers"
+        ],
+        "operationId": "computers.pair.resync",
+        "description": "Ask a computer of this person's fleet to resync stalled or lagging Tasks from its lead: this computer itself, or another through the lead as a services channel call.",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ComputerResyncInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "ComputerResyncResult",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/ComputerResyncResult"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request"
+          },
+          "401": {
+            "description": "Reading or changing this person's computers needs their session or a paired computer's token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/OuterUnauthorizedError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/OuterRefusedResult"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The fleet refused the change: not allowed (403) or not possible in its present state (409), with a code and message.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/OuterForbiddenError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/OuterRefusedResult"
+                    },
+                    {
+                      "$ref": "#/components/schemas/OuterCodedRefusal"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "409": {
+            "description": "The fleet refused the change: not allowed (403) or not possible in its present state (409), with a code and message.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OuterConflictError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "OuterContractRevisionRefused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OuterContractRevisionRefused"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error"
+          },
+          "503": {
+            "description": "Service unavailable"
+          }
+        }
+      }
+    },
     "/gateway/v1/served-ports/resolve": {
       "post": {
         "tags": [
@@ -94295,6 +94410,25 @@
                             ]
                           }
                         },
+                        "syncCatchingUp": {
+                          "type": "object",
+                          "properties": {
+                            "taskCount": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 9007199254740991
+                            },
+                            "since": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "taskCount",
+                            "since"
+                          ],
+                          "additionalProperties": true,
+                          "description": "Open Tasks on this computer still catching up on feed history while sync is actively making progress."
+                        },
                         "version": {
                           "type": "string",
                           "pattern": "^sha256:[a-f0-9]{64}$",
@@ -94737,6 +94871,25 @@
                       ]
                     }
                   },
+                  "syncCatchingUp": {
+                    "type": "object",
+                    "properties": {
+                      "taskCount": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 9007199254740991
+                      },
+                      "since": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "taskCount",
+                      "since"
+                    ],
+                    "additionalProperties": true,
+                    "description": "Open Tasks on this computer still catching up on feed history while sync is actively making progress."
+                  },
                   "version": {
                     "type": "string",
                     "pattern": "^sha256:[a-f0-9]{64}$",
@@ -94974,6 +95127,25 @@
                         }
                       ]
                     }
+                  },
+                  "syncCatchingUp": {
+                    "type": "object",
+                    "properties": {
+                      "taskCount": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 9007199254740991
+                      },
+                      "since": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "taskCount",
+                      "since"
+                    ],
+                    "additionalProperties": true,
+                    "description": "Open Tasks on this computer still catching up on feed history while sync is actively making progress."
                   },
                   "waitingRecords": {
                     "type": "integer",
@@ -95884,6 +96056,25 @@
                                     ]
                                   }
                                 },
+                                "syncCatchingUp": {
+                                  "type": "object",
+                                  "properties": {
+                                    "taskCount": {
+                                      "type": "integer",
+                                      "minimum": 1,
+                                      "maximum": 9007199254740991
+                                    },
+                                    "since": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "taskCount",
+                                    "since"
+                                  ],
+                                  "additionalProperties": true,
+                                  "description": "Open Tasks on this computer still catching up on feed history while sync is actively making progress."
+                                },
                                 "version": {
                                   "type": "string",
                                   "pattern": "^sha256:[a-f0-9]{64}$",
@@ -96326,6 +96517,25 @@
                               ]
                             }
                           },
+                          "syncCatchingUp": {
+                            "type": "object",
+                            "properties": {
+                              "taskCount": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 9007199254740991
+                              },
+                              "since": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "taskCount",
+                              "since"
+                            ],
+                            "additionalProperties": true,
+                            "description": "Open Tasks on this computer still catching up on feed history while sync is actively making progress."
+                          },
                           "version": {
                             "type": "string",
                             "pattern": "^sha256:[a-f0-9]{64}$",
@@ -96563,6 +96773,25 @@
                                 }
                               ]
                             }
+                          },
+                          "syncCatchingUp": {
+                            "type": "object",
+                            "properties": {
+                              "taskCount": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 9007199254740991
+                              },
+                              "since": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "taskCount",
+                              "since"
+                            ],
+                            "additionalProperties": true,
+                            "description": "Open Tasks on this computer still catching up on feed history while sync is actively making progress."
                           },
                           "waitingRecords": {
                             "type": "integer",
@@ -97473,6 +97702,25 @@
                                         }
                                       ]
                                     }
+                                  },
+                                  "syncCatchingUp": {
+                                    "type": "object",
+                                    "properties": {
+                                      "taskCount": {
+                                        "type": "integer",
+                                        "minimum": 1,
+                                        "maximum": 9007199254740991
+                                      },
+                                      "since": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "taskCount",
+                                      "since"
+                                    ],
+                                    "additionalProperties": true,
+                                    "description": "Open Tasks on this computer still catching up on feed history while sync is actively making progress."
                                   },
                                   "version": {
                                     "type": "string",
@@ -101320,6 +101568,25 @@
                         ]
                       }
                     },
+                    "syncCatchingUp": {
+                      "type": "object",
+                      "properties": {
+                        "taskCount": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 9007199254740991
+                        },
+                        "since": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "taskCount",
+                        "since"
+                      ],
+                      "additionalProperties": true,
+                      "description": "Open Tasks on this computer still catching up on feed history while sync is actively making progress."
+                    },
                     "version": {
                       "type": "string",
                       "pattern": "^sha256:[a-f0-9]{64}$",
@@ -101762,6 +102029,25 @@
                   ]
                 }
               },
+              "syncCatchingUp": {
+                "type": "object",
+                "properties": {
+                  "taskCount": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9007199254740991
+                  },
+                  "since": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "taskCount",
+                  "since"
+                ],
+                "additionalProperties": true,
+                "description": "Open Tasks on this computer still catching up on feed history while sync is actively making progress."
+              },
               "version": {
                 "type": "string",
                 "pattern": "^sha256:[a-f0-9]{64}$",
@@ -101999,6 +102285,25 @@
                     }
                   ]
                 }
+              },
+              "syncCatchingUp": {
+                "type": "object",
+                "properties": {
+                  "taskCount": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9007199254740991
+                  },
+                  "since": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "taskCount",
+                  "since"
+                ],
+                "additionalProperties": true,
+                "description": "Open Tasks on this computer still catching up on feed history while sync is actively making progress."
               },
               "waitingRecords": {
                 "type": "integer",
@@ -102882,6 +103187,25 @@
                           ]
                         }
                       },
+                      "syncCatchingUp": {
+                        "type": "object",
+                        "properties": {
+                          "taskCount": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 9007199254740991
+                          },
+                          "since": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "taskCount",
+                          "since"
+                        ],
+                        "additionalProperties": true,
+                        "description": "Open Tasks on this computer still catching up on feed history while sync is actively making progress."
+                      },
                       "version": {
                         "type": "string",
                         "pattern": "^sha256:[a-f0-9]{64}$",
@@ -102960,6 +103284,30 @@
         "additionalProperties": true
       },
       "ComputerUpdateOuterResult": {
+        "type": "object",
+        "properties": {
+          "requested": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "requested"
+        ],
+        "additionalProperties": true
+      },
+      "ComputerResyncInput": {
+        "type": "object",
+        "properties": {
+          "computerId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "computerId"
+        ],
+        "additionalProperties": true
+      },
+      "ComputerResyncResult": {
         "type": "object",
         "properties": {
           "requested": {

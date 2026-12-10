@@ -606,6 +606,7 @@ export const PlacesChannelCallNameSchema = Schema.Literals([
   "computer-call-media.request",
   "computer-command.request",
   "computer-update.request",
+  "computer-resync.request",
 ])
 export type PlacesChannelCallName = Schema.Schema.Type<
   typeof PlacesChannelCallNameSchema

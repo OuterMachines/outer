@@ -1,4 +1,7 @@
-import type { LeadComputerSyncFault } from "@outer/gate/contracts/lead-connection"
+import type {
+  LeadComputerSyncCatchingUp,
+  LeadComputerSyncFault,
+} from "@outer/gate/contracts/lead-connection"
 
 const tasksOf = (count: number) => `${count} ${count === 1 ? "Task" : "Tasks"}`
 
@@ -22,3 +25,10 @@ export const computerSyncFaultSentence = (
     .filter((sentence): sentence is string => sentence !== undefined)
   return sentences.length === 0 ? undefined : sentences.join(" · ")
 }
+
+export const computerSyncCatchingUpSentence = (
+  catchingUp: LeadComputerSyncCatchingUp | undefined,
+) =>
+  catchingUp === undefined
+    ? undefined
+    : `Catching up on ${tasksOf(catchingUp.taskCount)}`

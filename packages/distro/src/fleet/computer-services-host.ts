@@ -4,13 +4,17 @@ import { answerFolderCommits } from "#outer/commits/folder-commits"
 import { FolderMirrors } from "#outer/folders/folder-mirrors"
 import { JournalCommandRelay } from "#outer/fleet/journal-command-relay"
 import type {
+  ComputerResyncPeerReply,
+  ComputerResyncPeerRequest,
   ComputerSetupPeerReplySchema,
   ComputerSetupPeerRequest,
   ComputerTranscriptionPeerReply,
   ComputerUpdatePeerReply,
   ComputerUpdatePeerRequest,
 } from "@outer/gate/contracts/computer-setup"
+import { leadOwnerId } from "@outer/gate/contracts/lead"
 import { ownerPrincipalRefsEqual } from "@outer/gate/contracts/owner-principal"
+import { SqliteGatewayDatabase } from "@outer/gate-adapters/sqlite"
 import {
   decodePeerMessage,
   encodePeerMessage,
@@ -28,6 +32,8 @@ import { answerSpaceVmRebuild } from "#outer/fleet/computer-status-answer"
 import { answerComputerStorage } from "#outer/fleet/computer-storage"
 import { answerPasswordCheck } from "#outer/fleet/password-on-other-computers"
 import { OwnOuterUpdater } from "#outer/fleet/own-outer-updater"
+import { refreshStatusForOwner } from "#outer/lead/computer-status-object"
+import { resyncComputerTasks } from "#outer/lead/task-sync-faults"
 import { answerNetworkOptions } from "#outer/network-options/peer"
 import { answerDevicePairingPeer } from "#outer/pairing/device-pairings-on-holder"
 import { answerCallMediaFromPeer } from "#outer/task/invocation/runtime/call-media-relay"
@@ -59,6 +65,7 @@ export const COMPUTER_SERVICE_CALL_NAMES: ReadonlySet<PlacesChannelCallName> =
     "computer-call-media.request",
     "computer-command.request",
     "computer-update.request",
+    "computer-resync.request",
   ])
 
 const ownerAsks = (input: {
@@ -169,6 +176,23 @@ const answerUpdate = (input: {
         }),
       ),
     )
+  })
+
+const answerResync = (input: {
+  readonly personId: string
+  readonly request: ComputerResyncPeerRequest
+}) =>
+  Effect.gen(function* () {
+    if (input.request.person.contextIdentityId !== input.personId)
+      return {
+        kind: "refused",
+        message: "A computer resyncs only for its own person.",
+      } satisfies ComputerResyncPeerReply
+    const database = yield* SqliteGatewayDatabase
+    const owner = input.request.person
+    yield* resyncComputerTasks(database, leadOwnerId(owner))
+    yield* Effect.forkDetach(refreshStatusForOwner(owner))
+    return { kind: "accepted" } satisfies ComputerResyncPeerReply
   })
 
 export const answerComputerServiceCall = (input: {
@@ -305,6 +329,13 @@ export const answerComputerServiceCall = (input: {
         const request = yield* decodePeerMessage(input.name)(body, agreed)
         return yield* encodePeerMessage("computer-update.reply")(
           yield* answerUpdate({ personId, request }),
+          agreed,
+        )
+      }
+      case "computer-resync.request": {
+        const request = yield* decodePeerMessage(input.name)(body, agreed)
+        return yield* encodePeerMessage("computer-resync.reply")(
+          yield* answerResync({ personId, request }),
           agreed,
         )
       }

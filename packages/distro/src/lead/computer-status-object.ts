@@ -143,7 +143,17 @@ const writeStatus = (owner: LeadOwner, state: LeadComputerState) =>
         Option.isSome(held) ? held.value.addresses : null,
       )
       const syncFaults =
-        measured ?? (Option.isSome(held) ? held.value.syncFaults : undefined)
+        measured !== undefined
+          ? measured.faults
+          : Option.isSome(held)
+            ? held.value.syncFaults
+            : undefined
+      const syncCatchingUp =
+        measured !== undefined
+          ? measured.catchingUp
+          : Option.isSome(held)
+            ? held.value.syncCatchingUp
+            : undefined
       const announced = announcedHere.has(leadOwnerId(owner))
       if (
         announced &&
@@ -154,6 +164,7 @@ const writeStatus = (owner: LeadOwner, state: LeadComputerState) =>
         held.value.offers.join(",") === LEAD_CHANNEL_OFFERS_HERE.join(",") &&
         (held.value.historyComplete ?? true) === historyComplete &&
         Equal.equals(held.value.syncFaults ?? [], syncFaults ?? []) &&
+        Equal.equals(held.value.syncCatchingUp, syncCatchingUp) &&
         held.value.going?.kind === goingHere.now?.kind &&
         held.value.going?.at === goingHere.now?.at
       )
@@ -173,6 +184,7 @@ const writeStatus = (owner: LeadOwner, state: LeadComputerState) =>
       }
       if (syncFaults !== undefined && syncFaults.length > 0)
         value.syncFaults = syncFaults
+      if (syncCatchingUp !== undefined) value.syncCatchingUp = syncCatchingUp
       if (goingHere.now !== undefined) value.going = goingHere.now
       const write = yield* signer.write({
         schema: LEAD_WRITE_SCHEMA,
@@ -210,6 +222,20 @@ const writeStatusHere = (owner: LeadOwner) =>
       ),
     ),
   )
+
+export const refreshStatusForOwner = (owner: LeadOwner) =>
+  Effect.gen(function* () {
+    const clients = yield* Effect.serviceOption(LeadClients)
+    const signer = yield* Effect.serviceOption(LeadSigner)
+    const keys = yield* Effect.serviceOption(ComputerKeyService)
+    if (Option.isNone(clients) || Option.isNone(signer) || Option.isNone(keys))
+      return
+    yield* writeStatusHere(owner).pipe(
+      Effect.provideService(LeadClients, clients.value),
+      Effect.provideService(LeadSigner, signer.value),
+      Effect.provideService(ComputerKeyService, keys.value),
+    )
+  })
 
 export const writeStatusForNewOwner = (owner: LeadOwner) =>
   Effect.gen(function* () {
@@ -369,7 +395,8 @@ export const statusViewsOf = (owner: LeadOwner) =>
       const computer = STATUS_KEY.exec(row.key)?.[1]
       const held = decodeStoredStatus(row.valueJson)
       if (computer === undefined || Option.isNone(held)) continue
-      const { state, release, since, offers, syncFaults } = held.value
+      const { state, release, since, offers, syncFaults, syncCatchingUp } =
+        held.value
       const view: Types.Mutable<LeadComputerStatusView> = {
         state,
         release,
@@ -379,6 +406,7 @@ export const statusViewsOf = (owner: LeadOwner) =>
         revision: row.revision,
       }
       if (syncFaults !== undefined) view.syncFaults = syncFaults
+      if (syncCatchingUp !== undefined) view.syncCatchingUp = syncCatchingUp
       views.set(computer, view)
     }
     return views

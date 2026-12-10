@@ -14,6 +14,7 @@ import {
 import {
   compareReleaseVersions,
   ComputerRemoveResultSchema,
+  ComputerResyncResultSchema,
   ComputerPairingOverviewSchema,
   ComputerUpdateOuterResultSchema,
   type ComputerPeer,
@@ -48,7 +49,10 @@ import {
   type Types,
 } from "effect"
 import type { ComputerSetupLiveSource } from "#computer-setup-data"
-import { computerSyncFaultSentence } from "#computer-sync-fault"
+import {
+  computerSyncCatchingUpSentence,
+  computerSyncFaultSentence,
+} from "#computer-sync-fault"
 import { computerOuterApartSentence } from "#internal/computer-outer-apart"
 import {
   personComputersChanged,
@@ -591,7 +595,10 @@ const computerOf = (
   peer: ComputerPeer,
   extra: Pick<ComputerRecord, "status" | "removable"> &
     Partial<
-      Pick<ComputerRecord, "label" | "update" | "heldForUpdate" | "syncFault">
+      Pick<
+        ComputerRecord,
+        "label" | "update" | "heldForUpdate" | "syncFault" | "syncCatchingUp"
+      >
     >,
 ): ComputerRecord => ({
   id: peer.identity.computerId,
@@ -752,6 +759,9 @@ export const makeComputersGatewayCommand = (input: {
       status: "paired",
       removable: true,
       syncFault: computerSyncFaultSentence(paired.leadStatus?.syncFaults),
+      syncCatchingUp: computerSyncCatchingUpSentence(
+        paired.leadStatus?.syncCatchingUp,
+      ),
       ...(update === undefined ? {} : { update }),
     })
     const readiness = paired.readiness
@@ -867,6 +877,9 @@ export const makeComputersGatewayCommand = (input: {
             syncFault: computerSyncFaultSentence(
               overview.leadConnection?.syncFaults,
             ),
+            syncCatchingUp: computerSyncCatchingUpSentence(
+              overview.leadConnection?.syncCatchingUp,
+            ),
           }),
           ...shown.map((computer) =>
             pairedComputer(computer, now, newest, {
@@ -960,6 +973,11 @@ export const makeComputersGatewayCommand = (input: {
       computerId,
     }).pipe(Effect.asVoid)
 
+  const resyncComputer = (computerId: string) =>
+    call(`${computerPairPath}/resync`, ComputerResyncResultSchema, "POST", {
+      computerId,
+    }).pipe(Effect.asVoid)
+
   const pair = (
     command: typeof ComputersPairingCommandSchema.Type,
   ): Effect.Effect<void, OuterClientComputersUnavailable> => {
@@ -971,6 +989,8 @@ export const makeComputersGatewayCommand = (input: {
           "POST",
           { computerId: command.computerId },
         ).pipe(Effect.asVoid)
+      case "resync":
+        return resyncComputer(command.computerId)
       case "update-outer":
         return updateOuter(command.computerId)
       case "update-outer-all":

@@ -83,6 +83,7 @@ const ComputerRecordSchema = Schema.Struct({
   update: Schema.optional(ComputerOuterUpdateSchema),
   heldForUpdate: Schema.optional(Schema.Boolean),
   syncFault: Schema.optional(NonEmptyString),
+  syncCatchingUp: Schema.optional(NonEmptyString),
   outerName: Schema.optional(NonEmptyString),
   readiness: Schema.optional(ComputerReadinessStateSchema),
   exchange: Schema.optional(PairedComputerExchangeStateSchema),
@@ -173,6 +174,7 @@ export type ComputersSchedulingPatch =
 
 export const ComputersPairingCommandSchema = Schema.Union([
   Schema.TaggedStruct("remove", { computerId: NonEmptyString }),
+  Schema.TaggedStruct("resync", { computerId: NonEmptyString }),
   Schema.TaggedStruct("update-outer", { computerId: NonEmptyString }),
   Schema.TaggedStruct("update-outer-all", {
     includeThisComputer: Schema.Boolean,

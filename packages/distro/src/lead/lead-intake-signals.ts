@@ -10,6 +10,7 @@ type Behind = {
 }
 
 const linkedHubs = new WeakMap<object, PubSub.PubSub<string>>()
+const resyncHubs = new WeakMap<object, PubSub.PubSub<string>>()
 const behindByStore = new WeakMap<object, Map<string, Behind>>()
 
 export const leadLinkedHub = (database: SqliteGatewayDatabaseService) =>
@@ -29,6 +30,26 @@ export const announceLeadLinked = (
 ) =>
   Effect.gen(function* () {
     const hub = linkedHubs.get(database.db)
+    if (hub !== undefined) yield* PubSub.publish(hub, owner)
+  })
+
+export const leadResyncHub = (database: SqliteGatewayDatabaseService) =>
+  Effect.gen(function* () {
+    const held = resyncHubs.get(database.db)
+    if (held !== undefined) return held
+    const made = yield* PubSub.unbounded<string>()
+    const raced = resyncHubs.get(database.db)
+    if (raced !== undefined) return raced
+    resyncHubs.set(database.db, made)
+    return made
+  })
+
+export const announceLeadResync = (
+  database: SqliteGatewayDatabaseService,
+  owner: string,
+) =>
+  Effect.gen(function* () {
+    const hub = resyncHubs.get(database.db)
     if (hub !== undefined) yield* PubSub.publish(hub, owner)
   })
 
@@ -85,6 +106,11 @@ export const setIntakeLookedThrough = (
     if (revision > before)
       yield* PubSub.publish(yield* lookedFurtherHub(database), owner)
   })
+
+export const intakeLookedThroughRevision = (
+  database: SqliteGatewayDatabaseService,
+  owner: string,
+) => Effect.sync(() => lookedThroughOf(database, owner))
 
 export const intakeLookedThrough = (
   database: SqliteGatewayDatabaseService,

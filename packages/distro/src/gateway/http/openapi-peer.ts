@@ -170,6 +170,21 @@ export const peerOpenApiPaths = {
       },
     }),
   },
+  "/gateway/v1/computers/pair/resync": {
+    post: operation({
+      tag: "computers",
+      operationId: "computers.pair.resync",
+      description:
+        "Ask a computer of this person's fleet to resync stalled or lagging Tasks from its lead: this computer itself, or another through the lead as a services channel call.",
+      request: "ComputerResyncInput",
+      response: "ComputerResyncResult",
+      refusals: {
+        "401": COMPUTERS_SIGNED_IN,
+        "403": COMPUTERS_REFUSED,
+        "409": COMPUTERS_REFUSED,
+      },
+    }),
+  },
   "/gateway/v1/served-ports/resolve": {
     post: operation({
       tag: "task",

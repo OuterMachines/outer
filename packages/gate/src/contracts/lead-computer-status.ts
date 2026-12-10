@@ -3,7 +3,10 @@ import {
   LeadRevisionSchema,
   LeadVersionSchema,
 } from "@outer/gate/contracts/lead"
-import { LeadComputerSyncFaultSchema } from "@outer/gate/contracts/lead-connection"
+import {
+  LeadComputerSyncCatchingUpSchema,
+  LeadComputerSyncFaultSchema,
+} from "@outer/gate/contracts/lead-connection"
 import { LeadChannelOfferSchema } from "@outer/gate/contracts/lead-channel"
 import { Schema } from "effect"
 
@@ -41,6 +44,7 @@ export const LeadComputerStatusValueSchema = Schema.Struct({
   going: Schema.optionalKey(LeadComputerGoingSchema),
   historyComplete: Schema.optionalKey(Schema.Boolean),
   syncFaults: Schema.optionalKey(Schema.Array(LeadComputerSyncFaultSchema)),
+  syncCatchingUp: Schema.optionalKey(LeadComputerSyncCatchingUpSchema),
 }).annotate({
   description:
     "A computer's status object, written by that computer only: whether its Gateway is starting, ready or running an update on probation, the Outer release it runs, since when its state holds, the addresses it is reached at, signed by its computer key, which every other computer of the owner dials it by, and the services it offers through its lead, which another computer of the owner may open a byte channel to.",
@@ -55,6 +59,7 @@ export const LeadComputerStatusViewSchema = Schema.Struct({
   since: Schema.String,
   offers: Schema.optionalKey(Schema.Array(LeadChannelOfferSchema)),
   syncFaults: Schema.optionalKey(Schema.Array(LeadComputerSyncFaultSchema)),
+  syncCatchingUp: Schema.optionalKey(LeadComputerSyncCatchingUpSchema),
   version: LeadVersionSchema,
   revision: LeadRevisionSchema,
 }).annotate({

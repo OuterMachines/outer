@@ -46,6 +46,8 @@ import {
   ComputerCallMediaPeerRequestSchema,
 } from "@outer/gate/contracts/call-media"
 import {
+  ComputerResyncPeerReplySchema,
+  ComputerResyncPeerRequestSchema,
   ComputerSetupPeerReplySchema,
   ComputerSetupPeerRequestSchema,
   ComputerPasswordCheckPeerReplySchema,
@@ -182,6 +184,8 @@ export const PEER_WIRE_SCHEMAS = {
   "computer-command.reply": ComputerCommandAnswerSchema,
   "computer-update.request": ComputerUpdatePeerRequestSchema,
   "computer-update.reply": ComputerUpdatePeerReplySchema,
+  "computer-resync.request": ComputerResyncPeerRequestSchema,
+  "computer-resync.reply": ComputerResyncPeerReplySchema,
   "computer-password-check.request": ComputerPasswordCheckPeerRequestSchema,
   "computer-password-check.reply": ComputerPasswordCheckPeerReplySchema,
   "computer-transcription.request": ComputerTranscriptionPeerRequestSchema,
@@ -637,6 +641,7 @@ export const PEER_REQUESTS_ASKED = [
   "computer-transcription.request",
   "computer-command.request",
   "computer-update.request",
+  "computer-resync.request",
   "declared-root.request",
   "device-pairing.request",
   "folder-capture.request",
@@ -663,6 +668,7 @@ export const PEER_ASKED_REPLIES = {
   "computer-transcription.request": "computer-transcription.reply",
   "computer-command.request": "computer-command.reply",
   "computer-update.request": "computer-update.reply",
+  "computer-resync.request": "computer-resync.reply",
   "declared-root.request": "declared-root.reply",
   "device-pairing.request": "device-pairing.reply",
   "folder-capture.request": "folder-capture.reply",

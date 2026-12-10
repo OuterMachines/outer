@@ -747,6 +747,20 @@ export type ComputerUpdateOuterResult = Schema.Schema.Type<
   typeof ComputerUpdateOuterResultSchema
 >
 
+export const ComputerResyncInputSchema = Schema.Struct({
+  computerId: GatewayNonEmptyStringSchema,
+})
+export type ComputerResyncInput = Schema.Schema.Type<
+  typeof ComputerResyncInputSchema
+>
+
+export const ComputerResyncResultSchema = Schema.Struct({
+  requested: Schema.Boolean,
+})
+export type ComputerResyncResult = Schema.Schema.Type<
+  typeof ComputerResyncResultSchema
+>
+
 export const ComputerProvisionInputSchema = Schema.Union([
   Schema.Struct({ computer: ComputerPeerSchema }),
   Schema.Struct({
@@ -838,6 +852,9 @@ export type ComputerPairingServiceApi = {
   readonly checkOuter: (
     input: ComputerUpdateOuterInput,
   ) => ComputerPairingEffect<ComputerUpdateOuterResult>
+  readonly resync: (
+    input: ComputerResyncInput,
+  ) => ComputerPairingEffect<ComputerResyncResult>
   readonly provision: (
     input: ComputerProvisionInput,
   ) => ComputerPairingEffect<PairedComputer>

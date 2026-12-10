@@ -185,6 +185,15 @@ const pairFixture = (
           (computer) => computer.id !== command.computerId,
         ),
       }
+    case "resync":
+      return {
+        ...record,
+        computers: record.computers.map((computer) => {
+          if (computer.id !== command.computerId) return computer
+          const { syncFault: _, ...rest } = computer
+          return rest
+        }),
+      }
     case "update-outer":
       return {
         ...record,

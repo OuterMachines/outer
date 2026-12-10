@@ -142,6 +142,7 @@ export const GATEWAY_API_OPERATION_IDS = [
   "computers.pair.infoForCode",
   "computers.pair.overview",
   "computers.pair.remove",
+  "computers.pair.resync",
   "computers.pair.update",
   "evidence.artifact",
   "evidence.artifacts",
@@ -1909,6 +1910,23 @@ export const GATEWAY_API_OPERATION_INVENTORY = [
     response: {
       kind: "component",
       component: "ComputerRemoveResult",
+    },
+  },
+  {
+    operationId: "computers.pair.resync",
+    method: "POST",
+    path: "/gateway/v1/computers/pair/resync",
+    pathParameters: [],
+    family: "computers",
+    consequenceClass: "mutation",
+    receipt: "domain",
+    request: {
+      kind: "component",
+      component: "ComputerResyncInput",
+    },
+    response: {
+      kind: "component",
+      component: "ComputerResyncResult",
     },
   },
   {

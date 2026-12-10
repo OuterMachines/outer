@@ -220,6 +220,10 @@ import {
 } from "#outer/execution-host/task-place"
 import { LocalComputerIdentity } from "#outer/computers/local-computer-identity"
 import { personRef } from "@outer/gate/contracts/context-identity"
+import { leadOwnerId } from "@outer/gate/contracts/lead"
+import { announceLeadLinked } from "#outer/lead/lead-intake-signals"
+import { pullTaskOnDemand } from "#outer/lead/lead-sync-signals"
+import { diagnoseTaskSyncLag } from "#outer/lead/task-sync-faults"
 import { TaskCommandService } from "#outer/task/commands/service"
 import { TaskQueryService } from "#outer/task/queries/service"
 import { standingPlaceWait } from "#outer/vm-setup/attached-places"
@@ -17167,14 +17171,47 @@ export const taskPlacesLayer = Layer.effect(
         )
       })
 
-    const hostedPlace = (taskId: string, placeId: string) =>
+    const hostedPlace = (taskId: string, placeId: string, personId: string) =>
       Effect.gen(function* () {
+        const owner = leadOwnerId(personRef(personId))
+        let taskReadable = false
         for (let tries = 0; tries < 20; tries += 1) {
           const found = yield* queries
             .getTask(taskId)
             .pipe(Effect.orElseSucceed(() => Option.none()))
-          if (Option.isSome(found)) break
+          if (Option.isSome(found)) {
+            taskReadable = true
+            break
+          }
+          if (tries === 0 && Option.isSome(database))
+            yield* Effect.forkDetach(
+              pullTaskOnDemand(database.value, owner, taskId).pipe(
+                Effect.andThen(announceLeadLinked(database.value, owner)),
+                Effect.ignore,
+              ),
+            )
           yield* Effect.sleep(Duration.millis(500))
+        }
+        if (!taskReadable && Option.isSome(database)) {
+          const lag = yield* diagnoseTaskSyncLag(
+            database.value,
+            owner,
+            taskId,
+          ).pipe(Effect.orElseSucceed(() => ({ kind: "none" as const })))
+          if (lag.kind !== "none") {
+            const computers = yield* computersNow
+            const localName =
+              computers.find(
+                (candidate) => candidate.computerId === localComputer,
+              )?.name ?? "This computer"
+            return yield* new PlaceFailure({
+              code: "refused",
+              message:
+                lag.kind === "stalled"
+                  ? `${localName} is out of sync and does not have this Task yet to reach the ${placeId} place. Resync ${localName} on the Computers page and try again.`
+                  : `${localName} is still catching up on sync and does not have this Task yet to reach the ${placeId} place. Try again once it finishes catching up.`,
+            })
+          }
         }
         const resolved = yield* resolvePlace(
           taskId,
@@ -17193,7 +17230,11 @@ export const taskPlacesLayer = Layer.effect(
       action: Extract<PlacePeerAction, { readonly kind: "vm" }>,
     ) =>
       Effect.gen(function* () {
-        const place = yield* hostedPlace(request.taskId, request.placeId)
+        const place = yield* hostedPlace(
+          request.taskId,
+          request.placeId,
+          request.personId,
+        )
         const bare = placeKey(place.placeId, localComputer)
         const named = action.vm === undefined ? bare : `${bare}:${action.vm}`
         if (action.op === "list")
@@ -17885,7 +17926,11 @@ export const taskPlacesLayer = Layer.effect(
                     fileDigestsIn(copy.entries),
                   )
               }
-            const place = yield* hostedPlace(request.taskId, request.placeId)
+            const place = yield* hostedPlace(
+              request.taskId,
+              request.placeId,
+              request.personId,
+            )
             yield* hostedBasesNoted(request, place, action.copies)
             const existing = hostedSessionOf(request.taskId, place.key)
             if (existing !== undefined)

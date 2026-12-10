@@ -361,6 +361,16 @@ export const LeadComputerSyncFaultSchema = Schema.Union([
 ])
 export type LeadComputerSyncFault = typeof LeadComputerSyncFaultSchema.Type
 
+export const LeadComputerSyncCatchingUpSchema = Schema.Struct({
+  taskCount: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
+  since: Schema.String,
+}).annotate({
+  description:
+    "Open Tasks on this computer still catching up on feed history while sync is actively making progress.",
+})
+export type LeadComputerSyncCatchingUp =
+  typeof LeadComputerSyncCatchingUpSchema.Type
+
 export const LeadConnectionViewSchema = Schema.Struct({
   state: LeadConnectionStateSchema,
   lead: Schema.NullOr(ComputerIdSchema),
@@ -372,6 +382,7 @@ export const LeadConnectionViewSchema = Schema.Struct({
   connected: Schema.Array(ComputerIdSchema),
   message: Schema.optionalKey(Schema.String),
   syncFaults: Schema.optionalKey(Schema.Array(LeadComputerSyncFaultSchema)),
+  syncCatchingUp: Schema.optionalKey(LeadComputerSyncCatchingUpSchema),
   waitingRecords: Schema.optionalKey(
     Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   ),

@@ -330,6 +330,24 @@ export type ComputerUpdatePeerReply = Schema.Schema.Type<
   typeof ComputerUpdatePeerReplySchema
 >
 
+export const ComputerResyncPeerRequestSchema = Schema.Struct({
+  person: ContextIdentityRefSchema,
+}).annotate({
+  description:
+    "A computer of the person asks this one to resync its lagging or stalled Tasks from its lead: clearing intake backoffs, releasing stale holds, pulling missing Task history, and retrying intake.",
+})
+export type ComputerResyncPeerRequest = Schema.Schema.Type<
+  typeof ComputerResyncPeerRequestSchema
+>
+
+export const ComputerResyncPeerReplySchema = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("accepted") }),
+  Schema.Struct({ kind: Schema.Literal("refused"), message: Text }),
+])
+export type ComputerResyncPeerReply = Schema.Schema.Type<
+  typeof ComputerResyncPeerReplySchema
+>
+
 export const ComputerPasswordCheckPeerRequestSchema = Schema.Struct({
   schemaVersion: Schema.Literal(COMPUTER_PASSWORD_CHECK_SCHEMA_VERSION),
   person: ContextIdentityRefSchema,

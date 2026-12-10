@@ -86,6 +86,7 @@ import {
 } from "#outer/task/core/set-aside-undo"
 import {
   leadLinkedHub,
+  leadResyncHub,
   setIntakeBehind,
   setIntakeLookedThrough,
 } from "#outer/lead/lead-intake-signals"
@@ -115,6 +116,7 @@ import { LeadRecordSender } from "#outer/lead/lead-record-sender"
 import { LeadReplica } from "#outer/lead/lead-replica"
 import { outerLeadBackfill, outerLeadFeed } from "#outer/lead/lead-schema"
 import { taskTakenThrough, previousTaskRevision } from "#outer/lead/task-heads"
+import { localComputerSyncFaults } from "#outer/lead/task-sync-faults"
 import {
   outerJournalHolds,
   outerRecords,
@@ -485,6 +487,11 @@ type RefusedHere = {
   readonly message: string
 }
 
+type DeferredRefold = {
+  readonly spaceId: string
+  readonly recordId: string
+}
+
 const take = (input: {
   readonly database: SqliteGatewayDatabaseService
   readonly self: string
@@ -494,6 +501,8 @@ const take = (input: {
   readonly lazyAttachments: boolean
   readonly refusals: ReadonlyMap<string, LocalRefusal>
   readonly reordered: ReadonlySet<string>
+  readonly deferredRefoldTasks?: ReadonlySet<string>
+  readonly deferReorderedRefolds?: boolean
   readonly blocked: {
     readonly lanes: ReadonlySet<string>
     readonly records: ReadonlySet<string>
@@ -521,10 +530,7 @@ const take = (input: {
       string,
       { readonly spaceId: string; readonly taskId: string }
     >()
-    const reorderedTasks = new Map<
-      string,
-      { readonly spaceId: string; readonly recordId: string }
-    >()
+    const reorderedTasks = new Map<string, DeferredRefold>()
     const refusedHere: Array<RefusedHere> = []
     const ruled = new Set<string>()
     const admitted = new Set<string>()
@@ -559,6 +565,10 @@ const take = (input: {
         blockedRecords.add(one.record.id)
         continue
       }
+      const taskAlreadyReordered =
+        one.record.body.task !== null &&
+        (reorderedTasks.has(one.record.body.task) ||
+          input.deferredRefoldTasks?.has(one.record.body.task) === true)
       const exit = yield* Effect.exit(
         takeOne({
           database,
@@ -567,7 +577,7 @@ const take = (input: {
           content: input.fetched.get(one.record.id) ?? [],
           lazyAttachments: input.lazyAttachments,
           refusal: input.refusals.get(one.record.id),
-          reordered: input.reordered.has(one.record.id),
+          reordered: input.reordered.has(one.record.id) || taskAlreadyReordered,
         }),
       )
       if (Exit.isFailure(exit)) {
@@ -632,26 +642,32 @@ const take = (input: {
       }
       if (Option.isSome(undoing.value)) undone.push(undoing.value.value)
     }
-    for (const [taskId, reordered] of reorderedTasks) {
-      const refolding = yield* Effect.exit(
-        refoldRefusingInFeedOrder(database, {
-          taskId,
-          spaceId: reordered.spaceId,
-        }),
-      )
-      if (Exit.isFailure(refolding)) {
-        if (Cause.hasInterruptsOnly(refolding.cause))
-          return yield* Effect.failCause(refolding.cause)
-        return yield* new RecordFailed({
-          recordId: reordered.recordId,
-          reason: `the refold of its Task in the lead's order: ${reasonOf(refolding.cause)}`,
-        })
+    const deferredReorderedTasks = new Map<string, DeferredRefold>()
+    if (input.deferReorderedRefolds === true) {
+      for (const [taskId, reordered] of reorderedTasks)
+        deferredReorderedTasks.set(taskId, reordered)
+    } else {
+      for (const [taskId, reordered] of reorderedTasks) {
+        const refolding = yield* Effect.exit(
+          refoldRefusingInFeedOrder(database, {
+            taskId,
+            spaceId: reordered.spaceId,
+          }),
+        )
+        if (Exit.isFailure(refolding)) {
+          if (Cause.hasInterruptsOnly(refolding.cause))
+            return yield* Effect.failCause(refolding.cause)
+          return yield* new RecordFailed({
+            recordId: reordered.recordId,
+            reason: `the refold of its Task in the lead's order: ${reasonOf(refolding.cause)}`,
+          })
+        }
+        undone.push(...refolding.value.undone)
+        for (const refused of refolding.value.refused)
+          refusedHere.push({ ...refused, taskId })
+        if (refolding.value.refused.length > 0)
+          setAsideTasks.set(taskId, { spaceId: reordered.spaceId, taskId })
       }
-      undone.push(...refolding.value.undone)
-      for (const refused of refolding.value.refused)
-        refusedHere.push({ ...refused, taskId })
-      if (refolding.value.refused.length > 0)
-        setAsideTasks.set(taskId, { spaceId: reordered.spaceId, taskId })
     }
     return {
       admitted,
@@ -663,6 +679,7 @@ const take = (input: {
       stored,
       deferred,
       turns,
+      deferredReorderedTasks,
     }
   })
 
@@ -1445,6 +1462,85 @@ export const runLeadRecordIntake = (owner: LeadOwner) =>
             ? ("gap" as const)
             : ("final" as const)
         }).pipe(Effect.orElseSucceed(() => "gap" as const))
+      const flushDeferredRefoldEntry = (
+        taskId: string,
+        reordered: DeferredRefold,
+        lock: boolean,
+      ) =>
+        Effect.gen(function* () {
+          const run = withSqliteTransaction(
+            refoldRefusingInFeedOrder(database, {
+              taskId,
+              spaceId: reordered.spaceId,
+            }),
+            database,
+          ).pipe(
+            Effect.provideService(FleetEd25519Verifier, verifier),
+            Effect.result,
+          )
+          const result = yield* lock ? taking.withPermits(1)(run) : run
+          if (Result.isFailure(result)) {
+            yield* Effect.logWarning(
+              "This computer could not refold a reordered Task in feed order after catch-up; it will retry shortly.",
+              {
+                owner: id,
+                taskId,
+                recordId: reordered.recordId,
+                cause: reasonOf(Cause.fail(result.failure)),
+              },
+            )
+            return
+          }
+          const { undone, refused } = result.success
+          yield* Effect.forEach(
+            refused,
+            (entry) =>
+              Effect.logInfo(
+                "This computer set aside a record refused by its Journal kind or stream.",
+                {
+                  code: "record_refused_by_its_stream",
+                  owner: id,
+                  recordId: entry.recordId,
+                  taskId,
+                  kind: entry.kind,
+                  message: entry.message,
+                },
+              ),
+            { discard: true },
+          )
+          yield* Effect.forEach(undone, afterSetAsideUndone, { discard: true })
+          if (refused.length > 0)
+            yield* Effect.forkDetach(
+              answerKeptTurnsWhenSettled({
+                owner,
+                spaceId: reordered.spaceId,
+                taskId,
+              }),
+            )
+          yield* applied({
+            ruled: new Set(),
+            admitted: new Set(),
+            woken: new Set(["space"]),
+          })
+          if (
+            (undone.length > 0 || refused.length > 0) &&
+            untakenWhy.size > 0
+          ) {
+            backoff.clear()
+            yield* Queue.offer(retryNow, undefined)
+          }
+        })
+      const flushDeferredRefolds = (
+        deferredRefolds: Map<string, DeferredRefold>,
+        lock = true,
+      ) =>
+        Effect.gen(function* () {
+          if (deferredRefolds.size === 0) return
+          const pending = [...deferredRefolds.entries()]
+          deferredRefolds.clear()
+          for (const [taskId, reordered] of pending)
+            yield* flushDeferredRefoldEntry(taskId, reordered, lock)
+        })
       const takeChunkOnce = (
         chunk: ReadonlyArray<Arrived>,
         lazyAttachments: boolean,
@@ -1463,6 +1559,7 @@ export const runLeadRecordIntake = (owner: LeadOwner) =>
             FleetEd25519Verifier
           >
         >,
+        deferredRefolds?: Map<string, DeferredRefold>,
       ) =>
         Effect.gen(function* () {
           const forceFetch = new Set<string>()
@@ -1490,6 +1587,12 @@ export const runLeadRecordIntake = (owner: LeadOwner) =>
                 lazyAttachments,
                 refusals,
                 reordered,
+                ...(deferredRefolds === undefined
+                  ? {}
+                  : {
+                      deferredRefoldTasks: new Set(deferredRefolds.keys()),
+                      deferReorderedRefolds: true,
+                    }),
                 blocked,
               }),
               database,
@@ -1570,6 +1673,9 @@ export const runLeadRecordIntake = (owner: LeadOwner) =>
               continue
             }
             const taken = attempt.success
+            if (deferredRefolds !== undefined)
+              for (const [taskId, entry] of taken.deferredReorderedTasks)
+                deferredRefolds.set(taskId, entry)
             yield* Effect.forEach(
               taken.refusedHere,
               (refused) =>
@@ -1702,8 +1808,28 @@ export const runLeadRecordIntake = (owner: LeadOwner) =>
             lanes: new Set<string>(),
             records: new Set<string>(),
           }
-          for (const sub of chunksOf(arrivedOf(taskEntries), TAKE_AT_ONCE))
-            yield* takeChunkOnce(sub, true, taskBlocked)
+          const taskArrived = arrivedOf(taskEntries)
+          const taskDeferredRefolds =
+            taskArrived.length > TAKE_AT_ONCE
+              ? new Map<string, DeferredRefold>()
+              : undefined
+          yield* Effect.gen(function* () {
+            for (const sub of chunksOf(taskArrived, TAKE_AT_ONCE))
+              yield* takeChunkOnce(
+                sub,
+                true,
+                taskBlocked,
+                undefined,
+                taskDeferredRefolds,
+              )
+          }).pipe(
+            Effect.onExit((exit) =>
+              taskDeferredRefolds === undefined ||
+              (Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause))
+                ? Effect.void
+                : flushDeferredRefolds(taskDeferredRefolds, false),
+            ),
+          )
           return true
         }).pipe(Effect.orElseSucceed(() => false))
       const takeChunk = (
@@ -1713,12 +1839,14 @@ export const runLeadRecordIntake = (owner: LeadOwner) =>
           readonly lanes: Set<string>
           readonly records: Set<string>
         },
+        deferredRefolds?: Map<string, DeferredRefold>,
       ) =>
         takeChunkOnce(
           chunk,
           lazyAttachments,
           blocked,
           lazyAttachments ? undefined : pullMissingTaskHistory,
+          deferredRefolds,
         )
       const blockEarlierUntaken = (
         chunk: ReadonlyArray<Arrived>,
@@ -1881,6 +2009,7 @@ export const runLeadRecordIntake = (owner: LeadOwner) =>
         options?: {
           readonly lazyAttachments?: boolean
           readonly respectUntaken?: boolean
+          readonly deferredRefolds?: Map<string, DeferredRefold>
           readonly blocked?: {
             readonly lanes: Set<string>
             readonly records: Set<string>
@@ -1895,17 +2024,38 @@ export const runLeadRecordIntake = (owner: LeadOwner) =>
             lanes: new Set<string>(),
             records: new Set<string>(),
           }
-          for (const chunk of chunksOf(arrived, TAKE_AT_ONCE)) {
-            const result = yield* taking.withPermits(1)(
-              Effect.gen(function* () {
-                if (options?.respectUntaken === true)
-                  yield* blockEarlierUntaken(chunk, blocked)
-                return yield* takeChunk(chunk, lazyAttachments, blocked)
-              }),
-            )
-            for (const recordId of result.skipped) skipped.add(recordId)
-            for (const recordId of result.deferred) deferred.add(recordId)
-          }
+          const localDeferredRefolds =
+            options?.deferredRefolds === undefined &&
+            arrived.length > TAKE_AT_ONCE
+              ? new Map<string, DeferredRefold>()
+              : undefined
+          const deferredRefolds =
+            options?.deferredRefolds ?? localDeferredRefolds
+          yield* Effect.gen(function* () {
+            for (const chunk of chunksOf(arrived, TAKE_AT_ONCE)) {
+              const result = yield* taking.withPermits(1)(
+                Effect.gen(function* () {
+                  if (options?.respectUntaken === true)
+                    yield* blockEarlierUntaken(chunk, blocked)
+                  return yield* takeChunk(
+                    chunk,
+                    lazyAttachments,
+                    blocked,
+                    deferredRefolds,
+                  )
+                }),
+              )
+              for (const recordId of result.skipped) skipped.add(recordId)
+              for (const recordId of result.deferred) deferred.add(recordId)
+            }
+          }).pipe(
+            Effect.onExit((exit) =>
+              localDeferredRefolds === undefined ||
+              (Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause))
+                ? Effect.void
+                : flushDeferredRefolds(localDeferredRefolds),
+            ),
+          )
           return { skipped, deferred }
         })
       const handle = (frame: LeadWatchFrame) =>
@@ -1938,14 +2088,32 @@ export const runLeadRecordIntake = (owner: LeadOwner) =>
               lanes: new Set<string>(),
               records: new Set<string>(),
             }
-            if (history.length > 0)
-              yield* takeAll(history, {
-                lazyAttachments: true,
-                respectUntaken: true,
-                blocked,
-              })
-            if (live.length > 0)
-              yield* takeAll(live, { respectUntaken: true, blocked })
+            const deferredRefolds =
+              arrived.length > TAKE_AT_ONCE
+                ? new Map<string, DeferredRefold>()
+                : undefined
+            yield* Effect.gen(function* () {
+              if (history.length > 0)
+                yield* takeAll(history, {
+                  lazyAttachments: true,
+                  respectUntaken: true,
+                  blocked,
+                  ...(deferredRefolds === undefined ? {} : { deferredRefolds }),
+                })
+              if (live.length > 0)
+                yield* takeAll(live, {
+                  respectUntaken: true,
+                  blocked,
+                  ...(deferredRefolds === undefined ? {} : { deferredRefolds }),
+                })
+            }).pipe(
+              Effect.onExit((exit) =>
+                deferredRefolds === undefined ||
+                (Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause))
+                  ? Effect.void
+                  : flushDeferredRefolds(deferredRefolds),
+              ),
+            )
           }
           watched = Math.max(watched, frame.entries.at(-1)?.revision ?? watched)
           return yield* lookedThrough
@@ -1955,139 +2123,165 @@ export const runLeadRecordIntake = (owner: LeadOwner) =>
           .backfillOf(owner)
           .pipe(Effect.orElseSucceed(() => Option.none()))
         if (Option.isNone(bf)) return
-        let after = 0
-        for (;;) {
-          const rows = yield* untakenEntries(
-            database,
-            id,
-            after,
-            bf.value.cutRevision,
-          )
-          if (rows.length === 0) break
-          const entries: Array<LeadFeedEntry> = []
-          for (const row of rows) {
-            after = Math.max(after, row.revision)
-            for (const entry of Option.toArray(decodeFeedEntry(row.entryJson)))
-              entries.push(entry)
+        const deferredRefolds = new Map<string, DeferredRefold>()
+        yield* Effect.gen(function* () {
+          let after = 0
+          for (;;) {
+            const rows = yield* untakenEntries(
+              database,
+              id,
+              after,
+              bf.value.cutRevision,
+            )
+            if (rows.length === 0) break
+            const entries: Array<LeadFeedEntry> = []
+            for (const row of rows) {
+              after = Math.max(after, row.revision)
+              for (const entry of Option.toArray(
+                decodeFeedEntry(row.entryJson),
+              ))
+                entries.push(entry)
+            }
+            if (entries.length > 0)
+              yield* takeAll(arrivedOf(entries), {
+                lazyAttachments: true,
+                respectUntaken: true,
+                deferredRefolds,
+              })
+            if (rows.length < LEAD_MAX_WATCH_ENTRIES) break
           }
-          if (entries.length > 0)
-            yield* takeAll(arrivedOf(entries), {
-              lazyAttachments: true,
-              respectUntaken: true,
-            })
-          if (rows.length < LEAD_MAX_WATCH_ENTRIES) break
-        }
+        }).pipe(
+          Effect.onExit((exit) =>
+            Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)
+              ? Effect.void
+              : flushDeferredRefolds(deferredRefolds),
+          ),
+        )
       })
       const retryPassOnce = Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis
         const seen = new Set<string>()
         const blockedLanes = new Set<string>()
         const blockedRecords = new Set<string>()
+        const deferredRefolds = new Map<string, DeferredRefold>()
         let progressed = false
         let after = 0
         const bf = yield* replica
           .backfillOf(owner)
           .pipe(Effect.orElseSucceed(() => Option.none()))
         const backfillCut = Option.isSome(bf) ? bf.value.cutRevision : 0
-        for (;;) {
-          const rows = yield* untakenEntries(database, id, after, watched)
-          const dueBackfill: Array<LeadFeedEntry> = []
-          const dueLive: Array<LeadFeedEntry> = []
-          // A later backed-off entry in this page cannot block an earlier due one.
-          const pageBlocked = {
-            lanes: new Set(blockedLanes),
-            records: new Set(blockedRecords),
-          }
-          for (const row of rows) {
-            after = Math.max(after, row.revision)
-            for (const entry of Option.toArray(
-              decodeFeedEntry(row.entryJson),
-            )) {
-              if (
-                entry.item.kind !== "record" &&
-                entry.item.kind !== "set_aside"
-              )
-                continue
-              const record = entry.item.record
-              seen.add(record.id)
-              if (
-                intakeBlockedBy(record, blockedLanes, blockedRecords) ||
-                (untakenWhy.get(record.id)?.code === "awaits_record" &&
-                  record.body.cites.some(
-                    (parent) => (backoff.get(parent)?.due ?? 0) > now,
-                  ))
-              ) {
+        yield* Effect.gen(function* () {
+          for (;;) {
+            const rows = yield* untakenEntries(database, id, after, watched)
+            const dueBackfill: Array<LeadFeedEntry> = []
+            const dueLive: Array<LeadFeedEntry> = []
+            // A later backed-off entry in this page cannot block an earlier due one.
+            const pageBlocked = {
+              lanes: new Set(blockedLanes),
+              records: new Set(blockedRecords),
+            }
+            for (const row of rows) {
+              after = Math.max(after, row.revision)
+              for (const entry of Option.toArray(
+                decodeFeedEntry(row.entryJson),
+              )) {
+                if (
+                  entry.item.kind !== "record" &&
+                  entry.item.kind !== "set_aside"
+                )
+                  continue
+                const record = entry.item.record
+                seen.add(record.id)
+                if (
+                  intakeBlockedBy(record, blockedLanes, blockedRecords) ||
+                  (untakenWhy.get(record.id)?.code === "awaits_record" &&
+                    record.body.cites.some(
+                      (parent) => (backoff.get(parent)?.due ?? 0) > now,
+                    ))
+                ) {
+                  blockedLanes.add(intakeLaneOf(record))
+                  blockedRecords.add(record.id)
+                  continue
+                }
+                if ((backoff.get(record.id)?.due ?? 0) > now) {
+                  blockedLanes.add(intakeLaneOf(record))
+                  blockedRecords.add(record.id)
+                  continue
+                }
+                if (backfillCut > 0 && entry.revision <= backfillCut)
+                  dueBackfill.push(entry)
+                else dueLive.push(entry)
+              }
+            }
+            const due = [...dueBackfill, ...dueLive]
+            if (due.length > 0) {
+              const leftBackfill =
+                dueBackfill.length > 0
+                  ? yield* takeAll(arrivedOf(dueBackfill), {
+                      lazyAttachments: true,
+                      blocked: pageBlocked,
+                      deferredRefolds,
+                    })
+                  : { skipped: new Set<string>(), deferred: new Set<string>() }
+              const leftLive =
+                dueLive.length > 0
+                  ? yield* takeAll(arrivedOf(dueLive), {
+                      lazyAttachments: false,
+                      blocked: pageBlocked,
+                      deferredRefolds,
+                    })
+                  : { skipped: new Set<string>(), deferred: new Set<string>() }
+              const left = {
+                skipped: new Set([
+                  ...leftBackfill.skipped,
+                  ...leftLive.skipped,
+                ]),
+                deferred: new Set([
+                  ...leftBackfill.deferred,
+                  ...leftLive.deferred,
+                ]),
+              }
+              if (left.skipped.size + left.deferred.size < due.length)
+                progressed = true
+              for (const entry of due) {
+                if (
+                  entry.item.kind !== "record" &&
+                  entry.item.kind !== "set_aside"
+                )
+                  continue
+                const record = entry.item.record
+                if (left.deferred.has(record.id)) {
+                  blockedLanes.add(intakeLaneOf(record))
+                  blockedRecords.add(record.id)
+                  continue
+                }
+                if (!left.skipped.has(record.id)) {
+                  backoff.delete(record.id)
+                  continue
+                }
                 blockedLanes.add(intakeLaneOf(record))
                 blockedRecords.add(record.id)
-                continue
+                const tries = (backoff.get(record.id)?.tries ?? 0) + 1
+                backoff.set(record.id, {
+                  tries,
+                  due:
+                    now +
+                    Math.min(
+                      Duration.toMillis(RETRY_UNTAKEN_AFTER) * 2 ** (tries - 1),
+                      RETRY_UNTAKEN_LONGEST_MILLIS,
+                    ),
+                })
               }
-              if ((backoff.get(record.id)?.due ?? 0) > now) {
-                blockedLanes.add(intakeLaneOf(record))
-                blockedRecords.add(record.id)
-                continue
-              }
-              if (backfillCut > 0 && entry.revision <= backfillCut)
-                dueBackfill.push(entry)
-              else dueLive.push(entry)
             }
+            if (rows.length < LEAD_MAX_WATCH_ENTRIES) break
           }
-          const due = [...dueBackfill, ...dueLive]
-          if (due.length > 0) {
-            const leftBackfill =
-              dueBackfill.length > 0
-                ? yield* takeAll(arrivedOf(dueBackfill), {
-                    lazyAttachments: true,
-                    blocked: pageBlocked,
-                  })
-                : { skipped: new Set<string>(), deferred: new Set<string>() }
-            const leftLive =
-              dueLive.length > 0
-                ? yield* takeAll(arrivedOf(dueLive), {
-                    lazyAttachments: false,
-                    blocked: pageBlocked,
-                  })
-                : { skipped: new Set<string>(), deferred: new Set<string>() }
-            const left = {
-              skipped: new Set([...leftBackfill.skipped, ...leftLive.skipped]),
-              deferred: new Set([
-                ...leftBackfill.deferred,
-                ...leftLive.deferred,
-              ]),
-            }
-            if (left.skipped.size + left.deferred.size < due.length)
-              progressed = true
-            for (const entry of due) {
-              if (
-                entry.item.kind !== "record" &&
-                entry.item.kind !== "set_aside"
-              )
-                continue
-              const record = entry.item.record
-              if (left.deferred.has(record.id)) {
-                blockedLanes.add(intakeLaneOf(record))
-                blockedRecords.add(record.id)
-                continue
-              }
-              if (!left.skipped.has(record.id)) {
-                backoff.delete(record.id)
-                continue
-              }
-              blockedLanes.add(intakeLaneOf(record))
-              blockedRecords.add(record.id)
-              const tries = (backoff.get(record.id)?.tries ?? 0) + 1
-              backoff.set(record.id, {
-                tries,
-                due:
-                  now +
-                  Math.min(
-                    Duration.toMillis(RETRY_UNTAKEN_AFTER) * 2 ** (tries - 1),
-                    RETRY_UNTAKEN_LONGEST_MILLIS,
-                  ),
-              })
-            }
-          }
-          if (rows.length < LEAD_MAX_WATCH_ENTRIES) break
-        }
+        }).pipe(
+          Effect.onExit((exit) =>
+            Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)
+              ? Effect.void
+              : flushDeferredRefolds(deferredRefolds),
+          ),
+        )
         for (const recordId of backoff.keys())
           if (!seen.has(recordId)) backoff.delete(recordId)
         return progressed
@@ -2141,6 +2335,51 @@ export const runLeadRecordIntake = (owner: LeadOwner) =>
               const why = untakenWhy.get(recordId)
               if (why === undefined || why.code === "content_missing")
                 backoff.delete(recordId)
+            }
+            yield* Queue.offer(retryNow, undefined)
+            if (
+              localCaughtUp &&
+              !(yield* isConnectionFollowingUnsynced(database, id))
+            )
+              yield* flushDeferred
+          }),
+        ),
+      )
+      const resync = yield* PubSub.subscribe(yield* leadResyncHub(database))
+      yield* Effect.forkScoped(
+        Effect.forever(
+          Effect.gen(function* () {
+            if ((yield* PubSub.take(resync)) !== id) return
+            backoff.clear()
+            const faults = localComputerSyncFaults(database, id) ?? []
+            const stalledTasks = [
+              ...new Set(faults.flatMap((fault) => fault.tasks)),
+            ]
+            if (stalledTasks.length > 0) {
+              const rows = yield* database.db
+                .select({
+                  recordRef: outerRecords.recordRef,
+                  scopeIdentityId: outerRecords.scopeIdentityId,
+                  recordId: outerRecords.recordId,
+                })
+                .from(outerRecords)
+                .where(
+                  and(
+                    eq(outerRecords.owner, id),
+                    eq(outerRecords.scopeKind, "space"),
+                    eq(outerRecords.stream, "task"),
+                    inArray(outerRecords.recordRef, stalledTasks),
+                  ),
+                )
+                .all()
+              const toRefold = new Map<string, DeferredRefold>()
+              for (const row of rows)
+                if (!toRefold.has(row.recordRef))
+                  toRefold.set(row.recordRef, {
+                    spaceId: row.scopeIdentityId,
+                    recordId: row.recordId,
+                  })
+              if (toRefold.size > 0) yield* flushDeferredRefolds(toRefold)
             }
             yield* Queue.offer(retryNow, undefined)
             if (

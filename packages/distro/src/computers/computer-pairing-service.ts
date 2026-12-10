@@ -3,9 +3,12 @@ import { readComputerReport } from "#outer/fleet/computer-reports"
 import { managedPairingDenial } from "@outer/gate/contracts/managed-policy"
 import { leadOwnerId } from "@outer/gate/contracts/lead"
 import {
+  localComputerSyncCatchingUp,
   localComputerSyncFaults,
   localSyncFaultTaskPage,
+  resyncComputerTasks,
 } from "#outer/lead/task-sync-faults"
+import { refreshStatusForOwner } from "#outer/lead/computer-status-object"
 import { intakeBehind } from "#outer/lead/lead-intake-signals"
 import { ManagedPolicy } from "#outer/managed-policy/managed-policy"
 import { GatewayEventBus, GatewayRequestAuth } from "@outer/gate"
@@ -1165,6 +1168,62 @@ const makeComputerPairingService = Effect.gen(function* () {
       return { requested: true as const }
     })
 
+  const resyncOtherComputer = (who: Person, computerId: string) =>
+    Effect.gen(function* () {
+      if (who.forwardedBy !== null)
+        return yield* refuse(
+          "not_found",
+          "That computer is not this one, so this computer cannot ask it to resync.",
+        )
+      const pair = (yield* repository.listActivePairedComputers({
+        personId: who.personId,
+      })).find((held) => held.peer.computerId === computerId)
+      if (pair === undefined)
+        return yield* refuse(
+          "not_found",
+          "That computer is not one of your computers.",
+        )
+      const name = pair.peer.displayName
+      const calls = yield* Effect.serviceOption(ComputerServiceCalls)
+      if (Option.isNone(calls))
+        return yield* refuse(
+          "unreachable",
+          `This computer cannot reach ${name} through your lead now.`,
+        )
+      const reply = yield* calls.value
+        .ask({
+          personId: who.personId,
+          computerId,
+          computerName: name,
+          service: "resync",
+          name: "computer-resync.request",
+          value: { person: personRef(who.personId) },
+          within: Duration.seconds(15),
+          what: "Resyncing",
+          cannot: "be asked to resync from another computer",
+          changes: true,
+        })
+        .pipe(
+          Effect.mapError(
+            (cause) =>
+              new ComputerPairingError({
+                code: cause.reached === "no" ? "unreachable" : "refused",
+                message:
+                  (
+                    pairedComputerUpdate({ database, peer: pair.peer }) ??
+                    ownUpdater.leadUpdate(pair.peer)
+                  )?.message ?? cause.message,
+              }),
+          ),
+        )
+      if (reply.kind === "refused")
+        return yield* refuse(
+          "refused",
+          `${name} could not resync. It answered: \u201c${reply.message}\u201d`,
+        )
+      return { requested: true as const }
+    })
+
   if (!onUpdateProbation)
     whenPeerHeardNewer(database, (computerId, range) =>
       ownUpdater
@@ -2181,8 +2240,13 @@ const makeComputerPairingService = Effect.gen(function* () {
         }
         const connection = yield* leadConnections.view(owner)
         const syncFaults = localComputerSyncFaults(database, leadOwnerId(owner))
-        const view =
-          syncFaults === undefined ? connection : { ...connection, syncFaults }
+        const syncCatchingUp = localComputerSyncCatchingUp(
+          database,
+          leadOwnerId(owner),
+        )
+        const view: Types.Mutable<typeof connection> = { ...connection }
+        if (syncFaults !== undefined) view.syncFaults = syncFaults
+        if (syncCatchingUp !== undefined) view.syncCatchingUp = syncCatchingUp
         const waiting = yield* leadRecords.waiting(owner)
         const blocked = yield* leadRecords.blocked(owner)
         const behind = yield* intakeBehind(database, leadOwnerId(owner))
@@ -2423,6 +2487,18 @@ const makeComputerPairingService = Effect.gen(function* () {
         if (computerId === computer.identity.computerId)
           return yield* updateThisComputer
         return yield* askOtherComputer(who, computerId, "update")
+      }),
+    resync: ({ computerId }) =>
+      Effect.gen(function* () {
+        const who = yield* person
+        const computer = yield* localPeer
+        if (computerId === computer.identity.computerId) {
+          const owner = personRef(who.personId)
+          yield* resyncComputerTasks(database, leadOwnerId(owner))
+          yield* Effect.forkDetach(refreshStatusForOwner(owner))
+          return { requested: true as const }
+        }
+        return yield* resyncOtherComputer(who, computerId)
       }),
     takeHandover: (input: ComputerPairHandoverInput) =>
       Effect.gen(function* () {

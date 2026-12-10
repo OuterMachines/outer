@@ -5,6 +5,7 @@ import {
 } from "#outer/computers/computer-lead-order"
 import {
   ComputerRemoveInputSchema,
+  ComputerResyncInputSchema,
   ComputerJoinInputSchema,
   COMPUTER_PAIR_HANDOVER_BODY_MAXIMUM_BYTES,
   ComputerJoinStatusInputSchema,
@@ -240,6 +241,18 @@ export const computerPairingOperations = {
         )
       const input = yield* decodeBody(context, ComputerUpdateOuterInputSchema)
       return yield* answerPairing(context, service.checkOuter(input))
+    }),
+  "computers.pair.resync": (context: ComputerPairingRouteContext) =>
+    Effect.gen(function* () {
+      const service = yield* ComputerPairingService
+      if (!isPerson(context))
+        return unauthorized(
+          context.request,
+          context.options,
+          "Resyncing a computer needs you signed in.",
+        )
+      const input = yield* decodeBody(context, ComputerResyncInputSchema)
+      return yield* answerPairing(context, service.resync(input))
     }),
 } satisfies GatewayOperationHandlers
 

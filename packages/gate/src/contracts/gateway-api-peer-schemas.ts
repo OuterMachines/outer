@@ -9,6 +9,8 @@ import {
 import {
   ComputerRemoveInputSchema,
   ComputerRemoveResultSchema,
+  ComputerResyncInputSchema,
+  ComputerResyncResultSchema,
   ComputerPairingCodeInputSchema,
   ComputerPairingInfoSchema,
   ComputerPairingOverviewSchema,
@@ -33,6 +35,8 @@ export const GATEWAY_API_PEER_COMPONENT_SCHEMAS = gatewayApiComponentBindings({
   ComputerRemoveResult: ComputerRemoveResultSchema,
   ComputerUpdateOuterInput: ComputerUpdateOuterInputSchema,
   ComputerUpdateOuterResult: ComputerUpdateOuterResultSchema,
+  ComputerResyncInput: ComputerResyncInputSchema,
+  ComputerResyncResult: ComputerResyncResultSchema,
   ComputerLeadOrderInput: ComputerLeadOrderInputSchema,
   ComputerLeadOrderResult: ComputerLeadOrderResultSchema,
 })

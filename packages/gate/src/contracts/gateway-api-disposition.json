@@ -5055,6 +5055,20 @@
       "note": "2026-11-17: the person's client asks a computer to check for a newer Outer now."
     },
     {
+      "operationId": "computers.pair.resync",
+      "method": "POST",
+      "path": "/gateway/v1/computers/pair/resync",
+      "family": "computers",
+      "openApiTag": "computers",
+      "requestSchema": "ComputerResyncInput",
+      "requestSchemaKind": "component",
+      "responseSchema": "ComputerResyncResult",
+      "responseSchemaKind": "component",
+      "consequenceClass": "mutation",
+      "receipt": "domain",
+      "note": "2026-12-10: the person's client asks a computer to resync stalled or lagging Tasks from its lead."
+    },
+    {
       "operationId": "appPlaces.list",
       "method": "GET",
       "path": "/gateway/v1/internal/users/me/app-places",

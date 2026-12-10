@@ -326,9 +326,29 @@ const exchangeControl = (
   }
 }
 
-const SYNC_FAULT_CONTROL: SettingsRowControl = {
+const syncFaultControl = (
+  busy: boolean,
+  onResync: () => void,
+): SettingsRowControl => ({
   kind: "custom",
-  node: <StatusBadge signal="attention" label="Out of sync" />,
+  node: (
+    <>
+      <StatusBadge signal="attention" label="Out of sync" />
+      <Button
+        size="settings"
+        variant="native"
+        disabled={busy}
+        onPress={onResync}
+      >
+        Resync
+      </Button>
+    </>
+  ),
+})
+
+const SYNC_CATCHING_UP_CONTROL: SettingsRowControl = {
+  kind: "custom",
+  node: <StatusBadge signal="running" label="Catching up" />,
 }
 
 const outerApartControl = (
@@ -384,6 +404,7 @@ const ComputersGroup = ({
   onUpdate,
   onUpdateAll,
   onCheckAll,
+  onResync,
   onRemove,
 }: {
   readonly computers: ReadonlyArray<ComputerRecord>
@@ -395,6 +416,7 @@ const ComputersGroup = ({
   readonly onUpdate: (computerId: string) => void
   readonly onUpdateAll: () => void
   readonly onCheckAll: () => void
+  readonly onResync: (computerId: string) => void
   readonly onRemove: (computer: ComputerRecord) => void
 }) => {
   const apart = computers.filter(
@@ -468,7 +490,7 @@ const ComputersGroup = ({
           description={[
             leadLabel(computer.id),
             computerDescription(computer),
-            computer.syncFault,
+            computer.syncFault ?? computer.syncCatchingUp,
             computer.heldForUpdate
               ? "Some changes are saved here and will appear when Outer can read them."
               : computer.update?.detail,
@@ -477,6 +499,7 @@ const ComputersGroup = ({
             .join(" · ")}
           wrapDescription={
             computer.syncFault !== undefined ||
+            computer.syncCatchingUp !== undefined ||
             computer.heldForUpdate === true ||
             computer.outerApart !== undefined
           }
@@ -504,19 +527,22 @@ const ComputersGroup = ({
                   ? readinessControl(computer.readiness)
                   : computer.syncFault !== undefined &&
                       !updateOffered(computer.update)
-                    ? SYNC_FAULT_CONTROL
-                    : computer.exchange !== undefined &&
+                    ? syncFaultControl(busy, () => onResync(computer.id))
+                    : computer.syncCatchingUp !== undefined &&
                         !updateOffered(computer.update)
-                      ? exchangeControl(computer.exchange)
-                      : computer.update === undefined ||
-                          computer.update.status === "unknown"
-                        ? {
-                            kind: "value",
-                            value: STATUS_LABEL[computer.status],
-                          }
-                        : outerControl(computer.update, busy, () =>
-                            onUpdate(computer.id),
-                          )
+                      ? SYNC_CATCHING_UP_CONTROL
+                      : computer.exchange !== undefined &&
+                          !updateOffered(computer.update)
+                        ? exchangeControl(computer.exchange)
+                        : computer.update === undefined ||
+                            computer.update.status === "unknown"
+                          ? {
+                              kind: "value",
+                              value: STATUS_LABEL[computer.status],
+                            }
+                          : outerControl(computer.update, busy, () =>
+                              onUpdate(computer.id),
+                            )
           }
         />
       ))}
@@ -907,6 +933,9 @@ const ConfigureComputers = ({
             _tag: "update-outer-all",
             includeThisComputer: true,
           })
+        }
+        onResync={(computerId) =>
+          run("computers", { _tag: "resync", computerId })
         }
         onRemove={(target) =>
           run("computers", { _tag: "remove", computerId: target.id })

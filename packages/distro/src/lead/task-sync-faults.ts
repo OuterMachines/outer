@@ -1,19 +1,32 @@
 import type { SqliteGatewayDatabaseService } from "@outer/gate-adapters/sqlite"
-import type { LeadComputerSyncFault } from "@outer/gate/contracts/lead-connection"
-import { and, eq } from "drizzle-orm"
+import type {
+  LeadComputerSyncCatchingUp,
+  LeadComputerSyncFault,
+} from "@outer/gate/contracts/lead-connection"
+import { and, count, eq, inArray, min, notExists } from "drizzle-orm"
 import { Clock, Effect, Equal, Semaphore } from "effect"
 import {
   withSqliteReadSnapshot,
   withSqliteTransaction,
 } from "#outer/database/sqlite-transaction"
 import { publishRecordsChanges } from "#outer/journal/records-admitted"
-import { announceLeadLinked } from "#outer/lead/lead-intake-signals"
-import { outerLeadTaskLag } from "#outer/lead/lead-schema"
+import {
+  announceLeadLinked,
+  announceLeadResync,
+  intakeBehind,
+} from "#outer/lead/lead-intake-signals"
+import {
+  outerLeadBackfill,
+  outerLeadFeed,
+  outerLeadTaskLag,
+} from "#outer/lead/lead-schema"
+import { outerRecords } from "#outer/lead/records-schema"
 import { pullTaskOnDemand } from "#outer/lead/lead-sync-signals"
 import { releaseStaleJournalHolds } from "#outer/lead/task-checkpoint-store"
 import { openTaskLag } from "#outer/lead/task-heads"
 
 const STALLED_AFTER_MS = 3 * 60_000
+const CATCHING_UP_AFTER_MS = 5_000
 const HEAL_LAG_AFTER_MS = 30_000
 const HEAL_LAG_COOLDOWN_MS = 60_000
 const STALE_HOLD_MS = 15_000
@@ -22,6 +35,17 @@ const SHOWN_TASKS = 8
 const sampling = Semaphore.makeUnsafe(1)
 const lagHealAtByStore = new WeakMap<object, Map<string, number>>()
 
+type BacklogProgress = {
+  readonly lastProgressAt: number
+  readonly laggingSince: number | null
+  readonly minUntakenRev: number | null
+  readonly takenCount: number
+}
+const backlogProgressByStore = new WeakMap<
+  object,
+  Map<string, BacklogProgress>
+>()
+
 type TaskSyncProgress = {
   head: number
   takenThrough: number
@@ -29,6 +53,7 @@ type TaskSyncProgress = {
 }
 type FaultObservation = {
   faults: ReadonlyArray<LeadComputerSyncFault>
+  catchingUp: LeadComputerSyncCatchingUp | undefined
   progress: ReadonlyMap<string, TaskSyncProgress>
 }
 const faultsByStore = new WeakMap<object, Map<string, FaultObservation>>()
@@ -45,8 +70,79 @@ export const localComputerSyncFaults = (
   owner: string,
 ) => {
   const faults = faultsByStore.get(database.db)?.get(owner)?.faults
-  return faults === undefined ? undefined : boundedFaults(faults)
+  return faults === undefined || faults.length === 0
+    ? undefined
+    : boundedFaults(faults)
 }
+
+export const localComputerSyncCatchingUp = (
+  database: SqliteGatewayDatabaseService,
+  owner: string,
+) => faultsByStore.get(database.db)?.get(owner)?.catchingUp
+
+export const diagnoseTaskSyncLag = (
+  database: SqliteGatewayDatabaseService,
+  owner: string,
+  taskId: string,
+) =>
+  Effect.gen(function* () {
+    const faults = localComputerSyncFaults(database, owner)
+    if (faults !== undefined && faults.length > 0)
+      return { kind: "stalled" as const }
+    if (localComputerSyncCatchingUp(database, owner) !== undefined)
+      return { kind: "catching_up" as const }
+    const behind = yield* intakeBehind(database, owner)
+    if (behind !== undefined) return { kind: "catching_up" as const }
+    const state = yield* withSqliteReadSnapshot(
+      Effect.gen(function* () {
+        const backfill = yield* database.db
+          .select({ state: outerLeadBackfill.state })
+          .from(outerLeadBackfill)
+          .where(eq(outerLeadBackfill.owner, owner))
+          .get()
+        if (backfill?.state === "running") return "catching_up" as const
+        const untaken = yield* database.db
+          .select({ revision: outerLeadFeed.revision })
+          .from(outerLeadFeed)
+          .where(
+            and(
+              eq(outerLeadFeed.owner, owner),
+              inArray(outerLeadFeed.kind, ["record", "set_aside"]),
+              notExists(
+                database.db
+                  .select({ recordId: outerRecords.recordId })
+                  .from(outerRecords)
+                  .where(
+                    and(
+                      eq(outerRecords.recordId, outerLeadFeed.itemId),
+                      eq(outerRecords.revision, outerLeadFeed.revision),
+                    ),
+                  ),
+              ),
+            ),
+          )
+          .limit(1)
+          .get()
+        if (untaken !== undefined) return "catching_up" as const
+        const lagged = yield* database.db
+          .select({ task: outerLeadTaskLag.task })
+          .from(outerLeadTaskLag)
+          .where(
+            and(
+              eq(outerLeadTaskLag.owner, owner),
+              eq(outerLeadTaskLag.task, taskId),
+            ),
+          )
+          .limit(1)
+          .get()
+        return lagged !== undefined
+          ? ("catching_up" as const)
+          : ("none" as const)
+      }),
+      database,
+    )
+    return { kind: state }
+  })
 
 export const localSyncFaultTaskPage = (
   database: SqliteGatewayDatabaseService,
@@ -92,22 +188,104 @@ export const computerSyncFaults = (
   sampling.withPermit(
     Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis
-      const { progress, held } = yield* withSqliteReadSnapshot(
-        Effect.gen(function* () {
-          const progress = yield* openTaskLag(database, owner)
-          const held = yield* database.db
-            .select()
-            .from(outerLeadTaskLag)
-            .where(eq(outerLeadTaskLag.owner, owner))
-          return { progress, held }
-        }),
-        database,
-      )
+      const { progress, held, minUntakenRev, takenCount, backfillRunning } =
+        yield* withSqliteReadSnapshot(
+          Effect.gen(function* () {
+            const progress = yield* openTaskLag(database, owner)
+            const held = yield* database.db
+              .select()
+              .from(outerLeadTaskLag)
+              .where(eq(outerLeadTaskLag.owner, owner))
+            const minUntakenRow = yield* database.db
+              .select({ revision: min(outerLeadFeed.revision) })
+              .from(outerLeadFeed)
+              .where(
+                and(
+                  eq(outerLeadFeed.owner, owner),
+                  inArray(outerLeadFeed.kind, ["record", "set_aside"]),
+                  notExists(
+                    database.db
+                      .select({ recordId: outerRecords.recordId })
+                      .from(outerRecords)
+                      .where(
+                        and(
+                          eq(outerRecords.recordId, outerLeadFeed.itemId),
+                          eq(outerRecords.revision, outerLeadFeed.revision),
+                        ),
+                      ),
+                  ),
+                ),
+              )
+              .get()
+            const takenRow = yield* database.db
+              .select({ total: count() })
+              .from(outerRecords)
+              .where(eq(outerRecords.owner, owner))
+              .get()
+            const backfillRow = yield* database.db
+              .select({ state: outerLeadBackfill.state })
+              .from(outerLeadBackfill)
+              .where(eq(outerLeadBackfill.owner, owner))
+              .get()
+            return {
+              progress,
+              held,
+              minUntakenRev: minUntakenRow?.revision ?? null,
+              takenCount: takenRow?.total ?? 0,
+              backfillRunning: backfillRow?.state === "running",
+            }
+          }),
+          database,
+        )
       const previous = new Map(held.map((row) => [row.task, row] as const))
+      const backlogByOwner =
+        backlogProgressByStore.get(database.db) ??
+        new Map<string, BacklogProgress>()
+      backlogProgressByStore.set(database.db, backlogByOwner)
+      const prevBacklog = backlogByOwner.get(owner)
+      let earliestHeld = now
+      for (const row of held)
+        if (row.since < earliestHeld) earliestHeld = row.since
+      let lastProgressAt: number
+      if (prevBacklog === undefined) {
+        lastProgressAt = held.length > 0 ? earliestHeld : now
+      } else {
+        const minUntakenAdvanced =
+          prevBacklog.minUntakenRev !== null &&
+          (minUntakenRev === null || minUntakenRev > prevBacklog.minUntakenRev)
+        const backfillProgressed =
+          backfillRunning &&
+          (takenCount > prevBacklog.takenCount ||
+            (minUntakenRev !== null &&
+              prevBacklog.minUntakenRev !== null &&
+              minUntakenRev !== prevBacklog.minUntakenRev))
+        lastProgressAt =
+          minUntakenAdvanced || backfillProgressed
+            ? now
+            : prevBacklog.lastProgressAt
+      }
+      const laggingSince =
+        progress.length === 0
+          ? null
+          : (prevBacklog?.laggingSince ??
+            (held.length > 0 ? earliestHeld : now))
+      backlogByOwner.set(owner, {
+        lastProgressAt,
+        laggingSince,
+        minUntakenRev,
+        takenCount,
+      })
+      const activelyCatchingUp =
+        progress.length > 0 &&
+        now - lastProgressAt < STALLED_AFTER_MS &&
+        (minUntakenRev !== null || backfillRunning)
       const advanced: Array<typeof outerLeadTaskLag.$inferInsert> = []
       const lagging: Array<string> = []
       const stalled: Array<{ task: string; since: number }> = []
       const stalledProgress = new Map<string, TaskSyncProgress>()
+      let earliestLagSince: number | undefined
+      const hasCatchingUpLag =
+        laggingSince !== null && now - laggingSince >= CATCHING_UP_AFTER_MS
       for (const { task, head, takenThrough, processed } of progress) {
         const old = previous.get(task)
         previous.delete(task)
@@ -118,8 +296,10 @@ export const computerSyncFaults = (
         ) {
           advanced.push({ owner, task, takenThrough, processed, since: now })
         } else {
+          if (earliestLagSince === undefined || old.since < earliestLagSince)
+            earliestLagSince = old.since
           if (now - old.since >= HEAL_LAG_AFTER_MS) lagging.push(task)
-          if (now - old.since >= STALLED_AFTER_MS) {
+          if (!activelyCatchingUp && now - old.since >= STALLED_AFTER_MS) {
             stalled.push({ task, since: old.since })
             stalledProgress.set(task, { head, takenThrough, processed })
           }
@@ -209,16 +389,66 @@ export const computerSyncFaults = (
         })
       }
       const owners = faultsByStore.get(database.db)
-      const changed = !Equal.equals(owners?.get(owner)?.faults ?? [], faults)
-      if (faults.length > 0) {
+      const previousObservation = owners?.get(owner)
+      const catchingUp: LeadComputerSyncCatchingUp | undefined =
+        faults.length === 0 && progress.length > 0 && hasCatchingUpLag
+          ? {
+              taskCount: progress.length,
+              since:
+                previousObservation?.catchingUp?.since ??
+                new Date(laggingSince ?? earliestLagSince ?? now).toISOString(),
+            }
+          : undefined
+      const changed =
+        !Equal.equals(previousObservation?.faults ?? [], faults) ||
+        !Equal.equals(previousObservation?.catchingUp, catchingUp)
+      if (faults.length > 0 || catchingUp !== undefined) {
         const active = owners ?? new Map<string, FaultObservation>()
-        active.set(owner, { faults, progress: stalledProgress })
+        active.set(owner, { faults, catchingUp, progress: stalledProgress })
         faultsByStore.set(database.db, active)
       } else {
         owners?.delete(owner)
       }
       if (changed)
         yield* publishRecordsChanges(database, [{ scope: "computers" }])
-      return boundedFaults(faults)
+      return { faults: boundedFaults(faults), catchingUp }
     }),
   )
+
+export const resyncComputerTasks = (
+  database: SqliteGatewayDatabaseService,
+  owner: string,
+) =>
+  Effect.gen(function* () {
+    const now = yield* Clock.currentTimeMillis
+    const nowIso = new Date(now).toISOString()
+    let releasedHolds = 0
+    for (let round = 0; round < 4; round += 1) {
+      const released = yield* releaseStaleJournalHolds(database, owner, nowIso)
+      releasedHolds += released
+      if (released < 64) break
+    }
+    const lagging = yield* openTaskLag(database, owner)
+    let pulledTasks = 0
+    for (const { task } of lagging.slice(0, 64)) {
+      const pulled = yield* pullTaskOnDemand(database, owner, task)
+      if (pulled.inserted) pulledTasks += 1
+    }
+    const cooled = lagHealAtByStore.get(database.db)
+    if (cooled !== undefined)
+      for (const key of cooled.keys())
+        if (key.startsWith(`${owner}:`)) cooled.delete(key)
+    yield* announceLeadResync(database, owner)
+    yield* Effect.logInfo("Triggered a manual resync for this computer.", {
+      code: "computer_sync_resync_requested",
+      owner,
+      laggingTasks: lagging.length,
+      releasedHolds,
+      pulledTasks,
+    })
+    return {
+      laggingTasks: lagging.length,
+      releasedHolds,
+      pulledTasks,
+    }
+  })
