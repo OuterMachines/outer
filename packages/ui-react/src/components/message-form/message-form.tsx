@@ -18,6 +18,7 @@ export function MessageForm({
   onKeyDown,
   noValidate,
   width = "regular",
+  docked = false,
 }: {
   readonly label: string
   readonly children: ReactNode
@@ -26,10 +27,16 @@ export function MessageForm({
   readonly onKeyDown?: KeyboardEventHandler<HTMLFormElement>
   readonly noValidate?: boolean
   readonly width?: "regular" | "wide"
+  /** Renders flush inside a Unified Card message footer at full card width. */
+  readonly docked?: boolean
 }) {
   return (
     <form
-      {...stylex.props(styles.form, width === "wide" && styles.wide)}
+      {...stylex.props(
+        styles.form,
+        width === "wide" && styles.wide,
+        docked && styles.docked,
+      )}
       aria-label={label}
       noValidate={noValidate}
       onInput={onInput}

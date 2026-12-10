@@ -417,6 +417,17 @@ func (state *execRuntimeState) endJobs(processID string) {
 	}
 }
 
+func (state *execRuntimeState) hasRunningJoined() bool {
+	for _, joined := range state.joined {
+		select {
+		case <-joined.done:
+		default:
+			return true
+		}
+	}
+	return false
+}
+
 func (state *execRuntimeState) joinedUnstopped() bool {
 	for _, joined := range state.joined {
 		if !joined.stopped {
@@ -546,8 +557,36 @@ func (server *Server) processRuntime(request ProcessRequest) (execProcessRespons
 		if state.process != nil {
 			select {
 			case <-state.process.done:
-				state.process = nil
-				state.shared = false
+				if state.process.stream.isEnded() && !state.process.keepsJobs && !state.keptJobs(state.process.id) {
+					state.process = nil
+					state.shared = state.hasRunningJoined()
+				} else {
+					if state.process.epoch != request.Epoch || state.process.id == request.ProcessID {
+						return response, errProcessRefused
+					}
+					if state.joined[request.ProcessID] != nil {
+						return response, errProcessRefused
+					}
+					previous := state.process
+					if state.joined == nil {
+						state.joined = map[string]*Process{}
+					}
+					state.joined[previous.id] = previous
+					state.process = nil
+					state.shared = state.hasRunningJoined()
+					if !previous.keepsJobs && !previous.stopped && previous.stream != nil {
+						previousID := previous.id
+						if !previous.stream.forgetWhenEnded(func() {
+							state.mu.Lock()
+							if state.joined[previousID] == previous {
+								delete(state.joined, previousID)
+							}
+							state.mu.Unlock()
+						}) {
+							delete(state.joined, previousID)
+						}
+					}
+				}
 			default:
 				if state.process.epoch != request.Epoch {
 					return response, errProcessRefused
@@ -592,7 +631,7 @@ func (server *Server) processRuntime(request ProcessRequest) (execProcessRespons
 			state.shared = true
 		} else {
 			state.process = process
-			state.shared = false
+			state.shared = state.hasRunningJoined()
 		}
 	}
 	process := state.process

@@ -117,6 +117,11 @@ export function FolderSyncDialog({
   syncedFolders,
   loading,
   busy,
+  switchingMode = false,
+  binding = false,
+  syncingComputerId,
+  updatingComputerId,
+  unbindingComputerId,
   error,
   folderPicker,
   pickedFolder,
@@ -154,6 +159,11 @@ export function FolderSyncDialog({
   readonly syncedFolders: ReadonlyArray<SyncedComputerFolder>
   readonly loading: boolean
   readonly busy: boolean
+  readonly switchingMode?: boolean | undefined
+  readonly binding?: boolean | undefined
+  readonly syncingComputerId?: string | undefined
+  readonly updatingComputerId?: string | undefined
+  readonly unbindingComputerId?: string | undefined
   readonly error?: string | undefined
   readonly folderPicker: boolean
   readonly pickedFolder?: string | undefined
@@ -306,6 +316,7 @@ export function FolderSyncDialog({
               <Button
                 variant="native"
                 size="settings"
+                loading={switchingMode}
                 disabled={anyBusy}
                 onPress={onSwitchToSynced}
               >
@@ -340,10 +351,10 @@ export function FolderSyncDialog({
                   <Button
                     variant="native"
                     size="settings"
+                    loading={switchingMode}
                     disabled={anyBusy || selectedDirectCandidate === undefined}
                     onPress={() => {
                       if (selectedDirectCandidate === undefined) return
-                      setSwitchingDirect(false)
                       onSwitchToDirect({
                         computerId: selectedDirectCandidate.computerId,
                         localPath: selectedDirectCandidate.localPath,
@@ -449,9 +460,9 @@ export function FolderSyncDialog({
                         <Button
                           variant="native"
                           size="settings"
+                          loading={unbindingComputerId === entry.computerId}
                           disabled={anyBusy}
                           onPress={() => {
-                            setConfirmUnbind(undefined)
                             onStopSyncing({ computerId: entry.computerId })
                           }}
                         >
@@ -464,6 +475,7 @@ export function FolderSyncDialog({
                       <Button
                         variant="ghost"
                         size="settings"
+                        loading={syncingComputerId === entry.computerId}
                         disabled={anyBusy}
                         onPress={() =>
                           onSyncNow({ computerId: entry.computerId })
@@ -475,6 +487,7 @@ export function FolderSyncDialog({
                         <Button
                           variant="native"
                           size="settings"
+                          loading={syncingComputerId === entry.computerId}
                           disabled={anyBusy}
                           onPress={() =>
                             onSyncNow({
@@ -489,6 +502,7 @@ export function FolderSyncDialog({
                       <Button
                         variant="ghost"
                         size="settings"
+                        loading={updatingComputerId === entry.computerId}
                         disabled={anyBusy}
                         onPress={() =>
                           onTogglePaused({
@@ -586,6 +600,7 @@ export function FolderSyncDialog({
               <Button
                 variant="ghost"
                 size="settings"
+                loading={inspecting}
                 disabled={anyBusy || trimmedPath === ""}
                 onPress={() =>
                   onInspect({
@@ -594,13 +609,14 @@ export function FolderSyncDialog({
                   })
                 }
               >
-                {inspecting ? "Checking…" : "Check folder"}
+                Check folder
               </Button>
               {matchingInspection !== undefined &&
               matchingInspection.status !== "refused" ? (
                 <Button
                   variant="native"
                   size="settings"
+                  loading={binding}
                   disabled={anyBusy}
                   onPress={() =>
                     onAddSyncedFolder({

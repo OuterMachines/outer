@@ -53974,6 +53974,14 @@
             },
             "maxItems": 1000,
             "description": "The listed Folders the Space puts into its VMs ahead of its Tasks, so a checkout there sends only what changed since. A Folder attached by hand starts on and the Space's own folder starts off; configure_folder_prewarm changes it. A Gateway from before 2026-11-20 leaves it out."
+          },
+          "prewarmPlaces": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SpaceFolderPrewarmPlaces"
+            },
+            "maxItems": 1000,
+            "description": "Per-place prewarm state for each listed Folder across the Space's eligible attached places. Confined places (VMs and sandboxed local computer) start on when the Folder starts on; unconfined places start off until enabled with configure_folder_prewarm."
           }
         },
         "required": [
@@ -62972,6 +62980,13 @@
                           "type": "null"
                         }
                       ]
+                    },
+                    "placeId": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$"
+                    },
+                    "computer": {
+                      "type": "string"
                     }
                   },
                   "required": [
@@ -64299,6 +64314,13 @@
                     "type": "null"
                   }
                 ]
+              },
+              "placeId": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$"
+              },
+              "computer": {
+                "type": "string"
               }
             },
             "required": [
@@ -64307,7 +64329,7 @@
               "prewarm"
             ],
             "additionalProperties": true,
-            "description": "Sets whether one Folder attached to the Space is put into the Space's VMs ahead of its Tasks, so a checkout there sends only what changed since: true or false, or null to go back to where it starts, on for a Folder attached by hand and off for the Space's own folder."
+            "description": "Sets whether one Folder attached to the Space is prewarmed ahead of its Tasks: true or false, or null to go back to its default. When placeId (and optionally computer, defaulting to this computer) is given, sets prewarm for that attached place only; confined places default on (for attached Folders and Space Folders with .outer/prewarm.sh) and unconfined places such as local-computer default off."
           },
           {
             "type": "object",
@@ -64906,6 +64928,34 @@
                   },
                   "required": [
                     "folderId",
+                    "prewarm"
+                  ],
+                  "additionalProperties": true
+                }
+              },
+              "folderPrewarmPlaces": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "folderId": {
+                      "type": "string"
+                    },
+                    "placeId": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$"
+                    },
+                    "computer": {
+                      "type": "string"
+                    },
+                    "prewarm": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "folderId",
+                    "placeId",
+                    "computer",
                     "prewarm"
                   ],
                   "additionalProperties": true
@@ -66290,6 +66340,34 @@
                   },
                   "required": [
                     "folderId",
+                    "prewarm"
+                  ],
+                  "additionalProperties": true
+                }
+              },
+              "folderPrewarmPlaces": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "folderId": {
+                      "type": "string"
+                    },
+                    "placeId": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$"
+                    },
+                    "computer": {
+                      "type": "string"
+                    },
+                    "prewarm": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "folderId",
+                    "placeId",
+                    "computer",
                     "prewarm"
                   ],
                   "additionalProperties": true
@@ -89475,6 +89553,34 @@
                           "additionalProperties": true
                         }
                       },
+                      "folderPrewarmPlaces": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "folderId": {
+                              "type": "string"
+                            },
+                            "placeId": {
+                              "type": "string",
+                              "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$"
+                            },
+                            "computer": {
+                              "type": "string"
+                            },
+                            "prewarm": {
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "folderId",
+                            "placeId",
+                            "computer",
+                            "prewarm"
+                          ],
+                          "additionalProperties": true
+                        }
+                      },
                       "law": {
                         "type": "object",
                         "properties": {
@@ -90904,6 +91010,34 @@
                           },
                           "required": [
                             "folderId",
+                            "prewarm"
+                          ],
+                          "additionalProperties": true
+                        }
+                      },
+                      "folderPrewarmPlaces": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "folderId": {
+                              "type": "string"
+                            },
+                            "placeId": {
+                              "type": "string",
+                              "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$"
+                            },
+                            "computer": {
+                              "type": "string"
+                            },
+                            "prewarm": {
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "folderId",
+                            "placeId",
+                            "computer",
                             "prewarm"
                           ],
                           "additionalProperties": true
@@ -126576,6 +126710,65 @@
             "additionalProperties": true
           }
         ]
+      },
+      "SpaceFolderPrewarmPlace": {
+        "type": "object",
+        "properties": {
+          "placeId": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$"
+          },
+          "computerId": {
+            "type": "string"
+          },
+          "computerName": {
+            "type": "string"
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "confinement": {
+            "type": "string",
+            "enum": [
+              "unconfined",
+              "kernel_confined",
+              "container_confined",
+              "vm_confined"
+            ]
+          },
+          "prewarm": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "placeId",
+          "computerId",
+          "computerName",
+          "displayName",
+          "confinement",
+          "prewarm"
+        ],
+        "additionalProperties": true
+      },
+      "SpaceFolderPrewarmPlaces": {
+        "type": "object",
+        "properties": {
+          "folderId": {
+            "type": "string"
+          },
+          "places": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SpaceFolderPrewarmPlace"
+            },
+            "maxItems": 100
+          }
+        },
+        "required": [
+          "folderId",
+          "places"
+        ],
+        "additionalProperties": true
       },
       "SpaceFolderDecisionSubject": {
         "anyOf": [

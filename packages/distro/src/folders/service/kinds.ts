@@ -601,6 +601,24 @@ export function makeFolderRuntimeKinds(scope: FolderRuntimeContentScope) {
             )
             if (prepared.initialMirrorPath !== undefined) {
               const mirroredAt = new Date().toISOString()
+              const decodedInitialRef = Schema.decodeUnknownOption(
+                Schema.Struct({
+                  folderCommitSha: Schema.optional(Schema.String),
+                  commitSha: Schema.optional(Schema.String),
+                  commitId: Schema.optional(Schema.String),
+                }),
+              )(baselineVersion?.ref.providerRef)
+              const candidateDigest = Option.isSome(decodedInitialRef)
+                ? (decodedInitialRef.value.folderCommitSha ??
+                  decodedInitialRef.value.commitSha ??
+                  decodedInitialRef.value.commitId ??
+                  null)
+                : null
+              const initialDigest =
+                candidateDigest !== null &&
+                /^[0-9a-f]{40}$/u.test(candidateDigest)
+                  ? candidateDigest
+                  : null
               yield* database.db
                 .insert(outerFolderLocalMirrors)
                 .values({
@@ -609,7 +627,7 @@ export function makeFolderRuntimeKinds(scope: FolderRuntimeContentScope) {
                   syncPolicy: "auto",
                   vcsDivergencePolicy: "smart_rebase",
                   lastSyncedVersionId: baselineVersion?.ref.versionId ?? null,
-                  lastSyncedTreeDigest: null,
+                  lastSyncedTreeDigest: initialDigest,
                   lastSyncedAt: mirroredAt,
                   syncState: "in_sync",
                   stateDetail: null,

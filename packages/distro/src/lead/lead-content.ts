@@ -276,6 +276,46 @@ export const leadContentLayer = Layer.effect(
         database,
       )
     const hashing = new Map<string, { readonly hash: Hash; count: number }>()
+    const JOURNAL_CACHE_ENTRIES = 32
+    const JOURNAL_CACHE_BYTES = 16 * 1024 * 1024
+    const journalBytesCache = new Map<string, Uint8Array>()
+    let journalBytesCached = 0
+    const cacheJournalBytes = (
+      address: LeadContentAddress,
+      bytes: Uint8Array,
+    ) => {
+      if (bytes.byteLength > JOURNAL_CACHE_BYTES) return
+      const prior = journalBytesCache.get(address)
+      if (prior !== undefined) {
+        journalBytesCache.delete(address)
+        journalBytesCached -= prior.byteLength
+      }
+      journalBytesCache.set(address, bytes)
+      journalBytesCached += bytes.byteLength
+      for (const oldest of journalBytesCache.keys()) {
+        if (
+          journalBytesCache.size <= 1 ||
+          (journalBytesCache.size <= JOURNAL_CACHE_ENTRIES &&
+            journalBytesCached <= JOURNAL_CACHE_BYTES)
+        )
+          break
+        const dropped = journalBytesCache.get(oldest)
+        journalBytesCache.delete(oldest)
+        if (dropped !== undefined) journalBytesCached -= dropped.byteLength
+      }
+    }
+    const readJournalBytes = (address: LeadContentAddress) =>
+      Effect.gen(function* () {
+        const cached = journalBytesCache.get(address)
+        if (cached !== undefined) {
+          journalBytesCache.delete(address)
+          journalBytesCache.set(address, cached)
+          return Option.some(cached)
+        }
+        const bytes = yield* here.journalBytes(address)
+        if (Option.isSome(bytes)) cacheJournalBytes(address, bytes.value)
+        return bytes
+      })
     const hashingKey = (owner: string, address: LeadContentAddress) =>
       `${owner}\n${address}`
     const hashPiece = (
@@ -764,7 +804,7 @@ export const leadContentLayer = Layer.effect(
         if (
           (yield* journalHeld(owner, [request.address])).has(request.address)
         ) {
-          const bytes = yield* here.journalBytes(request.address)
+          const bytes = yield* readJournalBytes(request.address)
           if (Option.isSome(bytes))
             return content(
               bytes.value.length,
@@ -879,7 +919,7 @@ export const leadContentLayer = Layer.effect(
         }
         if (yield* inStore) return true
         if (!(yield* journalHeld(owner, [address])).has(address)) return false
-        const bytes = yield* here.journalBytes(address)
+        const bytes = yield* readJournalBytes(address)
         if (Option.isNone(bytes)) return false
         yield* store.receiveWhole(address, bytes.value)
         return true

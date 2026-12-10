@@ -31,6 +31,7 @@ import {
   lt,
   lte,
   max,
+  min,
   ne,
   notExists,
   or,
@@ -1542,7 +1543,8 @@ export const runLeadRecordIntake = (owner: LeadOwner) =>
                 if (yield* onPullTask(taskId)) continue
               }
               if (
-                failure.code === "domain_refused" &&
+                (failure.code === "domain_refused" ||
+                  failure.code === undefined) &&
                 failedRecord !== undefined &&
                 !refusals.has(failure.recordId) &&
                 !reordered.has(failure.recordId)
@@ -1552,7 +1554,7 @@ export const runLeadRecordIntake = (owner: LeadOwner) =>
                   chunk,
                   skipped,
                 )
-                if (decided === "final") {
+                if (decided === "final" && failure.code === "domain_refused") {
                   refusals.set(failure.recordId, {
                     reason: REFUSED_BY_ITS_STREAM,
                     message: failure.reason,
@@ -1718,6 +1720,162 @@ export const runLeadRecordIntake = (owner: LeadOwner) =>
           blocked,
           lazyAttachments ? undefined : pullMissingTaskHistory,
         )
+      const blockEarlierUntaken = (
+        chunk: ReadonlyArray<Arrived>,
+        blocked: {
+          readonly lanes: Set<string>
+          readonly records: Set<string>
+        },
+      ) =>
+        Effect.gen(function* () {
+          const inChunk = new Set(chunk.map((one) => one.record.id))
+          const earliestInChunk = chunk[0]?.revision ?? Number.POSITIVE_INFINITY
+          if (untakenWhy.size > 0) {
+            for (const [recordId, held] of untakenWhy) {
+              if (inChunk.has(recordId) || held.revision >= earliestInChunk)
+                continue
+              blocked.lanes.add(held.lane)
+              blocked.records.add(recordId)
+            }
+          }
+          const firstTaskRev = new Map<string, number>()
+          const firstSpaceRev = new Map<string, number>()
+          const firstCitedRev = new Map<string, number>()
+          let firstOwnerRev: number | undefined
+          let maxTaskRev = 0
+          let maxSpaceRev = 0
+          const seenInChunk = new Set<string>()
+          for (const one of chunk) {
+            const { record, revision } = one
+            if (!intakeBlockedBy(record, blocked.lanes, blocked.records)) {
+              if (record.body.task !== null) {
+                const known = firstTaskRev.get(record.body.task)
+                if (known === undefined || revision < known)
+                  firstTaskRev.set(record.body.task, revision)
+                if (revision > maxTaskRev) maxTaskRev = revision
+              } else if (record.body.space === null) {
+                if (firstOwnerRev === undefined || revision < firstOwnerRev)
+                  firstOwnerRev = revision
+              }
+              if (record.body.space !== null) {
+                const known = firstSpaceRev.get(record.body.space)
+                if (known === undefined || revision < known)
+                  firstSpaceRev.set(record.body.space, revision)
+                if (revision > maxSpaceRev) maxSpaceRev = revision
+              }
+              for (const cited of record.body.cites) {
+                if (seenInChunk.has(cited)) continue
+                const known = firstCitedRev.get(cited)
+                if (known === undefined || revision < known)
+                  firstCitedRev.set(cited, revision)
+              }
+            }
+            seenInChunk.add(record.id)
+          }
+          const notTaken = notExists(
+            database.db
+              .select({ recordId: outerRecords.recordId })
+              .from(outerRecords)
+              .where(
+                and(
+                  eq(outerRecords.recordId, outerLeadFeed.itemId),
+                  eq(outerRecords.revision, outerLeadFeed.revision),
+                ),
+              ),
+          )
+          if (firstTaskRev.size > 0) {
+            const rows = yield* database.db
+              .select({
+                task: outerLeadFeed.task,
+                revision: min(outerLeadFeed.revision),
+              })
+              .from(outerLeadFeed)
+              .where(
+                and(
+                  eq(outerLeadFeed.owner, id),
+                  inArray(outerLeadFeed.task, [...firstTaskRev.keys()]),
+                  lt(outerLeadFeed.revision, maxTaskRev),
+                  inArray(outerLeadFeed.kind, ["record", "set_aside"]),
+                  notTaken,
+                ),
+              )
+              .groupBy(outerLeadFeed.task)
+              .all()
+            for (const row of rows) {
+              if (row.task === null || row.revision === null) continue
+              const first = firstTaskRev.get(row.task)
+              if (first !== undefined && row.revision < first)
+                blocked.lanes.add(`task:${row.task}`)
+            }
+          }
+          if (firstSpaceRev.size > 0) {
+            const rows = yield* database.db
+              .select({
+                space: outerLeadFeed.space,
+                revision: min(outerLeadFeed.revision),
+              })
+              .from(outerLeadFeed)
+              .where(
+                and(
+                  eq(outerLeadFeed.owner, id),
+                  inArray(outerLeadFeed.space, [...firstSpaceRev.keys()]),
+                  isNull(outerLeadFeed.task),
+                  lt(outerLeadFeed.revision, maxSpaceRev),
+                  inArray(outerLeadFeed.kind, ["record", "set_aside"]),
+                  notTaken,
+                ),
+              )
+              .groupBy(outerLeadFeed.space)
+              .all()
+            for (const row of rows) {
+              if (row.space === null || row.revision === null) continue
+              const first = firstSpaceRev.get(row.space)
+              if (first !== undefined && row.revision < first)
+                blocked.lanes.add(`space:${row.space}`)
+            }
+          }
+          if (firstOwnerRev !== undefined) {
+            const row = yield* database.db
+              .select({ revision: outerLeadFeed.revision })
+              .from(outerLeadFeed)
+              .where(
+                and(
+                  eq(outerLeadFeed.owner, id),
+                  isNull(outerLeadFeed.space),
+                  isNull(outerLeadFeed.task),
+                  lt(outerLeadFeed.revision, firstOwnerRev),
+                  inArray(outerLeadFeed.kind, ["record", "set_aside"]),
+                  notTaken,
+                ),
+              )
+              .limit(1)
+              .get()
+            if (row !== undefined) blocked.lanes.add("owner")
+          }
+          if (firstCitedRev.size > 0) {
+            const rows = yield* database.db
+              .select({
+                itemId: outerLeadFeed.itemId,
+                revision: outerLeadFeed.revision,
+              })
+              .from(outerLeadFeed)
+              .where(
+                and(
+                  eq(outerLeadFeed.owner, id),
+                  inArray(outerLeadFeed.itemId, [...firstCitedRev.keys()]),
+                  inArray(outerLeadFeed.kind, ["record", "set_aside"]),
+                  notTaken,
+                ),
+              )
+              .all()
+            for (const row of rows) {
+              if (row.itemId === null) continue
+              const first = firstCitedRev.get(row.itemId)
+              if (first !== undefined && row.revision < first)
+                blocked.records.add(row.itemId)
+            }
+          }
+        })
       const takeAll = (
         arrived: ReadonlyArray<Arrived>,
         options?: {
@@ -1737,20 +1895,13 @@ export const runLeadRecordIntake = (owner: LeadOwner) =>
             lanes: new Set<string>(),
             records: new Set<string>(),
           }
-          if (options?.respectUntaken === true && untakenWhy.size > 0) {
-            const inBatch = new Set(arrived.map((one) => one.record.id))
-            const earliestInBatch =
-              arrived[0]?.revision ?? Number.POSITIVE_INFINITY
-            for (const [recordId, held] of untakenWhy) {
-              if (inBatch.has(recordId) || held.revision >= earliestInBatch)
-                continue
-              blocked.lanes.add(held.lane)
-              blocked.records.add(recordId)
-            }
-          }
           for (const chunk of chunksOf(arrived, TAKE_AT_ONCE)) {
             const result = yield* taking.withPermits(1)(
-              takeChunk(chunk, lazyAttachments, blocked),
+              Effect.gen(function* () {
+                if (options?.respectUntaken === true)
+                  yield* blockEarlierUntaken(chunk, blocked)
+                return yield* takeChunk(chunk, lazyAttachments, blocked)
+              }),
             )
             for (const recordId of result.skipped) skipped.add(recordId)
             for (const recordId of result.deferred) deferred.add(recordId)

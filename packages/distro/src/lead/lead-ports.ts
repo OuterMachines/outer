@@ -164,6 +164,7 @@ type LeadCallersHereApi = {
     readonly computerPairId: string
     readonly computerId: string
   }) => Effect.Effect<boolean>
+  readonly heard: (computerPairId: string) => Effect.Effect<void>
 }
 
 export class LeadCallersHere extends Context.Service<

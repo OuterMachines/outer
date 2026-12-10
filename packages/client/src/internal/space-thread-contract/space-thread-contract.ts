@@ -1,3 +1,4 @@
+import { SpaceFolderPrewarmPlaceSchema } from "@outer/gate/contracts/space-folders"
 import { SpaceStartupStatusSchema } from "@outer/gate/contracts/runtime-rpc"
 import {
   DeferredTaskSummarySchema,
@@ -12,6 +13,10 @@ import {
   ConfigDraftSchema,
 } from "@outer/gate/contracts/config-draft"
 import { CurrentLocationSchema } from "@outer/gate/contracts/current-location"
+import {
+  parseMessageEmbeds,
+  resolveMessageEmbedFile,
+} from "@outer/gate/contracts/message-embeds"
 import {
   SpaceThreadAskFieldSchema,
   SpaceThreadAskRequestSchema,
@@ -119,6 +124,24 @@ export const SpaceThreadAttachmentSchema = Schema.Struct({
   ),
   preview: Schema.optional(
     Schema.Struct({ src: NonEmptyString, alt: Schema.String }),
+  ),
+  diffSummary: Schema.optional(
+    Schema.Struct({
+      additions: Schema.optional(Schema.Number),
+      deletions: Schema.optional(Schema.Number),
+      preview: Schema.optional(
+        Schema.Struct({
+          filePath: Schema.optional(Schema.String),
+          hunkHeader: Schema.optional(Schema.String),
+          lines: Schema.Array(
+            Schema.Struct({
+              kind: Schema.Literals(["context", "add", "del"]),
+              text: Schema.String,
+            }),
+          ),
+        }),
+      ),
+    }),
   ),
 })
 export type SpaceThreadAttachment = typeof SpaceThreadAttachmentSchema.Type
@@ -351,6 +374,8 @@ export type SpaceThreadAskConfig = typeof SpaceThreadAskConfigSchema.Type
 
 const SpaceThreadAskSchema = Schema.Struct({
   interactionRequestId: NonEmptyString,
+  /** Optional question copy when the message body carries a full Unified Card narrative. */
+  prompt: Schema.optional(NonEmptyString),
   locationFieldId: Schema.optional(NonEmptyString),
   config: Schema.optional(SpaceThreadAskConfigSchema),
   ownAnswer: Schema.optional(Schema.Boolean),
@@ -465,6 +490,8 @@ export const SpaceThreadMessageSchema = Schema.Struct({
   ask: Schema.optional(SpaceThreadAskSchema),
   /** Whether the transcript message carried a question/card request. */
   carriesRequest: Schema.optional(Schema.Boolean),
+  /** Exact request Task id when this message carried a `send_message` question. */
+  requestTaskId: Schema.optional(NonEmptyString),
   filesAfterQuestion: Schema.optional(Schema.Literal(true)),
   pending: Schema.optional(Schema.Boolean),
   seen: Schema.optional(Schema.Boolean),
@@ -525,6 +552,24 @@ const sentWithQuestion = (
   Date.parse(message.sentAt) - Date.parse(question.sentAt) <=
     QUESTION_SENT_WITHIN_MS
 
+const canDockAskOnCarrier = (
+  ask: NonNullable<SpaceThreadMessage["ask"]>,
+): boolean =>
+  ask.locationFieldId === undefined &&
+  ask.config === undefined &&
+  ask.fields === undefined
+
+const matchesExactRequest = (
+  message: SpaceThreadMessage,
+  question: SpaceThreadMessage,
+): boolean =>
+  message.ask === undefined &&
+  message.body.trim().length > 0 &&
+  message.pending !== true &&
+  message.requestTaskId !== undefined &&
+  question.taskId !== undefined &&
+  message.requestTaskId === question.taskId
+
 export const spaceThreadQuestionsAfterTheirMessages = <
   Row extends { readonly message: SpaceThreadMessage },
 >(
@@ -544,20 +589,27 @@ export const spaceThreadQuestionsAfterTheirMessages = <
   for (const question of rows) {
     if (question.message.ask === undefined) continue
     const questionIndex = indexOf.get(question) ?? -1
-    const carrier = rows
-      .filter((row, rowIndex) => {
-        if (questionOf.has(row.message.id)) return false
-        if (!sentWithQuestion(row.message, question.message)) return false
-        if (
-          questionIndex >= 0 &&
-          hasInterveningPersonTurn(questionIndex, rowIndex)
-        )
-          return false
-        return true
-      })
-      .sort((left, right) =>
-        left.message.sentAt.localeCompare(right.message.sentAt),
-      )[0]
+    const exactCarrier = rows.find(
+      (row) =>
+        !questionOf.has(row.message.id) &&
+        matchesExactRequest(row.message, question.message),
+    )
+    const carrier =
+      exactCarrier ??
+      rows
+        .filter((row, rowIndex) => {
+          if (questionOf.has(row.message.id)) return false
+          if (!sentWithQuestion(row.message, question.message)) return false
+          if (
+            questionIndex >= 0 &&
+            hasInterveningPersonTurn(questionIndex, rowIndex)
+          )
+            return false
+          return true
+        })
+        .sort((left, right) =>
+          left.message.sentAt.localeCompare(right.message.sentAt),
+        )[0]
     if (carrier === undefined) continue
     questionOf.set(carrier.message.id, question)
     placed.add(question)
@@ -567,6 +619,27 @@ export const spaceThreadQuestionsAfterTheirMessages = <
     if (placed.has(row)) return []
     const question = questionOf.get(row.message.id)
     if (question === undefined) return [row]
+    const questionAsk = question.message.ask
+    if (
+      questionAsk !== undefined &&
+      canDockAskOnCarrier(questionAsk) &&
+      row.message.body.trim().length > 0
+    ) {
+      const prompt =
+        questionAsk.prompt ?? (question.message.body.trim() || undefined)
+      return [
+        {
+          ...row,
+          message: {
+            ...row.message,
+            ask: {
+              ...questionAsk,
+              ...(prompt === undefined ? {} : { prompt }),
+            },
+          },
+        },
+      ]
+    }
     if (row.message.attachments.length === 0) return [row, question]
     const files: Row = {
       ...row,
@@ -598,13 +671,42 @@ export const spaceThreadTargetKey = (
     target?.kind === "attachment" ? target.attachmentId : null,
   ])
 
+const attachmentEmbedMeta = (attachment: SpaceThreadAttachment) => ({
+  id: attachment.id,
+  name: attachment.name,
+  sha256: attachment.stored?.sha256,
+  mediaType: attachment.document?.mediaType,
+  attachment,
+})
+
+export const resolveSpaceThreadEmbeddedAttachment = (
+  attachments: ReadonlyArray<SpaceThreadAttachment>,
+  href: string,
+): SpaceThreadAttachment | undefined =>
+  resolveMessageEmbedFile(attachments.map(attachmentEmbedMeta), href)?.file
+    .attachment
+
+export const spaceThreadEmbeddedAttachmentIds = (
+  message: Pick<SpaceThreadMessage, "body" | "attachments">,
+): ReadonlySet<string> => {
+  if (message.attachments.length === 0 || message.body.trim().length === 0)
+    return new Set()
+  const parsed = parseMessageEmbeds(
+    message.body,
+    message.attachments.map(attachmentEmbedMeta),
+  )
+  return new Set(parsed.matchedFiles.map((entry) => entry.attachment.id))
+}
+
 export const spaceThreadTargetExists = (
   message: SpaceThreadMessage,
   target?: SpaceThreadMessageTarget,
-): boolean =>
-  target?.kind === "attachment"
+): boolean => {
+  const embedded = spaceThreadEmbeddedAttachmentIds(message)
+  return target?.kind === "attachment"
     ? message.attachments.some(
         (attachment) =>
+          !embedded.has(attachment.id) &&
           attachment.id === target.attachmentId &&
           (!attachment.preview ||
             attachment.video !== undefined ||
@@ -613,11 +715,13 @@ export const spaceThreadTargetExists = (
     : target?.kind === "images"
       ? message.attachments.some(
           (attachment) =>
+            !embedded.has(attachment.id) &&
             attachment.preview !== undefined &&
             attachment.video === undefined &&
             attachment.audio === undefined,
         )
       : true
+}
 
 export const spaceThreadMessageSpacing = (
   message: SpaceThreadMessage,
@@ -948,10 +1052,12 @@ export const spaceThreadLatestReceipt = (input: {
 export const spaceThreadMessageTargets = (
   message: SpaceThreadMessage,
 ): ReadonlyArray<SpaceThreadMessageTarget> => {
+  const embedded = spaceThreadEmbeddedAttachmentIds(message)
   const targets: Array<SpaceThreadMessageTarget> = []
   if (spaceThreadTargetExists(message, { kind: "images" }))
     targets.push({ kind: "images" })
   for (const attachment of message.attachments) {
+    if (embedded.has(attachment.id)) continue
     if (
       attachment.fileKind !== "artifact" &&
       (attachment.video || attachment.audio || !attachment.preview)
@@ -967,7 +1073,7 @@ export const spaceThreadMessageTargets = (
   )
     targets.push({ kind: "text" })
   for (const attachment of message.attachments)
-    if (attachment.fileKind === "artifact")
+    if (!embedded.has(attachment.id) && attachment.fileKind === "artifact")
       targets.push({ kind: "attachment", attachmentId: attachment.id })
   return targets
 }
@@ -977,12 +1083,15 @@ export const projectSpaceThreadTarget = (
   target?: SpaceThreadMessageTarget,
 ): SpaceThreadMessage => {
   if (!target || target.kind === "text") return { ...message, attachments: [] }
+  const embedded = spaceThreadEmbeddedAttachmentIds(message)
   const attachments = message.attachments.filter((attachment) =>
-    target.kind === "images"
-      ? attachment.preview !== undefined &&
-        attachment.video === undefined &&
-        attachment.audio === undefined
-      : attachment.id === target.attachmentId,
+    embedded.has(attachment.id)
+      ? false
+      : target.kind === "images"
+        ? attachment.preview !== undefined &&
+          attachment.video === undefined &&
+          attachment.audio === undefined
+        : attachment.id === target.attachmentId,
   )
   return {
     ...message,
@@ -1211,6 +1320,7 @@ export const SpaceThreadFolderSchema = Schema.Struct({
   sharedFrom: Schema.optional(Schema.NullOr(Schema.NonEmptyString)),
   ownFolder: Schema.optional(Schema.Literal(true)),
   prewarm: Schema.optional(Schema.Boolean),
+  prewarmPlaces: Schema.optional(Schema.Array(SpaceFolderPrewarmPlaceSchema)),
 })
 export type SpaceThreadFolder = typeof SpaceThreadFolderSchema.Type
 

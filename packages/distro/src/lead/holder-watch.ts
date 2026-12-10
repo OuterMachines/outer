@@ -310,13 +310,16 @@ export const startHolderWatch = Effect.gen(function* () {
         !(removal !== undefined && (yield* taskHasWorkNow(task.value)))
       )
         return
+      const leadOwner = spaceOwnerPrincipalOf(space)
+      if ((yield* connections.yielding(leadOwner)) !== null) return
+      if (!askedHere && (yield* connections.aloneSinceStart(leadOwner))) return
       takingOver.add(taskId)
       yield* takeOverOne({
         taskId,
         computer,
         endedAt,
         owner,
-        leadOwner: spaceOwnerPrincipalOf(space),
+        leadOwner,
         spaceId: place.spaceId,
         askedHere,
         removal,
@@ -512,6 +515,30 @@ export const startHolderWatch = Effect.gen(function* () {
         nudged = yield* sleepUnlessNudged(input.taskId, graceLeft + backoff)
         if (nudged) continue
         if (!(yield* stillEndedAndHeldBy(input))) return
+        const yieldingTo = yield* connections.yielding(input.leadOwner)
+        if (yieldingTo !== null) {
+          yield* Effect.logInfo(
+            "A Task is not taken over while this computer is handing its term to another lead.",
+            {
+              code: "take_over_refused_yielding",
+              taskId: input.taskId,
+              from: input.computer,
+              to: yieldingTo,
+            },
+          )
+          return
+        }
+        if (!asked && (yield* connections.aloneSinceStart(input.leadOwner))) {
+          yield* Effect.logInfo(
+            "A computer that started offline and leads provisionally alone does not take over another computer's Task without a command asked here.",
+            {
+              code: "take_over_refused_provisional",
+              taskId: input.taskId,
+              from: input.computer,
+            },
+          )
+          return
+        }
         if ((yield* connections.linkedTo(input.leadOwner)) === input.computer) {
           yield* Effect.logInfo(
             "A Task held by the computer this one follows as its lead is not taken over, though a statement says that computer's connection ended.",
@@ -685,6 +712,7 @@ export const startHolderWatch = Effect.gen(function* () {
         !(view.state === "following" && view.caughtUp)
       )
         return false
+      if ((yield* connections.yielding(owner)) !== null) return false
       const id = leadOwnerId(owner)
       if (!(yield* intakeLookedThrough(database, id, revision))) {
         if (!awaitingIntake.has(taskId)) {
@@ -936,6 +964,13 @@ export const startHolderWatch = Effect.gen(function* () {
     )
   const endedConnections = (owner: string) =>
     Effect.gen(function* () {
+      const leadOwner = leadOwnerOfId(owner)
+      if (
+        Option.isSome(leadOwner) &&
+        ((yield* connections.yielding(leadOwner.value)) !== null ||
+          (yield* connections.aloneSinceStart(leadOwner.value)))
+      )
+        return
       const rows = yield* database.db
         .select({ valueJson: outerLeadObjects.valueJson })
         .from(outerLeadObjects)
@@ -1040,7 +1075,10 @@ export const startHolderWatch = Effect.gen(function* () {
         for (const seen of removalSeen.keys())
           if (seen.startsWith(`${owner}:`)) removalSeen.delete(seen)
         yield* removedWork(owner)
-        if (!(yield* alone(owner))) yield* freeWork(owner)
+        if (!(yield* alone(owner))) {
+          yield* endedConnections(owner)
+          yield* freeWork(owner)
+        }
       }).pipe(
         Effect.catchCause((cause) =>
           Effect.logWarning(

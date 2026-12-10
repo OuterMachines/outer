@@ -1,19 +1,17 @@
-Outer 0.10.1-beta.2 introduces Synced Folders by default across your computers, adds the 1Password plugin with Touch ID per-use credential approval and AWS SigV4 brokering, speeds up turns and prewarming, and fixes Electron 45 click issues.
+Outer 0.10.1-beta.3 adds in-app Office document previews, Unified Card embeds and docked asks, drag-to-reorder Spaces, per-place folder prewarm controls, safer Synced Folder VCS sync, and faster agent coordination.
 
-## Synced folders and paired computers
+## Conversations, cards, and documents
 
-- **Synced Folders by default.** New local folders now default to Synced (Lead-canonical) mode so Tasks on any paired computer can check out, fetch, merge, and push even when the originating laptop is offline. Includes bidirectional local sync with smart rebase/merge for Git and Jujutsu, named conflict copies for plain folders, a cross-computer Sync settings dialog, and live switching between Synced and Direct modes. Existing Direct folders stay untouched until you switch them.
-- **Faster turns with on-demand remote capture.** Starting a turn no longer blocks waiting for paired computers to capture every attached folder; remote folders are captured on demand when a Task actually reads, edits, or checks them out.
-- **Cleaner Jujutsu copies, prewarming, and folder reuse.** Jujutsu edit copies now initialize cleanly from Git without cloning multi-GB `.jj` history, large files stream reliably, prewarm Tasks stay scoped to their target folder's clean committed version, untracked VM workspace copies recover cleanly, and you can reuse the names of deleted or renamed account folders.
-- **Non-blocking Space settings and tighter sync.** Updating Space execution settings (places, permissions, ports, folders, and compaction) no longer blocks on declaration convergence, and Collective Space mounts and folder retractions/restrictions stay driven cleanly by the journal.
+- **Office document previews.** Open `.docx`, `.pptx`, and `.xlsx` attachments directly inside Outer with BetterOffice rendering.
+- **Unified Card embeds, docked asks, and ordered delivery.** Cards now support inline Markdown embeds, pending asks dock cleanly in the thread, and channel messages arrive in order.
+- **Sidebar, composer, and bubble polish.** Drag Spaces in the sidebar to reorder them (also reflected in the command palette), right-click images and videos in the composer attachment tray to copy or save them, and enjoy refined outgoing message bubbles with properly styled task, reference, and Space chips and hover popovers.
 
-## Passwords and credentials
+## Folders, prewarming, and paired computers
 
-- **1Password plugin and pluggable password sources.** Connect 1Password (via the beta plugin marketplace) or other external password sources alongside Outer's built-in vault.
-- **Per-use approval with Touch ID.** Require explicit approval—with Touch ID support on macOS—before a Task uses a credential.
-- **AWS SigV4 brokering.** Tasks can make SigV4-signed AWS requests through Outer's credential broker without seeing raw AWS keys.
+- **Per-place folder prewarm toggles.** Folder prewarming now runs strictly in places attached to the Space rather than silently redirecting unconfined places to unattached sandboxes. Confined places (VMs and sandboxed local computers) default on; unconfined local computers default off and can be toggled per place under Prewarm in the folder details dialog.
+- **Safer Synced Folder VCS sync and live Sync settings.** Bidirectional VCS sync preserves pushed origin history and intentional local rebases/resets without creating empty merges, pauses safely during in-progress Git operations or Jujutsu conflicts, recovers read-only Jujutsu resets, and adds Sync settings directly to the Space folder details dialog with live updates and button loading spinners.
+- **Tighter paired-computer and exec-server reliability.** Fixed paired catch-up deadlocks, offline solo-lead takeovers, silent-route peer failover, fast-exiting command attaches in the exec server, and shared runtime-pack broker teardown.
 
-## Desktop and mobile app
+## Tasks and agents
 
-- **Settings cog and popover clicks fixed in Electron 45.** Top-layer popovers and the settings header no longer inherit `-webkit-app-region: drag`, so clicking the settings cog and menu controls works reliably.
-- **Refined message bubbles.** One-line message bubbles now render as pills, with rounded corners for multi-line messages on web, desktop, and mobile.
+- **Better dev-server waits and stuck-task recovery.** Agents can wait on forwarded server ports through the Gateway with immediate failure wakeups, interrupt stuck Attempts cleanly to deliver new guidance, discard settled task updates, keep forwarded web sessions on page origin, and wake Claude right away when a foreground shell child crashes.

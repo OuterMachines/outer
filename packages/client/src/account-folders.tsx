@@ -121,6 +121,15 @@ const addedNote = (
   return addedLabel(folder.addedAt, new Set(minutes).size < minutes.length)
 }
 
+export const folderSyncModeSummary = (folder: AccountFolderEntry): string => {
+  if (folder.authority?.kind === "computer") return "Direct on one computer"
+  if (folder.authority?.kind === "remote") return "Git remote"
+  if ((folder.syncedComputerCount ?? 0) > 1)
+    return `Synced on ${folder.syncedComputerCount} computers`
+  if ((folder.syncedComputerCount ?? 0) === 1) return "Synced on 1 computer"
+  return "Synced across your computers"
+}
+
 const modeNote = (folder: AccountFolderEntry): string | undefined => {
   if (folder.authority?.kind === "computer") return "Direct on one computer"
   if (folder.authority?.kind === "remote") return "Git remote"
@@ -672,7 +681,7 @@ function UploadingFolderDialog(
   )
 }
 
-function OuterFolderSyncDialog(props: {
+export function OuterFolderSyncDialog(props: {
   readonly folder: AccountFolderEntry
   readonly revealLabel?: string | undefined
   readonly onRevealPath: (path: string) => void
@@ -716,7 +725,17 @@ function OuterFolderSyncDialog(props: {
     readonly computerId: string
     readonly localPath: string
   }>()
+  const [activeComputerTarget, setActiveComputerTarget] = useState<{
+    readonly sync?: string | undefined
+    readonly update?: string | undefined
+    readonly unbind?: string | undefined
+  }>({})
+  const [confirmedAuthority, setConfirmedAuthority] =
+    useState<FolderSyncAuthority>()
 
+  const authoritySucceeded =
+    setAuthority.state.latest !== seen.authority &&
+    setAuthority.state.latest._tag === "succeeded"
   const mutated =
     (bind.state.latest !== seen.bind &&
       bind.state.latest._tag === "succeeded") ||
@@ -726,10 +745,16 @@ function OuterFolderSyncDialog(props: {
       update.state.latest._tag === "succeeded") ||
     (sync.state.latest !== seen.sync &&
       sync.state.latest._tag === "succeeded") ||
-    (setAuthority.state.latest !== seen.authority &&
-      setAuthority.state.latest._tag === "succeeded")
+    authoritySucceeded
 
   if (mutated) {
+    if (
+      authoritySucceeded &&
+      setAuthority.state.latest._tag === "succeeded" &&
+      setAuthority.state.latest.value.folder.authority !== undefined
+    ) {
+      setConfirmedAuthority(setAuthority.state.latest.value.folder.authority)
+    }
     setSeen({
       choose: chooseFolder.state.latest,
       inspect: inspect.state.latest,
@@ -806,12 +831,21 @@ function OuterFolderSyncDialog(props: {
     setAuthority.state.active.length > 0 ||
     setAuthority.state.queued.length > 0
 
+  const binding = bind.state.active.length > 0 || bind.state.queued.length > 0
+  const syncing = sync.state.active.length > 0 || sync.state.queued.length > 0
+  const updating =
+    update.state.active.length > 0 || update.state.queued.length > 0
+  const unbinding =
+    unbind.state.active.length > 0 || unbind.state.queued.length > 0
+  const switchingMode =
+    setAuthority.state.active.length > 0 || setAuthority.state.queued.length > 0
   const pickingFolder =
     chooseFolder.state.active.length > 0 || chooseFolder.state.queued.length > 0
   const inspecting =
     inspect.state.active.length > 0 || inspect.state.queued.length > 0
 
   const authority: FolderSyncAuthority =
+    confirmedAuthority ??
     folder.authority ??
     (folder.source !== undefined
       ? { kind: "computer", computerId: folder.source.computerId }
@@ -836,6 +870,11 @@ function OuterFolderSyncDialog(props: {
         mirrorsState.status === "refreshing"
       }
       busy={busy}
+      switchingMode={switchingMode}
+      binding={binding}
+      syncingComputerId={syncing ? activeComputerTarget.sync : undefined}
+      updatingComputerId={updating ? activeComputerTarget.update : undefined}
+      unbindingComputerId={unbinding ? activeComputerTarget.unbind : undefined}
       error={error}
       folderPicker={catalog?.folderPicker ?? false}
       pickedFolder={pickedFolder}
@@ -883,6 +922,10 @@ function OuterFolderSyncDialog(props: {
           ...current,
           unbind: unbind.state.latest,
         }))
+        setActiveComputerTarget((current) => ({
+          ...current,
+          unbind: input.computerId,
+        }))
         unbind.execute({
           folderId: folder.folderId,
           computerId: input.computerId,
@@ -892,6 +935,10 @@ function OuterFolderSyncDialog(props: {
         setSeen((current) => ({
           ...current,
           update: update.state.latest,
+        }))
+        setActiveComputerTarget((current) => ({
+          ...current,
+          update: input.computerId,
         }))
         update.execute({
           folderId: folder.folderId,
@@ -903,6 +950,10 @@ function OuterFolderSyncDialog(props: {
         setSeen((current) => ({
           ...current,
           sync: sync.state.latest,
+        }))
+        setActiveComputerTarget((current) => ({
+          ...current,
+          sync: input.computerId,
         }))
         sync.execute({
           folderId: folder.folderId,

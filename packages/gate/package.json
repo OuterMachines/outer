@@ -1122,6 +1122,11 @@
       "development": "./src/contracts/artifact.ts",
       "default": "./dist/contracts/artifact.js"
     },
+    "./contracts/message-embeds": {
+      "types": "./src/contracts/message-embeds.ts",
+      "development": "./src/contracts/message-embeds.ts",
+      "default": "./dist/contracts/message-embeds.js"
+    },
     "./contracts/message-send": {
       "types": "./src/contracts/message-send.ts",
       "development": "./src/contracts/message-send.ts",

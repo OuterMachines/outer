@@ -671,6 +671,85 @@ const approvalQuestion: SpaceThreadMessage = {
   },
 }
 
+const chipBeforePreview = `data:image/svg+xml;utf8,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="640" height="340" viewBox="0 0 320 170"><rect width="320" height="170" fill="#151518"/><rect x="16" y="14" width="160" height="8" rx="4" fill="#27272e"/><rect x="44" y="48" width="256" height="44" rx="14" fill="#9c86f5"/><text x="58" y="67" fill="#1b1530" font-size="11" font-family="system-ui,sans-serif" font-weight="500">Tighten the shell and</text><rect x="174" y="54" width="116" height="20" rx="10" fill="rgba(42,34,62,0.58)" stroke="rgba(255,255,255,0.22)" stroke-width="1"/><text x="194" y="67.5" fill="#efe8ff" font-size="9.5" font-family="system-ui,sans-serif">Summarize notes</text><rect x="128" y="78" width="164" height="58" rx="10" fill="#3a2b22" stroke="#6b4c39" stroke-width="1"/><text x="148" y="100" fill="#d9b59c" font-size="10.5" font-family="system-ui,sans-serif" font-weight="600">Summarize onboarding</text><text x="148" y="116" fill="#a57c62" font-size="9.5" font-family="system-ui,sans-serif">Running · 2 tools</text></svg>')}`
+
+const chipAfterPreview = `data:image/svg+xml;utf8,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="640" height="340" viewBox="0 0 320 170"><rect width="320" height="170" fill="#151518"/><rect x="16" y="14" width="160" height="8" rx="4" fill="#27272e"/><rect x="44" y="48" width="256" height="44" rx="14" fill="#9c86f5"/><text x="58" y="67" fill="#1b1530" font-size="11" font-family="system-ui,sans-serif" font-weight="500">Tighten the shell and</text><rect x="174" y="54" width="116" height="20" rx="10" fill="rgba(28,22,48,0.16)" stroke="rgba(28,22,48,0.26)" stroke-width="1"/><text x="194" y="67.5" fill="#1b1530" font-size="9.5" font-family="system-ui,sans-serif">Summarize notes</text><rect x="128" y="78" width="164" height="58" rx="10" fill="#1e1e24" stroke="#353542" stroke-width="1"/><text x="148" y="100" fill="#f4f4f6" font-size="10.5" font-family="system-ui,sans-serif" font-weight="600">Summarize onboarding</text><text x="148" y="116" fill="#9a9aa8" font-size="9.5" font-family="system-ui,sans-serif">Running · 2 tools</text></svg>')}`
+
+const unifiedReviewMessage: SpaceThreadMessage = {
+  id: "outer-unified-review",
+  sender: outer,
+  sentAt: at(16, 56),
+  body: `The chip and popover fix is ready.
+
+:::compare[Visual comparison · Dark / Lavender]
+![Before — Popover inherits the outgoing bubble's brown text override; chip looks muddy.](attachment:chip-before.png)
+![After — Popover keeps real theme colors; chip uses a flat tint of the text color.](attachment:chip-after.png)
+:::
+
+- **Popover colors:** Outgoing bubbles keep the real theme surface tokens so popovers match incoming bubbles.
+- **Chip contrast:** Chips inside your bubbles use a flat tint of the text color instead of muddy glass. Chips everywhere else are unchanged.
+
+![merge-preview-chip-popover.diff](artifact:merge-preview.diff)
+
+Typecheck and lint pass. Only checked in dark mode with Lavender so far.`,
+  attachments: [
+    {
+      id: "att-chip-before",
+      name: "chip-before.png",
+      description: "Before fix screenshot",
+      preview: {
+        src: chipBeforePreview,
+        alt: "Before — Popover inherits brown tint",
+      },
+    },
+    {
+      id: "att-chip-after",
+      name: "chip-after.png",
+      description: "After fix screenshot",
+      preview: {
+        src: chipAfterPreview,
+        alt: "After — Popover keeps real theme colors",
+      },
+    },
+    {
+      id: "merge-preview.diff",
+      name: "merge-preview-chip-popover.diff",
+      description: "3 files · 11 KB",
+      fileKind: "diff",
+      diffSummary: {
+        additions: 42,
+        deletions: 18,
+        preview: {
+          filePath:
+            "packages/ui-react/src/components/message/message.stylex.ts",
+          hunkHeader: "@@ -184,9 +184,11 @@",
+          lines: [
+            { kind: "context", text: "  outgoingBubble: {" },
+            {
+              kind: "del",
+              text: "-   [t.surfaceBase]: t.outgoingForeground,",
+            },
+            {
+              kind: "add",
+              text: "+   color: t.outgoingForeground,",
+            },
+            { kind: "context", text: "  }," },
+          ],
+        },
+      },
+    },
+  ],
+  ask: {
+    interactionRequestId: "fixture-unified-review-merge",
+    prompt: "Merge the chip and popover fix into the Outer Repo?",
+    ownAnswer: true,
+    choices: [
+      { id: "merge", label: "Merge it", recommended: true },
+      { id: "hold", label: "Hold off" },
+    ],
+  },
+}
+
 const outerTranscript: SpaceThreadTranscript = decodeTranscript({
   version: 1,
   realtimeVoiceEnabled: true,
@@ -1039,6 +1118,7 @@ const outerTranscript: SpaceThreadTranscript = decodeTranscript({
     locationRequest,
     modelQuestion,
     approvalQuestion,
+    unifiedReviewMessage,
   ],
 })
 

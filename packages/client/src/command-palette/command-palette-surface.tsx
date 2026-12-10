@@ -77,6 +77,12 @@ import {
   SpaceExecutionSettingsResource,
 } from "#internal/space-thread"
 import {
+  orderSpaces,
+  readSpaceOrder,
+  reorderedSpaces,
+  writeSpaceOrder,
+} from "#internal/space-order"
+import {
   readSpaceSeen,
   settleSpaceSeen,
   spaceUnread,
@@ -205,10 +211,17 @@ export function OuterCommandPaletteSurface(props: {
         ]
       : catalogItems
   const commandShortcuts = useOuterClientCommandShortcuts()
-  const items = [
-    ...listedItems.filter((item) => item.id === PINNED_SPACE_ID),
-    ...listedItems.filter((item) => item.id !== PINNED_SPACE_ID),
-  ].map((item, index) => ({
+  const [spaceOrder, setSpaceOrder] = useState(readSpaceOrder)
+  const reorderSpaces = (moved: ReadonlyArray<string>) => {
+    const next = reorderedSpaces({ order: spaceOrder, moved })
+    setSpaceOrder(next)
+    writeSpaceOrder(next)
+  }
+  const items = orderSpaces({
+    items: listedItems,
+    order: spaceOrder,
+    pinned: PINNED_SPACE_ID,
+  }).map((item, index) => ({
     ...item,
     shortcut: commandShortcuts.get(`space.switch.${index + 1}`)?.label,
   }))
@@ -517,6 +530,7 @@ export function OuterCommandPaletteSurface(props: {
       />
       <OuterClientApplicationRoot
         items={sidebarItems}
+        onReorderItems={reorderSpaces}
         onCreate={() => {
           setPreviousFolder(folderPath.state.latest)
           setPreviousCreation(creation.state.latest)

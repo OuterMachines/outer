@@ -206,6 +206,7 @@ export default defineConfig(({ command, mode }) => {
               process.env.OUTER_WEB_DEV_GATEWAY_URL || "http://127.0.0.1:4040",
             changeOrigin: true,
             xfwd: true,
+            ws: true,
           },
           "/__outer/web": {
             target:

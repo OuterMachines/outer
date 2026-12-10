@@ -916,13 +916,22 @@ export const taskPlacePreparationLayer = Layer.effect(
         }
         return template
       })
-    const wantedPrewarm = (owner: OwnerPrincipalRef, spaceId: string) =>
+    const wantedPrewarm = (
+      owner: OwnerPrincipalRef,
+      spaceId: string,
+      placeId: string,
+    ) =>
       ownerPrewarmOf({
         database,
         reads: folders.folderReads,
         files: folders,
         owner,
         spaceId: Schema.decodeUnknownSync(SpaceFolderSpaceIdSchema)(spaceId),
+        place: {
+          placeId,
+          computerId: computer.computerId,
+          confinement: "vm_confined",
+        },
       })
     const fillVmSpare = (input: {
       readonly slot: string
@@ -1011,7 +1020,11 @@ export const taskPlacePreparationLayer = Layer.effect(
             state !== "parked"
           )
             return
-          const wanted = yield* wantedPrewarm(owner, input.setup.spaceId)
+          const wanted = yield* wantedPrewarm(
+            owner,
+            input.setup.spaceId,
+            input.setup.placeId,
+          )
           if (Option.isNone(wanted) || state !== "parked") return
           const bases = yield* basesOf(wanted.value.folderIds)
           if (allSettled(wanted.value.folderIds, bases)) return
@@ -1126,7 +1139,11 @@ export const taskPlacePreparationLayer = Layer.effect(
               state !== "parked"
             )
               return "kept" as const
-            const wanted = yield* wantedPrewarm(owner, input.setup.spaceId)
+            const wanted = yield* wantedPrewarm(
+              owner,
+              input.setup.spaceId,
+              input.setup.placeId,
+            )
             if (Option.isNone(wanted)) return "kept" as const
             const still = new Set<string>(wanted.value.folderIds)
             if ([...prewarmed].some((folderId) => !still.has(folderId)))
@@ -1146,7 +1163,11 @@ export const taskPlacePreparationLayer = Layer.effect(
               const owner = input.prewarmBy
               if (owner === null || checked.size === 0)
                 return { outcome: "claimable" as const, checked }
-              const wanted = yield* wantedPrewarm(owner, input.setup.spaceId)
+              const wanted = yield* wantedPrewarm(
+                owner,
+                input.setup.spaceId,
+                input.setup.placeId,
+              )
               if (Option.isNone(wanted))
                 return { outcome: "unread" as const, checked }
               const still = new Set<string>(wanted.value.folderIds)

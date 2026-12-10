@@ -205,6 +205,9 @@ type Standing = {
   tickedAt: number
   provisionalUntil: number
   provisionalAlone: boolean
+  heardAnyPeer: boolean
+  startedAlone: boolean
+  yieldingTo: string | null
   successorHolds: boolean
   switching: boolean
   contentFilledFor: string | null
@@ -241,6 +244,8 @@ type LeadConnectionsApi = LeadRoleApi<Standing> & {
   readonly leads: (owner: LeadOwner) => Effect.Effect<boolean>
   readonly linkOf: (owner: LeadOwner) => Effect.Effect<Option.Option<LeadLink>>
   readonly followed: (owner: LeadOwner) => Effect.Effect<string | null>
+  readonly aloneSinceStart: (owner: LeadOwner) => Effect.Effect<boolean>
+  readonly yielding: (owner: LeadOwner) => Effect.Effect<string | null>
   readonly movingOn: (owner: LeadOwner) => Effect.Effect<boolean>
   readonly view: (owner: LeadOwner) => Effect.Effect<LeadConnectionView>
   readonly stand: (
@@ -521,6 +526,9 @@ export const leadConnectionsLayer = Layer.effectContext(
           tickedAt: startedAt,
           provisionalUntil: 0,
           provisionalAlone: false,
+          heardAnyPeer: false,
+          startedAlone: false,
+          yieldingTo: null,
           successorHolds: false,
           switching: false,
           contentFilledFor: null,
@@ -567,10 +575,19 @@ export const leadConnectionsLayer = Layer.effectContext(
         const wasLeading = standing.state === "leading"
         if (change.state !== undefined && change.noLead === undefined)
           standing.noLead = false
+        if (
+          change.state === "following" ||
+          (change.surveyAnswered !== undefined &&
+            change.surveyAnswered.length > 0)
+        )
+          standing.heardAnyPeer = true
         if (change.state !== undefined && change.state !== "leading") {
           standing.provisionalAlone = false
           standing.provisionalUntil = 0
+          standing.startedAlone = false
+          standing.yieldingTo = null
         }
+        if (change.provisionalAlone === false) standing.startedAlone = false
         Object.assign(standing, change)
         levelsHere.set(leadOwnerId(owner), isLevel(standing))
         if (!wasLeading && standing.state === "leading")
@@ -616,7 +633,10 @@ export const leadConnectionsLayer = Layer.effectContext(
           yield* PubSub.publish(connectionChanges, leadOwnerId(owner))
         if (standing.state === "following" && standing.caughtUp)
           yield* PubSub.publish(levels, leadOwnerId(owner))
-        if (!wasLevel && isLevel(standing))
+        if (
+          (!wasLevel && isLevel(standing)) ||
+          (wasAccepting === "provisional" && accepting === "standing")
+        )
           yield* PubSub.publish(becameLevel, leadOwnerId(owner))
       })
     const level = (owner: LeadOwner) =>
@@ -841,6 +861,20 @@ export const leadConnectionsLayer = Layer.effectContext(
             standing.state === "leading" ? null : standing.lead,
           ),
         ),
+      aloneSinceStart: (owner) =>
+        standingOf(owner).pipe(
+          Effect.map(
+            (standing) => standing.state === "leading" && standing.startedAlone,
+          ),
+        ),
+      yielding: (owner) =>
+        standingOf(owner).pipe(
+          Effect.map((standing) =>
+            standing.state === "leading"
+              ? (standing.yieldingTo ?? standing.movingTo)
+              : null,
+          ),
+        ),
       movingOn: (owner) =>
         Effect.gen(function* () {
           const standing = yield* standingOf(owner)
@@ -917,6 +951,9 @@ export const leadConnectionsLayer = Layer.effectContext(
             const token = Symbol(computer)
             const now = yield* Clock.currentTimeMillis
             const serving: Serving = { owner, computer, since: now, close }
+            const standing = yield* standingOf(owner)
+            standing.heardAnyPeer = true
+            standing.startedAlone = false
             const began = !holds(id, computer)
             const held = servingNow.get(id) ?? new Map<symbol, Serving>()
             held.set(token, serving)
@@ -2285,6 +2322,7 @@ const becomeLead = (
       message: undefined,
       personWaits: false,
       movingTo: null,
+      yieldingTo: null,
       expect: null,
       declinedFrom: null,
       storeStuck: false,
@@ -2296,6 +2334,7 @@ const becomeLead = (
               ? now + LEAD_UNHEARD_GRACE_MILLIS
               : 0,
             provisionalAlone: provisionalTerm,
+            startedAlone: provisionalTerm && !was.heardAnyPeer,
           }),
     })
     if (was.state === "leading") return
@@ -2821,11 +2860,18 @@ const roundOf = (input: {
           )
         }
       }
+      if (leading && tail)
+        yield* connections.stand(owner, { yieldingTo: link.lead })
       const passed =
         leading && tail
-          ? yield* passTailWhileLeading(owner, link)
+          ? yield* passTailWhileLeading(owner, link).pipe(
+              Effect.onInterrupt(() =>
+                connections.stand(owner, { yieldingTo: null }),
+              ),
+            )
           : Option.none<TailPassed>()
       if (leading && tail && Option.isNone(passed)) {
+        yield* connections.stand(owner, { yieldingTo: null })
         yield* link.close("this computer could not pass its term on yet")
         return { kind: "leading", passAgain: true } satisfies Round
       }
@@ -2850,13 +2896,14 @@ const roundOf = (input: {
       const followed = yield* Option.isSome(passed)
         ? follow({ owner, link, self, passed: passed.value }).pipe(
             Effect.onError(() =>
-              leadHere
-                .stepBack(owner)
-                .pipe(
-                  Effect.andThen(
-                    connections.stand(owner, { switching: false }),
-                  ),
+              leadHere.stepBack(owner).pipe(
+                Effect.andThen(
+                  connections.stand(owner, {
+                    switching: false,
+                    yieldingTo: null,
+                  }),
                 ),
+              ),
             ),
           )
         : follow({ owner, link, self })

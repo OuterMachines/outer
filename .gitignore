@@ -56,6 +56,10 @@ DerivedData/
 # jujutsu
 .jj/
 
+# outer dev runtime
+.outer/*
+!.outer/prewarm.sh
+
 .opencode/
 .claude/
 .turbo/

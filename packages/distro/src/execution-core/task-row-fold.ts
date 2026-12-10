@@ -485,6 +485,81 @@ function letGoAttemptsLeftHere(
   })
 }
 
+function letGoRemoteOpenAttempts(
+  database: SqliteGatewayDatabaseService,
+  entry: JournalEntry,
+  attemptId: string,
+) {
+  return Effect.gen(function* () {
+    const open = yield* database.db
+      .select({
+        attemptId: executionAttempts.attemptId,
+      })
+      .from(executionAttempts)
+      .where(
+        and(
+          eq(executionAttempts.taskId, entry.subject),
+          ne(executionAttempts.attemptId, attemptId),
+          isNull(executionAttempts.outcome),
+        ),
+      )
+      .all()
+      .pipe(
+        Effect.mapError(
+          journalPersistence(
+            "Open Attempts on the Task could not be checked before folding.",
+          ),
+        ),
+      )
+    if (open.length === 0) return
+    const remote: Array<string> = []
+    for (const row of open) {
+      if (
+        !(yield* attemptRanHere(database, row.attemptId).pipe(
+          Effect.mapError(
+            journalPersistence("The open Attempt's grant is unreadable."),
+          ),
+        ))
+      )
+        remote.push(row.attemptId)
+    }
+    if (remote.length === 0) return
+    const before = yield* keptTaskRowNow(database, entry.subject)
+    const written = yield* database.db
+      .update(executionAttempts)
+      .set({
+        endedAt: sql`coalesce(${executionAttempts.endedAt}, ${executionAttempts.startedAt})`,
+        outcome: "crashed",
+      })
+      .where(
+        and(
+          eq(executionAttempts.taskId, entry.subject),
+          inArray(executionAttempts.attemptId, remote),
+          isNull(executionAttempts.outcome),
+        ),
+      )
+      .returning(heldAttemptColumns)
+      .all()
+      .pipe(
+        Effect.mapError(
+          journalPersistence(
+            "An earlier open Attempt from another computer could not be cleared before folding.",
+          ),
+        ),
+      )
+    if (written.length === 0) return
+    yield* attemptRowsWritten(database, before, entry.subject, written)
+    yield* Effect.logInfo(
+      "Another computer's open Attempt row stood in the way of folding an Attempt start, so it was cleared until its own end arrives.",
+      {
+        taskId: entry.subject,
+        attemptId,
+        cleared: written.map((row) => row.attemptId),
+      },
+    )
+  })
+}
+
 export function foldAttemptRow(input: {
   readonly database: SqliteGatewayDatabaseService
   readonly entry: JournalEntry
@@ -597,7 +672,11 @@ export function foldAttemptRow(input: {
     const replaceOutcome =
       value.outcome !== null &&
       !endsItsWait &&
-      (input.replayEnded !== undefined || replacesCutOff)
+      (input.replayEnded !== undefined ||
+        replacesCutOff ||
+        (existing !== undefined && existing.outcome !== null && !endRecorded))
+    const reopenOnReplay =
+      input.replayEnded !== undefined && value.outcome === null && !endRecorded
     if (value.outcome !== null) input.replayEnded?.add(value.attemptId)
     const consumedAt = attempt?.metrics.time.startedAt ?? entry.authoredAt
     const recordTurnsTaken = recordConsumedInputs({
@@ -645,8 +724,10 @@ export function foldAttemptRow(input: {
       yield* recordTurnsTaken
       return folded
     }
-    if (value.outcome === null)
+    if (value.outcome === null) {
       yield* letGoAttemptsLeftHere(database, entry, value.attemptId)
+      yield* letGoRemoteOpenAttempts(database, entry, value.attemptId)
+    }
     const host = attempt?.place?.host?.computerId ?? null
     yield* database.db
       .insert(executionAttempts)
@@ -670,12 +751,16 @@ export function foldAttemptRow(input: {
           executorId: sql`coalesce(${executionAttempts.executorId}, excluded.executor_id)`,
           computerId: sql`coalesce(${host}, ${executionAttempts.computerId})`,
           grantId: sql`coalesce(excluded.grant_id, ${executionAttempts.grantId})`,
-          endedAt: replaceOutcome
-            ? sql`excluded.ended_at`
-            : sql`coalesce(${executionAttempts.endedAt}, excluded.ended_at)`,
-          outcome: replaceOutcome
-            ? sql`excluded.outcome`
-            : sql`coalesce(${executionAttempts.outcome}, excluded.outcome)`,
+          endedAt: reopenOnReplay
+            ? null
+            : replaceOutcome
+              ? sql`excluded.ended_at`
+              : sql`coalesce(${executionAttempts.endedAt}, excluded.ended_at)`,
+          outcome: reopenOnReplay
+            ? null
+            : replaceOutcome
+              ? sql`excluded.outcome`
+              : sql`coalesce(${executionAttempts.outcome}, excluded.outcome)`,
           viewJson:
             value.outcome === null
               ? sql`coalesce(${executionAttempts.viewJson}, excluded.view_json)`

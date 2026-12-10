@@ -934,10 +934,13 @@ export function makeRuntimePackPluginCellBroker(input: {
     const held = new Map<string, RuntimePackOperationLaunch>()
     const redeeming = Semaphore.makeUnsafe(1)
     const opening = Semaphore.makeUnsafe(1)
-    let commandServer: {
+    type SharedCommandServer = {
       readonly server: HostExecServer
       readonly scope: Scope.Closeable
-    } | null = null
+      inUse: number
+      retired: boolean
+    }
+    let commandServer: SharedCommandServer | null = null
     let closed = false
     const requirePack = (ref: string) => {
       const pack = packByGrantRef.get(ref)
@@ -1014,33 +1017,55 @@ export function makeRuntimePackPluginCellBroker(input: {
         )
       }),
     )
-    const openCommandServer = (servers: HostExecServers["Service"]) =>
+    const acquireCommandServer = (servers: HostExecServers["Service"]) =>
       opening.withPermit(
         Effect.suspend(() => {
-          if (commandServer !== null)
-            return Effect.succeed(commandServer.server)
+          if (commandServer !== null) {
+            commandServer.inUse += 1
+            return Effect.succeed(commandServer)
+          }
           return Effect.gen(function* () {
             const scope = yield* Scope.fork(sessionScope)
             const server = yield* servers.open.pipe(
               Scope.provide(scope),
-              Effect.onError(() => Scope.close(scope, Exit.void)),
+              Effect.onExit((exit) =>
+                Exit.isSuccess(exit)
+                  ? Effect.void
+                  : Scope.close(scope, Exit.void),
+              ),
               Effect.withSpan("runtime_pack.exec_server_open"),
             )
-            commandServer = { server, scope }
-            return server
+            const shared: SharedCommandServer = {
+              server,
+              scope,
+              inUse: 1,
+              retired: false,
+            }
+            commandServer = shared
+            return shared
           })
         }),
       )
-    const forgetCommandServer = (server: HostExecServer) =>
+    const retireCommandServer = (shared: SharedCommandServer) =>
       opening.withPermit(
-        Effect.suspend(() => {
-          if (commandServer === null || commandServer.server !== server)
-            return Effect.void
-          const scope = commandServer.scope
-          commandServer = null
-          return Scope.close(scope, Exit.void)
+        Effect.sync(() => {
+          shared.retired = true
+          if (commandServer === shared) commandServer = null
         }),
       )
+    const releaseCommandServer = (shared: SharedCommandServer) =>
+      opening
+        .withPermit(
+          Effect.sync(() => {
+            shared.inUse -= 1
+            return shared.retired && shared.inUse === 0
+          }),
+        )
+        .pipe(
+          Effect.flatMap((shouldClose) =>
+            shouldClose ? Scope.close(shared.scope, Exit.void) : Effect.void,
+          ),
+        )
     const childLaunch = (
       request: Schema.Schema.Type<typeof RuntimePackCommandSchema>,
       pack: RuntimePackOperationMember,
@@ -1394,18 +1419,20 @@ export function makeRuntimePackPluginCellBroker(input: {
                   true,
                 ).pipe(Effect.withSpan("runtime_pack.prepare_launch")),
                 (prepared) =>
-                  openCommandServer(servers).pipe(
-                    Effect.mapError((cause) =>
-                      brokerError(
-                        "spawn_failed",
-                        "This computer's exec server could not start.",
-                        cause,
+                  Effect.acquireUseRelease(
+                    acquireCommandServer(servers).pipe(
+                      Effect.mapError((cause) =>
+                        brokerError(
+                          "spawn_failed",
+                          "This computer's exec server could not start.",
+                          cause,
+                        ),
                       ),
                     ),
-                    Effect.flatMap((server) =>
+                    (shared) =>
                       confinedChildOnce({
                         child: prepared.child,
-                        server,
+                        server: shared.server,
                         fileSystem,
                         payload,
                         timeoutMs: request.timeoutMs,
@@ -1413,11 +1440,11 @@ export function makeRuntimePackPluginCellBroker(input: {
                         Effect.withSpan("runtime_pack.run_child"),
                         Effect.tapError((error) =>
                           error.code === "spawn_failed"
-                            ? forgetCommandServer(server)
+                            ? retireCommandServer(shared)
                             : Effect.void,
                         ),
                       ),
-                    ),
+                    releaseCommandServer,
                   ),
                 (prepared) =>
                   prepared.release.pipe(

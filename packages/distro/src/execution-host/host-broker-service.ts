@@ -264,7 +264,7 @@ export const placeHostBrokerLayer = Layer.effect(
           return yield* Effect.void
         }),
       vmSetupAttachedSpaces: (input) =>
-        Effect.flatMap(registry.drivers, (drivers) =>
+        Effect.flatMap(registry.driversForPlace(input.placeId), (drivers) =>
           Effect.forEach(
             drivers,
             (driver) => {

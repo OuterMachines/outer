@@ -113,6 +113,9 @@ export class PlaceDriverRegistry extends Context.Service<
     readonly drivers: Effect.Effect<
       ReadonlyArray<ExecutionEnvironmentHostBrokerDriver>
     >
+    readonly driversForPlace: (
+      placeId: string,
+    ) => Effect.Effect<ReadonlyArray<ExecutionEnvironmentHostBrokerDriver>>
     readonly standingChanges: Stream.Stream<void>
     readonly loadedChanges: Stream.Stream<void>
     readonly retiring: Stream.Stream<PlaceDriverRetiring>
@@ -908,6 +911,23 @@ export const placeDriverRegistryLayer = Layer.effect(
           ),
         ),
       ),
+      driversForPlace: (placeId) =>
+        loaded.pipe(
+          Effect.flatMap((entries) =>
+            Ref.get(coreDrivers).pipe(
+              Effect.map((core) => [
+                ...[...entries.values()]
+                  .filter((entry) =>
+                    entry.provisioners.some(
+                      (provisioner) => provisioner.place.placeId === placeId,
+                    ),
+                  )
+                  .map((entry) => entry.driver),
+                ...core,
+              ]),
+            ),
+          ),
+        ),
       holdCoreDriver: (driver) =>
         Effect.acquireRelease(
           Ref.update(coreDrivers, (current) => [...current, driver]),

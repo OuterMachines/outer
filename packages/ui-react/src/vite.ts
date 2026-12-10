@@ -1082,6 +1082,116 @@ export const outerClientStylexTestPlugins = (
   return [presentationStylexSourceResolverPlugin(), testStylexPlugin]
 }
 
+const CJK_SLICE_ENTRY =
+  /^[ \t]*"[^"\n/]+\/[^"\n]*": \(\) => new URL\([^\n]*\),?[ \t]*$/gm
+
+/**
+ * `@betteroffice/fonts-cjk` lists each CJK face both as a whole `.otf.zst`
+ * file and as hundreds of progressive slices. Outer's Office preview workers
+ * load whole faces through `loadBundledFontBytes`, so strip the slice entries
+ * before Vite emits ~27 MB of unused slice files.
+ */
+const wholeCjkFontsOnlyPlugin = (): Plugin => ({
+  name: "outer-ui-react-whole-cjk-fonts-only",
+  transform(code, id) {
+    if (!/[/\\]@betteroffice[/\\]fonts-cjk[/\\]dist[/\\]index\.js$/u.test(id)) {
+      return undefined
+    }
+    const stripped = code.replace(CJK_SLICE_ENTRY, "")
+    return stripped === code ? undefined : { code: stripped, map: null }
+  },
+})
+
+/**
+ * Vite emits every `new URL("x.wasm", import.meta.url)` it discovers before
+ * tree-shaking, which would ship BetterOffice's unused lean/preflight WASMs
+ * and session workers. Drop hashed `.wasm` / `.mjs` / `.js` assets that no
+ * remaining chunk or asset references.
+ */
+const dropUnreferencedAssetsPlugin = (): Plugin => ({
+  name: "outer-ui-react-drop-unreferenced-assets",
+  apply: "build",
+  enforce: "post",
+  generateBundle(_options, bundle) {
+    const files = Object.values(bundle)
+    const candidates = files
+      .filter(
+        (file) =>
+          file.type === "asset" &&
+          /\.(?:wasm|m?js)$/u.test(file.fileName) &&
+          !file.names.some((name) => file.fileName.endsWith(`/${name}`)),
+      )
+      .map(({ fileName }) => ({
+        fileName,
+        name: fileName.slice(fileName.lastIndexOf("/") + 1),
+        referencedBy: new Set<string>(),
+      }))
+    if (candidates.length === 0) return
+
+    const suffixLength = candidates.reduce(
+      (length, { name }) => Math.min(length, name.length),
+      12,
+    )
+    const candidatesBySuffix = new Map<string, typeof candidates>()
+    for (const candidate of candidates) {
+      const suffix = candidate.name.slice(-suffixLength)
+      const matches = candidatesBySuffix.get(suffix)
+      if (matches) matches.push(candidate)
+      else candidatesBySuffix.set(suffix, [candidate])
+    }
+
+    const decoder = new TextDecoder()
+    for (const file of files) {
+      const content = file.type === "chunk" ? file.code : file.source
+      if (
+        !Predicate.isString(content) &&
+        !/\.(?:m?js|css|html|json|webmanifest)$/u.test(file.fileName)
+      ) {
+        continue
+      }
+      const source = Predicate.isString(content)
+        ? content
+        : decoder.decode(content)
+      for (const match of source.matchAll(/\.(?:wasm|m?js)/gu)) {
+        const end = match.index + match[0].length
+        const matches = candidatesBySuffix.get(
+          source.substring(end - suffixLength, end),
+        )
+        for (const candidate of matches ?? []) {
+          if (
+            candidate.fileName !== file.fileName &&
+            source.endsWith(candidate.name, end)
+          ) {
+            candidate.referencedBy.add(file.fileName)
+          }
+        }
+      }
+    }
+
+    let removed = true
+    while (removed) {
+      removed = false
+      for (const candidate of candidates) {
+        const referenced = Array.from(candidate.referencedBy).some(
+          (fileName) => fileName in bundle,
+        )
+        if (referenced || !(candidate.fileName in bundle)) continue
+        delete bundle[candidate.fileName]
+        delete bundle[`${candidate.fileName}.map`]
+        removed = true
+      }
+    }
+  },
+})
+
+const BETTEROFFICE_DEV_EXCLUDES = [
+  "@betteroffice/docx",
+  "@betteroffice/pptx",
+  "@betteroffice/xlsx",
+  "@betteroffice/fonts",
+  "@betteroffice/fonts-cjk",
+] as const
+
 /**
  * The ordered client plugin pipeline: `stylex.vite()` strictly before
  * `@vitejs/plugin-react` (composed with the React Compiler), with the CSS
@@ -1091,6 +1201,8 @@ export const outerClientVitePlugins = (
   input: OuterClientVitePluginsInput,
 ): Array<PluginOption> => [
   ...outerClientStylexTransformPlugins(input),
+  wholeCjkFontsOnlyPlugin(),
+  dropUnreferencedAssetsPlugin(),
   react(outerClientReactOptions()),
   outerClientCssBoundaryPlugin(),
 ]
@@ -1104,6 +1216,14 @@ export const outerClientVitePlugins = (
 export const outerClientViteConfig = (
   input: OuterClientVitePluginsInput,
 ): UserConfig => ({
+  assetsInclude: ["**/*.wasm"],
+  optimizeDeps: {
+    exclude: [...BETTEROFFICE_DEV_EXCLUDES],
+  },
+  worker: {
+    format: "es",
+    plugins: () => [wholeCjkFontsOnlyPlugin(), dropUnreferencedAssetsPlugin()],
+  },
   plugins: outerClientVitePlugins(input),
   build: {
     cssCodeSplit: outerClientCssBuildOptions.cssCodeSplit,

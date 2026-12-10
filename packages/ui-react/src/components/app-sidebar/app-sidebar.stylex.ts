@@ -55,6 +55,26 @@ export const styles = stylex.create({
     display: "flex",
     padding: 3,
   },
+  row: {
+    position: "relative",
+    flexShrink: 0,
+  },
+  rowShifting: {
+    transitionProperty: "transform",
+    transitionDuration: "160ms",
+    transitionTimingFunction: "ease",
+    userSelect: "none",
+    cursor: "grabbing",
+  },
+  rowDragging: {
+    zIndex: 1,
+    transitionProperty: "none",
+    opacity: 0.92,
+    filter: "drop-shadow(0 8px 18px rgb(0 0 0 / 28%))",
+  },
+  rowOffset: (offset: number) => ({
+    transform: offset === 0 ? "none" : `translateY(${offset}px)`,
+  }),
   signalBadge: {
     borderRadius: 999,
     backgroundColor: t.workspaceCanvasContent,

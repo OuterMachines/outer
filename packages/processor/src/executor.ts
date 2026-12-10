@@ -386,6 +386,7 @@ export interface ExecutorSteer {
   readonly files?: ReadonlyArray<ProcessorMessageFile>
   readonly byPerson: boolean
   readonly backgroundNotice?: boolean
+  readonly wakeForegroundCommand?: boolean
 }
 
 export interface ExecutorHostConfiguration {

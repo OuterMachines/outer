@@ -9,6 +9,10 @@ import {
 import type { JournalContentObject } from "@outer/gate/contracts/journal"
 import type { NetworkOptionsView } from "@outer/gate/contracts/network-option"
 import {
+  parseMessageEmbeds,
+  type MessageEmbedItem,
+} from "@outer/gate/contracts/message-embeds"
+import {
   type MessageDestination,
   type MessageFile,
   type MessageSendInput,
@@ -545,6 +549,12 @@ function sendOfOutboundId(outboundId: string) {
 
 const CHANNEL_FILE_OUTBOUND_PREFIX = "message-file:"
 
+interface StagedChannelAttachment {
+  readonly path: string
+  readonly mimeType: string
+  readonly fileName: string
+}
+
 function channelAttachments(
   files: ReadonlyArray<{
     readonly name: string
@@ -588,7 +598,14 @@ function channelAttachments(
         yield* fileSystem.value.remove(filePath, { force: true })
         yield* fileSystem.value.copyFile(source.value, filePath)
         return [
-          { path: filePath, mimeType: file.mediaType, fileName: file.name },
+          {
+            sha256: file.sha256,
+            attachment: {
+              path: filePath,
+              mimeType: file.mediaType,
+              fileName: file.name,
+            } satisfies StagedChannelAttachment,
+          },
         ]
       }).pipe(
         Effect.catch((cause) =>
@@ -599,6 +616,31 @@ function channelAttachments(
       ),
     ).pipe(Effect.map((handed) => handed.flat()))
   })
+}
+
+interface ChannelDispatchItem {
+  readonly text?: string
+  readonly attachment?: StagedChannelAttachment
+}
+
+const channelItemForEmbed = <
+  File extends {
+    readonly name: string
+    readonly mediaType: string
+    readonly sha256: string
+  },
+>(
+  item: MessageEmbedItem<File>,
+  bySha256: ReadonlyMap<string, StagedChannelAttachment>,
+): ChannelDispatchItem => {
+  const staged = bySha256.get(item.file.sha256)
+  const caption = item.caption.trim()
+  if (staged !== undefined) {
+    return caption.length > 0
+      ? { text: caption, attachment: staged }
+      : { attachment: staged }
+  }
+  return { text: caption.length > 0 ? caption : item.file.name }
 }
 
 const ChannelSendPayloadSchema = Schema.Struct({
@@ -649,19 +691,78 @@ function publishRecordedChannelSend(input: {
     const content = sent.content
     if (Option.isNone(channels))
       return yield* waitsForChannel(sent.entry.entryId, destination.thread)
-    const [attachment, ...moreAttachments] = yield* channelAttachments(
-      sent.files,
-    )
+    const stagedFiles = yield* channelAttachments(sent.files)
     const outboundId = messageOutboundId(input.send)
+    const parsedEmbeds = parseMessageEmbeds(content.text, sent.files)
+
+    const dispatches: Array<ChannelDispatchItem> = []
+    if (!parsedEmbeds.hasEmbeds) {
+      const [firstStaged, ...restStaged] = stagedFiles
+      dispatches.push({
+        text: yield* textWithLinks(content.text, content.links),
+        ...(firstStaged === undefined
+          ? {}
+          : { attachment: firstStaged.attachment }),
+      })
+      for (const more of restStaged) {
+        dispatches.push({ attachment: more.attachment })
+      }
+    } else {
+      const bySha256 = new Map(
+        stagedFiles.map((entry) => [entry.sha256, entry.attachment] as const),
+      )
+      for (const segment of parsedEmbeds.segments) {
+        switch (segment.kind) {
+          case "text":
+            dispatches.push({ text: segment.text })
+            break
+          case "embed":
+            dispatches.push(channelItemForEmbed(segment.item, bySha256))
+            break
+          case "compare":
+            for (const item of segment.items) {
+              dispatches.push(channelItemForEmbed(item, bySha256))
+            }
+            break
+        }
+      }
+      for (const unmatched of parsedEmbeds.unmatchedFiles) {
+        const staged = bySha256.get(unmatched.sha256)
+        if (staged !== undefined) dispatches.push({ attachment: staged })
+      }
+      if (content.links !== undefined && content.links.length > 0) {
+        let lastTextIndex = -1
+        for (let i = dispatches.length - 1; i >= 0; i -= 1) {
+          if (dispatches[i]?.text !== undefined) {
+            lastTextIndex = i
+            break
+          }
+        }
+        if (lastTextIndex >= 0) {
+          const target = dispatches[lastTextIndex]!
+          dispatches[lastTextIndex] = {
+            ...target,
+            text: yield* textWithLinks(target.text ?? "", content.links),
+          }
+        } else {
+          dispatches.push({ text: yield* textWithLinks("", content.links) })
+        }
+      }
+    }
+
+    const [firstDispatch, ...restDispatches] = dispatches
+    if (firstDispatch === undefined) return yield* Effect.void
     const outbound: Types.Mutable<
       Pick<
         Parameters<typeof publishChannelMessage>[0],
         "text" | "replyToMessageId" | "attachment"
       >
-    > = { text: yield* textWithLinks(content.text, content.links) }
+    > = {}
+    if (firstDispatch.text !== undefined) outbound.text = firstDispatch.text
+    if (firstDispatch.attachment !== undefined)
+      outbound.attachment = firstDispatch.attachment
     if (sent.value.replyTo !== null)
       outbound.replyToMessageId = sent.value.replyTo
-    if (attachment !== undefined) outbound.attachment = attachment
     const publisher = yield* Effect.findFirst(senders.value, (personId) =>
       publishChannelMessage({
         eventBus: channels.value.eventBus,
@@ -676,17 +777,27 @@ function publishRecordedChannelSend(input: {
     if (Option.isNone(publisher))
       return yield* waitsForChannel(sent.entry.entryId, destination.thread)
     yield* Effect.forEach(
-      moreAttachments,
-      (more, index) =>
-        publishChannelMessage({
+      restDispatches,
+      (more, index) => {
+        const moreOutbound: Types.Mutable<
+          Pick<
+            Parameters<typeof publishChannelMessage>[0],
+            "text" | "attachment"
+          >
+        > = {}
+        if (more.text !== undefined) moreOutbound.text = more.text
+        if (more.attachment !== undefined)
+          moreOutbound.attachment = more.attachment
+        return publishChannelMessage({
           eventBus: channels.value.eventBus,
           channels: channels.value.repository,
           personId: publisher.value,
           chatJid: destination.thread,
-          attachment: more,
+          ...moreOutbound,
           outboundId: `${CHANNEL_FILE_OUTBOUND_PREFIX}${outboundId}:${index + 1}`,
           source: SEND_MESSAGE_TOOL,
-        }),
+        })
+      },
       { discard: true },
     )
     if (sent.value.request === null) return yield* Effect.void

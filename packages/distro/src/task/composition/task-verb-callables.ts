@@ -36,6 +36,7 @@ export const TaskTurnInputSchema = Schema.Struct({
   text: Schema.optional(NonEmptyString),
   key: Schema.optional(NonEmptyString),
   whenBusy: Schema.optional(TaskWhenBusySchema),
+  interrupt: Schema.optional(Schema.Boolean),
   files: Schema.optional(TaskFilesToHandSchema),
   forward: Schema.optional(ForwardedMessageIdsSchema),
   runsAs: Schema.optional(TaskRunsAsSchema),
@@ -62,6 +63,7 @@ export const FolderMergeInputSchema = Schema.Struct({
 
 export const TaskSettleInputSchema = Schema.Struct({
   taskId: Schema.optional(NonEmptyString),
+  discard: Schema.optional(Schema.Boolean),
 })
 
 export const FolderRebaseInputSchema = Schema.Struct({
@@ -117,7 +119,7 @@ const CreateTaskCallable = verbCallable({
 const UpdateTaskCallable = verbCallable({
   name: OuterTaskToolNames.updateTask,
   effects: "mutating",
-  description: `Act on a task, yourself unless taskId names another, with one action. message: a turn on the task, steering it while it runs or resuming it when stopped or waiting, its goal unchanged; a closed task takes none, so carry on from it with create_task continues. stop: ends its current Attempt and leaves it open, its dependents waiting, until a message resumes it. cancel: ends it for good; its Attempts are torn down and the Tasks waiting on it are told. settle: yourself when this turn ends, or a Task below you that is done, never while it has changes not merged or thrown away, which stay with it; or a question task, with the answer. Settled is final, and settling a Task also settles the done Tasks below it; a Task another Task waits on without being its parent settles when its turn ends. open_port: opens for the person a port of a server the task runs, yourself or a Task below you, with web true for a web page; its answer gives the port's reference ({taskId, placeId, port}) for send_message's links and whether anything listens there yet. close_port closes one. add_trigger: gives yourself or a Task below you a trigger, as trigger says; remove_trigger removes one by key. A Task's files are task_files's.`,
+  description: `Act on a task, yourself unless taskId names another, with one action. message: a turn on the task, steering it while it runs or resuming it when stopped or waiting, its goal unchanged; interrupt true stops a running Attempt first so the message lands right away without waiting for an in-flight command to finish; a closed task takes none, so carry on from it with create_task continues. stop: ends its current Attempt and leaves it open, its dependents waiting, until a message resumes it. cancel: ends it for good; its Attempts are torn down and the Tasks waiting on it are told. settle: yourself when this turn ends, or a Task below you that is done, never while it has changes not merged or thrown away unless discard is true, which drops any unmerged folder changes on the branch (still refusing while a merge waits to land); or a question task, with the answer. Settled is final, and settling a Task also settles the done Tasks below it; a Task another Task waits on without being its parent settles when its turn ends. open_port: opens for the person a port of a server the task runs, yourself or a Task below you, with web true for a web page; its answer gives the port's reference ({taskId, placeId, port}) for send_message's links and whether anything listens there yet, and waitSeconds waits up to that many seconds for it to listen or returns immediately if the target Task stops or ends. close_port closes one. add_trigger: gives yourself or a Task below you a trigger, as trigger says; remove_trigger removes one by key. A Task's files are task_files's.`,
   inputSchema: publishedUpdateTaskInputJsonSchema(),
 })
 

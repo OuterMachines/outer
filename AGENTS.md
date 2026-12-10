@@ -102,7 +102,13 @@ and build checks remain required.
 
 ### Root
 
-- `bun run dev:web` - Start the host runtime plus Vite web shell
+- `bun run dev:web` - Start the host runtime plus Vite web shell (prepares native
+  Runtime Packs before booting the Gateway, which is slow and may fail inside
+  sandboxed Tasks)
+- `bun run --cwd products/web dev:client-fixture` (alias `dev:react`;
+  `dev:onboarding` for onboarding) - Start the standalone Vite client fixture
+  with no Gateway or native Runtime Packs; prefer this for UI-only demos,
+  recordings, and interaction checks when a live Gateway is not needed
 - `bun run dev:desktop` - Start Electron desktop app through the root dev runner
   and Turbo UI
 - `bun run dev:docs` - Start the Astro/Starlight docs site

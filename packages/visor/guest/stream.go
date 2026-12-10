@@ -406,6 +406,15 @@ func (stream *execProcessStream) finishLocked() {
 	}
 }
 
+func (stream *execProcessStream) isEnded() bool {
+	if stream == nil {
+		return true
+	}
+	stream.mu.Lock()
+	defer stream.mu.Unlock()
+	return stream.ended
+}
+
 func (stream *execProcessStream) forgetWhenEnded(forget func()) bool {
 	stream.mu.Lock()
 	defer stream.mu.Unlock()

@@ -19,6 +19,7 @@ import {
   ownerPrincipalRefsEqual,
   type OwnerPrincipalRef,
 } from "@outer/gate/contracts/owner-principal"
+import { RECORDS_CHANGED_ACCOUNT_FOLDERS_SUBJECT } from "@outer/gate/contracts/runtime-rpc"
 import type {
   FolderMirrorPeerReply,
   FolderMirrorPeerRequest,
@@ -108,6 +109,7 @@ import {
   commitManagedTree,
   manifestAddressOf,
 } from "#outer/folders/space-folder-files"
+import { announceShownChange } from "#outer/journal/records-admitted"
 import { LeadClients, LeadSigner } from "#outer/lead/lead-client"
 import { LeadContent } from "#outer/lead/lead-content"
 import { makeFolderClosurePuts } from "#outer/lead/lead-folder-puts"
@@ -1681,6 +1683,33 @@ export const folderMirrorsLayer = Layer.effect(
 
         const localGit = yield* localGitDirOf(input.row.localPath, isJj)
 
+        // Never mutate refs or push half-finished commits while a Git operation is in progress.
+        const gitOpSentinels = [
+          "rebase-merge",
+          "rebase-apply",
+          "MERGE_HEAD",
+          "CHERRY_PICK_HEAD",
+          "REVERT_HEAD",
+          "BISECT_LOG",
+          "index.lock",
+        ]
+        for (const sentinel of gitOpSentinels) {
+          const inProgress = yield* fileSystem
+            .exists(path.join(localGit, sentinel))
+            .pipe(Effect.orElseSucceed(() => false))
+          if (inProgress) {
+            return yield* updateMirrorRow(
+              input.folder.folderId,
+              {
+                syncState: "dirty_conflict",
+                stateDetail:
+                  "Paused while a Git operation (rebase, merge, or cherry-pick) is in progress in this folder.",
+              },
+              input.owner,
+            )
+          }
+        }
+
         // Sync any newly added hosted remotes up to Folder metadata
         const currentRemotes = yield* readRemotesAt(input.row.localPath)
         if (
@@ -1697,44 +1726,95 @@ export const folderMirrorsLayer = Layer.effect(
         }
 
         // Read local commit on tracked branch / bookmark
-        const localCommitOpt = isJj
-          ? yield* runCmd(
-              "jj",
-              [
-                "--ignore-working-copy",
-                "log",
-                "-r",
-                trackedBranch,
-                "--no-graph",
-                "-T",
-                "commit_id",
-              ],
-              input.row.localPath,
-            ).pipe(
-              Effect.map((s) =>
-                s.length > 0 ? Option.some(s) : Option.none(),
-              ),
-              Effect.orElseSucceed(() => Option.none<string>()),
+        let localCommit: string
+        if (isJj) {
+          const escapedBookmark = trackedBranch
+            .replaceAll("\\", "\\\\")
+            .replaceAll('"', '\\"')
+          const jjTargets = (yield* runCmd(
+            "jj",
+            [
+              "--ignore-working-copy",
+              "log",
+              "-r",
+              `bookmarks(exact:"${escapedBookmark}")`,
+              "--no-graph",
+              "-T",
+              'commit_id ++ "\\n"',
+            ],
+            input.row.localPath,
+          ).pipe(Effect.orElseSucceed(() => "")))
+            .split(/\r?\n/u)
+            .map((line) => line.trim())
+            .filter((line) => /^[0-9a-f]{40}$/u.test(line))
+          if (jjTargets.length > 1) {
+            return yield* updateMirrorRow(
+              input.folder.folderId,
+              {
+                syncState: "diverged_conflict",
+                stateDetail: `Tracked bookmark "${trackedBranch}" is conflicted in Jujutsu. Resolve the bookmark conflict to resume syncing.`,
+              },
+              input.owner,
             )
-          : yield* runCmd("git", [
-              "--git-dir",
-              localGit,
-              "rev-parse",
-              "--verify",
-              `refs/heads/${trackedBranch}`,
-            ]).pipe(Effect.option)
-
-        if (Option.isNone(localCommitOpt)) {
-          return yield* updateMirrorRow(
-            input.folder.folderId,
-            {
-              syncState: "error",
-              stateDetail: `Tracked branch/bookmark "${trackedBranch}" was not found in ${input.row.localPath}.`,
-            },
-            input.owner,
-          )
+          }
+          const resolvedJj = jjTargets[0]
+          if (resolvedJj === undefined) {
+            return yield* updateMirrorRow(
+              input.folder.folderId,
+              {
+                syncState: "error",
+                stateDetail: `Tracked branch/bookmark "${trackedBranch}" was not found in ${input.row.localPath}.`,
+              },
+              input.owner,
+            )
+          }
+          const jjConflicted = yield* runCmd(
+            "jj",
+            [
+              "--ignore-working-copy",
+              "log",
+              "-r",
+              resolvedJj,
+              "--no-graph",
+              "-T",
+              'if(conflict, "true", "false")',
+            ],
+            input.row.localPath,
+          ).pipe(Effect.orElseSucceed(() => "false"))
+          if (jjConflicted === "true") {
+            return yield* updateMirrorRow(
+              input.folder.folderId,
+              {
+                syncState: "dirty_conflict",
+                stateDetail: `Tracked bookmark "${trackedBranch}" points to a commit with unresolved Jujutsu conflicts. Resolve them to resume syncing.`,
+              },
+              input.owner,
+            )
+          }
+          localCommit = resolvedJj
+        } else {
+          const gitCommitOpt = yield* runCmd("git", [
+            "--git-dir",
+            localGit,
+            "rev-parse",
+            "--verify",
+            `refs/heads/${trackedBranch}`,
+          ]).pipe(Effect.option)
+          if (
+            Option.isNone(gitCommitOpt) ||
+            !/^[0-9a-f]{40}$/u.test(gitCommitOpt.value)
+          ) {
+            return yield* updateMirrorRow(
+              input.folder.folderId,
+              {
+                syncState: "error",
+                stateDetail: `Tracked branch/bookmark "${trackedBranch}" was not found in ${input.row.localPath}.`,
+              },
+              input.owner,
+            )
+          }
+          localCommit = gitCommitOpt.value
         }
-        const localCommit = localCommitOpt.value
         const now = new Date(yield* Clock.currentTimeMillis).toISOString()
 
         // Already identical
@@ -1754,8 +1834,34 @@ export const folderMirrorsLayer = Layer.effect(
           )
         }
 
+        // Resolve the last synced commit SHA so we can tell whether Lead, local, or both moved.
+        let baseCommit: string | null =
+          input.row.lastSyncedTreeDigest !== null &&
+          /^[0-9a-f]{40}$/u.test(input.row.lastSyncedTreeDigest)
+            ? input.row.lastSyncedTreeDigest
+            : null
+        if (baseCommit === null && input.row.lastSyncedVersionId !== null) {
+          const lastVersionIdOpt = Schema.decodeUnknownOption(
+            SpaceFolderVersionIdSchema,
+          )(input.row.lastSyncedVersionId)
+          if (Option.isSome(lastVersionIdOpt)) {
+            const lastVersion = yield* repository
+              .getVersion(input.actor, lastVersionIdOpt.value)
+              .pipe(Effect.option)
+            if (Option.isSome(lastVersion)) {
+              const resolved = commitIdOfVersion(lastVersion.value)
+              if (resolved !== null && /^[0-9a-f]{40}$/u.test(resolved)) {
+                baseCommit = resolved
+              }
+            }
+          }
+        }
+        const localUnchanged = baseCommit !== null && localCommit === baseCommit
+        const leadUnchanged = baseCommit !== null && leadCommit === baseCommit
+
         // Fetch local commit into custody via advertised ref so ancestry checks and Smart Rebase always have it
         if (isJj) {
+          echoSuppressUntil.set(input.folder.folderId, Date.now() + 2_000)
           yield* runCmd(
             "jj",
             ["--ignore-working-copy", "git", "export"],
@@ -1773,7 +1879,7 @@ export const folderMirrorsLayer = Layer.effect(
           Effect.as(true),
           Effect.orElseSucceed(() => false),
         )
-        const custodyHasLocal =
+        let custodyHasLocal =
           fetchedLocal &&
           (yield* runCmdExit("git", [
             "--git-dir",
@@ -1791,6 +1897,23 @@ export const folderMirrorsLayer = Layer.effect(
             localGit,
             `+HEAD:refs/outer/mirror-local/${localComputerId}`,
           ]).pipe(Effect.ignore)
+          custodyHasLocal =
+            (yield* runCmdExit("git", [
+              "--git-dir",
+              custodyGit,
+              "cat-file",
+              "-e",
+              `${localCommit}^{commit}`,
+            ]).pipe(Effect.orElseSucceed(() => 1))) === 0
+        }
+        if (!custodyHasLocal) {
+          return yield* Effect.fail(
+            mirrorError(
+              "provider_unavailable",
+              `Could not fetch local commit ${localCommit.slice(0, 8)} from ${input.row.localPath} into custody.`,
+              input.folder.folderId,
+            ),
+          )
         }
 
         const leadIsAncestorOfLocal =
@@ -1875,6 +1998,7 @@ export const folderMirrorsLayer = Layer.effect(
           targetVersionId: string,
         ): Effect.Effect<FolderLocalMirror | null, SpaceFolderError> =>
           Effect.gen(function* () {
+            echoSuppressUntil.set(input.folder.folderId, Date.now() + 2_000)
             // Always fetch incoming commits into local git & update refs/outer/head
             yield* fetchCommitFromCustody(
               { kind: "gitDir", gitDir: localGit },
@@ -1976,6 +2100,7 @@ export const folderMirrorsLayer = Layer.effect(
                   input.row.localPath,
                 ).pipe(Effect.ignore)
               }
+              echoSuppressUntil.set(input.folder.folderId, Date.now() + 2_000)
               return yield* updateMirrorRow(
                 input.folder.folderId,
                 {
@@ -2006,6 +2131,7 @@ export const folderMirrorsLayer = Layer.effect(
                 `refs/heads/${trackedBranch}`,
                 targetCommit,
               ]).pipe(Effect.ignore)
+              echoSuppressUntil.set(input.folder.folderId, Date.now() + 2_000)
               return yield* updateMirrorRow(
                 input.folder.folderId,
                 {
@@ -2074,6 +2200,7 @@ export const folderMirrorsLayer = Layer.effect(
               `refs/heads/${trackedBranch}`,
               targetCommit,
             ]).pipe(Effect.ignore)
+            echoSuppressUntil.set(input.folder.folderId, Date.now() + 2_000)
             return yield* updateMirrorRow(
               input.folder.folderId,
               {
@@ -2089,8 +2216,9 @@ export const folderMirrorsLayer = Layer.effect(
             )
           })
 
-        // Case 2: Local is strictly ahead of Lead -> push local commits to Lead!
-        if (leadIsAncestorOfLocal) {
+        // Case 2: Only local changed (fast-forward OR intentional rebase/amend/reset while Lead stayed at baseCommit)
+        // -> push local commit to Lead without rewriting or moving local trackedBranch!
+        if (leadIsAncestorOfLocal || (leadUnchanged && !localUnchanged)) {
           const committed = yield* commitVcsHeadToLead(
             localCommit,
             "mirror-push",
@@ -2110,12 +2238,13 @@ export const folderMirrorsLayer = Layer.effect(
           )
         }
 
-        // Case 3: Lead is strictly ahead of Local -> pull cleanly to disk!
-        if (localIsAncestorOfLead) {
+        // Case 3: Only Lead changed (fast-forward OR rebased/rewritten by another computer while local stayed at baseCommit)
+        // -> pull Lead cleanly to disk!
+        if ((localUnchanged && !leadUnchanged) || localIsAncestorOfLead) {
           return yield* applyCommitToLocalRepo(leadCommit, head.ref.versionId)
         }
 
-        // Case 4: Diverged! Both offline laptop and Lead committed independently.
+        // Case 4: True divergence! Both local and Lead moved independently (or first sync with diverged histories).
         // Always update refs/outer/head in local repo so Lead commits are reachable locally.
         yield* fetchCommitFromCustody(
           { kind: "gitDir", gitDir: localGit },
@@ -2135,20 +2264,95 @@ export const folderMirrorsLayer = Layer.effect(
           )
         }
 
-        // Check whether localCommit is already pushed to origin/<trackedBranch> (never rewrite public history!)
-        const alreadyPushedToOrigin =
-          (yield* runCmdExit("git", [
-            "--git-dir",
-            localGit,
-            "merge-base",
-            "--is-ancestor",
-            localCommit,
-            `refs/remotes/origin/${trackedBranch}`,
-          ]).pipe(Effect.orElseSucceed(() => 1))) === 0
+        // Collect all non-Outer remote tracking refs for trackedBranch so we NEVER rewrite
+        // any commit that is already reachable from a remote (even when local is ahead of origin!).
+        const uniqueRemoteCommits = [
+          ...new Set(
+            (yield* runCmd("git", [
+              "--git-dir",
+              localGit,
+              "for-each-ref",
+              "--format=%(refname) %(objectname)",
+              `refs/remotes/*/${trackedBranch}`,
+            ]).pipe(Effect.orElseSucceed(() => "")))
+              .split(/\r?\n/u)
+              .map((line) => line.trim())
+              .filter(Boolean)
+              .flatMap((line) => {
+                const space = line.indexOf(" ")
+                if (space <= 0) return []
+                const refName = line.slice(0, space)
+                const sha = line.slice(space + 1).trim()
+                const remoteName = refName.split("/")[2] ?? ""
+                if (
+                  remoteName.length === 0 ||
+                  remoteName === "outer" ||
+                  remoteName.startsWith("outer-") ||
+                  !/^[0-9a-f]{40}$/u.test(sha)
+                )
+                  return []
+                return [sha]
+              }),
+          ),
+        ]
 
-        const useRebase = policy === "smart_rebase" && !alreadyPushedToOrigin
+        // Returns true if candidateCommit contains any commit reachable from a remote tracking ref
+        // that is NOT already reachable from otherCommit (so rebasing candidate onto other would rewrite public history).
+        const hasRemoteCommitsNotIn = (
+          candidateCommit: string,
+          otherCommit: string,
+        ) =>
+          Effect.gen(function* () {
+            for (const remoteSha of uniqueRemoteCommits) {
+              const mergeBases = (yield* runCmd("git", [
+                "--git-dir",
+                localGit,
+                "merge-base",
+                "--all",
+                candidateCommit,
+                remoteSha,
+              ]).pipe(Effect.orElseSucceed(() => "")))
+                .split(/\r?\n/u)
+                .map((line) => line.trim())
+                .filter((line) => /^[0-9a-f]{40}$/u.test(line))
+              for (const mb of mergeBases) {
+                const inOther =
+                  (yield* runCmdExit("git", [
+                    "--git-dir",
+                    localGit,
+                    "merge-base",
+                    "--is-ancestor",
+                    mb,
+                    otherCommit,
+                  ]).pipe(Effect.orElseSucceed(() => 1))) === 0
+                if (!inOther) return true
+              }
+            }
+            return false
+          })
+
+        const localHasPushedCommits = yield* hasRemoteCommitsNotIn(
+          localCommit,
+          leadCommit,
+        )
+        const leadHasPushedCommits = yield* hasRemoteCommitsNotIn(
+          leadCommit,
+          localCommit,
+        )
+
+        // Smart Rebase:
+        // - If local has no unshared pushed remote commits -> rebase local onto lead (standard).
+        // - If local carries pushed remote commits not yet in lead, while lead has none -> rebase lead onto local
+        //   (preserves public remote history with exact SHAs, cleanly replays unapplied Lead commits on top,
+        //   and avoids empty merge commits when local already contains Lead's changes!).
+        // - If both sides carry distinct pushed remote commits -> fall back to merge commit.
+        const useRebase =
+          policy === "smart_rebase" &&
+          (!localHasPushedCommits || !leadHasPushedCommits)
 
         if (useRebase) {
+          const rebaseBranch = localHasPushedCommits ? "lead" : "local"
+          const rebaseOnto = localHasPushedCommits ? "local" : "lead"
           const scratchDir = yield* fileSystem.makeTempDirectory({
             prefix: "outer-mirror-rebase-",
           })
@@ -2170,7 +2374,7 @@ export const folderMirrorsLayer = Layer.effect(
                 scratchDir,
                 "checkout",
                 "-q",
-                "local",
+                rebaseBranch,
               ])
               const rebaseCode = yield* runCmdExit("git", [
                 "-C",
@@ -2180,7 +2384,7 @@ export const folderMirrorsLayer = Layer.effect(
                 "-c",
                 "user.email=sync@outer.local",
                 "rebase",
-                "lead",
+                rebaseOnto,
               ]).pipe(Effect.orElseSucceed(() => 1))
               if (rebaseCode !== 0) {
                 const unmerged = (yield* runCmd("git", [
@@ -2234,6 +2438,21 @@ export const folderMirrorsLayer = Layer.effect(
             rebasedCommit.commit,
             "mirror-smart-rebase",
           )
+          if (rebasedCommit.commit === localCommit) {
+            return yield* updateMirrorRow(
+              input.folder.folderId,
+              {
+                lastSyncedVersionId: committed.ref.versionId,
+                lastSyncedTreeDigest: localCommit,
+                lastSyncedAt: now,
+                syncState: "in_sync",
+                stateDetail: null,
+                conflictPathsJson: "[]",
+                missingSince: null,
+              },
+              input.owner,
+            )
+          }
           return yield* applyCommitToLocalRepo(
             rebasedCommit.commit,
             committed.ref.versionId,
@@ -2513,7 +2732,12 @@ export const folderMirrorsLayer = Layer.effect(
             service: "folder-mirrors",
             name: "folder-mirror.request",
             value: input.request,
-            within: Duration.minutes(2),
+            within:
+              input.request.action === "capture_for_lead" ||
+              input.request.action === "bind" ||
+              input.request.action === "sync"
+                ? Duration.minutes(5)
+                : Duration.minutes(2),
             what: "Managing synced folder on paired computer",
             cannot: "manage synced folders remotely",
             changes: input.request.action !== "inspect",
@@ -2529,6 +2753,16 @@ export const folderMirrorsLayer = Layer.effect(
             ),
           )
       })
+
+    const announceAccountFoldersChanged = (personId: string) =>
+      announceShownChange({
+        scope: "person",
+        id: personId,
+        subject: RECORDS_CHANGED_ACCOUNT_FOLDERS_SUBJECT,
+      }).pipe(
+        Effect.provideService(SqliteGatewayDatabase, database),
+        Effect.ignore,
+      )
 
     const requirePersonOwner = (
       actor: OwnerPrincipalRef,
@@ -2833,7 +3067,10 @@ export const folderMirrorsLayer = Layer.effect(
             computerId: input.computerId,
             request: requestPayload,
           })
-          if (reply.kind === "mirror") return { mirror: reply.mirror }
+          if (reply.kind === "mirror") {
+            yield* announceAccountFoldersChanged(person.contextIdentityId)
+            return { mirror: reply.mirror }
+          }
           return yield* Effect.fail(
             mirrorError(
               "descriptor_invalid",
@@ -2844,7 +3081,9 @@ export const folderMirrorsLayer = Layer.effect(
             ),
           )
         }
-        return yield* bindLocal(actor, input)
+        const bound = yield* bindLocal(actor, input)
+        yield* announceAccountFoldersChanged(person.contextIdentityId)
+        return bound
       })
 
     const unbindLocal = (
@@ -2892,7 +3131,10 @@ export const folderMirrorsLayer = Layer.effect(
               folderId: input.folderId,
             },
           })
-          if (reply.kind === "unbound") return { unbound: reply.unbound }
+          if (reply.kind === "unbound") {
+            yield* announceAccountFoldersChanged(person.contextIdentityId)
+            return { unbound: reply.unbound }
+          }
           return yield* Effect.fail(
             mirrorError(
               "descriptor_invalid",
@@ -2903,7 +3145,9 @@ export const folderMirrorsLayer = Layer.effect(
             ),
           )
         }
-        return yield* unbindLocal(input.folderId)
+        const res = yield* unbindLocal(input.folderId)
+        yield* announceAccountFoldersChanged(person.contextIdentityId)
+        return res
       })
 
     const updateLocal = (
@@ -3274,12 +3518,21 @@ export const folderMirrorsLayer = Layer.effect(
               )
             }
             const refreshed = yield* repository.get(actor, input.folderId)
+            yield* announceAccountFoldersChanged(person.contextIdentityId)
             return {
-              folder: refreshed,
+              folder:
+                refreshed.authority?.kind === "lead"
+                  ? refreshed
+                  : { ...refreshed, authority: { kind: "lead" } as const },
               localMirror: null,
             } satisfies FolderAuthoritySetResult
           }
-          return yield* capturePinnedForLeadHere(actor, input.folderId)
+          const captured = yield* capturePinnedForLeadHere(
+            actor,
+            input.folderId,
+          )
+          yield* announceAccountFoldersChanged(person.contextIdentityId)
+          return captured
         }
 
         if (input.authority.kind === "computer") {
@@ -3307,6 +3560,7 @@ export const folderMirrorsLayer = Layer.effect(
           })
           // Remove local mirror row on this computer (never deletes user disk files)
           yield* unbindLocal(input.folderId).pipe(Effect.ignore)
+          yield* announceAccountFoldersChanged(person.contextIdentityId)
           return {
             folder: updated,
             localMirror: null,
@@ -3318,6 +3572,7 @@ export const folderMirrorsLayer = Layer.effect(
           authority: input.authority,
           source: null,
         })
+        yield* announceAccountFoldersChanged(person.contextIdentityId)
         return {
           folder: updated,
           localMirror: null,

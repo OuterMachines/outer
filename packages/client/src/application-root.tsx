@@ -146,6 +146,7 @@ export function OuterClientApplicationRoot(props: {
   readonly onOpenDefaultSpace?: () => void
   readonly onOpenSettings?: () => void
   readonly onCreate?: () => void
+  readonly onReorderItems?: (itemIds: ReadonlyArray<string>) => void
   readonly creationDialog?: ReactNode
   readonly folders?: {
     readonly open: boolean
@@ -325,6 +326,7 @@ export function OuterClientApplicationRoot(props: {
           selectedItemId={props.selectedItemId}
           onSelectItem={props.commandPalette?.selectItem}
           onPreviewItem={preloadHoveredSpace}
+          onReorderItems={props.onReorderItems}
           onCreate={
             props.onCreate === undefined
               ? undefined

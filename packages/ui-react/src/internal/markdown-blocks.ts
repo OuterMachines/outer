@@ -1,5 +1,8 @@
 const REFERENCE_OR_FOOTNOTE_DEF = /^[ ]{0,3}\[[^\]\n]+\]:[ \t]/mu
 const FENCE_OPEN = /^[ ]{0,3}(`{3,}|~{3,})/u
+const DIRECTIVE_OPEN =
+  /^[ ]{0,3}(:{3,})([a-z][a-z0-9_-]*)(?:\[[^\]]*\])?[ \t]*$/iu
+const DIRECTIVE_CLOSE = /^[ ]{0,3}(:{3,})[ \t]*$/u
 const LIST_OR_QUOTE_OR_INDENT =
   /^(?:[ ]{0,3}(?:>|[-*+][ \t]|\d+[.)][ \t])|[ \t]{4}|\t)/u
 const TABLE_LINE = /\|/u
@@ -23,7 +26,7 @@ export function splitMarkdownBlocks(source: string): ReadonlyArray<string> {
   const lines = source.split("\n")
   const blocks: Array<string> = []
   let current: Array<string> = []
-  let activeFenceChar: "`" | "~" | undefined
+  let activeFenceChar: "`" | "~" | ":" | undefined
   let activeFenceLength = 0
   let inContiguousStructure = false
 
@@ -40,6 +43,17 @@ export function splitMarkdownBlocks(source: string): ReadonlyArray<string> {
 
     if (activeFenceChar !== undefined) {
       current.push(line)
+      if (activeFenceChar === ":") {
+        const closeMatch = DIRECTIVE_CLOSE.exec(line)
+        if (
+          closeMatch !== null &&
+          (closeMatch[1]?.length ?? 0) >= activeFenceLength
+        ) {
+          activeFenceChar = undefined
+          activeFenceLength = 0
+        }
+        continue
+      }
       const closeMatch = FENCE_OPEN.exec(line)
       if (
         closeMatch !== null &&
@@ -58,6 +72,15 @@ export function splitMarkdownBlocks(source: string): ReadonlyArray<string> {
       const fence = fenceMatch[1] ?? "```"
       activeFenceChar = fence[0] === "~" ? "~" : "`"
       activeFenceLength = fence.length
+      inContiguousStructure = false
+      current.push(line)
+      continue
+    }
+
+    const directiveMatch = DIRECTIVE_OPEN.exec(line)
+    if (directiveMatch !== null) {
+      activeFenceChar = ":"
+      activeFenceLength = directiveMatch[1]?.length ?? 3
       inContiguousStructure = false
       current.push(line)
       continue

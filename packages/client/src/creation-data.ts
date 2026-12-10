@@ -1329,9 +1329,15 @@ export const makeCreationLayer = (
             discard: true,
           })
         })
-      const request = (command: CreationCommand) =>
-        Effect.tryPromise(() => invoke(command)).pipe(
-          Effect.timeout("60 seconds"),
+      const request = (command: CreationCommand) => {
+        const timeout =
+          command.kind === "set-folder-authority" ||
+          command.kind === "bind-folder-mirror" ||
+          command.kind === "sync-folder-mirror"
+            ? ("5 minutes" as const)
+            : ("60 seconds" as const)
+        return Effect.tryPromise(() => invoke(command)).pipe(
+          Effect.timeout(timeout),
           Effect.flatMap(Schema.decodeUnknownEffect(CreationResultSchema)),
           Effect.mapError(() => creationFailure()),
           Effect.flatMap((result) =>
@@ -1340,6 +1346,7 @@ export const makeCreationLayer = (
               : Effect.succeed(result),
           ),
         )
+      }
       const rereadSpaces = semaphore.withPermit(
         Effect.gen(function* () {
           if (catalog === undefined || subscribers.size === 0) return
@@ -1706,12 +1713,13 @@ export const makeCreationGatewayCommand = ({
     path: string,
     schema: Schema.Codec<A, I>,
     body?: unknown,
+    timeout: "45 seconds" | "5 minutes" = "45 seconds",
   ) =>
     Effect.gen(function* () {
       const response = yield* Effect.tryPromise(() =>
         request({ method, path, ...(body === undefined ? {} : { body }) }),
       ).pipe(
-        Effect.timeout("45 seconds"),
+        Effect.timeout(timeout),
         Effect.mapError(() => creationFailure()),
       )
       if (response.status < 200 || response.status >= 300) {
@@ -2007,7 +2015,11 @@ export const makeCreationGatewayCommand = ({
                 }),
               }
               if (authority !== undefined) entry.authority = authority
-              if (line.source !== undefined) entry.source = line.source
+              if (
+                line.source !== undefined &&
+                (authority === undefined || authority.kind === "computer")
+              )
+                entry.source = line.source
               if (folderMirrors.length > 0)
                 entry.syncedComputerCount = folderMirrors.length
               if (folder.registeredAt !== undefined)
@@ -2175,6 +2187,7 @@ export const makeCreationGatewayCommand = ({
           "/gateway/v1/internal/space-folders/mirrors/bind",
           Schema.Struct({ mirror: FolderLocalMirrorSchema }),
           body,
+          "5 minutes",
         )
         return { kind: "folder-mirror", mirror: result.mirror }
       }
@@ -2223,6 +2236,7 @@ export const makeCreationGatewayCommand = ({
           "/gateway/v1/internal/space-folders/mirrors/sync",
           Schema.Struct({ mirror: FolderLocalMirrorSchema }),
           body,
+          "5 minutes",
         )
         return { kind: "folder-mirror", mirror: result.mirror }
       }
@@ -2239,6 +2253,7 @@ export const makeCreationGatewayCommand = ({
             "/gateway/v1/internal/space-folders/authority",
             FolderAuthoritySetResultSchema,
             body,
+            "5 minutes",
           ),
         }
       }

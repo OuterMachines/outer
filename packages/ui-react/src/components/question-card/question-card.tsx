@@ -52,6 +52,7 @@ export function QuestionCard({
   ownAnswer = false,
   answer,
   pending = false,
+  docked = false,
   onChoose,
   onAnswer,
   children,
@@ -62,6 +63,8 @@ export function QuestionCard({
   readonly ownAnswer?: boolean
   readonly answer?: QuestionCardAnswer
   readonly pending?: boolean
+  /** Renders flush inside a Unified Card message footer without outer chrome. */
+  readonly docked?: boolean
   readonly onChoose: (optionId: string) => void
   readonly onAnswer?: (text: string) => void
   readonly children?: ReactNode
@@ -83,10 +86,11 @@ export function QuestionCard({
   }
   return (
     <section
-      {...stylex.props(styles.card)}
+      {...stylex.props(styles.card, docked && styles.dockedCard)}
       aria-label={question}
       aria-busy={pending || undefined}
       data-outer-card="question"
+      data-outer-card-docked={docked ? "" : undefined}
     >
       <CardPagerHeading>
         {questionContent === undefined ? (

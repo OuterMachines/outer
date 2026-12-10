@@ -2941,19 +2941,82 @@ type JujutsuResetEditCopyInput = Parameters<
   NonNullable<RuntimeFolderKindProviderServiceApi["resetEditCopy"]>
 >[0]
 
+const isRecoverableResetFailure = (cause: unknown): boolean => {
+  const message =
+    Predicate.hasProperty(cause, "message") && Predicate.isString(cause.message)
+      ? cause.message
+      : String(cause)
+  return (
+    /working copy is stale/iu.test(message) ||
+    /permission denied|os error 13|EACCES/iu.test(message)
+  )
+}
+
+function makeCopyEntriesWritable(copy: string) {
+  return Effect.gen(function* () {
+    const fileSystem = yield* FileSystem
+    const path = yield* Path
+    const pending = [copy]
+    while (pending.length > 0) {
+      const target = pending.pop()
+      if (target === undefined) break
+      const link = yield* fileSystem.readLink(target).pipe(
+        Effect.as(true),
+        Effect.catch(() => Effect.succeed(false)),
+      )
+      if (link) continue
+      const info = yield* fileSystem
+        .stat(target)
+        .pipe(Effect.catch(() => Effect.succeed(null)))
+      if (info === null) continue
+      if (info.type === "Directory") {
+        if ((info.mode & 0o700) !== 0o700)
+          yield* fileSystem
+            .chmod(target, (info.mode & 0o7777) | 0o700)
+            .pipe(Effect.ignore)
+        const names = yield* fileSystem
+          .readDirectory(target)
+          .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []))
+        for (const name of names) {
+          if (target === copy && (name === ".git" || name === ".jj")) continue
+          pending.push(path.join(target, name))
+        }
+      } else if (info.type === "File" && (info.mode & 0o200) === 0) {
+        yield* fileSystem
+          .chmod(target, (info.mode & 0o7777) | 0o200)
+          .pipe(Effect.ignore)
+      }
+    }
+  })
+}
+
 function jujutsuResetEditCopy(input: JujutsuResetEditCopyInput) {
   return Effect.gen(function* () {
     const copy = input.copy.mountPath
     const person = yield* personSettings(input.custody.mountPath)
     const base = (yield* decodeProviderRef(input.baseVersion)).commitId
-    const state = yield* copyState(copy, person)
-    if (
-      !state.empty ||
-      state.described ||
-      state.parents.length !== 1 ||
-      state.parents[0] !== base
+    const resetOnce = Effect.gen(function* () {
+      const state = yield* copyState(copy, person)
+      if (
+        !state.empty ||
+        state.described ||
+        state.parents.length !== 1 ||
+        state.parents[0] !== base
+      )
+        yield* jujutsuInCopy(copy, ["new", base], person)
+    })
+    yield* resetOnce.pipe(
+      Effect.catch((error) =>
+        isRecoverableResetFailure(error)
+          ? makeCopyEntriesWritable(copy).pipe(
+              Effect.andThen(
+                jujutsuInCopy(copy, ["workspace", "update-stale"], person),
+              ),
+              Effect.andThen(resetOnce),
+            )
+          : Effect.fail(error),
+      ),
     )
-      yield* jujutsuInCopy(copy, ["new", base], person)
     return { reset: true }
   })
 }

@@ -142,7 +142,8 @@ import {
   namedPaths,
   placesAwayText,
 } from "#outer/task/core/merge-turns"
-import { unmergedWithin } from "#outer/task/core/unmerged"
+import { waitingMergesOf } from "#outer/folders/waiting-merges"
+import { doneTasksBelow, unmergedWithin } from "#outer/task/core/unmerged"
 import { GatewayEventBus } from "@outer/gate/contracts/event-bus"
 import { approveLineDeletion } from "#outer/task/composition/line-deletion-approval"
 import {
@@ -1084,8 +1085,19 @@ function turnTask(
   const told: Array<string> = []
   return Effect.gen(function* () {
     const whenBusy = args.whenBusy
+    const interrupt = args.interrupt === true
     const note = args.text
     const toConversation = args.taskId === SPACE_CONVERSATION_TARGET
+    if (interrupt) {
+      if (whenBusy === "followUp" || whenBusy === "reject")
+        return yield* refusal(
+          "update_task message with interrupt cannot be combined with whenBusy followUp or reject.",
+        )
+      if (args.taskId === undefined || toConversation)
+        return yield* refusal(
+          "update_task message with interrupt must name another Task in taskId.",
+        )
+    }
     if (toConversation && args.runsAs !== "sender")
       return yield* refusal(
         `update_task names ${SPACE_CONVERSATION_TARGET} only with runsAs sender: it is the conversation of the person who sent the delivery this Attempt started with.`,
@@ -1118,6 +1130,31 @@ function turnTask(
     ) {
       const subtree = deps.subtree
       const target = args.taskId
+      const identity = subtreeInvocation(invocation)
+      if (interrupt) {
+        const targetView = yield* personControlTarget(
+          subtree,
+          invocation,
+          target,
+          "cancel",
+        )
+        if (targetView.taskId === invocation.task.taskId)
+          return yield* refusal(
+            "A Task cannot interrupt itself with update_task message.",
+          )
+        if (targetView.status === "running")
+          yield* runSubtree({
+            invocation,
+            run: subtree.interruptTask({
+              ...identity,
+              request: {
+                taskId: target,
+                reason: note ?? "Interrupted to deliver message.",
+              },
+            }),
+            output: subtreeCommandOutput,
+          })
+      }
       const {
         files,
         keep: keepFiles,
@@ -1129,7 +1166,6 @@ function turnTask(
         files: args.files,
       })
       told.push(...notices)
-      const identity = subtreeInvocation(invocation)
       const steer = (request: SpaceSubtreeSteerTaskInput) =>
         runSubtree({
           invocation,
@@ -1173,10 +1209,14 @@ function turnTask(
         : conversationSender !== undefined
           ? yield* senderConversation(deps, invocation, conversationSender)
           : yield* namedTaskId({ ...deps, invocation, text: args.taskId })
+    if (interrupt && targetTaskId === invocation.task.taskId)
+      return yield* refusal(
+        "A Task cannot interrupt itself with update_task message.",
+      )
     const target = yield* requireControlTarget({
       database: deps.database,
       invocation,
-      operation: "steer",
+      operation: interrupt ? "interrupt" : "steer",
       taskQueries: deps.taskQueries,
       targetTaskId,
     })
@@ -1228,6 +1268,15 @@ function turnTask(
       args.key === undefined
         ? yield* messageCommandKey(invocation, target.taskId, args)
         : `task-message:${invocation.task.taskId}:${args.key}`
+    if (interrupt && target.status === "running")
+      yield* deps.control
+        .interruptTask({
+          taskId: target.taskId,
+          reason: note ?? "Interrupted to deliver message.",
+          commandKey: `${commandKey}:interrupt`,
+          requestedAt: invocation.caller.startedAt,
+        })
+        .pipe(Effect.mapError(errorFromUnknown))
     const delivered = yield* deliverForwarded({
       deps,
       invocation,
@@ -1397,6 +1446,10 @@ function turnOnTheComputerThatHolds(
       Effect.mapError(errorFromUnknown),
     )
     if (Option.isNone(holder)) return undefined
+    if (args.interrupt === true)
+      return yield* refusal(
+        `interrupt_not_relayed: Task ${taskId} is held on another computer; send a normal message or stop it there.`,
+      )
     const {
       files,
       keep: keepFiles,
@@ -1998,9 +2051,54 @@ function askElsewhere(
   }).pipe(Effect.mapError(errorFromUnknown))
 }
 
+function discardUnmergedForSettle(
+  deps: TaskVerbDependencies,
+  taskId: string,
+  own: boolean,
+) {
+  return Effect.gen(function* () {
+    const database = deps.database
+    if (database === undefined) return false
+    const below = yield* doneTasksBelow(taskId).pipe(
+      Effect.provideService(SqliteGatewayDatabase, database),
+      Effect.mapError(errorFromUnknown),
+    )
+    const ids = [taskId, ...below.map((child) => child.taskId)]
+    for (const id of ids) {
+      const waiting = yield* waitingMergesOf(id).pipe(
+        Effect.provideService(SqliteGatewayDatabase, database),
+        Effect.mapError(errorFromUnknown),
+      )
+      if (waiting.length > 0)
+        return yield* refusal(
+          own
+            ? `unmerged_changes: ${id === taskId ? "you have" : `the done Task ${id} has`} a merge that waits to land, so you did not settle with discard.`
+            : `unmerged_changes: Task ${id} has a merge that waits to land, so Task ${taskId} was not settled with discard.`,
+        )
+    }
+    const folders = deps.folders
+    if (folders === undefined) return false
+    const merges = yield* folders.taskMerges.pipe(
+      Effect.mapError(folderRefused),
+    )
+    let droppedAny = false
+    for (const id of ids) {
+      const dropped = yield* merges
+        .dropBranch({ taskId: id, folderIds: undefined })
+        .pipe(Effect.mapError(folderRefused))
+      if (dropped.length > 0) {
+        droppedAny = true
+        if (deps.places !== undefined) yield* deps.places.copyChanged(id)
+      }
+    }
+    return droppedAny
+  })
+}
+
 function settleOwnAtTurnEnd(
   deps: TaskVerbDependencies,
   invocation: TaskPublishedToolInvocationInput,
+  discard: boolean,
 ) {
   return Effect.gen(function* () {
     const database = deps.database
@@ -2009,17 +2107,33 @@ function settleOwnAtTurnEnd(
     const keepsOpen =
       invocation.task.standing === true &&
       invocation.task.declaration !== undefined
-    const unmerged = keepsOpen
-      ? undefined
-      : yield* unmergedChangesOf(
+    let discarded = false
+    let unmerged:
+      | {
+          readonly text: string
+          readonly waits: boolean
+          readonly away: ReadonlyArray<string>
+        }
+      | undefined
+    if (!keepsOpen) {
+      if (discard) {
+        discarded = yield* discardUnmergedForSettle(
+          deps,
+          invocation.task.taskId,
+          true,
+        )
+      } else {
+        unmerged = yield* unmergedChangesOf(
           deps,
           invocation,
           yield* ownView(deps, invocation),
         )
-    if (unmerged !== undefined && unmerged.text !== "")
-      return yield* refusal(
-        `unmerged_changes: you have changes that are not merged, so you did not settle: ${unmerged.text}. Merge them with task_files merge, or throw them away with task_files restore and to "base", with taskId for a done Task below you, then settle again.`,
-      )
+        if (unmerged.text !== "")
+          return yield* refusal(
+            `unmerged_changes: you have changes that are not merged, so you did not settle: ${unmerged.text}. Merge them with task_files merge, settle with discard true to drop them, or throw them away with task_files restore and to "base", with taskId for a done Task below you, then settle again.`,
+          )
+      }
+    }
     yield* requestSettleAtTurnEnd({
       taskId: invocation.task.taskId,
       attemptId: invocation.caller.attemptId,
@@ -2034,13 +2148,19 @@ function settleOwnAtTurnEnd(
           ? "Your Space keeps this Task open, so it does not settle: this turn ends as usual and the Task waits for its next one."
           : unmerged?.waits === true
             ? "You settle once the merge that waits has landed, after this turn ends."
-            : "You settle when this turn ends.",
+            : discarded
+              ? "You settle when this turn ends; unmerged changes on your branch were dropped."
+              : "You settle when this turn ends.",
         placesAwayText(unmerged?.away ?? [], "your"),
       ]
         .filter((part) => part !== "")
         .join(" "),
       evidenceRefs: [],
-      output: { taskId: invocation.task.taskId, settle: true },
+      output: {
+        taskId: invocation.task.taskId,
+        settle: true,
+        ...(discarded ? { discarded: true } : {}),
+      },
     }
   })
 }
@@ -3107,7 +3227,7 @@ function settleDoneTask(
         invocation.task.declaration === undefined
       )
         yield* processesStillRunning(deps, invocation.task, true)
-      return yield* settleOwnAtTurnEnd(deps, invocation)
+      return yield* settleOwnAtTurnEnd(deps, invocation, args.discard === true)
     }
     const target = yield* aboveTarget(deps, invocation, args.taskId)
     if (target.status !== "done" && !(yield* waitsOnItsQuestions(deps, target)))
@@ -3117,11 +3237,18 @@ function settleDoneTask(
           : `busy: Task ${target.taskId} is ${target.status}; it can be settled once it is done.`,
       )
     yield* processesStillRunning(deps, target, false)
-    const unmerged = yield* unmergedChangesOf(deps, invocation, target)
-    if (unmerged.text !== "" || unmerged.waits)
-      return yield* refusal(
-        `unmerged_changes: Task ${target.taskId} has changes that are not merged, so it was not settled: ${[unmerged.text, unmerged.waits ? "a merge that waits to land" : ""].filter((part) => part !== "").join("; ")}. Merge them with task_files merge and its taskId, throw them away with task_files restore, to "base" and its taskId, or send it a message; then settle it again.`,
-      )
+    let discarded = false
+    let away: ReadonlyArray<string> = []
+    if (args.discard === true) {
+      discarded = yield* discardUnmergedForSettle(deps, target.taskId, false)
+    } else {
+      const unmerged = yield* unmergedChangesOf(deps, invocation, target)
+      away = unmerged.away
+      if (unmerged.text !== "" || unmerged.waits)
+        return yield* refusal(
+          `unmerged_changes: Task ${target.taskId} has changes that are not merged, so it was not settled: ${[unmerged.text, unmerged.waits ? "a merge that waits to land" : ""].filter((part) => part !== "").join("; ")}. Merge them with task_files merge and its taskId, settle it with discard true to drop them, throw them away with task_files restore, to "base" and its taskId, or send it a message; then settle it again.`,
+        )
+    }
     const elsewhere = yield* verbOnTheComputerThatHolds(deps, invocation, {
       target,
       kind: "task.settle",
@@ -3137,13 +3264,19 @@ function settleDoneTask(
       .pipe(Effect.mapError(errorFromUnknown))
     return {
       summary: [
-        `Settled Task ${target.taskId}.`,
-        placesAwayText(unmerged.away, "its"),
+        discarded
+          ? `Settled Task ${target.taskId}; unmerged changes on its branch were dropped.`
+          : `Settled Task ${target.taskId}.`,
+        placesAwayText(away, "its"),
       ]
         .filter((part) => part !== "")
         .join(" "),
       evidenceRefs: [],
-      output: { taskId: target.taskId, status: settled.status },
+      output: {
+        taskId: target.taskId,
+        status: settled.status,
+        ...(discarded ? { discarded: true } : {}),
+      },
     }
   })
 }
@@ -5970,6 +6103,21 @@ function pullLineOf(
   )
 }
 
+const PORT_WAIT_POLL_MS = 250
+
+type PortWaitOutcome =
+  | {
+      readonly ended: {
+        readonly status: TaskView["status"]
+        readonly summary: string | undefined
+      }
+      readonly timedOutSeconds?: undefined
+    }
+  | {
+      readonly ended?: undefined
+      readonly timedOutSeconds: number
+    }
+
 function portLine(state: ServedPortState) {
   const where = state.placeId === null ? "its place" : `place ${state.placeId}`
   const kind = state.web ? "web page" : "port"
@@ -5986,21 +6134,87 @@ function portLine(state: ServedPortState) {
   return `Port ${String(state.port)} (${kind}) in ${where} is open for the person: ${listens}.`
 }
 
-function portOutput(state: ServedPortState) {
-  return {
-    summary: portLine(state),
-    evidenceRefs: [],
-    output: {
-      port: {
-        taskId: state.taskId,
-        placeId: state.placeId,
-        port: state.port,
-      },
-      web: state.web,
-      state: state.state,
-      listening: state.listening,
-    },
+function portWaitLine(state: ServedPortState, wait: PortWaitOutcome) {
+  const where = state.placeId === null ? "its place" : `place ${state.placeId}`
+  const kind = state.web ? "web page" : "port"
+  if (wait.ended !== undefined) {
+    const detail =
+      wait.ended.summary !== undefined && wait.ended.summary.trim().length > 0
+        ? ` (${wait.ended.summary.trim()})`
+        : ""
+    return `Port ${String(state.port)} (${kind}) in ${where} never started listening: Task ${state.taskId} ${wait.ended.status}${detail}.`
   }
+  if (state.state === "waiting")
+    return `Port ${String(state.port)} (${kind}) did not open within ${String(wait.timedOutSeconds)} s; it opens in ${where} once the Task's place session opens there.`
+  if (state.listening !== true)
+    return `Port ${String(state.port)} (${kind}) in ${where} is open for the person, but nothing listened there within ${String(wait.timedOutSeconds)} s; it answers once the server starts.`
+  return portLine(state)
+}
+
+type PortOutput = {
+  port: {
+    readonly taskId: string
+    readonly placeId: string | null
+    readonly port: number
+  }
+  web: boolean
+  state: ServedPortState["state"]
+  listening: boolean | null
+  taskStatus?: TaskView["status"]
+  taskSummary?: string
+  timedOut?: true
+}
+
+function portOutput(state: ServedPortState, wait?: PortWaitOutcome) {
+  const output: PortOutput = {
+    port: {
+      taskId: state.taskId,
+      placeId: state.placeId,
+      port: state.port,
+    },
+    web: state.web,
+    state: state.state,
+    listening: wait?.ended !== undefined ? false : state.listening,
+  }
+  if (wait?.ended !== undefined) {
+    output.taskStatus = wait.ended.status
+    if (wait.ended.summary !== undefined)
+      output.taskSummary = wait.ended.summary
+  }
+  if (wait?.timedOutSeconds !== undefined) output.timedOut = true
+  return {
+    summary: wait === undefined ? portLine(state) : portWaitLine(state, wait),
+    evidenceRefs: [],
+    output,
+  }
+}
+
+function stoppedOrEndedPortTarget(
+  deps: TaskVerbDependencies,
+  taskId: string,
+  callerTaskId: string,
+) {
+  if (taskId === callerTaskId) return Effect.succeed(undefined)
+  return deps.taskQueries.getTask(taskId).pipe(
+    Effect.mapError(errorFromUnknown),
+    Effect.map((found) => {
+      if (Option.isNone(found)) return undefined
+      const task = found.value
+      if (
+        task.settlement?.lifecycle !== "terminal" &&
+        task.status !== "stopped"
+      )
+        return undefined
+      const summary = task.settlement?.terminalOutcome?.summary
+      return {
+        status: task.status,
+        summary:
+          typeof summary === "string" && summary.trim().length > 0
+            ? summary
+            : undefined,
+      }
+    }),
+  )
 }
 
 function portTarget(
@@ -6075,7 +6289,7 @@ function updateTaskPort(
     yield* actionArguments(
       args,
       args.action === "open_port"
-        ? ["taskId", "port", "web", "place"]
+        ? ["taskId", "port", "web", "place", "waitSeconds"]
         : ["taskId", "port", "place"],
     )
     if (args.port === undefined)
@@ -6086,17 +6300,48 @@ function updateTaskPort(
       )
     const taskId = yield* portTarget(deps, invocation, args.taskId)
     const place = args.place
-    if (args.action === "open_port")
-      return portOutput(
-        yield* openTaskPort(deps, {
-          taskId,
-          port: {
-            port: args.port,
-            web: args.web === true,
-            ...(place === undefined ? {} : { place }),
-          },
-        }),
+    if (args.action === "open_port") {
+      const request = {
+        taskId,
+        port: {
+          port: args.port,
+          web: args.web === true,
+          ...(place === undefined ? {} : { place }),
+        },
+      }
+      let latest = yield* openTaskPort(deps, request)
+      const waitSeconds = args.waitSeconds
+      if (
+        waitSeconds === undefined ||
+        waitSeconds <= 0 ||
+        (latest.state === "open" && latest.listening === true)
       )
+        return portOutput(latest)
+      const endedBefore = yield* stoppedOrEndedPortTarget(
+        deps,
+        taskId,
+        invocation.task.taskId,
+      )
+      if (endedBefore !== undefined)
+        return portOutput(latest, { ended: endedBefore })
+      const deadline =
+        (yield* Clock.currentTimeMillis) + Math.round(waitSeconds * 1000)
+      for (;;) {
+        const remaining = deadline - (yield* Clock.currentTimeMillis)
+        if (remaining <= 0)
+          return portOutput(latest, { timedOutSeconds: waitSeconds })
+        yield* Effect.sleep(Math.min(PORT_WAIT_POLL_MS, remaining))
+        const ended = yield* stoppedOrEndedPortTarget(
+          deps,
+          taskId,
+          invocation.task.taskId,
+        )
+        if (ended !== undefined) return portOutput(latest, { ended })
+        latest = yield* openTaskPort(deps, request)
+        if (latest.state === "open" && latest.listening === true)
+          return portOutput(latest)
+      }
+    }
     return portOutput(
       yield* deps.places
         .closePort({ taskId, placeId: place, port: args.port })
@@ -6309,6 +6554,7 @@ function updateTask(
           "text",
           "key",
           "whenBusy",
+          "interrupt",
           "rebase",
           "files",
           "forward",
@@ -6390,7 +6636,7 @@ function updateTask(
           deps,
           invocation,
           yield* strictDecode(TaskSettleInputSchema)(
-            yield* actionArguments(args, ["taskId"]),
+            yield* actionArguments(args, ["taskId", "discard"]),
           ).pipe(Effect.mapError(errorFromUnknown)),
         )
     }

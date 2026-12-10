@@ -370,6 +370,14 @@ function parseRuntimeCommandLease(
 
 const SOCKET_BEARER_SUBPROTOCOL_PREFIX = "outer.bearer.v1."
 
+function runtimeSocketUrlForBase(socketUrl: string, baseUrl: string): string {
+  const parsedSocket = new URL(socketUrl)
+  const parsedBase = new URL(normalizeBaseUrl(baseUrl))
+  parsedSocket.protocol = parsedBase.protocol === "https:" ? "wss:" : "ws:"
+  parsedSocket.host = parsedBase.host
+  return parsedSocket.toString()
+}
+
 function gatewaySocketUrl(socketUrl: string, revision: number): string {
   const url = new URL(socketUrl)
   url.searchParams.delete("token")
@@ -899,7 +907,7 @@ async function connectRuntimeCommandSocketWithin(
   let connectionId: string | null = null
   const socket = await openGatewaySocket({
     keepalive: true,
-    url: lease.socketUrl,
+    url: runtimeSocketUrlForBase(lease.socketUrl, input.baseUrl),
     path: "runtime",
     closeQuietly: true,
     protocols: runtimeSocketProtocols(lease.token),

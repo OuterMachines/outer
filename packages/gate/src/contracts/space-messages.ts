@@ -218,9 +218,11 @@ export const SpaceMessageActionOperationSchema = Schema.Union([
     kind: Schema.Literal("configure_folder_prewarm"),
     folderId: NonEmptyString,
     prewarm: Schema.NullOr(Schema.Boolean),
+    placeId: Schema.optional(PlaceIdSchema),
+    computer: Schema.optional(NonEmptyString),
   }).annotate({
     description:
-      "Sets whether one Folder attached to the Space is put into the Space's VMs ahead of its Tasks, so a checkout there sends only what changed since: true or false, or null to go back to where it starts, on for a Folder attached by hand and off for the Space's own folder.",
+      "Sets whether one Folder attached to the Space is prewarmed ahead of its Tasks: true or false, or null to go back to its default. When placeId (and optionally computer, defaulting to this computer) is given, sets prewarm for that attached place only; confined places default on (for attached Folders and Space Folders with .outer/prewarm.sh) and unconfined places such as local-computer default off.",
   }),
   Schema.Struct({
     kind: Schema.Literal("configure_folder_instructions"),

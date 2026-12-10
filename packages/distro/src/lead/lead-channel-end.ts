@@ -1659,6 +1659,14 @@ const makeLeadChannelEndpoint = Effect.gen(function* () {
               cause: Cause.pretty(cause),
             }),
       ),
+      Effect.withSpan("lead.channel.served", {
+        root: true,
+        attributes: {
+          offer: input.invite.offer,
+          channel: input.invite.channel,
+          peer: input.invite.from,
+        },
+      }),
       Effect.forkIn(scope),
       Effect.asVoid,
     )

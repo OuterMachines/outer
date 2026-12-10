@@ -68,6 +68,7 @@ type MutableRules = {
   places: SpaceRules["places"]
   managerComputers: SpaceRules["managerComputers"]
   folderPrewarm: SpaceRules["folderPrewarm"]
+  folderPrewarmPlaces: SpaceRules["folderPrewarmPlaces"]
   folderInstructions: SpaceRules["folderInstructions"]
   idleCompaction: SpaceRules["idleCompaction"]
 }
@@ -632,7 +633,25 @@ function applyMutation(input: {
       return
     }
     case "folders.prewarm.set": {
-      const { folderId, prewarm } = input.mutation
+      const { folderId, prewarm, placeId, computer } = input.mutation
+      if (placeId !== undefined && computer !== undefined) {
+        const key = `${folderId}\u0000${placeKey(placeId, computer)}`
+        const others = (input.state.folderPrewarmPlaces ?? []).filter(
+          (setting) =>
+            `${setting.folderId}\u0000${placeKey(setting.placeId, setting.computer)}` !==
+            key,
+        )
+        const settings =
+          prewarm === null
+            ? others
+            : [...others, { folderId, placeId, computer, prewarm }]
+        input.state.folderPrewarmPlaces = settings.sort((left, right) => {
+          const leftKey = `${left.folderId}\u0000${placeKey(left.placeId, left.computer)}`
+          const rightKey = `${right.folderId}\u0000${placeKey(right.placeId, right.computer)}`
+          return leftKey < rightKey ? -1 : leftKey > rightKey ? 1 : 0
+        })
+        return
+      }
       const others = (input.state.folderPrewarm ?? []).filter(
         (setting) => setting.folderId !== folderId,
       )
@@ -641,6 +660,14 @@ function applyMutation(input: {
       input.state.folderPrewarm = settings.sort((left, right) =>
         left.folderId < right.folderId ? -1 : 1,
       )
+      const otherPlaces = (input.state.folderPrewarmPlaces ?? []).filter(
+        (setting) => setting.folderId !== folderId,
+      )
+      if (
+        input.state.folderPrewarmPlaces !== undefined &&
+        otherPlaces.length !== input.state.folderPrewarmPlaces.length
+      )
+        input.state.folderPrewarmPlaces = otherPlaces
       return
     }
     case "folders.instructions.set": {
@@ -724,6 +751,7 @@ export function applySpaceRulesMutations(
     places: rules.places,
     managerComputers: rules.managerComputers,
     folderPrewarm: rules.folderPrewarm,
+    folderPrewarmPlaces: rules.folderPrewarmPlaces,
     folderInstructions: rules.folderInstructions,
     idleCompaction: rules.idleCompaction,
   }
@@ -753,6 +781,9 @@ export function applySpaceRulesMutations(
   if (state.folderPrewarm !== undefined)
     if (state.folderPrewarm.length === 0) delete next.folderPrewarm
     else next.folderPrewarm = state.folderPrewarm
+  if (state.folderPrewarmPlaces !== undefined)
+    if (state.folderPrewarmPlaces.length === 0) delete next.folderPrewarmPlaces
+    else next.folderPrewarmPlaces = state.folderPrewarmPlaces
   if (state.folderInstructions !== undefined)
     if (Object.keys(state.folderInstructions).length === 0)
       delete next.folderInstructions

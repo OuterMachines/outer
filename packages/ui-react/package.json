@@ -235,6 +235,7 @@
     "src/theme-vars.stylex.ts",
     "styles.css",
     "src/components/document-preview/document-preview.stylex.ts",
+    "src/components/document-preview/office/office-preview.stylex.ts",
     "src/components/artifact-viewer/artifact-viewer.stylex.ts",
     "src/components/artifact-viewer/artifact-card.stylex.ts"
   ],
@@ -264,15 +265,24 @@
     "@outer/design-contract": "workspace:*",
     "@outer/services": "workspace:*",
     "@astryxdesign/core": "catalog:",
+    "@betteroffice/docx": "catalog:",
+    "@betteroffice/fonts": "catalog:",
+    "@betteroffice/fonts-cjk": "catalog:",
+    "@betteroffice/pptx": "catalog:",
+    "@betteroffice/xlsx": "catalog:",
     "@fontsource-variable/geist": "catalog:",
     "@fontsource-variable/geist-mono": "catalog:",
+    "@noble/ciphers": "catalog:",
+    "@noble/hashes": "catalog:",
     "@pierre/diffs": "catalog:",
     "@pierre/highlights": "catalog:",
     "@stylexjs/stylex": "catalog:",
     "effect": "catalog:",
+    "jszip": "catalog:",
     "libphonenumber-js": "catalog:",
     "marked": "catalog:",
-    "react": "catalog:"
+    "react": "catalog:",
+    "saxes": "catalog:"
   },
   "devDependencies": {
     "@astryxdesign/cli": "catalog:",

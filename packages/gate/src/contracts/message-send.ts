@@ -173,7 +173,10 @@ export const MessageSentLinkSchema = Schema.Union([
 export type MessageSentLink = Schema.Schema.Type<typeof MessageSentLinkSchema>
 
 export const MessageSendInputSchema = Schema.Struct({
-  text: Text.annotate({ description: "What the person reads." }),
+  text: Text.annotate({
+    description:
+      "What the person reads. When a message combines prose with files you attach, you may place an attached file inline in narrative order with ![caption](attachment:<filename or sha256>), a diff or artifact strip with ![name](artifact:<filename or sha256>), or a before/after pair in :::compare[Title]\\n![Before — caption](attachment:...)\\n![After — caption](attachment:...)\\n:::. Embedded files render inside one Unified Card in the app and deliver in order with their captions on external channels; unreferenced files stay standalone attachments. When question is set on the same message, it docks at the bottom of the card, so do not repeat the question in text.",
+  }),
   to: Schema.optional(MessageDestinationSchema).annotate({
     description:
       "Where it goes: this Task's own thread when omitted, or the channel thread it came from in a channel conversation. To reach the person on a channel, name the channel in channel instead. The person hears only from the Task they talk to (the conversation's agent, or a chat's own Task): from any other Task, a message to a chat or the conversation goes to that Task as a turn instead, which decides what the person reads, and stays in your own thread. taskId \"$conversation\" names the Space's conversation for the person this Task runs as. Any other thread, conversation or channel needs that place in this Task's outward effects, which it gets from its creator or a Task above it unless its creator narrowed them.",

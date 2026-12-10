@@ -15,9 +15,12 @@ import {
   canPreviewDocument,
   isDiffDocument,
   isPdfDocument,
-  readPdfDocument,
+  officeDocumentKind,
   readDocumentSource,
+  readOfficeDocument,
+  readPdfDocument,
   type DocumentSource,
+  type OfficeDocumentKind,
 } from "#internal/document-preview"
 import type { SpaceThreadAttachment } from "#internal/space-thread-contract"
 import {
@@ -246,6 +249,10 @@ function SourcedDocumentPreview({
   const [content, setContent] = useState<{
     readonly text?: string
     readonly pdfUrl?: string
+    readonly office?: {
+      readonly kind: OfficeDocumentKind
+      readonly bytes: Uint8Array
+    }
     readonly status?: string
   }>({})
   const load = useCallback(
@@ -282,6 +289,21 @@ function SourcedDocumentPreview({
                 }),
               ),
             ),
+          ),
+        )
+        return () => {
+          Effect.runFork(Fiber.interrupt(fiber))
+        }
+      }
+      const officeKind = officeDocumentKind(name, source.mediaType)
+      if (officeKind !== undefined) {
+        const fiber = Effect.runFork(
+          readOfficeDocument(source).pipe(
+            Effect.match({
+              onSuccess: (bytes) =>
+                setContent({ office: { kind: officeKind, bytes } }),
+              onFailure: (error) => setContent({ status: error.message }),
+            }),
           ),
         )
         return () => {

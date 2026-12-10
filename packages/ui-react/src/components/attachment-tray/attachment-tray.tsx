@@ -39,8 +39,9 @@ export function AttachmentTray({
           </div>
         ) : attachment.preview !== undefined ||
           attachment.video !== undefined ? (
-          // An image is its own tile: the picture opens it, and the remove
-          // control rides its corner.
+          // An image is its own tile: the picture opens it, the remove
+          // control rides its corner, and its media marks give it the same
+          // Copy and Save menu a sent image has.
           <div key={attachment.id} {...stylex.props(s0.tile)}>
             <button
               {...stylex.props(s0.tileButton)}
@@ -57,12 +58,18 @@ export function AttachmentTray({
                   muted
                   playsInline
                   aria-hidden="true"
+                  data-outer-media-kind="video"
+                  data-outer-media-name={attachment.name}
+                  data-outer-media-src={attachment.video.src}
                 />
               ) : (
                 <img
                   {...stylex.props(s0.tileImage)}
                   src={attachment.preview?.src}
                   alt={attachment.preview?.alt}
+                  data-outer-media-kind="image"
+                  data-outer-media-name={attachment.name}
+                  data-outer-media-src={attachment.preview?.src}
                 />
               )}
               {attachment.video ? (

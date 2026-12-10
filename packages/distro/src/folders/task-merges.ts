@@ -1042,13 +1042,22 @@ export const makeTaskMerges = (asking: {
                     input.named === undefined ||
                     input.named.some((entry) => entry.folderId === folderId),
                 )
-        const saved = yield* versions.save({
-          task,
-          folderIds,
-          note: null,
-          attemptId: null,
-          kind: "before_restore",
-        })
+        const saved = yield* versions
+          .save({
+            task,
+            folderIds,
+            note: null,
+            attemptId: null,
+            kind: "before_restore",
+          })
+          .pipe(
+            Effect.catch((error) =>
+              to.kind === "base" &&
+              /working copy is stale/iu.test(error.message)
+                ? Effect.succeed(null)
+                : Effect.fail(error),
+            ),
+          )
         const restored: Array<RestoredFolder> = []
         for (const folderId of folderIds) {
           const paths = input.named?.find(

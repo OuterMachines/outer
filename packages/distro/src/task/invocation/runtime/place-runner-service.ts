@@ -128,6 +128,7 @@ type RunnerSteer = {
   readonly guidance: string
   readonly byPerson: boolean
   readonly backgroundNotice?: boolean
+  readonly wakeForegroundCommand?: boolean
   readonly inputRefs?: ReadonlyArray<string>
   readonly messageFiles?: ReadonlyArray<{
     readonly path: string
@@ -609,6 +610,7 @@ function runnerSteerPayload(
     byPerson: steer.byPerson,
   }
   if (steer.backgroundNotice === true) payload.backgroundNotice = true
+  if (steer.wakeForegroundCommand === true) payload.wakeForegroundCommand = true
   if (steer.messageFiles !== undefined && steer.messageFiles.length > 0)
     payload.files = steer.messageFiles
   if (steer.inputRefs !== undefined) payload.inputRefs = steer.inputRefs

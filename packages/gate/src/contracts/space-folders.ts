@@ -4,10 +4,14 @@ import {
   ExecutionPreparationResumeSchema,
 } from "@outer/gate/contracts/effort"
 import {
+  ExecutionConfinementClassSchema,
   ExecutionConfinementRequirementSchema,
   PhysicalExecutionReceiptSchema,
 } from "@outer/gate/contracts/execution-host"
-import { TaskPlaceBindingSchema } from "@outer/gate/contracts/place"
+import {
+  PlaceIdSchema,
+  TaskPlaceBindingSchema,
+} from "@outer/gate/contracts/place"
 import {
   ComputerIdSchema,
   ComputerIdentityRefSchema,
@@ -763,6 +767,28 @@ export type SpaceFolderListInput = Schema.Schema.Type<
   typeof SpaceFolderListInputSchema
 >
 
+export const SpaceFolderPrewarmPlaceSchema = Schema.Struct({
+  placeId: PlaceIdSchema,
+  computerId: ComputerIdSchema,
+  computerName: GatewayNonEmptyStringSchema,
+  displayName: GatewayNonEmptyStringSchema,
+  confinement: ExecutionConfinementClassSchema,
+  prewarm: Schema.Boolean,
+}).annotate({ identifier: "SpaceFolderPrewarmPlace" })
+export type SpaceFolderPrewarmPlace = Schema.Schema.Type<
+  typeof SpaceFolderPrewarmPlaceSchema
+>
+
+export const SpaceFolderPrewarmPlacesSchema = Schema.Struct({
+  folderId: SpaceFolderIdSchema,
+  places: Schema.Array(SpaceFolderPrewarmPlaceSchema).check(
+    Schema.isMaxLength(100),
+  ),
+}).annotate({ identifier: "SpaceFolderPrewarmPlaces" })
+export type SpaceFolderPrewarmPlaces = Schema.Schema.Type<
+  typeof SpaceFolderPrewarmPlacesSchema
+>
+
 export const SpaceFolderListResultSchema = Schema.Struct({
   folders: Schema.Array(SpaceFolderSchema).check(Schema.isMaxLength(1_000)),
   prewarmed: Schema.optional(
@@ -771,6 +797,14 @@ export const SpaceFolderListResultSchema = Schema.Struct({
       .annotate({
         description:
           "The listed Folders the Space puts into its VMs ahead of its Tasks, so a checkout there sends only what changed since. A Folder attached by hand starts on and the Space's own folder starts off; configure_folder_prewarm changes it. A Gateway from before 2026-11-20 leaves it out.",
+      }),
+  ),
+  prewarmPlaces: Schema.optional(
+    Schema.Array(SpaceFolderPrewarmPlacesSchema)
+      .check(Schema.isMaxLength(1_000))
+      .annotate({
+        description:
+          "Per-place prewarm state for each listed Folder across the Space's eligible attached places. Confined places (VMs and sandboxed local computer) start on when the Folder starts on; unconfined places start off until enabled with configure_folder_prewarm.",
       }),
   ),
 }).annotate({ identifier: "SpaceFolderListResult" })

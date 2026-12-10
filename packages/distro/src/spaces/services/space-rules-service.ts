@@ -1165,6 +1165,7 @@ function rulesDeclaringRoots(rules: SpaceRules) {
     defaultRoot: rules.defaultRoot ?? null,
     folders: rules.folders ?? null,
     folderPrewarm: rules.folderPrewarm ?? null,
+    folderPrewarmPlaces: rules.folderPrewarmPlaces ?? null,
     managerComputers: rules.managerComputers ?? null,
   })
 }

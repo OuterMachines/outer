@@ -47,6 +47,7 @@ export type AppFrameProps = {
   readonly onCreate?: () => void
   readonly onSelectItem?: (itemId: string) => void
   readonly onPreviewItem?: (itemId: string) => void
+  readonly onReorderItems?: (itemIds: ReadonlyArray<string>) => void
   readonly showSpaceShortcuts?: boolean
   readonly titlebarInset?: boolean
   readonly initialSidebarWidth?: number
@@ -91,6 +92,7 @@ export function AppFrame({
   onCreate,
   onSelectItem,
   onPreviewItem,
+  onReorderItems,
   sidebar,
   pageSidebar,
   showSpaceShortcuts,
@@ -166,6 +168,7 @@ export function AppFrame({
               selectedItemId={selectedItemId}
               onSelectItem={selectItem}
               onPreviewItem={onPreviewItem}
+              onReorderItems={onReorderItems}
               onCreate={onCreate}
               showShortcuts={showSpaceShortcuts}
               titlebarInset={titlebarInset}

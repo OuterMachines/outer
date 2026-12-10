@@ -23,6 +23,7 @@ export default defineConfig(({ command }) => {
       target: gatewayUrl,
       changeOrigin: true,
       xfwd: true,
+      ws: true,
     },
     "/__outer/web": {
       target: gatewayUrl,

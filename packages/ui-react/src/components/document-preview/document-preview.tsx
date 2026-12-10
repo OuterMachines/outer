@@ -10,12 +10,21 @@ import {
 } from "#hooks/use-scroll-edges/use-scroll-edges"
 import { Dialog } from "@astryxdesign/core/Dialog"
 import * as stylex from "@stylexjs/stylex"
-import { useCallback, useId, useRef, useState, type ReactNode } from "react"
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useId,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react"
 import { Effect, Fiber } from "effect"
 import {
   highlightDocument,
   type DocumentHighlight,
 } from "#internal/document-highlight/document-highlight"
+import type { OfficeDocumentKind } from "#internal/office-preview/office-protocol"
 import { IconButton } from "#components/icon-button/icon-button"
 import {
   DiffSummary,
@@ -24,6 +33,15 @@ import {
   type DiffFileSummary,
 } from "#components/document-preview/document-diff"
 import { styles as s } from "#components/document-preview/document-preview.stylex"
+
+const OfficeDocumentPreview = lazy(
+  () => import("#components/document-preview/office/office-preview"),
+)
+
+export type OfficePreviewDocument = {
+  readonly kind: OfficeDocumentKind
+  readonly bytes: Uint8Array
+}
 
 function DocumentCode({
   text,
@@ -118,6 +136,7 @@ export function DocumentPreview({
   diff,
   diffByFile,
   pdfUrl,
+  office,
   status,
   onClose,
   onDownload,
@@ -128,6 +147,7 @@ export function DocumentPreview({
   readonly diff?: boolean
   readonly diffByFile?: DiffByFile
   readonly pdfUrl?: string
+  readonly office?: OfficePreviewDocument
   readonly status?: string
   readonly onClose: () => void
   readonly onDownload?: () => void
@@ -233,6 +253,18 @@ export function DocumentPreview({
               </DocumentBody>
             }
           />
+        ) : office !== undefined ? (
+          <DocumentBody name={name} framed>
+            <Suspense
+              fallback={
+                <p {...stylex.props(s.status)} role="status">
+                  Loading document…
+                </p>
+              }
+            >
+              <OfficeDocumentPreview kind={office.kind} bytes={office.bytes} />
+            </Suspense>
+          </DocumentBody>
         ) : (
           <DocumentBody name={name} framed={pdfUrl !== undefined}>
             {pdfUrl !== undefined && failedPdf !== pdfUrl ? (

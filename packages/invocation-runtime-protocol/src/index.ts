@@ -1889,6 +1889,7 @@ const RunnerExecutorSteerSchema = Schema.Struct({
   text: NonEmptyString,
   byPerson: Schema.Boolean,
   backgroundNotice: Schema.optional(Schema.Literal(true)),
+  wakeForegroundCommand: Schema.optional(Schema.Literal(true)),
   files: Schema.optional(Schema.Array(RunnerMessageFileSchema)),
   inputRefs: Schema.optional(Schema.Array(NonEmptyString)),
 })

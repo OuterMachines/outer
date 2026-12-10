@@ -424,6 +424,17 @@ const deletePhysicalSession = (session: WebGatewayPhysicalSessionOpen) =>
     ),
   )
 
+const browserGatewayUrl = (registeredUrl: string): string => {
+  const origin = globalThis.location?.origin
+  if (
+    origin !== undefined &&
+    (origin.startsWith("http://") || origin.startsWith("https://"))
+  ) {
+    return origin
+  }
+  return registeredUrl
+}
+
 const urlFor = (base: string, pathname: string): string => {
   const url = new URL(base)
   url.pathname = pathname
@@ -1071,16 +1082,16 @@ const makeOuterClientLiveGatewaySessionCore = (
         )
         gatewayHandle = handle
 
+        const gatewayUrl = browserGatewayUrl(
+          physical.selectedGateway.registration.url,
+        )
         const challenge = freshChallenge(physical, {
           challengeId: yield* cryptoService.randomUUIDv4.pipe(Effect.orDie),
           nonce: yield* cryptoService.randomUUIDv4.pipe(Effect.orDie),
         })
         const attestation = yield* restore(
           postJson({
-            endpoint: urlFor(
-              physical.selectedGateway.registration.url,
-              physical.routes.handshake,
-            ),
+            endpoint: urlFor(gatewayUrl, physical.routes.handshake),
             body: challenge,
             decode: decodeHandshakeResponse,
             code: "handshake-failed",
@@ -1201,8 +1212,11 @@ const makeOuterClientLiveGatewaySessionCore = (
                       : Effect.succeed(observed),
                   ),
                 )
+              const gatewayBaseUrl = browserGatewayUrl(
+                frame.selectedGateway.registration.url,
+              )
               const client = OuterClient.make({
-                baseUrl: frame.selectedGateway.registration.url,
+                baseUrl: gatewayBaseUrl,
                 authToken: frame.auth.credential.token,
                 clientKind: "web",
                 onContractRefusal: (refusal) =>
@@ -1211,7 +1225,7 @@ const makeOuterClientLiveGatewaySessionCore = (
               const socketReads = makeSocketReads(client.runtime.connection)
               const sharedReads = shareConcurrentGatewayReads(
                 makeClientGatewayFetch({
-                  baseUrl: frame.selectedGateway.registration.url,
+                  baseUrl: gatewayBaseUrl,
                   token: frame.auth.credential.token,
                   reads: socketReads,
                 }),
@@ -1228,7 +1242,6 @@ const makeOuterClientLiveGatewaySessionCore = (
               const catalogRefresh = yield* Effect.forkChild(
                 refreshOuterClientSessionCatalog(request),
               )
-              const gatewayBaseUrl = frame.selectedGateway.registration.url
               const spaceThread = makeWebSpaceThread({
                 request,
                 live: makeRuntimeSocketSpaceThreadLive(client.runtime),
@@ -1316,7 +1329,7 @@ const makeOuterClientLiveGatewaySessionCore = (
                   live: changes,
                 }),
                 appSettingsLayer: makeShellAppSettingsLayer({
-                  baseUrl: frame.selectedGateway.registration.url,
+                  baseUrl: gatewayBaseUrl,
                   userId: input.userId,
                   signOut: signOutAndReturnToSignIn(
                     physical.routes.logout,
@@ -1549,13 +1562,11 @@ const makeOuterClientLiveGatewaySessionCore = (
           if (!(yield* Deferred.isDone(contractRefusal))) {
             yield* Effect.tryPromise({
               try: (signal) =>
-                webGatewayFetch(
-                  urlFor(
-                    physical.selectedGateway.registration.url,
-                    gatewayVersionPath,
-                  ),
-                  { method: "GET", redirect: "error", signal },
-                ).then((response) => response.body?.cancel()),
+                webGatewayFetch(urlFor(gatewayUrl, gatewayVersionPath), {
+                  method: "GET",
+                  redirect: "error",
+                  signal,
+                }).then((response) => response.body?.cancel()),
               catch: (cause) => cause,
             }).pipe(Effect.tapError(reportRefusal), Effect.ignore)
           }
@@ -1720,7 +1731,7 @@ const makeOuterClientLiveGatewaySessionCore = (
             version: 1,
             cachedContext: "absent",
           }),
-          gatewayOrigin: physical.selectedGateway.registration.url,
+          gatewayOrigin: gatewayUrl,
           hostLayer,
           partitionProducer,
           terminal,

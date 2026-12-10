@@ -50,7 +50,7 @@ function placesAway(
   })
 }
 
-function doneTasksBelow(taskId: string) {
+export function doneTasksBelow(taskId: string) {
   return Effect.gen(function* () {
     const database = yield* SqliteGatewayDatabase
     const below: Array<{ readonly taskId: string; readonly title: string }> = []

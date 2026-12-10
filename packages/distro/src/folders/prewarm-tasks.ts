@@ -3,7 +3,6 @@ import {
   type SqliteGatewayDatabaseService,
 } from "@outer/gate-adapters/sqlite"
 import { placeKey } from "@outer/gate/contracts/place"
-import type { ContextIdentityOwnerPrincipalRef } from "@outer/gate/contracts/owner-principal"
 import {
   PREWARM_PLUGIN_ID,
   type SpaceDeclaration,
@@ -16,7 +15,6 @@ import {
 import {
   computerLabel,
   type OfferedPlace,
-  placeCannot,
 } from "@outer/gate/contracts/space-places"
 import { isAccountSpace } from "@outer/gate/contracts/space-rules"
 import type { TaskRecord } from "@outer/gate/contracts/task"
@@ -41,9 +39,13 @@ import {
 import { openFolderHeadHub } from "#outer/folders/folder-head-changes"
 import { readFolderSharing } from "#outer/folders/folder-stream"
 import {
+  type FolderPrewarmChoices,
   headPrewarmScript,
-  ownerPrewarmOf,
+  ownerPrewarmGrantedFolders,
   PREWARM_SCRIPT,
+  prewarmChoicesOf,
+  prewarmEligiblePlaces,
+  prewarmEnabledForPlace,
   prewarmFolderTrusted,
 } from "#outer/folders/prewarm"
 import {
@@ -83,29 +85,6 @@ type PrewarmSources = {
   readonly crypto: Crypto.Crypto
 }
 
-const runsAShell = (place: OfferedPlace) =>
-  placeCannot(place, ["binaries", "commands", "program"]) === undefined
-
-const ownersPlace = (
-  place: OfferedPlace,
-  owner: ContextIdentityOwnerPrincipalRef,
-) =>
-  place.owner === null ||
-  place.owner.contextIdentityId === owner.contextIdentityId
-
-const sandboxNotOffered = new Set<string>()
-
-const sandboxOf = (place: OfferedPlace, offered: ReadonlyArray<OfferedPlace>) =>
-  offered.find(
-    (candidate) =>
-      candidate.host.computerId === place.host.computerId &&
-      candidate.sharesInstance === true &&
-      candidate.pluginId === place.pluginId &&
-      candidate.confinement === "kernel_confined" &&
-      !candidate.unbound &&
-      runsAShell(candidate),
-  )
-
 const baseClassOf = (place: OfferedPlace) =>
   folderBaseClassOf({
     placeId: place.placeId,
@@ -113,65 +92,58 @@ const baseClassOf = (place: OfferedPlace) =>
     onDisk: place.sharesInstance === true,
   })
 
-function prewarmBasePlaces(input: {
-  readonly attached: ReadonlyArray<{
-    readonly placeId: string
-    readonly computer: { readonly computerId: string }
-    readonly ownedBy: ContextIdentityOwnerPrincipalRef | null
-  }>
-  readonly offered: ReadonlyMap<string, OfferedPlace>
-  readonly owner: ContextIdentityOwnerPrincipalRef
+function preferredBasePlace(
+  candidate: {
+    readonly place: OfferedPlace
+    readonly explicitPlace: boolean
+  },
+  held: {
+    readonly place: OfferedPlace
+    readonly explicitPlace: boolean
+  },
+) {
+  if (candidate.explicitPlace !== held.explicitPlace)
+    return candidate.explicitPlace
+  const candidateConfined = candidate.place.confinement === "kernel_confined"
+  const heldConfined = held.place.confinement === "kernel_confined"
+  if (candidateConfined !== heldConfined) return candidateConfined
+  return (
+    placeKey(candidate.place.placeId, candidate.place.host.computerId) <
+    placeKey(held.place.placeId, held.place.host.computerId)
+  )
+}
+
+function prewarmBasePlacesForFolder(input: {
+  readonly folderId: string
+  readonly eligible: ReadonlyArray<OfferedPlace>
+  readonly choices: FolderPrewarmChoices
 }) {
-  return Effect.gen(function* () {
-    const offered = [...input.offered.values()]
-    const bases = new Map<string, OfferedPlace>()
-    for (const attachment of input.attached) {
-      if (
-        attachment.ownedBy !== null &&
-        attachment.ownedBy.contextIdentityId !== input.owner.contextIdentityId
-      )
-        continue
-      const place = input.offered.get(
-        placeKey(attachment.placeId, attachment.computer.computerId),
-      )
-      if (
-        place === undefined ||
-        !runsAShell(place) ||
-        !ownersPlace(place, input.owner)
-      )
-        continue
-      if (place.sharesInstance !== true) {
-        bases.set(baseClassOf(place), place)
-        continue
-      }
-      const sandbox = sandboxOf(place, offered)
-      if (sandbox === undefined) {
-        if (!sandboxNotOffered.has(place.host.computerId)) {
-          sandboxNotOffered.add(place.host.computerId)
-          yield* Effect.logInfo(
-            "This computer offers no sandboxed place for Folder prewarm Tasks, so no prewarmed build is kept for Tasks on it.",
-            {
-              code: "folder_prewarm_no_sandbox",
-              computerId: place.host.computerId,
-            },
-          )
-        }
-        continue
-      }
-      const baseClass = baseClassOf(sandbox)
-      const held = bases.get(baseClass)
-      if (
-        held === undefined ||
-        placeKey(sandbox.placeId, sandbox.host.computerId) <
-          placeKey(held.placeId, held.host.computerId)
-      )
-        bases.set(baseClass, sandbox)
-    }
-    return [...bases.entries()].map(([baseClass, base]) => ({
-      baseClass,
-      base,
-    }))
-  })
+  const bases = new Map<
+    string,
+    { readonly place: OfferedPlace; readonly explicitPlace: boolean }
+  >()
+  for (const place of input.eligible) {
+    const decision = prewarmEnabledForPlace({
+      folderId: input.folderId,
+      folderDefaultOn: true,
+      place: {
+        placeId: place.placeId,
+        computerId: place.host.computerId,
+        confinement: place.confinement,
+      },
+      choices: input.choices,
+    })
+    if (!decision.on) continue
+    const baseClass = baseClassOf(place)
+    const candidate = { place, explicitPlace: decision.explicitPlace }
+    const held = bases.get(baseClass)
+    if (held === undefined || preferredBasePlace(candidate, held))
+      bases.set(baseClass, candidate)
+  }
+  return [...bases.entries()].map(([baseClass, { place }]) => ({
+    baseClass,
+    base: place,
+  }))
 }
 
 function prewarmFolderName(folder: Pick<SpaceFolder, "mentionHandle">) {
@@ -375,23 +347,45 @@ function prewarmCandidates(input: {
     const spaceId = yield* Schema.decodeUnknownEffect(SpaceFolderSpaceIdSchema)(
       input.spaceId,
     )
-    const prewarm = yield* ownerPrewarmOf({
+    const granted = yield* ownerPrewarmGrantedFolders({
       database,
       reads: input.sources.reads,
-      files: input.sources.files,
       owner,
       spaceId,
     })
-    if (Option.isNone(prewarm) || prewarm.value.folderIds.length === 0)
-      return []
-    const chosen = new Set<string>(prewarm.value.folderIds)
-    const listed = new Map<string, SpaceFolder>()
-    for (const folder of [
-      ...(yield* input.sources.reads.list(owner, { spaceId })),
-      ...(yield* input.sources.reads.listAttached(owner, spaceId)),
-    ])
-      if (folder.status === "active" && chosen.has(folder.folderId))
-        listed.set(folder.folderId, folder)
+    if (granted.length === 0) return []
+    const rules = yield* input.sources.places.space(input.spaceId)
+    const eligible = prewarmEligiblePlaces({
+      attached: rules.places?.attached ?? [],
+      offered: yield* input.sources.places.declarations,
+      owner: {
+        kind: "context_identity",
+        contextIdentityId: owner.contextIdentityId,
+      },
+    })
+    if (eligible.length === 0) return []
+    const choices = yield* prewarmChoicesOf({
+      database,
+      spaceId: input.spaceId,
+    })
+    const candidatesByFolder = new Map<
+      string,
+      ReadonlyArray<{
+        readonly base: OfferedPlace
+        readonly baseClass: string
+      }>
+    >()
+    const enabledFolders = granted.filter((folder) => {
+      const bases = prewarmBasePlacesForFolder({
+        folderId: folder.folderId,
+        eligible,
+        choices,
+      })
+      if (bases.length === 0) return false
+      candidatesByFolder.set(folder.folderId, bases)
+      return true
+    })
+    if (enabledFolders.length === 0) return []
     let openPrewarmFolders: ReadonlySet<string> | undefined
     const hasOpenPrewarmRoot = (folderId: string) =>
       Effect.gen(function* () {
@@ -414,7 +408,7 @@ function prewarmCandidates(input: {
         }
         return openPrewarmFolders.has(folderId)
       })
-    const folders = yield* Effect.filter([...listed.values()], (folder) =>
+    const folders = yield* Effect.filter(enabledFolders, (folder) =>
       prewarmFolderTrusted({
         database,
         folderId: folder.folderId,
@@ -443,17 +437,8 @@ function prewarmCandidates(input: {
       ),
     )
     if (folders.length === 0) return []
-    const rules = yield* input.sources.places.space(input.spaceId)
-    const bases = yield* prewarmBasePlaces({
-      attached: rules.places?.attached ?? [],
-      offered: yield* input.sources.places.declarations,
-      owner: {
-        kind: "context_identity",
-        contextIdentityId: owner.contextIdentityId,
-      },
-    })
     return folders.flatMap((folder) =>
-      bases.map(
+      (candidatesByFolder.get(folder.folderId) ?? []).map(
         ({ base, baseClass }): PrewarmCandidate => ({
           folder,
           base,

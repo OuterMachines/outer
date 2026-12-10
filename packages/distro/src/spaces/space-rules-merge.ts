@@ -103,6 +103,16 @@ const callableSourceIdentity: Identity = (entry) =>
 
 const CALLABLE_ADMISSION = "policies.callableAdmission"
 
+const folderPrewarmPlaceIdentity: Identity = (entry) =>
+  isJsonRecord(entry) &&
+  Predicate.isString(entry.folderId) &&
+  Predicate.isString(entry.placeId)
+    ? `${entry.folderId}\u0000${placeKey(
+        entry.placeId,
+        Predicate.isString(entry.computer) ? entry.computer : undefined,
+      )}`
+    : undefined
+
 const SPACE_RULES_IDENTITIES: ReadonlyMap<string, Identity> = new Map([
   ["places.attached", placeIdentity],
   ["places.agents", placeIdentity],
@@ -110,6 +120,7 @@ const SPACE_RULES_IDENTITIES: ReadonlyMap<string, Identity> = new Map([
   ["managerComputers", managerComputerIdentity],
   ["folders", stringField("folderId")],
   ["folderPrewarm", stringField("folderId")],
+  ["folderPrewarmPlaces", folderPrewarmPlaceIdentity],
   ["intents", stringField("name")],
   ["mcpServers", stringField("serverId")],
   ["plugins", stringField("id")],
@@ -143,6 +154,7 @@ const CALLABLE_ADMISSION_OBSERVED: ReadonlySet<string> = new Set([
 
 const SPACE_RULES_EMPTY_WHEN_ABSENT: ReadonlySet<string> = new Set([
   "folderPrewarm",
+  "folderPrewarmPlaces",
   "folderInstructions",
   "idleCompaction",
   "privateNetwork",

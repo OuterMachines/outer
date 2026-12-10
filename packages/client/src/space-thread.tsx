@@ -103,9 +103,13 @@ import {
   Icon,
   IconButton,
   ToggleListDialog,
+  InlineArtifactStrip,
   Markdown,
   MarkdownFileLink,
   MarkdownFilePathContext,
+  type MarkdownArtifactPreview,
+  type MarkdownArtifactPreviewLine,
+  type MarkdownMediaEmbed,
   markMessagesShown,
   Message,
   MessageCardRow,
@@ -203,6 +207,8 @@ import {
   spaceThreadTargetKey,
   spaceThreadMessageKey,
   spaceThreadQuestionsAfterTheirMessages,
+  resolveSpaceThreadEmbeddedAttachment,
+  spaceThreadEmbeddedAttachmentIds,
 } from "#internal/space-thread-contract"
 import {
   MAXIMUM_SPACE_SETTINGS_PANEL_WIDTH_PX,
@@ -258,6 +264,8 @@ import {
   SpaceServedPortOpenAction,
   reserveServedPortTab,
   SpaceServedPortResource,
+  SpaceThreadMessageDiffPartResource,
+  SpaceThreadMessageDiffResource,
 } from "#internal/space-thread"
 import { readSpaceThreadCallLevels } from "#internal/space-thread-call"
 import {
@@ -265,6 +273,7 @@ import {
   spaceThreadSendGivesUpAt,
   type SpaceThreadOutboxEntry,
 } from "#internal/space-thread-outbox"
+import { folderSyncModeSummary, OuterFolderSyncDialog } from "#account-folders"
 import {
   AccountFoldersResource,
   CreationCatalogResource,
@@ -570,10 +579,269 @@ const localFileLink = (path: string, children: ReactNode) => (
   <LocalFileLink path={path}>{children}</LocalFileLink>
 )
 
-export const SpaceThreadMessageBody = ({
+export const attachmentBadgeOf = (
+  attachment: SpaceThreadAttachment,
+): string => {
+  if (attachment.fileKind === "diff") return "DIFF"
+  const dot = attachment.name.lastIndexOf(".")
+  const ext = dot > 0 ? attachment.name.slice(dot + 1) : ""
+  return ext.length > 0 && ext.length <= 5 ? ext.toUpperCase() : "FILE"
+}
+
+const DIFF_PREVIEW_MAX_LINES = 18
+
+const parseUnifiedDiffPreview = (
+  filePath: string,
+  text: string,
+): MarkdownArtifactPreview => {
+  const rawLines = text.replace(/\r\n/gu, "\n").split("\n")
+  let hunkHeader: string | undefined
+  const lines: Array<MarkdownArtifactPreviewLine> = []
+  let inHunk = false
+  for (const line of rawLines) {
+    if (line.startsWith("@@")) {
+      if (!inHunk) {
+        hunkHeader = line
+        inHunk = true
+        continue
+      }
+      break
+    }
+    if (!inHunk) continue
+    if (line.startsWith("+") && !line.startsWith("+++")) {
+      lines.push({ kind: "add", text: line })
+    } else if (line.startsWith("-") && !line.startsWith("---")) {
+      lines.push({ kind: "del", text: line })
+    } else if (line.length > 0) {
+      lines.push({ kind: "context", text: line })
+    }
+    if (lines.length >= DIFF_PREVIEW_MAX_LINES) break
+  }
+  return { filePath, hunkHeader, lines }
+}
+
+const SpaceThreadEmbeddedDiffStripWithPart = ({
+  attachment,
+  stored,
+  filePath,
+  fileIndex,
+  meta,
+  additions,
+  deletions,
+  expanded,
+  onExpandedChange,
+  onOpen,
+}: {
+  readonly attachment: SpaceThreadAttachment
+  readonly stored: NonNullable<SpaceThreadAttachment["stored"]>
+  readonly filePath: string
+  readonly fileIndex: number
+  readonly meta?: string
+  readonly additions: number
+  readonly deletions: number
+  readonly expanded: boolean
+  readonly onExpandedChange: (expanded: boolean) => void
+  readonly onOpen?: () => void
+}) => {
+  const part = useResource(SpaceThreadMessageDiffPartResource, {
+    taskId: stored.taskId,
+    sha256: stored.sha256,
+    index: fileIndex,
+  })
+  const preview =
+    part.status === "ready" || part.status === "refreshing"
+      ? parseUnifiedDiffPreview(filePath, part.value)
+      : undefined
+  return (
+    <InlineArtifactStrip
+      embed={{
+        kind: "artifact",
+        id: attachment.id,
+        name: attachment.name,
+        badge: attachmentBadgeOf(attachment),
+        meta,
+        additions,
+        deletions,
+        preview,
+        peekAvailable: true,
+        previewLoading: part.status === "pending",
+        expanded,
+        onExpandedChange,
+        onOpen,
+      }}
+    />
+  )
+}
+
+const SpaceThreadEmbeddedDiffStrip = ({
+  attachment,
+  stored,
+  onOpen,
+}: {
+  readonly attachment: SpaceThreadAttachment
+  readonly stored: NonNullable<SpaceThreadAttachment["stored"]>
+  readonly onOpen?: () => void
+}) => {
+  const [expanded, setExpanded] = useState(false)
+  const diff = useResource(SpaceThreadMessageDiffResource, {
+    taskId: stored.taskId,
+    sha256: stored.sha256,
+  })
+  const files =
+    diff.status === "ready" || diff.status === "refreshing"
+      ? diff.value
+      : undefined
+  const additions =
+    files === undefined
+      ? undefined
+      : files.reduce((sum, file) => sum + file.additions, 0)
+  const deletions =
+    files === undefined
+      ? undefined
+      : files.reduce((sum, file) => sum + file.deletions, 0)
+  const firstTextIndex =
+    files?.findIndex((file) => !file.binary && file.lines > 0) ?? -1
+  const firstTextFile =
+    firstTextIndex >= 0 ? files?.[firstTextIndex] : undefined
+  const fileCountLabel =
+    files === undefined
+      ? undefined
+      : files.length === 1
+        ? "1 file"
+        : `${files.length} files`
+  const description = attachment.description.trim()
+  const meta =
+    [fileCountLabel, description.length > 0 ? description : undefined]
+      .filter((part): part is string => part !== undefined)
+      .join(" · ") || undefined
+
+  if (
+    expanded &&
+    firstTextFile !== undefined &&
+    additions !== undefined &&
+    deletions !== undefined
+  ) {
+    return (
+      <SpaceThreadEmbeddedDiffStripWithPart
+        attachment={attachment}
+        stored={stored}
+        filePath={firstTextFile.path}
+        fileIndex={firstTextIndex}
+        meta={meta}
+        additions={additions}
+        deletions={deletions}
+        expanded={expanded}
+        onExpandedChange={setExpanded}
+        onOpen={onOpen}
+      />
+    )
+  }
+
+  return (
+    <InlineArtifactStrip
+      embed={{
+        kind: "artifact",
+        id: attachment.id,
+        name: attachment.name,
+        badge: attachmentBadgeOf(attachment),
+        meta,
+        additions,
+        deletions,
+        peekAvailable: firstTextFile !== undefined,
+        expanded,
+        onExpandedChange: setExpanded,
+        onOpen,
+      }}
+    />
+  )
+}
+
+const attachmentToMarkdownEmbed = (
+  attachment: SpaceThreadAttachment,
+  allAttachments: ReadonlyArray<SpaceThreadAttachment>,
+  captionText: string,
+  onOpenAttachment?: (
+    attachment: SpaceThreadAttachment,
+    gallery?: ReadonlyArray<SpaceThreadAttachment>,
+    thumbnail?: HTMLElement,
+  ) => void,
+): MarkdownMediaEmbed => {
+  const caption = captionText.trim()
+  if (attachment.video !== undefined) {
+    return {
+      kind: "video",
+      src: attachment.video.src,
+      poster: attachment.video.poster,
+      durationSeconds: attachment.video.durationSeconds,
+      name: attachment.name,
+      caption: caption.length > 0 ? caption : undefined,
+      onOpen:
+        onOpenAttachment === undefined
+          ? undefined
+          : (thumbnail) => onOpenAttachment(attachment, undefined, thumbnail),
+    }
+  }
+  if (attachment.audio !== undefined) {
+    return {
+      kind: "audio",
+      src: attachment.audio.src,
+      durationSeconds: attachment.audio.durationSeconds,
+      waveform: attachment.audio.waveform,
+      name: attachment.name,
+      caption: caption.length > 0 ? caption : undefined,
+    }
+  }
+  if (attachment.preview !== undefined) {
+    const gallery = allAttachments.filter(
+      (candidate) =>
+        candidate.preview !== undefined &&
+        candidate.video === undefined &&
+        candidate.audio === undefined,
+    )
+    return {
+      kind: "image",
+      src: attachment.preview.src,
+      alt: caption.length > 0 ? caption : attachment.preview.alt,
+      caption: caption.length > 0 ? caption : undefined,
+      onOpen:
+        onOpenAttachment === undefined
+          ? undefined
+          : (thumbnail) =>
+              onOpenAttachment(
+                attachment,
+                gallery.length > 1 ? gallery : undefined,
+                thumbnail,
+              ),
+    }
+  }
+  return {
+    kind: "artifact",
+    id: attachment.id,
+    name: attachment.name,
+    badge: attachmentBadgeOf(attachment),
+    meta: attachment.description.trim() || undefined,
+    additions: attachment.diffSummary?.additions,
+    deletions: attachment.diffSummary?.deletions,
+    preview: attachment.diffSummary?.preview,
+    onOpen:
+      onOpenAttachment === undefined
+        ? undefined
+        : () => onOpenAttachment(attachment),
+  }
+}
+
+const SpaceThreadMessageBody = ({
   message,
+  attachments,
+  onOpenAttachment,
 }: {
   readonly message: SpaceThreadMessage
+  readonly attachments?: ReadonlyArray<SpaceThreadAttachment>
+  readonly onOpenAttachment?: (
+    attachment: SpaceThreadAttachment,
+    gallery?: ReadonlyArray<SpaceThreadAttachment>,
+    thumbnail?: HTMLElement,
+  ) => void
 }) => {
   const openTask = useOpenSpaceTask()
   const names = useContext(SpaceReferenceNamesContext)
@@ -584,11 +852,46 @@ export const SpaceThreadMessageBody = ({
     message.spaceLinks,
     names,
   )
+  const embedAttachments = attachments ?? message.attachments
   if (source.trim().length === 0) return null
   return (
     <Markdown
       source={source}
       pending={message.pending === true && message.sender.isSelf !== true}
+      resolveEmbed={
+        embedAttachments.length === 0
+          ? undefined
+          : (href, text) => {
+              const found = resolveSpaceThreadEmbeddedAttachment(
+                embedAttachments,
+                href,
+              )
+              if (found === undefined) return undefined
+              if (
+                found.fileKind === "diff" &&
+                found.stored !== undefined &&
+                found.diffSummary === undefined
+              ) {
+                return (
+                  <SpaceThreadEmbeddedDiffStrip
+                    attachment={found}
+                    stored={found.stored}
+                    onOpen={
+                      onOpenAttachment === undefined
+                        ? undefined
+                        : () => onOpenAttachment(found)
+                    }
+                  />
+                )
+              }
+              return attachmentToMarkdownEmbed(
+                found,
+                embedAttachments,
+                text,
+                onOpenAttachment,
+              )
+            }
+      }
       resolveAppLink={(href) => {
         const spaceLink = citedSpaceLink(href, message.spaceLinks)
         if (spaceLink !== undefined) return <SpaceLinkChip link={spaceLink} />
@@ -1292,7 +1595,13 @@ const SpaceThreadAskQuestion = ({
       />
     )
   if (askedPlace === undefined || placeChip === undefined)
-    return <SpaceThreadMessageBody message={message} />
+    return (
+      <SpaceThreadMessageBody
+        message={
+          ask.prompt === undefined ? message : { ...message, body: ask.prompt }
+        }
+      />
+    )
   return (
     <Stack gap="tight" align="start">
       <Text>{placeChip}</Text>
@@ -1307,15 +1616,18 @@ const SpaceThreadAskExpired = ({
   message,
   ask,
   expired,
+  docked = false,
 }: {
   readonly message: SpaceThreadMessage
   readonly ask: NonNullable<SpaceThreadMessage["ask"]>
   readonly expired: string
+  readonly docked?: boolean
 }) => (
   <QuestionCard
-    question={message.body}
+    question={ask.prompt ?? message.body}
     questionContent={<SpaceThreadAskQuestion message={message} ask={ask} />}
     options={[]}
+    docked={docked}
     onChoose={() => undefined}
   >
     <Text size="caption" tone="subtle">
@@ -1330,6 +1642,7 @@ export const SpaceThreadAskChoicesView = ({
   ask,
   answer,
   pending,
+  docked = false,
   error,
   awaiting = false,
   onChoose,
@@ -1340,6 +1653,7 @@ export const SpaceThreadAskChoicesView = ({
   readonly ask: NonNullable<SpaceThreadMessage["ask"]>
   readonly answer?: SpaceThreadAskAnswer
   readonly pending: boolean
+  readonly docked?: boolean
   readonly error?: string
   readonly awaiting?: boolean
   readonly onChoose: (optionId: string) => void
@@ -1352,6 +1666,7 @@ export const SpaceThreadAskChoicesView = ({
     ownAnswer={ask.ownAnswer === true}
     {...(answer === undefined ? {} : { answer })}
     pending={pending}
+    docked={docked}
     onChoose={onChoose}
     onAnswer={onAnswer}
   >
@@ -1793,10 +2108,12 @@ const SpaceThreadAskChoices = ({
   space,
   message,
   ask,
+  docked = false,
 }: {
   readonly space: OuterSpaceThreadSurfaceInput["space"]
   readonly message: SpaceThreadMessage
   readonly ask: NonNullable<SpaceThreadMessage["ask"]>
+  readonly docked?: boolean
 }) => {
   const asked = useSpaceThreadAskAnswer(
     space,
@@ -1842,11 +2159,12 @@ const SpaceThreadAskChoices = ({
   }
   return (
     <SpaceThreadAskChoicesView
-      question={message.body}
+      question={ask.prompt ?? message.body}
       questionContent={<SpaceThreadAskQuestion message={message} ask={ask} />}
       ask={ask}
       {...(answer === undefined ? {} : { answer })}
       pending={asked.pending || verifyingTouchId}
+      docked={docked}
       {...(error === undefined ? {} : { error })}
       awaiting={asked.delivery === "awaiting"}
       onChoose={chooseOption}
@@ -2064,6 +2382,35 @@ const SpaceThreadMessageTargetView = memo(
         ? undefined
         : liveAsk
     const formFields = liveAsk?.fields
+    const hasEmbeddedMedia =
+      (target === undefined || target.kind === "text") &&
+      spaceThreadEmbeddedAttachmentIds(sourceMessage).size > 0
+    const hasDockedAsk =
+      message.body.trim().length > 0 &&
+      message.ask?.prompt !== undefined &&
+      (choiceAsk !== undefined || expiredAsk !== undefined)
+    const dockedFooter = !hasDockedAsk ? undefined : (
+      <>
+        {expiredAsk?.expired === undefined ? null : (
+          <SpaceThreadAskExpired
+            key={expiredAsk.interactionRequestId}
+            message={message}
+            ask={expiredAsk}
+            expired={expiredAsk.expired}
+            docked
+          />
+        )}
+        {choiceAsk === undefined ? null : (
+          <SpaceThreadAskChoices
+            key={choiceAsk.interactionRequestId}
+            space={space}
+            message={message}
+            ask={choiceAsk}
+            docked
+          />
+        )}
+      </>
+    )
     const artifactAttachments = message.attachments.filter(
       (attachment) => attachment.fileKind === "artifact",
     )
@@ -2206,12 +2553,14 @@ const SpaceThreadMessageTargetView = memo(
             ? (outgoingColor ?? identityColorValue(message.sender.color))
             : undefined
         }
+        rich={hasEmbeddedMedia || hasDockedAsk}
+        dockedFooter={dockedFooter}
         attachments={
           message.attachments.length === 0 &&
           (message.links ?? []).length === 0 &&
-          choiceAsk === undefined &&
+          (choiceAsk === undefined || hasDockedAsk) &&
           formFields === undefined &&
-          expiredAsk === undefined &&
+          (expiredAsk === undefined || hasDockedAsk) &&
           message.usageLimit?.state !== "waiting" &&
           !liveAsk?.locationFieldId &&
           liveAsk?.config === undefined ? undefined : (
@@ -2268,7 +2617,7 @@ const SpaceThreadMessageTargetView = memo(
                   fields={formFields}
                 />
               )}
-              {expiredAsk?.expired === undefined ? null : (
+              {hasDockedAsk || expiredAsk?.expired === undefined ? null : (
                 <SpaceThreadAskExpired
                   key={expiredAsk.interactionRequestId}
                   message={message}
@@ -2276,7 +2625,7 @@ const SpaceThreadMessageTargetView = memo(
                   expired={expiredAsk.expired}
                 />
               )}
-              {choiceAsk === undefined ? null : (
+              {hasDockedAsk || choiceAsk === undefined ? null : (
                 <SpaceThreadAskChoices
                   key={choiceAsk.interactionRequestId}
                   space={space}
@@ -2342,12 +2691,18 @@ const SpaceThreadMessageTargetView = memo(
           )
         }
       >
-        {(message.body && message.ask === undefined) || reported.length > 0 ? (
+        {(message.body && (message.ask === undefined || hasDockedAsk)) ||
+        reported.length > 0 ? (
           <Stack gap="relaxed">
-            {message.ask !== undefined ? null : message.tone === "error" ? (
+            {message.ask !== undefined &&
+            !hasDockedAsk ? null : message.tone === "error" ? (
               <Text tone="critical">{message.body}</Text>
             ) : (
-              <SpaceThreadMessageBody message={message} />
+              <SpaceThreadMessageBody
+                message={message}
+                attachments={sourceMessage.attachments}
+                onOpenAttachment={onOpenAttachment}
+              />
             )}
             {reported.length > 0 ? (
               <SpaceThreadDelegations delegations={reported} />
@@ -2678,6 +3033,7 @@ const SpaceFoldersBody = ({
   readonly prewarming: ReturnType<typeof useFolderPrewarming>
 }) => {
   const [selected, setSelected] = useState<string>()
+  const [syncingFolderId, setSyncingFolderId] = useState<string>()
   const [filter, setFilter] = useState("")
   const reveal = useAction(RevealPathAction)
   const [seenReveal, setSeenReveal] = useState(reveal.state.latest)
@@ -2716,9 +3072,13 @@ const SpaceFoldersBody = ({
       />
     )
   const opened = folders.find((folder) => folder.id === selected)
-  const openedFolder = accountFolders.find(
+  const openedAccountFolder = accountFolders.find(
     (folder) => folder.folderId === opened?.id,
-  )?.localFolder
+  )
+  const syncingFolder = accountFolders.find(
+    (folder) => folder.folderId === syncingFolderId,
+  )
+  const openedFolder = openedAccountFolder?.localFolder
   const openedSpaceFolder =
     opened !== undefined &&
     opened.handle === "folder" &&
@@ -2824,8 +3184,69 @@ const SpaceFoldersBody = ({
             />
           </SettingsGroup>
         )}
-        {opened === undefined || openedPrewarm === undefined ? null : (
-          <SettingsGroup label="Virtual machines" plain>
+        {openedAccountFolder === undefined ||
+        openedAccountFolder.preparation !== undefined ? null : (
+          <SettingsGroup label="Sync" plain>
+            <SettingsRow
+              title="Sync settings"
+              description={folderSyncModeSummary(openedAccountFolder)}
+              control={{ kind: "navigate" }}
+              onPress={() => {
+                setSelected(undefined)
+                setSyncingFolderId(openedAccountFolder.folderId)
+              }}
+            />
+          </SettingsGroup>
+        )}
+        {opened === undefined ? null : opened.prewarmPlaces !== undefined ? (
+          opened.prewarmPlaces.length === 0 ? null : (
+            <SettingsGroup label="Prewarm" plain>
+              {opened.prewarmPlaces.map((place) => {
+                const choiceKey = `${opened.id}\u0000${place.placeId}\u0000${place.computerId}`
+                const checked = prewarmChosen.get(choiceKey) ?? place.prewarm
+                const description =
+                  place.confinement === "unconfined"
+                    ? `Runs .outer/prewarm.sh unconfined on ${place.computerName}`
+                    : place.confinement === "kernel_confined"
+                      ? `Runs .outer/prewarm.sh sandboxed on ${place.computerName}`
+                      : `Prewarms in spare VMs on ${place.computerName}`
+                return (
+                  <SettingsRow
+                    key={`${place.placeId}@${place.computerId}`}
+                    title={place.displayName}
+                    description={description}
+                    control={{
+                      kind: "switch",
+                      checked,
+                      disabled:
+                        prewarming.state.active.length > 0 ||
+                        prewarming.state.queued.length > 0,
+                      onChange: (on) => {
+                        setPrewarmChosen(
+                          new Map(prewarmChosen).set(choiceKey, on),
+                        )
+                        prewarming.execute({
+                          space,
+                          operation: {
+                            kind: "configure_folder_prewarm",
+                            folderId: opened.id,
+                            placeId: place.placeId,
+                            computer: place.computerId,
+                            prewarm: on,
+                          },
+                        })
+                      },
+                    }}
+                  />
+                )
+              })}
+              {prewarmFailure === undefined ? null : (
+                <p role="alert">{prewarmFailure}</p>
+              )}
+            </SettingsGroup>
+          )
+        ) : openedPrewarm === undefined ? null : (
+          <SettingsGroup label="Prewarm" plain>
             <SettingsRow
               title="Prewarm"
               description="Copies it into this space's VMs before tasks start"
@@ -2854,6 +3275,15 @@ const SpaceFoldersBody = ({
           </SettingsGroup>
         )}
       </Sheet>
+      {syncingFolder === undefined ? null : (
+        <OuterFolderSyncDialog
+          key={syncingFolder.folderId}
+          folder={syncingFolder}
+          revealLabel={revealLabel}
+          onRevealPath={(path) => reveal.execute({ path })}
+          onClose={() => setSyncingFolderId(undefined)}
+        />
+      )}
     </>
   )
 }

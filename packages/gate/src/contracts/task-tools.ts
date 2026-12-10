@@ -404,6 +404,12 @@ const TaskPortNumberSchema = Schema.Int.check(
   Schema.isBetween({ minimum: 1, maximum: 65_535 }),
 )
 
+export const TASK_PORT_WAIT_SECONDS_MAX = 300
+
+const TaskPortWaitSecondsSchema = Schema.Finite.check(
+  Schema.isBetween({ minimum: 0, maximum: TASK_PORT_WAIT_SECONDS_MAX }),
+)
+
 export const TaskPortSchema = Schema.Struct({
   port: TaskPortNumberSchema.annotate({
     description: "The port the server listens on inside its place.",
@@ -553,6 +559,10 @@ export const UpdateTaskInputSchema = Schema.Struct({
       'message: "sender" sends text as the own turn of the sender of the delivery your trigger Attempt started with, as they wrote it, to a Task that runs as that sender. Only a trigger Attempt may, and only for a sender who is an identity the Task\'s author linked.',
   }),
   whenBusy: Schema.optional(TaskWhenBusySchema),
+  interrupt: Schema.optional(Schema.Boolean).annotate({
+    description:
+      "message: true stops a running Attempt of another Task before delivering this message so it starts a fresh Attempt with the message right away instead of waiting for an in-flight command or tool call to finish. Use when a running Task is stuck in a long command or dead wait that a normal steer cannot interrupt.",
+  }),
   rebase: Schema.optional(Schema.Boolean).annotate({
     description:
       "message: true asks a Task below you whose changes clash with its Folder to pull, with text as the precise note: it pulls the Folder's newer work into its working copy, settles what clashes and merges again; nothing of its work is thrown away.",
@@ -573,6 +583,10 @@ export const UpdateTaskInputSchema = Schema.Struct({
     description:
       "open_port and close_port: the place the server runs in, by name; the task's place in use when omitted.",
   }),
+  waitSeconds: Schema.optional(TaskPortWaitSecondsSchema).annotate({
+    description:
+      "open_port: seconds to wait (up to 300) for the port to start listening; returns immediately once something listens or if the target Task stops, fails or ends, so you never have to poll a port in a shell command.",
+  }),
   answer: Schema.optional(GatewayRecordSchema).annotate({
     description:
       'settle a question task. A question a Task below you asked upward: answer it yourself with {"values": {<field id>: <value>}}, where a choice\'s value is a list of its option ids and a text\'s value is a string. A question the person was asked: the answer they gave in their message; if several questions fit, ask which one is meant. An approval or a drafted change the person was asked, when their own message tells you to answer it: with personMessage, an approval as {"optionId": <one of its options>}, a drafted change as {"values": {<form field id>: <value>}} with only the fields they asked to change ({} submits it as drafted); Outer applies it as the person.',
@@ -580,6 +594,10 @@ export const UpdateTaskInputSchema = Schema.Struct({
   personMessage: Schema.optional(NonEmptyStringSchema).annotate({
     description:
       "settle with answer: the Message id of the person's own message, sent after the card, that tells you to answer it so, needed for an approval or a drafted change. Never for a message you read elsewhere.",
+  }),
+  discard: Schema.optional(Schema.Boolean).annotate({
+    description:
+      "settle: true drops any unmerged folder changes on the branch instead of refusing to settle, so you do not have to restore a copy that settlement is about to delete (for example after merging only a subset of files or making scratch edits). Still refuses while a merge waits to land.",
   }),
 }).annotate({ identifier: "UpdateTaskInput" })
 export type UpdateTaskInput = Schema.Schema.Type<typeof UpdateTaskInputSchema>

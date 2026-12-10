@@ -318,6 +318,7 @@ export const dialLead = (input: {
       return yield* new LeadLinkClosed({
         message: `${pair.peer.displayName} did not answer the hello with a welcome.`,
       })
+    yield* peerDial.heardOnLink(pair)
     const answer = welcomed.value.answer
     if (answer.outcome !== "welcome")
       return {
@@ -414,6 +415,7 @@ export const dialLead = (input: {
       Effect.gen(function* () {
         const received = yield* Queue.take(frames)
         accounting.heardAt = yield* Clock.currentTimeMillis
+        yield* peerDial.heardOnLink(pair)
         accounting.frames += 1
         const heard = parsed(received)
         if (Option.isNone(heard))

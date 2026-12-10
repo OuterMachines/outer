@@ -900,27 +900,42 @@ const projectSpaceThreadFolders = (input: {
   readonly spaces: ReadonlyArray<SpaceSummary>
   readonly folders: ReadonlyArray<SpaceFolder>
   readonly prewarmed?: ReadonlyArray<string> | undefined
+  readonly prewarmPlaces?:
+    | ReadonlyArray<{
+        readonly folderId: string
+        readonly places: NonNullable<SpaceThreadFolder["prewarmPlaces"]>
+      }>
+    | undefined
   readonly kinds: ReadonlyArray<FolderKindMetadata>
-}): ReadonlyArray<SpaceThreadFolder> =>
-  input.folders.map((folder) => {
+}): ReadonlyArray<SpaceThreadFolder> => {
+  const prewarmPlacesByFolder =
+    input.prewarmPlaces === undefined
+      ? undefined
+      : new Map(
+          input.prewarmPlaces.map((entry) => [entry.folderId, entry.places]),
+        )
+  return input.folders.map((folder) => {
     const kind = input.kinds.find((entry) => entry.kindId === folder.kindId)
     const owner = input.spaces.find((entry) => entry.id === folder.spaceId)
-    return {
+    const places = prewarmPlacesByFolder?.get(folder.folderId)
+    const projected: Types.Mutable<SpaceThreadFolder> = {
       id: folder.folderId,
       name: folder.displayName,
       handle: folder.mentionHandle,
       kind: kind?.displayName ?? folder.kindId,
       family: folder.family,
-      ...(folder.spaceId === input.space.id
-        ? folder.role === null
-          ? {}
-          : { ownFolder: true as const }
-        : { sharedFrom: owner === undefined ? null : spaceThreadName(owner) }),
-      ...(input.prewarmed === undefined
-        ? {}
-        : { prewarm: input.prewarmed.includes(folder.folderId) }),
     }
+    if (folder.spaceId === input.space.id) {
+      if (folder.role !== null) projected.ownFolder = true
+    } else {
+      projected.sharedFrom = owner === undefined ? null : spaceThreadName(owner)
+    }
+    if (input.prewarmed !== undefined)
+      projected.prewarm = input.prewarmed.includes(folder.folderId)
+    if (places !== undefined) projected.prewarmPlaces = places
+    return projected
   })
+}
 
 export const projectSpaceThreadApps = (
   snapshot: ProductPluginLifecycleSnapshot,
@@ -2722,6 +2737,7 @@ const conversationMessages = (
         previews,
       ),
     }
+    if (item.request !== null) message.requestTaskId = item.request
     const links = messageLinks(item.entryRef.evidenceId, item.links, previews)
     if (links.length > 0) message.links = links
     return message
@@ -7077,6 +7093,7 @@ export const makeSpaceThreadGatewayCommand = (input: {
             spaces,
             folders: listed.folders,
             prewarmed: listed.prewarmed,
+            prewarmPlaces: listed.prewarmPlaces,
             kinds: Option.match(kinds, {
               onNone: () => [],
               onSome: (result) => result.kinds.map((entry) => entry.metadata),

@@ -158,6 +158,8 @@ export type PeerDialLimits =
   | { readonly whileAnswering: PeerCallWatch }
 
 const ROUTE_ANSWERS_WITHIN_AT_LEAST_MILLIS = 2_000
+const ROUTE_SILENT_CHECK_AFTER_MILLIS = 1_000
+const ROUTE_SILENT_CHECK_WITHIN_MILLIS = 2_000
 export const PEER_ROUTE_CHECK_PATH = "/gateway/v1/computers/pair/info"
 
 export function peerUnreachableInCause(cause: unknown) {
@@ -487,6 +489,7 @@ function makePeerDialIgnoringProbation(): Omit<PeerDialApi, "attemptToLead"> {
     string,
     { readonly since: number; readonly count: number }
   >()
+  const unreachableByCutOff = new Set<string>()
   let hooks: PeerStandingHooks | null = null
   let readinessListener: PeerReadinessListener | null = null
   const readinessMoved = (computerId: string) =>
@@ -513,6 +516,7 @@ function makePeerDialIgnoringProbation(): Omit<PeerDialApi, "attemptToLead"> {
       pairComputers.set(pair.pairId, pair.peer.computerId)
       heard.set(pair.pairId, now)
       cutOffs.delete(pair.pairId)
+      unreachableByCutOff.delete(pair.pairId)
       if (status !== 401) {
         const notReady = notReadyAfter(prior.notReady, readiness, now)
         standings.set(pair.pairId, {
@@ -711,6 +715,7 @@ function makePeerDialIgnoringProbation(): Omit<PeerDialApi, "attemptToLead"> {
             ? `This computer could not open a connection to ${name} at ${listed}. A firewall on ${name} or on the network between the two computers can cause that.`
             : `${name} could not be reached at any of its addresses: ${listed}.`
       const now = yield* Clock.currentTimeMillis
+      unreachableByCutOff.delete(pair.pairId)
       yield* markUnreachable(pair, message, now, now)
       return new PeerUnreachable({
         message,
@@ -757,6 +762,8 @@ function makePeerDialIgnoringProbation(): Omit<PeerDialApi, "attemptToLead"> {
       const count = (prior?.count ?? 0) + 1
       cutOffs.set(pair.pairId, { since, count })
       if (count < UNANSWERED_CUT_OFFS || now - since < UNANSWERED_FOR_MS) return
+      if (standingOf(pair.pairId).unreachableSince === null)
+        unreachableByCutOff.add(pair.pairId)
       yield* markUnreachable(
         pair,
         `${pair.peer.displayName} has not answered this computer for ${Math.round((now - since) / 1000)} seconds.`,
@@ -843,6 +850,42 @@ function makePeerDialIgnoringProbation(): Omit<PeerDialApi, "attemptToLead"> {
           Effect.orElseSucceed(() => false),
         )
       }
+      const isRouteCheck = (outgoing: HttpClientRequest.HttpClientRequest) =>
+        URL.canParse(outgoing.url) &&
+        new URL(outgoing.url).pathname === PEER_ROUTE_CHECK_PATH
+      const overUnlessRouteSilent = (
+        target: PeerTarget,
+        outgoing: HttpClientRequest.HttpClientRequest,
+      ) =>
+        isRouteCheck(outgoing)
+          ? answeredWithin(
+              Duration.millis(
+                ROUTE_SILENT_CHECK_AFTER_MILLIS +
+                  ROUTE_SILENT_CHECK_WITHIN_MILLIS,
+              ),
+              outgoing,
+              over(target, outgoing),
+            )
+          : Effect.raceFirst(
+              over(target, outgoing),
+              Effect.sleep(
+                Duration.millis(ROUTE_SILENT_CHECK_AFTER_MILLIS),
+              ).pipe(
+                Effect.andThen(
+                  routeAnswers(target, ROUTE_SILENT_CHECK_WITHIN_MILLIS),
+                ),
+                Effect.flatMap((ok) =>
+                  ok
+                    ? Effect.never
+                    : Effect.fail(
+                        unansweredRoute(
+                          outgoing,
+                          `no answer within ${Math.round((ROUTE_SILENT_CHECK_AFTER_MILLIS + ROUTE_SILENT_CHECK_WITHIN_MILLIS) / 1000)}s`,
+                        ),
+                      ),
+                ),
+              ),
+            )
       const watched = (
         watch: PeerCallWatch,
         target: PeerTarget,
@@ -892,7 +935,9 @@ function makePeerDialIgnoringProbation(): Omit<PeerDialApi, "attemptToLead"> {
         const startedAt = yield* Clock.currentTimeMillis
         const outcome = yield* (
           limits === undefined
-            ? over(target, outgoing)
+            ? index < targets.length - 1
+              ? overUnlessRouteSilent(target, outgoing)
+              : over(target, outgoing)
             : "eachRouteWithin" in limits
               ? answeredWithin(
                   limits.eachRouteWithin,
@@ -999,22 +1044,72 @@ function makePeerDialIgnoringProbation(): Omit<PeerDialApi, "attemptToLead"> {
         )
         const tried: Array<Tried> = []
         let declined = 0
-        for (const target of targets) {
-          const outcome = yield* http
-            .execute(
-              HttpClientRequest.setUrl(
-                request,
-                peerTargetUrl(target.origin, request.url),
-              ),
-            )
-            .pipe(
-              Effect.provideService(FetchHttpClient.RequestInit, {
-                ...init,
-                redirect: "manual",
-                ...peerConnectOptions(target),
-              }),
-              Effect.result,
-            )
+        const over = (
+          target: PeerTarget,
+          outgoing: HttpClientRequest.HttpClientRequest,
+        ) =>
+          http.execute(outgoing).pipe(
+            Effect.provideService(FetchHttpClient.RequestInit, {
+              ...init,
+              redirect: "manual",
+              ...peerConnectOptions(target),
+            }),
+          )
+        const routeAnswers = (target: PeerTarget, withinMillis: number) => {
+          const check = HttpClientRequest.get(
+            peerTargetUrl(target.origin, PEER_ROUTE_CHECK_PATH),
+          )
+          return answeredWithin(
+            Duration.millis(withinMillis),
+            check,
+            over(target, check),
+          ).pipe(
+            Effect.flatMap((answer) => answer.text),
+            Effect.as(true),
+            Effect.orElseSucceed(() => false),
+          )
+        }
+        for (const [index, target] of targets.entries()) {
+          const outgoing = HttpClientRequest.setUrl(
+            request,
+            peerTargetUrl(target.origin, request.url),
+          )
+          const isRouteCheck =
+            URL.canParse(outgoing.url) &&
+            new URL(outgoing.url).pathname === PEER_ROUTE_CHECK_PATH
+          const dialed =
+            index < targets.length - 1
+              ? isRouteCheck
+                ? answeredWithin(
+                    Duration.millis(
+                      ROUTE_SILENT_CHECK_AFTER_MILLIS +
+                        ROUTE_SILENT_CHECK_WITHIN_MILLIS,
+                    ),
+                    outgoing,
+                    over(target, outgoing),
+                  )
+                : Effect.raceFirst(
+                    over(target, outgoing),
+                    Effect.sleep(
+                      Duration.millis(ROUTE_SILENT_CHECK_AFTER_MILLIS),
+                    ).pipe(
+                      Effect.andThen(
+                        routeAnswers(target, ROUTE_SILENT_CHECK_WITHIN_MILLIS),
+                      ),
+                      Effect.flatMap((ok) =>
+                        ok
+                          ? Effect.never
+                          : Effect.fail(
+                              unansweredRoute(
+                                outgoing,
+                                `no answer within ${Math.round((ROUTE_SILENT_CHECK_AFTER_MILLIS + ROUTE_SILENT_CHECK_WITHIN_MILLIS) / 1000)}s`,
+                              ),
+                            ),
+                      ),
+                    ),
+                  )
+              : over(target, outgoing)
+          const outcome = yield* dialed.pipe(Effect.result)
           if (outcome._tag === "Success") {
             const accepted = yield* accept(outcome.success)
             if (Option.isSome(accepted)) {
@@ -1150,12 +1245,23 @@ function makePeerDialIgnoringProbation(): Omit<PeerDialApi, "attemptToLead"> {
           null,
         ),
     heardOnLink: (pair) =>
-      Clock.currentTimeMillis.pipe(
-        Effect.map((now) => {
-          heard.set(pair.pairId, now)
-          cutOffs.delete(pair.pairId)
-        }),
-      ),
+      Effect.gen(function* () {
+        const now = yield* Clock.currentTimeMillis
+        heard.set(pair.pairId, now)
+        cutOffs.delete(pair.pairId)
+        if (!unreachableByCutOff.delete(pair.pairId)) return
+        const prior = standingOf(pair.pairId)
+        if (prior.unreachableSince === null) return
+        standings.set(pair.pairId, {
+          ...prior,
+          unreachableSince: null,
+          unreachableMessage: null,
+        })
+        const computerId = pairComputers.get(pair.pairId)
+        if (computerId !== undefined) yield* readinessMoved(computerId)
+        if (prior.refusedSince === null && hooks !== null)
+          yield* hooks.recognized(pair.pairId)
+      }),
     refusing: (computerId) =>
       [...pairComputers].some(
         ([pairId, peerComputerId]) =>

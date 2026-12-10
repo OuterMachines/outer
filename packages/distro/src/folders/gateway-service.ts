@@ -1,3 +1,4 @@
+import { TaskPlaceAuthority } from "#outer/execution-host/task-place"
 import { prewarmListedFor } from "#outer/folders/prewarm"
 import {
   SpaceFolderError,
@@ -21,6 +22,7 @@ const spaceFolderGatewayServiceWithDependenciesLayer = Layer.effect(
       TaskCommandService.use((commands) =>
         Effect.gen(function* () {
           const database = yield* SqliteGatewayDatabase
+          const places = yield* Effect.serviceOption(TaskPlaceAuthority)
           return SpaceFolderService.of({
             bindTask: repository.bindTask,
             get: repository.get,
@@ -45,13 +47,22 @@ const spaceFolderGatewayServiceWithDependenciesLayer = Layer.effect(
                     database,
                     reads: repository,
                     files: runtime,
+                    places: Option.getOrUndefined(places),
                     actor,
                     spaceId: input.spaceId,
                   }).pipe(
                     Effect.map((prewarmed) =>
                       Option.match(prewarmed, {
                         onNone: () => ({ folders }),
-                        onSome: (on) => ({ folders, prewarmed: [...on] }),
+                        onSome: (listedPrewarm) => ({
+                          folders,
+                          prewarmed: [...listedPrewarm.prewarmed],
+                          ...(listedPrewarm.prewarmPlaces === undefined
+                            ? {}
+                            : {
+                                prewarmPlaces: [...listedPrewarm.prewarmPlaces],
+                              }),
+                        }),
                       }),
                     ),
                     Effect.catch((cause) =>

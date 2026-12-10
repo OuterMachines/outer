@@ -83,6 +83,10 @@ export const styles = stylex.create({
     width: "max-content",
     maxWidth: "88%",
   },
+  unifiedBubbleWrap: {
+    width: "min(620px, 100%)",
+    maxWidth: "min(620px, 100%)",
+  },
   bubblelessWrap: { width: "100%" },
   inlineBubbleWrap: { maxWidth: "100%" },
   inlineMessage: {
@@ -432,6 +436,32 @@ export const styles = stylex.create({
     borderRadius: 16,
     backgroundColor: t.incomingBubble,
     boxShadow: `inset 0 1px 0 color-mix(in srgb, ${t.foregroundBase} 4%, transparent)`,
+  },
+  unifiedContent: {
+    paddingBlock: 0,
+    paddingInline: 0,
+    gap: 0,
+    borderRadius: 16,
+  },
+  unifiedBody: {
+    display: "flex",
+    flexDirection: "column",
+    gap: 12,
+    minWidth: 0,
+    paddingBlock: 14,
+    paddingInline: 16,
+  },
+  dockedFooter: {
+    display: "flex",
+    flexDirection: "column",
+    gap: 8,
+    minWidth: 0,
+    paddingTop: 10,
+    paddingBottom: 10,
+    paddingInline: 8,
+    borderTopWidth: 1,
+    borderTopStyle: "solid",
+    borderTopColor: `color-mix(in srgb, ${t.foregroundBase} 8%, transparent)`,
   },
   singleLineContent: { borderRadius: 999 },
   outgoingContent: {

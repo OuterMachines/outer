@@ -7,7 +7,10 @@ import {
   SpacePlaceAttachmentSchema,
   SpacePlacesSchema,
 } from "@outer/gate/contracts/space-places"
-import { TaskPlaceRequestEntrySchema } from "@outer/gate/contracts/place"
+import {
+  PlaceIdSchema,
+  TaskPlaceRequestEntrySchema,
+} from "@outer/gate/contracts/place"
 import { ManagerComputersSchema } from "@outer/gate/contracts/manager-computers"
 import { FolderInstructionsMaxBytesSchema } from "@outer/gate/contracts/folder-instructions"
 import { SpaceFolderIdSchema } from "@outer/gate/contracts/space-folders"
@@ -19,6 +22,7 @@ import {
 import { PersonalRootTreeProjectionSchema } from "@outer/gate/contracts/space-refs"
 import { SpaceSharedRoomSummarySchema } from "@outer/gate/contracts/shared-spaces"
 import { OwnerPrincipalRefSchema } from "@outer/gate/contracts/owner-principal"
+import { ComputerIdSchema } from "@outer/gate/contracts/computer-identity"
 import { ContextIdentityRefSchema } from "@outer/gate/contracts/context-identity"
 import {
   type RetentionDeleteSpaceInput,
@@ -309,6 +313,8 @@ export const SpaceModuleFolderPrewarmSetMutationSchema = Schema.Struct({
   type: Schema.Literal("folders.prewarm.set"),
   folderId: SpaceFolderIdSchema,
   prewarm: Schema.NullOr(Schema.Boolean),
+  placeId: Schema.optional(PlaceIdSchema),
+  computer: Schema.optional(ComputerIdSchema),
 })
 
 export const SpaceModuleFolderInstructionsSetMutationSchema = Schema.Struct({

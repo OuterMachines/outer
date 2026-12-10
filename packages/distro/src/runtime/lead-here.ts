@@ -23,6 +23,7 @@ import {
   ComputerKeyService,
 } from "#outer/computers/computer-key"
 import { OuterComputerPairingRepository } from "#outer/computers/pairing-repository"
+import { PeerDial } from "#outer/fleet/peer-dial"
 import { CollectiveContextPersistenceRepository } from "#outer/database/collective-context-repository"
 import {
   orderContextIdentityMembers,
@@ -196,6 +197,7 @@ export const leadCallersHereLayer = Layer.effect(
   LeadCallersHere,
   Effect.gen(function* () {
     const pairings = yield* OuterComputerPairingRepository
+    const peerDial = yield* PeerDial
     const context =
       yield* Effect.context<
         Effect.Services<ReturnType<typeof checkedComputerProof>>
@@ -244,6 +246,8 @@ export const leadCallersHereLayer = Layer.effect(
           ),
           Effect.orElseSucceed(() => false),
         ),
+      heard: (computerPairId) =>
+        peerDial.heardOnLink({ pairId: computerPairId }),
     })
   }),
 )

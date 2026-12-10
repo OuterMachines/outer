@@ -8,6 +8,8 @@ import { IconFrame } from "#icons/icon-frame/icon-frame"
 import type { IconProps, UiIconName } from "#icons/types"
 import { styles as m0 } from "#components/popup-menu/popup-menu.stylex"
 import { styles as menu } from "#internal/presentation/menu.stylex"
+import { styles as bubble } from "#internal/presentation/outgoing-bubble.stylex"
+import { useInOutgoingBubble } from "#internal/presentation/outgoing-bubble"
 import { useHoverCard } from "@astryxdesign/core/HoverCard"
 import { usePopover } from "@astryxdesign/core/Popover"
 import { followIndicatorMotion } from "#internal/indicator-motion"
@@ -671,6 +673,7 @@ export function TaskChip({
   readonly variant?: "chip" | "row" | "continued-row" | "loose-row"
 }) {
   const row = variant !== "chip"
+  const inOutgoingBubble = useInOutgoingBubble()
   const [pressed, setPressed] = useState(false)
   const focusLeftWithWindow = useRef(false)
   const hoverCard = useHoverCard({
@@ -691,6 +694,7 @@ export function TaskChip({
           row ? s0.row : s0.chip,
           !row && p0.glassChip,
           !row && p0.glassPressable,
+          !row && inOutgoingBubble && bubble.chip,
           variant === "loose-row" && s0.rowLoose,
         )}
         type="button"
@@ -772,6 +776,9 @@ export function TaskChip({
         ? null
         : hoverCard.renderHoverCard(preview, {
             xstyle: [m0.popover, menu.surface, s0.previewPopover],
+            className: inOutgoingBubble
+              ? stylex.props(bubble.layer).className
+              : undefined,
           })}
     </>
   )
@@ -846,6 +853,7 @@ export function ReferenceChip({
     label: name,
     isEnabled: preview !== undefined,
   })
+  const inOutgoingBubble = useInOutgoingBubble()
   const content = (
     <>
       <span {...stylex.props(s0.chipMark)}>
@@ -875,6 +883,8 @@ export function ReferenceChip({
             s0.chip,
             s0.chipStatic,
             p0.glassChip,
+            inOutgoingBubble && bubble.chip,
+            inOutgoingBubble && bubble.staticChip,
             tone === "subtle" && s0.chipSubtle,
           )}
         >
@@ -888,6 +898,7 @@ export function ReferenceChip({
           {...stylex.props(
             s0.chip,
             p0.glassChip,
+            inOutgoingBubble && bubble.chip,
             tone === "subtle" && s0.chipSubtle,
           )}
         >
@@ -903,6 +914,9 @@ export function ReferenceChip({
               s0.previewPopover,
               s0.referencePopover,
             ],
+            className: inOutgoingBubble
+              ? stylex.props(bubble.layer).className
+              : undefined,
           })}
     </>
   )
@@ -919,6 +933,7 @@ export function SpaceChip({
   readonly color?: string
   readonly onOpen?: () => void
 }) {
+  const inOutgoingBubble = useInOutgoingBubble()
   const content = (
     <>
       <span {...stylex.props(s0.chipMark)}>
@@ -932,12 +947,26 @@ export function SpaceChip({
     </>
   )
   return onOpen === undefined ? (
-    <span {...stylex.props(s0.chip, s0.chipStatic, p0.glassChip)} title={name}>
+    <span
+      {...stylex.props(
+        s0.chip,
+        s0.chipStatic,
+        p0.glassChip,
+        inOutgoingBubble && bubble.chip,
+        inOutgoingBubble && bubble.staticChip,
+      )}
+      title={name}
+    >
       {content}
     </span>
   ) : (
     <button
-      {...stylex.props(s0.chip, p0.glassChip, p0.glassPressable)}
+      {...stylex.props(
+        s0.chip,
+        p0.glassChip,
+        p0.glassPressable,
+        inOutgoingBubble && bubble.chip,
+      )}
       type="button"
       aria-label={`Open ${name}`}
       title={name}

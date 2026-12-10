@@ -391,6 +391,41 @@
         }
       ]
     },
+    "folderPrewarmPlaces": {
+      "anyOf": [
+        {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "folderId": {
+                "type": "string"
+              },
+              "placeId": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$"
+              },
+              "computer": {
+                "type": "string"
+              },
+              "prewarm": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "folderId",
+              "placeId",
+              "computer",
+              "prewarm"
+            ],
+            "additionalProperties": true
+          }
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "law": {
       "anyOf": [
         {

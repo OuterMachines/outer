@@ -1,0 +1,199 @@
+// Adapted from opencode (MIT). Copyright (c) 2025 opencode. See LICENSE.opencode.
+import { resolveScriptFallbackFace } from "@betteroffice/fonts"
+import type {
+  PositionedTextRun,
+  PresentationHandle,
+  SlideDisplayList,
+  SlidePrimitive,
+} from "@betteroffice/pptx"
+import { loadFace, presentationFace } from "#internal/office-preview/fonts"
+import type {
+  DeckText,
+  FallbackScript,
+  FontStyle,
+} from "#internal/office-preview/slide-text"
+
+type Want =
+  | { readonly family: string; readonly script?: undefined }
+  | { readonly script: FallbackScript; readonly family?: undefined }
+
+type Face = {
+  readonly want: Want
+  readonly style: FontStyle
+  readonly css: string
+}
+
+export function slideFonts(deck: PresentationHandle, fonts: FontFaceSet) {
+  const faces = new Map<number, Face>()
+  const names = new Map<string, string>()
+  const registered = new Set<string>()
+  const loads = new Map<string, Promise<void>>()
+  const settled = new Set<string>()
+
+  const prepare = async (want: Want, requested: FontStyle) => {
+    const source = want.script
+      ? resolveScriptFallbackFace(want.script, requested.bold, requested.italic)
+      : presentationFace(want.family, requested.bold, requested.italic)
+
+    if (!source) return undefined
+
+    const style = {
+      bold: requested.bold && source.weight === 700,
+      italic: requested.italic && source.style === "italic",
+    }
+    const css = names.get(wantKey(want)) ?? `slide-${String(names.size)}`
+    const key = faceKey(want, style)
+    names.set(wantKey(want), css)
+
+    if (registered.has(key)) return undefined
+
+    const buffer = await loadFace(source).catch(() => undefined)
+    if (!buffer) return undefined
+
+    const browser = await new FontFace(css, buffer, {
+      weight: style.bold ? "700" : "400",
+      style: style.italic ? "italic" : "normal",
+    })
+      .load()
+      .catch(() => undefined)
+
+    if (!browser) return undefined
+
+    return () => {
+      if (registered.has(key)) return
+      registered.add(key)
+      fonts.add(browser)
+      const face = {
+        family: want.script ? css : want.family,
+        ...style,
+        bytes: new Uint8Array(buffer),
+      }
+      faces.set(
+        want.script ? deck.registerFallbackFont(face) : deck.registerFont(face),
+        { want, style, css },
+      )
+    }
+  }
+
+  const request = (want: Want, style: FontStyle) => {
+    const key = faceKey(want, style)
+    const existing = loads.get(key)
+    if (existing) return existing
+
+    const load = prepare(want, style).then((register) => {
+      register?.()
+      settled.add(key)
+    })
+    loads.set(key, load)
+    return load
+  }
+
+  const missing = (primitives: ReadonlyArray<SlidePrimitive>) =>
+    textRuns(primitives).flatMap((run) => {
+      const face = faces.get(run.fontId)
+      const style = { bold: run.bold, italic: run.italic }
+      if (
+        !face ||
+        sameStyle(face.style, style) ||
+        settled.has(faceKey(face.want, style))
+      ) {
+        return []
+      }
+      return [{ want: face.want, style }]
+    })
+
+  const rename = (primitive: SlidePrimitive): SlidePrimitive => {
+    if (primitive.kind === "textBox") {
+      return {
+        ...primitive,
+        lines: primitive.lines.map((line) => ({
+          ...line,
+          runs: line.runs.map((run) => ({
+            ...run,
+            fontFamily: faces.get(run.fontId)?.css ?? run.fontFamily,
+            glyphs: run.glyphs.some((glyph) => glyph.glyphId === 0)
+              ? []
+              : run.glyphs,
+          })),
+        })),
+      }
+    }
+    if (primitive.kind === "table" || primitive.kind === "chart") {
+      return { ...primitive, primitives: primitive.primitives.map(rename) }
+    }
+    return primitive
+  }
+
+  return {
+    load: async (text: DeckText) => {
+      const regular = { bold: false, italic: false }
+      const families =
+        text.families.length > 0
+          ? text.families
+          : [{ name: "Calibri", styles: [regular] }]
+
+      const wants: Array<{ want: Want; style: FontStyle }> = [
+        ...families.flatMap((family) =>
+          family.styles.map((style) => ({
+            want: { family: family.name },
+            style,
+          })),
+        ),
+        ...text.scripts.map((script) => ({ want: { script }, style: regular })),
+      ]
+
+      const registers = await Promise.all(
+        wants.map((entry) => prepare(entry.want, entry.style)),
+      )
+      for (const register of registers) register?.()
+      for (const entry of wants) {
+        const key = faceKey(entry.want, entry.style)
+        loads.set(key, Promise.resolve())
+        settled.add(key)
+      }
+    },
+
+    layout: async (index: number) => {
+      const settle = async (rounds: number): Promise<SlideDisplayList> => {
+        const frame = deck.layoutSlide(index)
+        const wanted = rounds === 0 ? [] : missing(frame.primitives)
+        if (wanted.length === 0) {
+          return { ...frame, primitives: frame.primitives.map(rename) }
+        }
+        await Promise.all(
+          wanted.map((entry) => request(entry.want, entry.style)),
+        )
+        return settle(rounds - 1)
+      }
+      return settle(2)
+    },
+  }
+}
+
+function textRuns(
+  primitives: ReadonlyArray<SlidePrimitive>,
+): Array<PositionedTextRun> {
+  return primitives.flatMap((primitive) => {
+    if (primitive.kind === "textBox") {
+      return primitive.lines.flatMap((line) => line.runs)
+    }
+    if (primitive.kind === "table" || primitive.kind === "chart") {
+      return textRuns(primitive.primitives)
+    }
+    return []
+  })
+}
+
+function wantKey(want: Want): string {
+  return want.script
+    ? `script:${want.script}`
+    : `family:${want.family.toLowerCase()}`
+}
+
+function faceKey(want: Want, style: FontStyle): string {
+  return `${wantKey(want)}|${String(style.bold)}|${String(style.italic)}`
+}
+
+function sameStyle(left: FontStyle, right: FontStyle): boolean {
+  return left.bold === right.bold && left.italic === right.italic
+}

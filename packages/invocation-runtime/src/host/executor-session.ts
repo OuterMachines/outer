@@ -2898,6 +2898,7 @@ export function makeExecutorSessionHost(deps: {
         ),
         byPerson: steer.byPerson,
         backgroundNotice: steer.backgroundNotice === true,
+        wakeForegroundCommand: steer.wakeForegroundCommand === true,
         files: attached.files,
       })
       if (!taken) return refusalAfterTurn(steer.attemptId)

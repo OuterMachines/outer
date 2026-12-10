@@ -1,15 +1,28 @@
 import type { SqliteGatewayDatabaseService } from "@outer/gate-adapters/sqlite"
-import type { OwnerPrincipalRef } from "@outer/gate/contracts/owner-principal"
+import type { ExecutionConfinementClass } from "@outer/gate/contracts/execution-host"
+import type {
+  ContextIdentityOwnerPrincipalRef,
+  OwnerPrincipalRef,
+} from "@outer/gate/contracts/owner-principal"
+import { placeKey } from "@outer/gate/contracts/place"
 import type {
   SpaceFolder,
   SpaceFolderId,
+  SpaceFolderPrewarmPlace,
+  SpaceFolderPrewarmPlaces,
   SpaceFolderSpaceId,
   SpaceFolderVersion,
 } from "@outer/gate/contracts/space-folders"
+import {
+  computerLabel,
+  type OfferedPlace,
+  placeCannot,
+} from "@outer/gate/contracts/space-places"
 import { desc, eq } from "drizzle-orm"
 import { Effect, Option } from "effect"
 import { outerServerSettings } from "#outer/database/identity-auth-schema"
 import { outerRootFolderScopeRevisions } from "#outer/database/space-folder-schema"
+import type { TaskPlaceAuthorityApi } from "#outer/execution-host/task-place"
 import type { SpaceFolderRepositoryApi } from "#outer/folders/repository"
 import type { SpaceFolderRuntimeServiceApi } from "#outer/folders/service"
 import type {
@@ -51,7 +64,78 @@ export const prewarmCandidatesFrom = <Candidate extends PrewarmCandidate>(
   )
 }
 
-const prewarmChoicesOf = (input: {
+export type FolderPrewarmChoices = {
+  readonly folders: ReadonlyMap<string, boolean>
+  readonly places: ReadonlyMap<string, boolean>
+}
+
+export const prewarmPlaceKey = (
+  folderId: string,
+  placeId: string,
+  computerId: string,
+) => `${folderId}\u0000${placeKey(placeId, computerId)}`
+
+export const prewarmEligiblePlaces = (input: {
+  readonly attached: ReadonlyArray<{
+    readonly placeId: string
+    readonly computer: { readonly computerId: string }
+    readonly ownedBy: ContextIdentityOwnerPrincipalRef | null
+  }>
+  readonly offered: ReadonlyMap<string, OfferedPlace>
+  readonly owner: ContextIdentityOwnerPrincipalRef
+}): ReadonlyArray<OfferedPlace> => {
+  const seen = new Set<string>()
+  const eligible: Array<OfferedPlace> = []
+  for (const attachment of input.attached) {
+    if (
+      attachment.ownedBy !== null &&
+      attachment.ownedBy.contextIdentityId !== input.owner.contextIdentityId
+    )
+      continue
+    const key = placeKey(attachment.placeId, attachment.computer.computerId)
+    if (seen.has(key)) continue
+    const place = input.offered.get(key)
+    if (
+      place === undefined ||
+      placeCannot(place, ["binaries", "commands", "program"]) !== undefined ||
+      (place.owner !== null &&
+        place.owner.contextIdentityId !== input.owner.contextIdentityId)
+    )
+      continue
+    seen.add(key)
+    eligible.push(place)
+  }
+  return eligible
+}
+
+export const prewarmEnabledForPlace = (input: {
+  readonly folderId: string
+  readonly folderDefaultOn: boolean
+  readonly place: {
+    readonly placeId: string
+    readonly computerId: string
+    readonly confinement: ExecutionConfinementClass
+  }
+  readonly choices: FolderPrewarmChoices
+}) => {
+  const placeChoice = input.choices.places.get(
+    prewarmPlaceKey(
+      input.folderId,
+      input.place.placeId,
+      input.place.computerId,
+    ),
+  )
+  if (placeChoice !== undefined) return { on: placeChoice, explicitPlace: true }
+  if (input.place.confinement === "unconfined")
+    return { on: false, explicitPlace: false }
+  const folderChoice = input.choices.folders.get(input.folderId)
+  return {
+    on: folderChoice ?? input.folderDefaultOn,
+    explicitPlace: false,
+  }
+}
+
+export const prewarmChoicesOf = (input: {
   readonly database: SqliteGatewayDatabaseService
   readonly spaceId: string
 }) =>
@@ -62,17 +146,32 @@ const prewarmChoicesOf = (input: {
     mainVersionId: undefined,
   }).pipe(
     Effect.map(
-      (view) =>
-        new Map<string, boolean>(
+      (view): FolderPrewarmChoices => ({
+        folders: new Map<string, boolean>(
           (view.rules.folderPrewarm ?? []).map((setting) => [
             setting.folderId,
             setting.prewarm,
           ]),
         ),
+        places: new Map<string, boolean>(
+          (view.rules.folderPrewarmPlaces ?? []).map((setting) => [
+            prewarmPlaceKey(
+              setting.folderId,
+              setting.placeId,
+              setting.computer,
+            ),
+            setting.prewarm,
+          ]),
+        ),
+      }),
     ),
     Effect.catchIf(
       (cause) => cause.code === "rules_missing",
-      () => Effect.succeed(new Map<string, boolean>()),
+      () =>
+        Effect.succeed<FolderPrewarmChoices>({
+          folders: new Map<string, boolean>(),
+          places: new Map<string, boolean>(),
+        }),
     ),
   )
 
@@ -228,6 +327,23 @@ export const headHoldsPrewarmScript = (input: {
     ),
   )
 
+const folderDefaultPrewarmOn = (input: {
+  readonly reads: Pick<PrewarmReads, "head" | "getVersion">
+  readonly files: PrewarmFiles
+  readonly owner: OwnerPrincipalRef
+  readonly spaceId: string
+  readonly folder: PrewarmCandidate
+}) =>
+  !ownFolderOf(input.spaceId, input.folder)
+    ? Effect.succeed(true)
+    : headHoldsPrewarmScript({
+        reads: input.reads,
+        files: input.files,
+        owner: input.owner,
+        spaceId: input.folder.spaceId,
+        folderId: input.folder.folderId,
+      })
+
 const prewarmedIn = (input: {
   readonly database: SqliteGatewayDatabaseService
   readonly reads: Pick<PrewarmReads, "head" | "getVersion">
@@ -235,21 +351,40 @@ const prewarmedIn = (input: {
   readonly owner: OwnerPrincipalRef
   readonly spaceId: string
   readonly folders: ReadonlyArray<PrewarmCandidate>
+  readonly place?:
+    | {
+        readonly placeId: string
+        readonly computerId: string
+        readonly confinement: ExecutionConfinementClass
+      }
+    | undefined
 }) =>
   Effect.gen(function* () {
     const choices = yield* prewarmChoicesOf(input)
-    const chosen = yield* Effect.filter(input.folders, (folder) => {
-      const choice = choices.get(folder.folderId)
-      if (choice !== undefined) return Effect.succeed(choice)
-      if (!ownFolderOf(input.spaceId, folder)) return Effect.succeed(true)
-      return headHoldsPrewarmScript({
-        reads: input.reads,
-        files: input.files,
-        owner: input.owner,
-        spaceId: folder.spaceId,
-        folderId: folder.folderId,
-      })
-    })
+    const chosen = yield* Effect.filter(input.folders, (folder) =>
+      Effect.gen(function* () {
+        if (input.place !== undefined) {
+          const placeChoice = choices.places.get(
+            prewarmPlaceKey(
+              folder.folderId,
+              input.place.placeId,
+              input.place.computerId,
+            ),
+          )
+          if (placeChoice !== undefined) return placeChoice
+          if (input.place.confinement === "unconfined") return false
+        }
+        const choice = choices.folders.get(folder.folderId)
+        if (choice !== undefined) return choice
+        return yield* folderDefaultPrewarmOn({
+          reads: input.reads,
+          files: input.files,
+          owner: input.owner,
+          spaceId: input.spaceId,
+          folder,
+        })
+      }),
+    )
     return chosen.map((folder) => folder.folderId).sort()
   })
 
@@ -269,6 +404,30 @@ const hostedBy = (input: {
       ),
     )
 
+export const ownerPrewarmGrantedFolders = (input: {
+  readonly database: SqliteGatewayDatabaseService
+  readonly reads: PrewarmReads
+  readonly owner: OwnerPrincipalRef
+  readonly spaceId: SpaceFolderSpaceId
+}) =>
+  Effect.gen(function* () {
+    if (!(yield* hostedBy(input))) return []
+    const candidates = prewarmCandidatesFrom(
+      input.spaceId,
+      yield* input.reads.list(input.owner, { spaceId: input.spaceId }),
+      yield* input.reads.listAttached(input.owner, input.spaceId),
+    )
+    return yield* Effect.filter(candidates, (folder) =>
+      input.reads.assertFetchAuthorized(input.owner, folder.folderId).pipe(
+        Effect.as(true),
+        Effect.catchIf(
+          (error) => error.code !== "provider_unavailable",
+          () => Effect.succeed(false),
+        ),
+      ),
+    )
+  })
+
 type OwnerPrewarm = {
   readonly folderIds: ReadonlyArray<SpaceFolderId>
   readonly ownFolders: ReadonlyArray<SpaceFolderId>
@@ -280,24 +439,18 @@ export const ownerPrewarmOf = (input: {
   readonly files: PrewarmFiles
   readonly owner: OwnerPrincipalRef
   readonly spaceId: SpaceFolderSpaceId
+  readonly place?:
+    | {
+        readonly placeId: string
+        readonly computerId: string
+        readonly confinement: ExecutionConfinementClass
+      }
+    | undefined
 }): Effect.Effect<Option.Option<OwnerPrewarm>> =>
   Effect.gen(function* () {
-    if (!(yield* hostedBy(input)))
+    const granted = yield* ownerPrewarmGrantedFolders(input)
+    if (granted.length === 0)
       return Option.some({ folderIds: [], ownFolders: [] })
-    const candidates = prewarmCandidatesFrom(
-      input.spaceId,
-      yield* input.reads.list(input.owner, { spaceId: input.spaceId }),
-      yield* input.reads.listAttached(input.owner, input.spaceId),
-    )
-    const granted = yield* Effect.filter(candidates, (folder) =>
-      input.reads.assertFetchAuthorized(input.owner, folder.folderId).pipe(
-        Effect.as(true),
-        Effect.catchIf(
-          (error) => error.code !== "provider_unavailable",
-          () => Effect.succeed(false),
-        ),
-      ),
-    )
     const chosen = new Set<string>(
       yield* prewarmedIn({
         database: input.database,
@@ -306,6 +459,7 @@ export const ownerPrewarmOf = (input: {
         owner: input.owner,
         spaceId: input.spaceId,
         folders: granted,
+        place: input.place,
       }),
     )
     const prewarmed = granted.filter((folder) => chosen.has(folder.folderId))
@@ -324,13 +478,21 @@ export const ownerPrewarmOf = (input: {
     ),
   )
 
+export type PrewarmListed = {
+  readonly prewarmed: ReadonlyArray<SpaceFolderId>
+  readonly prewarmPlaces?: ReadonlyArray<SpaceFolderPrewarmPlaces> | undefined
+}
+
 export const prewarmListedFor = (input: {
   readonly database: SqliteGatewayDatabaseService
   readonly reads: PrewarmReads
   readonly files: PrewarmFiles
+  readonly places?:
+    | Pick<TaskPlaceAuthorityApi, "space" | "declarations" | "computers">
+    | undefined
   readonly actor: OwnerPrincipalRef
   readonly spaceId: SpaceFolderSpaceId
-}) =>
+}): Effect.Effect<Option.Option<PrewarmListed>> =>
   Effect.gen(function* () {
     const owner = yield* spaceOwnerOf(input.database, input.spaceId)
     if (
@@ -339,12 +501,79 @@ export const prewarmListedFor = (input: {
       owner.id !== input.actor.contextIdentityId ||
       !(yield* hostedBy({ database: input.database, owner: input.actor }))
     )
-      return Option.none<ReadonlyArray<SpaceFolderId>>()
-    return Option.map(
-      yield* ownerPrewarmOf({ ...input, owner: input.actor }),
-      (prewarm) => prewarm.folderIds,
+      return Option.none<PrewarmListed>()
+    const granted = yield* ownerPrewarmGrantedFolders({
+      database: input.database,
+      reads: input.reads,
+      owner: input.actor,
+      spaceId: input.spaceId,
+    })
+    const choices = yield* prewarmChoicesOf({
+      database: input.database,
+      spaceId: input.spaceId,
+    })
+    const defaults = new Map<string, boolean>()
+    for (const folder of granted)
+      defaults.set(
+        folder.folderId,
+        yield* folderDefaultPrewarmOn({
+          reads: input.reads,
+          files: input.files,
+          owner: input.actor,
+          spaceId: input.spaceId,
+          folder,
+        }),
+      )
+    const prewarmed = granted
+      .filter((folder) => {
+        const folderChoice = choices.folders.get(folder.folderId)
+        return folderChoice ?? defaults.get(folder.folderId) ?? false
+      })
+      .map((folder) => folder.folderId)
+      .sort()
+    if (input.places === undefined)
+      return Option.some<PrewarmListed>({ prewarmed })
+    const rules = yield* input.places.space(input.spaceId)
+    const offered = yield* input.places.declarations
+    const computers = yield* input.places.computers
+    const eligible = prewarmEligiblePlaces({
+      attached: rules.places?.attached ?? [],
+      offered,
+      owner: input.actor,
+    })
+    const prewarmPlaces: Array<SpaceFolderPrewarmPlaces> = granted.map(
+      (folder) => ({
+        folderId: folder.folderId,
+        places: eligible.map(
+          (place): SpaceFolderPrewarmPlace => ({
+            placeId: place.placeId,
+            computerId: place.host.computerId,
+            computerName: computerLabel(place.host.computerId, computers),
+            displayName: place.displayName,
+            confinement: place.confinement,
+            prewarm: prewarmEnabledForPlace({
+              folderId: folder.folderId,
+              folderDefaultOn: defaults.get(folder.folderId) ?? false,
+              place: {
+                placeId: place.placeId,
+                computerId: place.host.computerId,
+                confinement: place.confinement,
+              },
+              choices,
+            }).on,
+          }),
+        ),
+      }),
     )
-  })
+    return Option.some<PrewarmListed>({ prewarmed, prewarmPlaces })
+  }).pipe(
+    Effect.catchCause((cause) =>
+      Effect.logWarning(
+        "A Space's prewarm settings could not be read, so its Folders are listed without them.",
+        { spaceId: input.spaceId, cause: String(cause) },
+      ).pipe(Effect.as(Option.none<PrewarmListed>())),
+    ),
+  )
 
 type PrewarmFolder = {
   readonly folderId: SpaceFolderId

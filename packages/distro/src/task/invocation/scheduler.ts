@@ -4272,11 +4272,26 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
         readonly attempt: AttemptRow
       }>,
     ) =>
-      Effect.suspend(() => {
+      Effect.gen(function* () {
         const first = handed[0]
-        if (first === undefined) return Effect.succeed<HandInDelivery>("taken")
+        if (first === undefined) return "taken" satisfies HandInDelivery
         const results = handed.map((each) => each.result)
-        return handResultIn(first.attempt, {
+        let wakeForegroundCommand = false
+        for (const result of results) {
+          if (result.outcome !== "failed") continue
+          const child = yield* taskQueries
+            .getTaskRecord(result.taskId)
+            .pipe(Effect.orElseSucceed(() => Option.none()))
+          if (
+            Option.isSome(child) &&
+            child.value.executor?.kind === "program" &&
+            child.value.executor.language === "shell"
+          ) {
+            wakeForegroundCommand = true
+            break
+          }
+        }
+        return yield* handResultIn(first.attempt, {
           steerId: first.turnId,
           turnIds: handed.map((each) => each.turnId),
           guidance: handed.map((each) => each.text).join("\n\n"),
@@ -4287,6 +4302,7 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
             }),
           ),
           take: takeHandedResults(first.attempt, results),
+          wakeForegroundCommand,
         })
       })
     const afterReleaseFault =
@@ -4519,6 +4535,7 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
         readonly guidance: string
         readonly byPerson: boolean
         readonly backgroundNotice?: boolean
+        readonly wakeForegroundCommand?: boolean
         readonly inputRefs: ReadonlyArray<string>
         readonly files: ReadonlyArray<MessageFile>
         readonly taken: Effect.Effect<void, E>
@@ -4534,6 +4551,7 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
               guidance: steer.guidance,
               byPerson: steer.byPerson,
               backgroundNotice: steer.backgroundNotice === true,
+              wakeForegroundCommand: steer.wakeForegroundCommand === true,
               inputRefs: steer.inputRefs,
               messageFiles: steer.files.map((file) => ({
                 path: messageFilePath(file),
@@ -4691,6 +4709,7 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
         readonly guidance: string
         readonly inputs: ReadonlyArray<ConsumedInput>
         readonly take: Effect.Effect<boolean, unknown>
+        readonly wakeForegroundCommand?: boolean
       },
     ) =>
       Effect.gen(function* () {
@@ -4735,6 +4754,7 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
           steerId: steer.steerId,
           guidance: steer.guidance,
           byPerson: false,
+          wakeForegroundCommand: steer.wakeForegroundCommand === true,
           inputRefs: steer.turnIds,
           files: [],
           taken: settles("taken")(steer.take),

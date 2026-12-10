@@ -20,6 +20,14 @@ export const styles = stylex.create({
     fontWeight: t.fontUiRegularWeight,
     textAlign: "start",
   },
+  dockedCard: {
+    width: "100%",
+    padding: 0,
+    borderWidth: 0,
+    borderRadius: 0,
+    backgroundColor: "transparent",
+    boxShadow: "none",
+  },
   track: {
     display: "grid",
     gridTemplateRows: "1fr",

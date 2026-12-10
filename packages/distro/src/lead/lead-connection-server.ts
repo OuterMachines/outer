@@ -204,6 +204,7 @@ export const serveLeadConnection = (input: {
         yield* recordsChangedHubOf(yield* SqliteGatewayDatabase),
       )
       const { auth } = input
+      const noteHeard = callers.heard(auth.computerPairId)
       const notLeading = (said: LeadHello) =>
         Effect.gen(function* () {
           const follows = yield* connections.followsNow(said.owner)
@@ -258,6 +259,7 @@ export const serveLeadConnection = (input: {
         return yield* closeWith(LEAD_CONNECTION_CLOSE.protocol)
       const hello = opened.value.hello
       const session = { computer: auth.computerId, owner: hello.owner }
+      yield* noteHeard
       yield* connections.heardHello(
         hello.owner,
         auth.computerId,
@@ -835,6 +837,7 @@ export const serveLeadConnection = (input: {
           const received = yield* Queue.take(input.frames)
           input.inbound.bytes -= textBytes(received)
           accounting.heardAt = yield* Clock.currentTimeMillis
+          yield* noteHeard
           const heard = parsed(received)
           if (Option.isNone(heard))
             return yield* closeWith(LEAD_CONNECTION_CLOSE.protocol)

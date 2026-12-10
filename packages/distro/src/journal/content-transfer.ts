@@ -1,11 +1,10 @@
+import { createHash } from "node:crypto"
 import {
   FleetFactJsonValueSchema,
   FleetFactScopeSchema,
   type FleetFactScope,
 } from "@outer/gate/contracts/fleet-fact"
 import type { JournalContentObject } from "@outer/gate/contracts/journal"
-import { sha256 } from "@noble/hashes/sha2.js"
-import { bytesToHex } from "@noble/hashes/utils.js"
 import type { SqliteGatewayDatabaseService } from "@outer/gate-adapters/sqlite"
 import { canonicalJson } from "@outer/utils/canonical-json"
 import { eq, inArray } from "drizzle-orm"
@@ -134,7 +133,11 @@ const verifiedContentBytes = (
     },
   ]) {
     const bytes = journalContentBytes(object, binding)
-    if (`sha256:${bytesToHex(sha256(bytes))}` === object.digest) return bytes
+    if (
+      `sha256:${createHash("sha256").update(bytes).digest("hex")}` ===
+      object.digest
+    )
+      return bytes
   }
   return undefined
 }

@@ -60,7 +60,9 @@ const exchange = (pair: GatewayPairedComputer) =>
           }),
         )
         const response = yield* dial
-          .execute(yield* HttpClient.HttpClient, pair, request)
+          .execute(yield* HttpClient.HttpClient, pair, request, {
+            eachRouteWithin: "2 seconds",
+          })
           .pipe(
             Effect.provideService(FetchHttpClient.RequestInit, {
               redirect: "manual",

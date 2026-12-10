@@ -68,6 +68,7 @@ export const startRecordsChangedAnnouncements = Effect.gen(function* () {
           [...held.subjects].some(
             (subject) =>
               subject.startsWith(RECORDS_CHANGED_SPACE_FOLDER_SUBJECT_PREFIX) ||
+              subject.startsWith("folder:") ||
               subject.startsWith(FOLDER_HANDLE_SUBJECT_PREFIX),
           )
         for (const person of yield* reader.spaceReaders(spaceId)) {

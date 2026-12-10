@@ -11,7 +11,7 @@ import {
 import { SearchField } from "#components/search-field/search-field"
 import { Text } from "#components/text/text"
 import { Stack } from "#components/stack/stack"
-import { useCallback, useState } from "react"
+import { useCallback, useRef, useState, type PointerEvent } from "react"
 import { Sidebar } from "#components/sidebar/sidebar"
 import { UiSignalSchema } from "#internal/presentation/types"
 import { Schema } from "effect"
@@ -34,12 +34,54 @@ export const AppSidebarItemSchema = Schema.Struct({
 
 export type AppSidebarItem = typeof AppSidebarItemSchema.Type
 
+type RowSlot = {
+  readonly id: string
+  readonly top: number
+  readonly height: number
+}
+
+type RowDrag = {
+  readonly itemId: string
+  readonly pointerId: number
+  readonly startY: number
+  readonly offsetY: number
+  readonly moved: boolean
+  readonly slots: ReadonlyArray<RowSlot>
+}
+
+const DRAG_START_DISTANCE_PX = 4
+
+const draggedOrder = (drag: RowDrag): ReadonlyArray<RowSlot> => {
+  const dragged = drag.slots.find((slot) => slot.id === drag.itemId)
+  if (dragged === undefined) return drag.slots
+  const center = dragged.top + dragged.height / 2 + drag.offsetY
+  const others = drag.slots.filter((slot) => slot.id !== drag.itemId)
+  const target = others.filter(
+    (slot) => slot.top + slot.height / 2 < center,
+  ).length
+  return [...others.slice(0, target), dragged, ...others.slice(target)]
+}
+
+const rowShifts = (drag: RowDrag): ReadonlyMap<string, number> => {
+  const [first, second] = drag.slots
+  if (first === undefined) return new Map()
+  const gap = second === undefined ? 0 : second.top - first.top - first.height
+  const shifts = new Map<string, number>()
+  let top = first.top
+  for (const slot of draggedOrder(drag)) {
+    shifts.set(slot.id, slot.id === drag.itemId ? drag.offsetY : top - slot.top)
+    top += slot.height + gap
+  }
+  return shifts
+}
+
 export type AppSidebarProps = {
   readonly items: ReadonlyArray<AppSidebarItem>
   readonly pinnedItemId?: string
   readonly selectedItemId: string | undefined
   readonly onSelectItem: (itemId: string) => void
   readonly onPreviewItem?: (itemId: string) => void
+  readonly onReorderItems?: (itemIds: ReadonlyArray<string>) => void
   readonly onCreate?: () => void
   readonly showShortcuts?: boolean
   readonly titlebarInset?: boolean
@@ -54,6 +96,7 @@ export function AppSidebar({
   selectedItemId,
   onSelectItem,
   onPreviewItem,
+  onReorderItems,
   onCreate,
   showShortcuts,
   titlebarInset,
@@ -76,6 +119,51 @@ export function AppSidebar({
   const remainingItems = matchingItems.filter(
     (item) => item.id !== pinnedItemId,
   )
+  const rowElements = useRef(new Map<string, HTMLElement>())
+  const suppressClick = useRef(false)
+  const [drag, setDrag] = useState<RowDrag>()
+  const reorderable =
+    onReorderItems !== undefined &&
+    normalizedQuery === "" &&
+    remainingItems.length > 1
+  const shifts =
+    drag?.moved === true ? rowShifts(drag) : new Map<string, number>()
+  const startDrag = (itemId: string, event: PointerEvent<HTMLElement>) => {
+    if (!reorderable || event.button !== 0) return
+    setDrag({
+      itemId,
+      pointerId: event.pointerId,
+      startY: event.clientY,
+      offsetY: 0,
+      moved: false,
+      slots: remainingItems.flatMap((item) => {
+        const rect = rowElements.current.get(item.id)?.getBoundingClientRect()
+        return rect === undefined
+          ? []
+          : [{ id: item.id, top: rect.top, height: rect.height }]
+      }),
+    })
+  }
+  const moveDrag = (event: PointerEvent<HTMLElement>) => {
+    if (drag === undefined || drag.pointerId !== event.pointerId) return
+    const offsetY = event.clientY - drag.startY
+    const moved = drag.moved || Math.abs(offsetY) > DRAG_START_DISTANCE_PX
+    if (moved && !drag.moved)
+      event.currentTarget.setPointerCapture(event.pointerId)
+    setDrag({ ...drag, offsetY, moved })
+  }
+  const endDrag = (event: PointerEvent<HTMLElement>) => {
+    if (drag === undefined || drag.pointerId !== event.pointerId) return
+    setDrag(undefined)
+    if (!drag.moved || onReorderItems === undefined) return
+    suppressClick.current = true
+    const order = draggedOrder({
+      ...drag,
+      offsetY: event.clientY - drag.startY,
+    }).map((slot) => slot.id)
+    if (order.some((id, index) => id !== drag.slots[index]?.id))
+      onReorderItems(order)
+  }
   return (
     <Sidebar
       label="Spaces"
@@ -158,22 +246,50 @@ export function AppSidebar({
         </button>
       ) : null}
       {remainingItems.map((item) => (
-        <NavigationRow
+        <div
           key={item.id}
-          size="large"
-          label={item.label}
-          avatar={item.avatar}
-          description={item.description}
-          timestamp={item.timestamp}
-          shortcut={item.shortcut}
-          showShortcut={showShortcuts}
-          selected={item.id === selectedItemId}
-          signal={item.signal}
-          runningIndicator="avatar"
-          activityColor={item.color}
-          onPress={() => onSelectItem(item.id)}
-          onPreview={() => onPreviewItem?.(item.id)}
-        />
+          ref={(element) => {
+            if (element !== null) rowElements.current.set(item.id, element)
+            return () => {
+              rowElements.current.delete(item.id)
+            }
+          }}
+          {...stylex.props(
+            styles.row,
+            drag?.moved === true && styles.rowShifting,
+            drag?.moved === true &&
+              drag.itemId === item.id &&
+              styles.rowDragging,
+            styles.rowOffset(shifts.get(item.id) ?? 0),
+          )}
+          data-outer-space-row={item.id}
+          onPointerDown={(event) => startDrag(item.id, event)}
+          onPointerMove={moveDrag}
+          onPointerUp={endDrag}
+          onPointerCancel={() => setDrag(undefined)}
+          onClickCapture={(event) => {
+            if (!suppressClick.current) return
+            suppressClick.current = false
+            event.preventDefault()
+            event.stopPropagation()
+          }}
+        >
+          <NavigationRow
+            size="large"
+            label={item.label}
+            avatar={item.avatar}
+            description={item.description}
+            timestamp={item.timestamp}
+            shortcut={item.shortcut}
+            showShortcut={showShortcuts}
+            selected={item.id === selectedItemId}
+            signal={item.signal}
+            runningIndicator="avatar"
+            activityColor={item.color}
+            onPress={() => onSelectItem(item.id)}
+            onPreview={() => onPreviewItem?.(item.id)}
+          />
+        </div>
       ))}
       {matchingItems.length === 0 ? (
         <Text tone="muted">No spaces found</Text>

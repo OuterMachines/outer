@@ -7,6 +7,81 @@ export const DocumentSourceSchema = Schema.Struct({
 export type DocumentSource = typeof DocumentSourceSchema.Type
 const DOCUMENT_PREVIEW_MAX_BYTES = 512 * 1024
 export const PDF_PREVIEW_MAX_BYTES = 16 * 1024 * 1024
+export const OFFICE_PREVIEW_MAX_BYTES = 50 * 1024 * 1024
+
+export type OfficeDocumentKind = "docx" | "xlsx" | "pptx"
+
+const officeMediaTypes = new Map<string, OfficeDocumentKind>([
+  [
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "docx",
+  ],
+  [
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.template",
+    "docx",
+  ],
+  ["application/vnd.ms-word.document.macroenabled.12", "docx"],
+  ["application/vnd.ms-word.template.macroenabled.12", "docx"],
+  ["application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "xlsx"],
+  [
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.template",
+    "xlsx",
+  ],
+  ["application/vnd.ms-excel.sheet.macroenabled.12", "xlsx"],
+  ["application/vnd.ms-excel.template.macroenabled.12", "xlsx"],
+  [
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    "pptx",
+  ],
+  [
+    "application/vnd.openxmlformats-officedocument.presentationml.slideshow",
+    "pptx",
+  ],
+  [
+    "application/vnd.openxmlformats-officedocument.presentationml.template",
+    "pptx",
+  ],
+  ["application/vnd.ms-powerpoint.presentation.macroenabled.12", "pptx"],
+  ["application/vnd.ms-powerpoint.slideshow.macroenabled.12", "pptx"],
+  ["application/vnd.ms-powerpoint.template.macroenabled.12", "pptx"],
+])
+
+const officeExtensions = new Map<string, OfficeDocumentKind>([
+  ["docx", "docx"],
+  ["dotx", "docx"],
+  ["docm", "docx"],
+  ["dotm", "docx"],
+  ["xlsx", "xlsx"],
+  ["xltx", "xlsx"],
+  ["xlsm", "xlsx"],
+  ["xltm", "xlsx"],
+  ["pptx", "pptx"],
+  ["ppsx", "pptx"],
+  ["potx", "pptx"],
+  ["pptm", "pptx"],
+  ["ppsm", "pptx"],
+  ["potm", "pptx"],
+])
+
+export function officeDocumentKind(
+  name: string,
+  mediaType?: string,
+): OfficeDocumentKind | undefined {
+  const type = mediaType?.split(";")[0]?.trim().toLowerCase() ?? ""
+  const byMedia = officeMediaTypes.get(type)
+  if (byMedia !== undefined) return byMedia
+  if (
+    type !== "" &&
+    type !== "application/octet-stream" &&
+    type !== "application/zip" &&
+    type !== "application/x-zip-compressed"
+  ) {
+    return undefined
+  }
+  const dot = name.lastIndexOf(".")
+  if (dot <= 0) return undefined
+  return officeExtensions.get(name.slice(dot + 1).toLowerCase())
+}
 
 const textExtensions = new Set([
   "txt",
@@ -105,6 +180,8 @@ const archiveMediaTypes = new Set([
 export function fileTypeLabel(name: string, mediaType?: string): string {
   const type = mediaType?.split(";")[0]?.trim().toLowerCase() ?? ""
   if (isPdfDocument(name, type)) return "PDF"
+  const office = officeDocumentKind(name, type)
+  if (office !== undefined) return office.toUpperCase()
   if (isDiffDocument(name, type)) return "Diff"
   if (/\.md$/iu.test(name)) return "Markdown"
   if (/\.log$/iu.test(name)) return "Log"
@@ -233,4 +310,8 @@ export function readPdfDocument(source: DocumentSource) {
   return readDocumentBytes(source, PDF_PREVIEW_MAX_BYTES).pipe(
     Effect.flatMap(validatePdfDocument),
   )
+}
+
+export function readOfficeDocument(source: DocumentSource) {
+  return readDocumentBytes(source, OFFICE_PREVIEW_MAX_BYTES)
 }

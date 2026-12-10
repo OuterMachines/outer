@@ -29,6 +29,7 @@ import {
   managedProviderDenial,
   summarizeManagedPolicy,
 } from "@outer/gate/contracts/managed-policy"
+import { ComputerIdSchema } from "@outer/gate/contracts/computer-identity"
 import type { ContextIdentityRef } from "@outer/gate/contracts/context-identity"
 import { SqliteGatewayDatabase } from "@outer/gate-adapters/sqlite"
 import {
@@ -1788,10 +1789,42 @@ function spaceExecutionSettings(
         spaceId: persistedSpace.id,
         folderId,
       })
-      mutation = {
-        type: "folders.prewarm.set",
-        folderId,
-        prewarm: operation.prewarm,
+      if (operation.placeId !== undefined) {
+        const here = yield* attachments.localComputerId
+        const attachment = attachedOn({
+          attached: (yield* placeAuthority.space(persistedSpace.id)).places
+            ?.attached,
+          placeId: operation.placeId,
+          computer: operation.computer,
+          here,
+        })
+        if (attachment === undefined && operation.prewarm !== null)
+          return yield* new SpaceMessageActionError({
+            message: `${operation.placeId} is not attached to this Space. Nothing changed.`,
+          })
+        const computer = yield* Schema.decodeUnknownEffect(ComputerIdSchema)(
+          attachment?.computer.computerId ?? operation.computer ?? here,
+        ).pipe(
+          Effect.mapError(
+            () =>
+              new SpaceMessageActionError({
+                message: `${operation.computer ?? here} is not a computer id. Nothing changed.`,
+              }),
+          ),
+        )
+        mutation = {
+          type: "folders.prewarm.set",
+          folderId,
+          prewarm: operation.prewarm,
+          placeId: operation.placeId,
+          computer,
+        }
+      } else {
+        mutation = {
+          type: "folders.prewarm.set",
+          folderId,
+          prewarm: operation.prewarm,
+        }
       }
     } else if (operation.kind === "configure_folder_instructions") {
       mutation = {

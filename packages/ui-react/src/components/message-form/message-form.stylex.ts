@@ -13,6 +13,7 @@ export const styles = stylex.create({
     paddingBlock: 4,
   },
   wide: { width: 480 },
+  docked: { width: "100%", paddingBlock: 0 },
   field: {
     display: "flex",
     flexDirection: "column",

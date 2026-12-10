@@ -727,6 +727,32 @@ export const SpaceRulesSchema = Schema.Struct({
           "Whether each Folder attached to the Space is put into the Space's VMs ahead of its Tasks, so a checkout there sends only what changed since. A Folder not listed is prewarmed when it was attached by hand and not when it is the Space's own folder.",
       }),
   ),
+  folderPrewarmPlaces: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        folderId: SpaceFolderIdSchema,
+        placeId: PlaceIdSchema,
+        computer: ComputerIdSchema,
+        prewarm: Schema.Boolean,
+      }),
+    )
+      .check(
+        Schema.makeFilter((settings) =>
+          new Set(
+            settings.map(
+              (setting) =>
+                `${setting.folderId}\u0000${placeKey(setting.placeId, setting.computer)}`,
+            ),
+          ).size === settings.length
+            ? undefined
+            : "A Space sets each Folder and place's prewarm once.",
+        ),
+      )
+      .annotate({
+        description:
+          "Per-place prewarm overrides for Folders in this Space. Confined places (VMs and sandboxed local computer) follow the Folder's default (on for attached Folders and Space Folders with .outer/prewarm.sh); unconfined places such as local-computer start off and prewarm only when explicitly enabled here.",
+      }),
+  ),
   law: Schema.optional(SpaceLawRulesSchema),
   settings: GatewayRecordSchema.pipe(
     Schema.withDecodingDefault(Effect.succeed({})),

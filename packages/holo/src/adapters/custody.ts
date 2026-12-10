@@ -269,13 +269,73 @@ export const exportBundle = (input: {
       [...new Set(input.exclude)],
       (commit) => hasCommit(input.custody, commit),
     )
+    let effectiveExcluded = excluded
+    if (effectiveExcluded.length > 0 && input.refs.length > 0) {
+      const countText = yield* custodyGit(input.custody, {
+        args: [
+          "rev-list",
+          "--count",
+          ...input.refs,
+          ...effectiveExcluded.map((commit) => `^${commit}`),
+        ],
+      }).pipe(Effect.orElseSucceed(() => "1"))
+      if (countText.trim() === "0") {
+        // All target refs are already ancestors of excluded (e.g. a backwards reset):
+        // exclude the target commits' parents that are not descendants of any target ref
+        // so the bundle carries the target commits without failing with an empty bundle.
+        const targetShas = [
+          ...new Set(
+            (yield* Effect.forEach(input.refs, (ref) =>
+              custodyGit(input.custody, {
+                args: ["rev-parse", "--verify", `${ref}^{commit}`],
+              }).pipe(
+                Effect.map((s) => s.trim()),
+                Effect.orElseSucceed(() => ""),
+              ),
+            )).filter((sha) => /^[0-9a-f]{40}$/u.test(sha)),
+          ),
+        ]
+        const candidateParents = [
+          ...new Set(
+            (yield* Effect.forEach(targetShas, (sha) =>
+              custodyGit(input.custody, {
+                args: ["rev-parse", `${sha}^@`],
+              }).pipe(
+                Effect.map((s) =>
+                  s
+                    .split(/\r?\n/u)
+                    .map((line) => line.trim())
+                    .filter((line) => /^[0-9a-f]{40}$/u.test(line)),
+                ),
+                Effect.orElseSucceed((): ReadonlyArray<string> => []),
+              ),
+            )).flat(),
+          ),
+        ]
+        const safeParents: Array<string> = []
+        for (const parent of candidateParents) {
+          let hidesTarget = false
+          for (const target of targetShas) {
+            const check = yield* custodyGitExit(input.custody, {
+              args: ["merge-base", "--is-ancestor", target, parent],
+            })
+            if (check.exitCode === 0) {
+              hidesTarget = true
+              break
+            }
+          }
+          if (!hidesTarget) safeParents.push(parent)
+        }
+        effectiveExcluded = safeParents
+      }
+    }
     yield* custodyGit(input.custody, {
       args: [
         "bundle",
         "create",
         input.outputFile,
         ...input.refs,
-        ...excluded.map((commit) => `^${commit}`),
+        ...effectiveExcluded.map((commit) => `^${commit}`),
       ],
     })
   })
