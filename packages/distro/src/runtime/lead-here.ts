@@ -2,7 +2,11 @@ import { FOLDER_CONTENT_NAMESPACE } from "@outer/services/folder-content"
 import { personRef } from "@outer/gate/contracts/context-identity"
 import { contextMemberView } from "@outer/gate/contracts/context-members"
 import { FleetEd25519Verifier } from "@outer/gate/contracts/fleet-fact"
-import { leadOwnerId, type LeadOwner } from "@outer/gate/contracts/lead"
+import {
+  leadFolderOfHeadKey,
+  leadOwnerId,
+  type LeadOwner,
+} from "@outer/gate/contracts/lead"
 import { SqliteGatewayDatabase } from "@outer/gate-adapters/sqlite"
 import { outerJournalHolds, outerRecords } from "#outer/lead/records-schema"
 import { and, eq, inArray, isNull, lte, ne } from "drizzle-orm"
@@ -51,7 +55,6 @@ import { readSpaceIdentity } from "#outer/spaces/space-identity"
 import { OuterUsersRepository } from "#outer/users/repository"
 
 const HELD_OWNERS_KEPT = 256
-const FOLDER_HEAD_KEY = /^folder\/([^/]+)\/head$/u
 
 const hereFailed = (message: string) => (cause: unknown) =>
   new LeadHereError({ message, cause })
@@ -250,7 +253,7 @@ export const leadWrittenHereLayer = Layer.effect(
     const database = yield* SqliteGatewayDatabase
     return LeadWrittenHere.of({
       written: ({ owner, key }) => {
-        const folderId = FOLDER_HEAD_KEY.exec(key)?.[1]
+        const folderId = leadFolderOfHeadKey(key)
         return folderId === undefined
           ? Effect.void
           : followFolderHeadObject(database, { owner, folderId }).pipe(

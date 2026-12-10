@@ -1,10 +1,10 @@
 {
-  "id": "cc3fdd01-cd5b-46b0-b4b8-2b7d248e12be",
-  "prevIds": [
-    "3f2f726a-c7d1-40b5-8d54-06176333069c"
-  ],
   "version": "7",
   "dialect": "sqlite",
+  "id": "101c9af6-f2e2-440a-a212-fce340473d36",
+  "prevIds": [
+    "cc3fdd01-cd5b-46b0-b4b8-2b7d248e12be"
+  ],
   "ddl": [
     {
       "name": "gateway_state_snapshots",
@@ -9867,6 +9867,16 @@
       "default": null,
       "generated": null,
       "name": "owner_app_id",
+      "entityType": "columns",
+      "table": "outer_user_spaces"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "derived_rules_version_id",
       "entityType": "columns",
       "table": "outer_user_spaces"
     },

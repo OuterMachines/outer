@@ -43,7 +43,7 @@ export function makeRepositoryMerges(scope: RepositoryFoldersScope) {
     database,
     digestCrypto,
     journal,
-    recordFolderStream,
+    recordFolderHead,
     folderStreamFailure,
     spaceOwner,
     hydrateVersion,
@@ -350,7 +350,7 @@ export function makeRepositoryMerges(scope: RepositoryFoldersScope) {
               }
               continue
             }
-            yield* recordFolderStream({
+            yield* recordFolderHead({
               head: {
                 folderId: version.ref.folderId,
                 spaceId: folder.spaceId,

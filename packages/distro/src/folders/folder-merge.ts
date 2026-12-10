@@ -42,6 +42,7 @@ import {
   markCopiesMerged,
 } from "#outer/folders/copy-on-edit/copies"
 import { folderLineageSubject } from "#outer/folders/folder-entry"
+import { FolderHeadStalled } from "#outer/folders/folder-heads"
 import { folderVersionEntry } from "#outer/folders/folder-stream"
 import {
   type FolderMergeDecide,
@@ -467,21 +468,31 @@ export const folderMergeLayer = Layer.effect(
               cause,
             })
           : cause instanceof SpaceFolderError &&
-              cause.code === "provider_unavailable"
+              cause.code === "provider_unavailable" &&
+              cause.cause instanceof FolderHeadStalled
             ? new FolderMergeRefused({
                 code: "busy",
-                message: `The change cannot be read on this computer yet; merge again: ${cause.message}`,
-                cause,
-              })
-            : new FolderMergeRefused({
-                code: "failed",
                 message:
-                  Predicate.hasProperty(cause, "message") &&
-                  Predicate.isString(cause.message)
-                    ? cause.message
-                    : "The merge failed.",
+                  "This computer's copy of the folder has not yet caught up to a newer version on its lead; the merge will retry once it arrives.",
+                stalled: true,
                 cause,
               })
+            : cause instanceof SpaceFolderError &&
+                cause.code === "provider_unavailable"
+              ? new FolderMergeRefused({
+                  code: "busy",
+                  message: `The change cannot be read on this computer yet; merge again: ${cause.message}`,
+                  cause,
+                })
+              : new FolderMergeRefused({
+                  code: "failed",
+                  message:
+                    Predicate.hasProperty(cause, "message") &&
+                    Predicate.isString(cause.message)
+                      ? cause.message
+                      : "The merge failed.",
+                  cause,
+                })
 
     const decide = (decided: {
       readonly taskId: string

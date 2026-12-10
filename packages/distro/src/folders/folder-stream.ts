@@ -8,15 +8,23 @@ import {
   SpaceFolderError,
   SpaceFolderMentionHandleSchema,
   SpaceFolderSchema,
+  TaskFolderBindingSetSchema,
 } from "@outer/gate/contracts/space-folders"
+import type { TaskRecord } from "@outer/gate/contracts/task"
 import type { SqliteGatewayDatabaseService } from "@outer/gate-adapters/sqlite"
-import { and, eq, isNotNull } from "drizzle-orm"
+import { and, eq, inArray, isNotNull, like } from "drizzle-orm"
 import { Effect, Option, Schema } from "effect"
 import { sha256Hex } from "#outer/crypto/hash"
 import {
+  outerFolderFetchGrants,
+  outerFolderWriterLeases,
+  outerSpaceFolderCredentialBindings,
   outerSpaceFolders,
   outerSpaceFolderVersions,
+  outerTaskFolderBindings,
 } from "#outer/database/space-folder-schema"
+import { taskRows } from "#outer/execution-core/task-row-schema"
+import { taskRowsChanged } from "#outer/task/persistence/task-row-generations"
 import { Journal, type JournalCommitError } from "#outer/journal/journal"
 import { readJournalContent, type JournalContent } from "#outer/journal/content"
 import {
@@ -314,6 +322,170 @@ const writtenHere = (entry: JournalEntry, localComputerId: string | null) =>
   localComputerId === null ||
   entry.writtenBy.computer.computerId === localComputerId
 
+type TaskFolderBindingSet = TaskRecord["folderBindings"]
+
+export function bindingsLeaving(
+  set: TaskFolderBindingSet,
+  leaving: (binding: TaskFolderBindingSet["bindings"][number]) => boolean,
+  status: "released" | "revoked",
+): TaskFolderBindingSet {
+  const bindings = set.bindings.map((binding) =>
+    binding.status === "active" && leaving(binding)
+      ? { ...binding, status }
+      : binding,
+  )
+  const activeWorkspaces = bindings.filter(
+    (binding) => binding.kind === "workspace" && binding.status === "active",
+  )
+  return {
+    revision: set.revision + 1,
+    bindings,
+    primaryFolderId: activeWorkspaces.some(
+      (binding) => binding.folderId === set.primaryFolderId,
+    )
+      ? set.primaryFolderId
+      : (activeWorkspaces[0]?.folderId ?? null),
+  }
+}
+
+const decodeTaskFolderBindingSetJson = Schema.decodeUnknownOption(
+  Schema.fromJsonString(TaskFolderBindingSetSchema),
+)
+
+const applyFolderRevocation = (
+  database: SqliteGatewayDatabaseService,
+  input: {
+    readonly folderId: string
+    readonly generation: number
+    readonly revocationReceiptId: string
+    readonly revokedAt: string
+  },
+) =>
+  Effect.gen(function* () {
+    const { folderId, generation, revocationReceiptId, revokedAt } = input
+    yield* database.db
+      .update(outerSpaceFolders)
+      .set({
+        status: "revoked",
+        generation,
+        revocationReceiptId,
+        revokedAt,
+      })
+      .where(eq(outerSpaceFolders.folderId, folderId))
+      .run()
+    yield* database.db
+      .update(outerSpaceFolderCredentialBindings)
+      .set({
+        generation,
+        revokedAt,
+        status: "revoked",
+        updatedAt: revokedAt,
+      })
+      .where(
+        and(
+          eq(outerSpaceFolderCredentialBindings.folderId, folderId),
+          eq(outerSpaceFolderCredentialBindings.status, "active"),
+        ),
+      )
+      .run()
+    yield* database.db
+      .update(outerFolderWriterLeases)
+      .set({ status: "revoked", releasedAt: revokedAt })
+      .where(
+        and(
+          eq(outerFolderWriterLeases.folderId, folderId),
+          eq(outerFolderWriterLeases.status, "active"),
+        ),
+      )
+      .run()
+    yield* database.db
+      .update(outerFolderFetchGrants)
+      .set({ status: "revoked", revokedAt })
+      .where(
+        and(
+          eq(outerFolderFetchGrants.folderId, folderId),
+          eq(outerFolderFetchGrants.status, "active"),
+        ),
+      )
+      .run()
+    const holders = yield* database.db
+      .select({ taskId: outerTaskFolderBindings.taskId })
+      .from(outerTaskFolderBindings)
+      .where(
+        and(
+          eq(outerTaskFolderBindings.folderId, folderId),
+          eq(outerTaskFolderBindings.status, "active"),
+        ),
+      )
+      .all()
+    yield* database.db
+      .update(outerTaskFolderBindings)
+      .set({ status: "revoked", releasedAt: revokedAt })
+      .where(
+        and(
+          eq(outerTaskFolderBindings.folderId, folderId),
+          inArray(outerTaskFolderBindings.status, ["active", "released"]),
+        ),
+      )
+      .run()
+    const matchingRows = yield* database.db
+      .select({
+        taskId: taskRows.taskId,
+        folderBindingsJson: taskRows.folderBindingsJson,
+      })
+      .from(taskRows)
+      .where(like(taskRows.folderBindingsJson, `%${folderId}%`))
+      .all()
+    const holderIds = new Set(holders.map((row) => row.taskId))
+    const byTask = new Map(matchingRows.map((row) => [row.taskId, row]))
+    const missingHolderIds = [...holderIds].filter(
+      (taskId) => !byTask.has(taskId),
+    )
+    if (missingHolderIds.length > 0) {
+      const extraRows = yield* database.db
+        .select({
+          taskId: taskRows.taskId,
+          folderBindingsJson: taskRows.folderBindingsJson,
+        })
+        .from(taskRows)
+        .where(inArray(taskRows.taskId, missingHolderIds))
+        .all()
+      for (const row of extraRows) byTask.set(row.taskId, row)
+    }
+    const reboundTaskIds: Array<string> = []
+    for (const row of byTask.values()) {
+      const current = decodeTaskFolderBindingSetJson(row.folderBindingsJson)
+      if (Option.isNone(current)) continue
+      if (
+        !current.value.bindings.some(
+          (binding) =>
+            binding.status === "active" && binding.folderId === folderId,
+        )
+      )
+        continue
+      const next = bindingsLeaving(
+        current.value,
+        (binding) => binding.folderId === folderId,
+        "revoked",
+      )
+      yield* database.db
+        .update(taskRows)
+        .set({
+          folderBindingsJson: JSON.stringify(next),
+          updatedAt: revokedAt,
+        })
+        .where(eq(taskRows.taskId, row.taskId))
+        .run()
+      reboundTaskIds.push(row.taskId)
+    }
+    if (reboundTaskIds.length > 0)
+      yield* taskRowsChanged(database, reboundTaskIds)
+  }).pipe(
+    Effect.mapError(
+      journalPersistence("A Folder revocation could not be folded."),
+    ),
+  )
+
 const applyEntry = (input: {
   readonly entry: JournalEntry
   readonly content: JournalContent
@@ -434,21 +606,12 @@ const applyEntry = (input: {
         FolderRevokedSchema,
         "revocation",
       )(entry.value)
-      yield* database.db
-        .update(outerSpaceFolders)
-        .set({
-          status: "revoked",
-          generation: value.generation,
-          revocationReceiptId: value.revocationReceiptId,
-          revokedAt: value.revokedAt,
-        })
-        .where(eq(outerSpaceFolders.folderId, folderId))
-        .run()
-        .pipe(
-          Effect.mapError(
-            journalPersistence("A Folder revocation could not be folded."),
-          ),
-        )
+      yield* applyFolderRevocation(database, {
+        folderId,
+        generation: value.generation,
+        revocationReceiptId: value.revocationReceiptId,
+        revokedAt: value.revokedAt,
+      })
       return input.head
     }
     if (entry.kind === FOLDER_ATTACHMENT_SET) {
@@ -1123,9 +1286,66 @@ const decodeNamedVersion = Schema.decodeUnknownOption(
   ]),
 )
 
+type FolderHeadJournalKind =
+  | typeof folderRegisteredKind
+  | typeof folderHeadAdvancedKind
+
+type FolderMetadataJournalKind =
+  | typeof folderRevokedKind
+  | typeof folderAttachmentSetKind
+
 export function commitFolderStream<E, R>(input: {
+  readonly folder: FolderHeadInput
+  readonly kind: FolderMetadataJournalKind
+  readonly author: JournalAuthorInput
+  readonly idempotencyKey: string
+  readonly input: FleetFactJsonValue
+  readonly decide: Effect.Effect<
+    {
+      readonly value: FleetFactJsonValue
+      readonly content?: FleetFactJsonValue
+      readonly causes?: ReadonlyArray<FleetFactRef>
+    },
+    E,
+    R
+  >
+}) {
+  return Effect.gen(function* () {
+    const journal = yield* Journal
+    return yield* journal.commit<E | JournalCommitError, R>({
+      owner: input.folder.ownerPrincipal,
+      stream: {
+        family: "folder",
+        objectId: input.folder.folderId,
+        spaceId: input.folder.spaceId,
+      },
+      kind: input.kind.kind,
+      subject: input.folder.folderId,
+      idempotencyKey: input.idempotencyKey,
+      input: input.input,
+      author: input.author,
+      decide: Effect.gen(function* () {
+        const decided = yield* input.decide
+        return [
+          {
+            kind: input.kind,
+            value: decided.value,
+            changes: [],
+            causes: decided.causes ?? [],
+            content:
+              decided.content === undefined
+                ? []
+                : [yield* journal.content(decided.content)],
+          },
+        ]
+      }),
+    })
+  })
+}
+
+export function commitFolderHead<E, R>(input: {
   readonly head: FolderHeadInput
-  readonly kind: JournalKind
+  readonly kind: FolderHeadJournalKind
   readonly author: JournalAuthorInput
   readonly idempotencyKey: string
   readonly input: FleetFactJsonValue
@@ -1181,6 +1401,11 @@ export function commitFolderStream<E, R>(input: {
         Effect.gen(function* () {
           const last = entries.at(-1)
           if (last === undefined) return
+          if (
+            last.kind !== FOLDER_REGISTERED &&
+            last.kind !== FOLDER_HEAD_ADVANCED
+          )
+            return
           const expected =
             last.kind === FOLDER_HEAD_ADVANCED
               ? Option.getOrNull(
@@ -1201,6 +1426,14 @@ export function commitFolderStream<E, R>(input: {
                     message:
                       "The canonical head moved before this merge held its seat; reprepare against the new head.",
                     cause: moved,
+                  }),
+                ),
+              FolderHeadStalled: (stalled) =>
+                Effect.fail(
+                  new SpaceFolderError({
+                    code: "provider_unavailable",
+                    message: stalled.message,
+                    cause: stalled,
                   }),
                 ),
               FolderHeadUnreachable: () => Effect.succeed(null),

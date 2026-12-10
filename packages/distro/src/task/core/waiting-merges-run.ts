@@ -60,19 +60,28 @@ import { TaskQueryService } from "#outer/task/queries/service"
 
 const RETRY_FIRST = Duration.millis(500)
 const RETRY_LONGEST = Duration.seconds(5)
+const STALLED_RETRY_FIRST = Duration.seconds(2)
+const STALLED_RETRY_LONGEST = Duration.seconds(30)
 const WAIT_SHOWN_AFTER = Duration.seconds(5)
 
-function retryAfter(round: number) {
+function retryAfter(round: number, stalled: boolean) {
   return Duration.min(
-    Duration.times(RETRY_FIRST, 2 ** Math.min(round, 16)),
-    RETRY_LONGEST,
+    Duration.times(
+      stalled ? STALLED_RETRY_FIRST : RETRY_FIRST,
+      2 ** Math.min(round, 16),
+    ),
+    stalled ? STALLED_RETRY_LONGEST : RETRY_LONGEST,
   )
 }
 
 type Landing =
   | { readonly kind: "landed" }
   | { readonly kind: "approval" }
-  | { readonly kind: "waits"; readonly reason: string }
+  | {
+      readonly kind: "waits"
+      readonly reason: string
+      readonly stalled: boolean
+    }
   | { readonly kind: "failed"; readonly reason: string }
 
 export const startWaitingMerges = Effect.gen(function* () {
@@ -133,7 +142,11 @@ export const startWaitingMerges = Effect.gen(function* () {
         if (cause.approval === true)
           return { kind: "approval" } satisfies Landing
         if (waitsToLand(cause))
-          return { kind: "waits", reason: cause.message } satisfies Landing
+          return {
+            kind: "waits",
+            reason: cause.message,
+            stalled: cause.stalled === true,
+          } satisfies Landing
         return (
           cause.code === "not_waiting"
             ? { kind: "landed" }
@@ -256,10 +269,14 @@ export const startWaitingMerges = Effect.gen(function* () {
 
   const shown = (task: TaskView, waiting: WaitingMerge, reason: string) =>
     Effect.gen(function* () {
-      yield* commands.setMergeNote({
-        taskId: task.taskId,
-        note: { kind: "merge_waiting", reason },
-      })
+      const hasNote = task.landing?.some(
+        (note) => note.kind === "merge_waiting" && note.reason === reason,
+      )
+      if (!hasNote)
+        yield* commands.setMergeNote({
+          taskId: task.taskId,
+          note: { kind: "merge_waiting", reason },
+        })
       const at = yield* nowIso
       if (waiting.toldAt === null || reason !== waiting.reason) {
         yield* stored(
@@ -311,12 +328,14 @@ export const startWaitingMerges = Effect.gen(function* () {
         return "done" as const
       }
       let waits = false
+      let stalled = false
       let landedAny = false
       for (const held of waiting) {
         const landing = yield* land(held)
         if (landing.kind === "approval") continue
         if (landing.kind === "waits") {
           waits = true
+          stalled = stalled || landing.stalled
           const since = Date.parse(held.requestedAt)
           if (
             (yield* Clock.currentTimeMillis) - since >=
@@ -331,7 +350,7 @@ export const startWaitingMerges = Effect.gen(function* () {
       }
       if (landedAny && !waits)
         yield* commands.setMergeNote({ taskId, note: null })
-      if (waits) return "again" as const
+      if (waits) return stalled ? ("stalled" as const) : ("again" as const)
       const after = yield* queries.getTask(taskId)
       if (
         Option.isSome(after) &&
@@ -354,7 +373,7 @@ export const startWaitingMerges = Effect.gen(function* () {
               note: { kind: "merge_waiting", reason: DISK_FULL_MERGE_WAITING },
             }),
           )
-        yield* Effect.sleep(retryAfter(tries))
+        yield* Effect.sleep(retryAfter(tries, went === "stalled"))
       }
     }).pipe(
       Effect.ensuring(heldForDisk(taskId, false)),

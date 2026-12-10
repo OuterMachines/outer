@@ -360,6 +360,29 @@ export type LeadHandoff = Schema.Schema.Type<typeof LeadHandoffSchema>
 
 export const leadSpaceRulesKey = (spaceId: string) => `space/${spaceId}/rules`
 
+export const leadFolderHeadKey = (folderId: string) => `folder/${folderId}/head`
+
+const FOLDER_HEAD_KEY_PATTERN = /^folder\/([^/]+)\/head$/u
+
+export const leadFolderOfHeadKey = (key: string) =>
+  FOLDER_HEAD_KEY_PATTERN.exec(key)?.[1]
+
+export const LeadFolderHeadKindSchema = Schema.Literals([
+  "folder.registered",
+  "folder.head-advanced",
+])
+export type LeadFolderHeadKind = Schema.Schema.Type<
+  typeof LeadFolderHeadKindSchema
+>
+
+export const LeadFolderHeadValueSchema = Schema.Struct({
+  entry: Schema.String.check(Schema.isMinLength(1)),
+  kind: LeadFolderHeadKindSchema,
+}).annotate({
+  description:
+    "A Folder's head pointer at its lead: the journal entry id and kind of the version-bearing record (folder.registered or folder.head-advanced) that holds the Folder's canonical version head.",
+})
+
 export const LeadSpaceAccessSchema = Schema.Struct({
   owner: LeadOwnerSchema,
   members: Schema.Array(LeadOwnerSchema),

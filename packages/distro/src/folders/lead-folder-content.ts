@@ -2,7 +2,6 @@ import { leadOwnerId, type LeadOwner } from "@outer/gate/contracts/lead"
 import { SpaceFolderError } from "@outer/gate/contracts/space-folders"
 import { SqliteGatewayDatabase } from "@outer/gate-adapters/sqlite"
 import { FolderBundlePeerRequestSchema } from "@outer/gate/contracts/place-peer"
-import { and, eq } from "drizzle-orm"
 import { LocalComputerIdentity } from "#outer/computers/local-computer-identity"
 import { OuterComputerPairingRepository } from "#outer/computers/pairing-repository"
 import { ComputerServiceCalls } from "#outer/fleet/computer-services"
@@ -13,6 +12,7 @@ import {
   BUNDLE_PIECE_BYTES,
   FolderContentSources,
 } from "#outer/folders/folder-content-sources"
+import { folderHeadWriterComputer } from "#outer/folders/folder-head-objects"
 import { LeadFeedMembers } from "#outer/lead/lead-feed-members"
 import { LeadClients } from "#outer/lead/lead-client"
 import { LEAD_HOLDS_NO_CONTENT, LeadContent } from "#outer/lead/lead-content"
@@ -22,11 +22,7 @@ import {
   FOLDER_OBJECTS_AT_ONCE,
   makeLeadContentPace,
 } from "#outer/lead/lead-folder-puts"
-import {
-  outerLeadContentHolders,
-  outerLeadObjects,
-} from "#outer/lead/lead-schema"
-import { outerRecords } from "#outer/lead/records-schema"
+import { outerLeadContentHolders } from "#outer/lead/lead-schema"
 import { readSpaceIdentity } from "#outer/spaces/space-identity"
 
 const contentUnavailable = (message: string, cause?: unknown) =>
@@ -75,10 +71,6 @@ const NOT_AT_LEAD =
 const STILL_REACHING_LEAD =
   "This version's files are still arriving at the lead from the computer that wrote them, so they are not shown yet; a later read shows them."
 
-const decodeHeadEntry = Schema.decodeUnknownOption(
-  Schema.fromJsonString(Schema.Struct({ entry: Schema.String })),
-)
-
 export const leadFolderContentSourcesLayer = Layer.effect(
   FolderContentSources,
   Effect.gen(function* () {
@@ -91,27 +83,7 @@ export const leadFolderContentSourcesLayer = Layer.effect(
     const contentChannels = yield* Effect.serviceOption(LeadContentChannels)
     const identity = yield* Effect.serviceOption(LocalComputerIdentity)
     const writerOfFolderHead = (ownerId: string, folderId: string) =>
-      Effect.gen(function* () {
-        const object = yield* database.db
-          .select({ valueJson: outerLeadObjects.valueJson })
-          .from(outerLeadObjects)
-          .where(
-            and(
-              eq(outerLeadObjects.owner, ownerId),
-              eq(outerLeadObjects.key, `folder/${folderId}/head`),
-            ),
-          )
-          .get()
-        if (object === undefined) return null
-        const parsed = decodeHeadEntry(object.valueJson)
-        if (Option.isNone(parsed)) return null
-        const record = yield* database.db
-          .select({ computer: outerRecords.authorComputerId })
-          .from(outerRecords)
-          .where(eq(outerRecords.recordId, parsed.value.entry))
-          .get()
-        return record?.computer ?? null
-      }).pipe(Effect.orElseSucceed(() => null))
+      folderHeadWriterComputer(database, { owner: ownerId, folderId })
     const computerNameOf = (owner: LeadOwner, computerId: string | null) =>
       Effect.gen(function* () {
         if (computerId === null) return "the computer that wrote them"

@@ -18,7 +18,6 @@ const decodeStatement = Schema.decodeUnknownOption(
 export const restateConnectionsForTerm = (input: {
   readonly owner: LeadOwner
   readonly previous: string | null
-  readonly heardAt: number
   readonly answered: ReadonlyArray<string>
   readonly cannotLead: ReadonlyArray<string>
 }) =>
@@ -33,7 +32,8 @@ export const restateConnectionsForTerm = (input: {
     const present = new Set(
       (yield* connections.present(input.owner)).map((one) => one.computer),
     )
-    const startedAt = new Date(yield* Clock.currentTimeMillis).toISOString()
+    const startedAtMs = yield* Clock.currentTimeMillis
+    const startedAt = new Date(startedAtMs).toISOString()
     const stated = new Map<string, LeadConnectionStatement>()
     const versions = new Map<string, string | null>()
     for (const object of read.objects) {
@@ -73,9 +73,9 @@ export const restateConnectionsForTerm = (input: {
       input.previous !== self &&
       !present.has(input.previous) &&
       (previousStated?.state !== "ended" ||
-        Date.parse(previousStated.at) < input.heardAt)
+        Date.parse(previousStated.at) < startedAtMs)
     )
-      ending.set(input.previous, new Date(input.heardAt).toISOString())
+      ending.set(input.previous, startedAt)
     const kept = [...ending.keys()].filter((computer) => reaching.has(computer))
     for (const computer of kept) ending.delete(computer)
     if (kept.length > 0)

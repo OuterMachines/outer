@@ -1,6 +1,7 @@
 import { personRef } from "@outer/gate/contracts/context-identity"
 import { Journal } from "#outer/journal/journal"
 import {
+  bindingsLeaving,
   readFolderSyncs,
   recordFolderSync,
   folderHeadAdvancedKind,
@@ -20,7 +21,16 @@ import { outerTaskPlaces } from "#outer/database/execution-host-schema"
 import { SpaceRegistrationIdSchema } from "@outer/gate/contracts/folder-space"
 import type { OwnerPrincipalRef } from "@outer/gate/contracts/owner-principal"
 import { SqliteGatewayDatabase } from "@outer/gate-adapters/sqlite"
-import { and, asc, desc, eq, isNotNull, isNull, like } from "drizzle-orm"
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  inArray,
+  isNotNull,
+  isNull,
+  like,
+} from "drizzle-orm"
 import { Clock, Effect, Schema } from "effect"
 import {
   outerFolderCommitOperations,
@@ -63,7 +73,7 @@ export function makeRepositoryFolders(scope: RepositoryBindingsScope) {
     spaceRepository,
     digestCrypto,
     journal,
-    recordFolderStream,
+    recordFolderHead,
     folderStreamFailure,
     spaceOwner,
     parseRoot,
@@ -78,6 +88,7 @@ export function makeRepositoryFolders(scope: RepositoryBindingsScope) {
     restrictedFrom,
     mapSpaceFailure,
     readAuthoritiesAhead,
+    rebindTaskFolders,
     resolveSpaceRegistration,
     registerSpace,
     ensureAttachmentRegistration,
@@ -441,6 +452,35 @@ export function makeRepositoryFolders(scope: RepositoryBindingsScope) {
         ),
       )
 
+  const revokedBoundFolderIds = (
+    bindings: ReturnType<typeof decodeTaskFolderBindingSet>,
+  ) =>
+    Effect.gen(function* () {
+      const activeIds = [
+        ...new Set(
+          bindings.bindings
+            .filter((binding) => binding.status === "active")
+            .map((binding) => binding.folderId),
+        ),
+      ]
+      if (activeIds.length === 0) return new Set<string>()
+      const rows = yield* db
+        .select({
+          folderId: outerSpaceFolders.folderId,
+          status: outerSpaceFolders.status,
+        })
+        .from(outerSpaceFolders)
+        .where(inArray(outerSpaceFolders.folderId, activeIds))
+        .all()
+        .pipe(Effect.orDie)
+      const activeInStore = new Set(
+        rows
+          .filter((row) => row.status === "active")
+          .map((row) => row.folderId),
+      )
+      return new Set(activeIds.filter((id) => !activeInStore.has(id)))
+    })
+
   const boundWithNothingNew = (taskId: string) =>
     Effect.gen(function* () {
       const task = yield* getTaskRecord(taskId)
@@ -458,6 +498,7 @@ export function makeRepositoryFolders(scope: RepositoryBindingsScope) {
         )
       )
         return null
+      if ((yield* revokedBoundFolderIds(bindings)).size > 0) return null
       const everBound = new Set<string>(
         bindings.bindings.map((binding) => binding.folderId),
       )
@@ -549,7 +590,42 @@ export function makeRepositoryFolders(scope: RepositoryBindingsScope) {
             `Space ${space.spaceId} has no folder, so a Task that takes a workspace cannot be admitted there.`,
           ),
         )
-      const bindings = decodeTaskFolderBindingSet(task.folderBindings)
+      let bindings = decodeTaskFolderBindingSet(task.folderBindings)
+      const revokedIds = yield* revokedBoundFolderIds(bindings)
+      if (revokedIds.size > 0) {
+        const now = new Date().toISOString()
+        const revokedList = [...revokedIds]
+        yield* db
+          .update(outerTaskFolderBindings)
+          .set({ status: "revoked", releasedAt: now })
+          .where(
+            and(
+              eq(outerTaskFolderBindings.taskId, task.taskId),
+              inArray(outerTaskFolderBindings.folderId, revokedList),
+              inArray(outerTaskFolderBindings.status, ["active", "released"]),
+            ),
+          )
+          .pipe(Effect.orDie)
+        bindings = decodeTaskFolderBindingSet(
+          yield* rebindTaskFolders(
+            task,
+            bindingsLeaving(
+              bindings,
+              (binding) => revokedIds.has(binding.folderId),
+              "revoked",
+            ),
+            now,
+          ),
+        )
+        yield* Effect.logInfo(
+          "Dropped active Folder bindings for Folders that were already revoked.",
+          {
+            code: "revoked_folder_bindings_dropped",
+            taskId: task.taskId,
+            folderIds: revokedList,
+          },
+        )
+      }
       const folderBound = bindings.bindings.some(
         (binding) =>
           binding.folderId === folderPath.folderId &&
@@ -720,7 +796,7 @@ export function makeRepositoryFolders(scope: RepositoryBindingsScope) {
       withSqliteTransaction(
         Effect.gen(function* () {
           const owner = yield* spaceOwner(input.folder.spaceId)
-          yield* recordFolderStream({
+          yield* recordFolderHead({
             head: {
               folderId: input.folder.folderId,
               spaceId: input.folder.spaceId,

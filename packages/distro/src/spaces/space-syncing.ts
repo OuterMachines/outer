@@ -38,8 +38,10 @@ export const spaceStillArriving = (spaceId: string) =>
       folderId: folder.folderId,
     })
     if (Option.isNone(object) || object.value.queuedHere) return false
+    if (object.value.state.kind === "entry_missing") return true
+    if (object.value.state.kind !== "version") return false
     return (
-      Option.getOrNull(object.value.names) !==
+      object.value.state.versionId !==
       (yield* readFolderHead(database, folder.folderId))
     )
   }).pipe(Effect.orElseSucceed(() => false))

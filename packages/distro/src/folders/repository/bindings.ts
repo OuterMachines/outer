@@ -34,8 +34,8 @@ import { keptWriterLeases } from "#outer/folders/repository/kept-reads"
 import { taskRows } from "#outer/execution-core/task-row-schema"
 import { rootRowWhere } from "#outer/roots/root-space"
 import { SpaceRepository } from "#outer/spaces/space-repository"
+import { bindingsLeaving } from "#outer/folders/folder-stream"
 import {
-  bindingsLeaving,
   decodeTaskFolderBindingSet,
   decodeFolderId,
   failure,

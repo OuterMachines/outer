@@ -2,6 +2,8 @@ import { outerLeadFeed } from "#outer/lead/lead-schema"
 import {
   LEAD_WRITE_SCHEMA,
   LeadWriteSchema,
+  leadFolderHeadKey,
+  leadFolderOfHeadKey,
   leadOwnerId,
   type LeadJson,
   type LeadOwner,
@@ -449,11 +451,10 @@ const CONTENT_NOT_HERE = "this computer does not hold that content"
 
 const FOLDER_UPLOAD_AGAIN_MILLIS = 30_000
 
-const FOLDER_HEAD_KEY = /^folder\/([^/]+)\/head$/u
 const SPACE_RULES_KEY = /^space\/([^/]+)\/rules$/u
 
 const coalescedKey = (key: string) =>
-  FOLDER_HEAD_KEY.test(key) || SPACE_RULES_KEY.test(key)
+  leadFolderOfHeadKey(key) !== undefined || SPACE_RULES_KEY.test(key)
 
 const decodeHeadEntry = Schema.decodeUnknownOption(
   Schema.Struct({ entry: Schema.String }),
@@ -477,6 +478,68 @@ const REFUSED_AGAIN_MILLIS = 5_000
 const CONTENT_MISSING_TRIES_MAX = 24
 const FOLDER_UPLOAD_TRIES_MAX = 40
 const ADDRESSES_KEPT = 200_000
+
+export const settleLeadRecordAnswers = (
+  owner: LeadOwner,
+  answered: ReadonlyArray<{
+    readonly recordId: string
+    readonly revision: number
+    readonly setAside: string | null
+  }>,
+) =>
+  Effect.gen(function* () {
+    if (answered.length === 0) return true
+    const database = yield* SqliteGatewayDatabase
+    const sender = yield* LeadRecordSender
+    const id = leadOwnerId(owner)
+    return yield* withSqliteTransaction(
+      Effect.gen(function* () {
+        const unfolded: Array<{ recordId: string; reason: string }> = []
+        for (const one of answered) {
+          const settled = yield* settleRecordRow(database, one)
+          if (settled !== null) unfolded.push(settled)
+        }
+        const undone: Array<UndoneInCommit> = []
+        const refolded = new Set<string>()
+        for (const one of unfolded) {
+          const undoing = yield* undoSetAsideInCommit(database, one, refolded)
+          if (Option.isSome(undoing)) undone.push(undoing.value)
+        }
+        return undone
+      }),
+      database,
+    ).pipe(
+      Effect.map(
+        (undone): Option.Option<ReadonlyArray<UndoneInCommit>> =>
+          Option.some(undone),
+      ),
+      Effect.catchCause((cause) =>
+        Effect.gen(function* () {
+          if (Cause.hasInterruptsOnly(cause))
+            return yield* Effect.failCause(cause)
+          yield* Effect.logWarning(
+            "The Task could not be rebuilt in the commit that reconciles its records. Its receipts will be retried.",
+            { owner: id, cause: Cause.pretty(cause) },
+          )
+          return Option.none<ReadonlyArray<UndoneInCommit>>()
+        }),
+      ),
+      Effect.flatMap(
+        Option.match({
+          onNone: () => Effect.succeed(false),
+          onSome: (undone) =>
+            Effect.forEach(undone, afterSetAsideUndone, {
+              discard: true,
+            }).pipe(
+              Effect.andThen(
+                undone.length > 0 ? sender.setAsideUndone(owner) : Effect.void,
+              ),
+              Effect.as(true),
+            ),
+        }),
+      ),
+    )
+  })
 
 export const runLeadRecordSender = (
   owner: LeadOwner,
@@ -518,56 +581,7 @@ export const runLeadRecordSender = (
         readonly revision: number
         readonly setAside: string | null
       }>,
-    ) =>
-      withSqliteTransaction(
-        Effect.gen(function* () {
-          const unfolded: Array<{ recordId: string; reason: string }> = []
-          for (const one of answered) {
-            const settled = yield* settleRecordRow(database, one)
-            if (settled !== null) unfolded.push(settled)
-          }
-          const undone: Array<UndoneInCommit> = []
-          const refolded = new Set<string>()
-          for (const one of unfolded) {
-            const undoing = yield* undoSetAsideInCommit(database, one, refolded)
-            if (Option.isSome(undoing)) undone.push(undoing.value)
-          }
-          return undone
-        }),
-        database,
-      ).pipe(
-        Effect.map(
-          (undone): Option.Option<ReadonlyArray<UndoneInCommit>> =>
-            Option.some(undone),
-        ),
-        Effect.catchCause((cause) =>
-          Effect.gen(function* () {
-            if (Cause.hasInterruptsOnly(cause))
-              return yield* Effect.failCause(cause)
-            yield* Effect.logWarning(
-              "The Task could not be rebuilt in the commit that reconciles its records. Its receipts will be retried.",
-              { owner: id, cause: Cause.pretty(cause) },
-            )
-            return Option.none<ReadonlyArray<UndoneInCommit>>()
-          }),
-        ),
-        Effect.flatMap(
-          Option.match({
-            onNone: () => Effect.succeed(false),
-            onSome: (undone) =>
-              Effect.forEach(undone, afterSetAsideUndone, {
-                discard: true,
-              }).pipe(
-                Effect.andThen(
-                  undone.length > 0
-                    ? sender.setAsideUndone(owner)
-                    : Effect.void,
-                ),
-                Effect.as(true),
-              ),
-          }),
-        ),
-      )
+    ) => settleLeadRecordAnswers(owner, answered)
     const atLead = new Set<string>()
     let caughtUp = false
     let catchingUp = false
@@ -696,7 +710,10 @@ export const runLeadRecordSender = (
       | { readonly kind: "waits"; readonly why: string }
     const contentOfWrite = (key: string, content: ReadonlyArray<string>) =>
       Effect.gen(function* () {
-        if (FOLDER_HEAD_KEY.test(key) && !(yield* client.keepsFiles)) {
+        if (
+          leadFolderOfHeadKey(key) !== undefined &&
+          !(yield* client.keepsFiles)
+        ) {
           if (Option.isSome(folderPuts))
             for (const address of content)
               if (!(yield* folderPuts.value.holds(address)))
@@ -784,7 +801,7 @@ export const runLeadRecordSender = (
     const recordsAhead = (write: LeadWrite) =>
       Effect.gen(function* () {
         const key = write.body.key
-        if (FOLDER_HEAD_KEY.test(key)) {
+        if (leadFolderOfHeadKey(key) !== undefined) {
           const named = decodeHeadEntry(write.body.value)
           if (Option.isNone(named)) return false
           const row = yield* database.db
@@ -854,7 +871,7 @@ export const runLeadRecordSender = (
         if (handler !== undefined && last !== undefined)
           yield* handler.drop({ owner, key, writeId: last.writeId, why })
         else {
-          const folderId = FOLDER_HEAD_KEY.exec(key)?.[1]
+          const folderId = leadFolderOfHeadKey(key)
           if (folderId !== undefined)
             yield* withSqliteTransaction(
               followFolderHeadObject(database, { owner: id, folderId }),
@@ -954,7 +971,7 @@ export const runLeadRecordSender = (
             })
           if (coalesced || (yield* copyHolds(write.id)))
             for (const done of settled) yield* sender.writeSent(done.writeId)
-          const folderId = FOLDER_HEAD_KEY.exec(key)?.[1]
+          const folderId = leadFolderOfHeadKey(key)
           if (folderId !== undefined)
             yield* withSqliteTransaction(
               followFolderHeadObject(database, {
@@ -1231,7 +1248,7 @@ export const runLeadRecordSender = (
         if (!(yield* folderPuts.value.holds(root))) continue
         yield* folderPuts.value.passedBefore([root])
         const left = yield* folderPuts.value
-          .putClosure(client.put, `folder/${folderId}/head`, root)
+          .putClosure(client.put, leadFolderHeadKey(folderId), root)
           .pipe(
             Effect.catch((failed) =>
               Effect.succeed(Option.some(failed.message)),

@@ -50,10 +50,9 @@ import {
   type SpaceFolderRepositoryApi,
 } from "#outer/folders/repository"
 import { openFolderHeadHub } from "#outer/folders/folder-head-changes"
+import { folderHeadWriterComputer } from "#outer/folders/folder-head-objects"
 import { SpaceFolderRuntimeService } from "#outer/folders/service"
 import { LeadClients } from "#outer/lead/lead-client"
-import { outerLeadObjects } from "#outer/lead/lead-schema"
-import { outerRecords } from "#outer/lead/records-schema"
 import {
   dependencyMergeArriving,
   folderVersionNotHere,
@@ -108,36 +107,11 @@ const ownerOfPrincipal = (principal: OwnerPrincipalRef): LeadOwner =>
       }
     : { kind: "collective", collectiveContextId: principal.collectiveContextId }
 
-const decodeHeadEntry = Schema.decodeUnknownOption(
-  Schema.fromJsonString(Schema.Struct({ entry: Schema.String })),
-)
-
 const headWriterOf = (
   database: SqliteGatewayDatabaseService,
   ownerId: string,
   folderId: string,
-) =>
-  Effect.gen(function* () {
-    const object = yield* database.db
-      .select({ valueJson: outerLeadObjects.valueJson })
-      .from(outerLeadObjects)
-      .where(
-        and(
-          eq(outerLeadObjects.owner, ownerId),
-          eq(outerLeadObjects.key, `folder/${folderId}/head`),
-        ),
-      )
-      .get()
-    if (object === undefined) return null
-    const parsed = decodeHeadEntry(object.valueJson)
-    if (Option.isNone(parsed)) return null
-    const record = yield* database.db
-      .select({ computer: outerRecords.authorComputerId })
-      .from(outerRecords)
-      .where(eq(outerRecords.recordId, parsed.value.entry))
-      .get()
-    return record?.computer ?? null
-  }).pipe(Effect.orElseSucceed(() => null))
+) => folderHeadWriterComputer(database, { owner: ownerId, folderId })
 
 const folderCustodyHere = (
   services: FolderServices,

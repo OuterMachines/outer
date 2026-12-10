@@ -208,6 +208,7 @@ type LeadReplicaApi = {
     owner: LeadOwner,
     to: LeadCursor,
     taken?: ReadonlySet<string>,
+    settled?: ReadonlySet<string>,
   ) => Effect.Effect<LeadCursor, LeadReplicaError>
   readonly cursorAt: (
     owner: LeadOwner,
@@ -939,6 +940,7 @@ export const leadReplicaLayer = Layer.effect(
       owner: string,
       keep: number,
       taken: ReadonlySet<string> = new Set(),
+      settled: ReadonlySet<string> = new Set(),
     ) =>
       Effect.gen(function* () {
         const self = yield* keys.current().pipe(
@@ -977,6 +979,27 @@ export const leadReplicaLayer = Layer.effect(
               (Option.isNone(self) || row.author !== self.value),
           )
           .map((row) => row.recordId)
+        const untakenSet = new Set(untaken)
+        const settledOwn = new Set(
+          moving
+            .filter(
+              (row) =>
+                Option.isSome(self) &&
+                row.author === self.value &&
+                settled.has(row.recordId),
+            )
+            .map((row) => row.recordId),
+        )
+        const toPend = moving.filter(
+          (row) =>
+            !untakenSet.has(row.recordId) && !settledOwn.has(row.recordId),
+        )
+        const toPendSetAside = toPend
+          .filter((row) => row.state === "set_aside")
+          .map((row) => row.recordId)
+        const toPendConfirmed = toPend
+          .filter((row) => row.state !== "set_aside")
+          .map((row) => row.recordId)
         for (let at = 0; at < moving.length; at += UNTAKEN_DELETED_AT_ONCE)
           yield* stored(
             db
@@ -1003,42 +1026,50 @@ export const leadReplicaLayer = Layer.effect(
               )
               .run(),
           )
-        yield* stored(
-          db
-            .update(outerRecords)
-            .set({
-              revision: SET_ASIDE_HELD_NO_REVISION,
-              position: sql`${RECORD_PENDING_POSITION} + ${outerRecords.logSequence}`,
-            })
-            .where(
-              and(
-                eq(outerRecords.owner, owner),
-                gt(outerRecords.position, keep),
-                lt(outerRecords.position, RECORD_PENDING_POSITION),
-                eq(outerRecords.state, "set_aside"),
-              ),
-            )
-            .run(),
+        for (
+          let at = 0;
+          at < toPendSetAside.length;
+          at += UNTAKEN_DELETED_AT_ONCE
         )
-        yield* stored(
-          db
-            .update(outerRecords)
-            .set({
-              state: "pending",
-              revision: null,
-              position: sql`${RECORD_PENDING_POSITION} + ${outerRecords.logSequence}`,
-              setAsideReason: null,
-            })
-            .where(
-              and(
-                eq(outerRecords.owner, owner),
-                gt(outerRecords.position, keep),
-                lt(outerRecords.position, RECORD_PENDING_POSITION),
-              ),
-            )
-            .run(),
+          yield* stored(
+            db
+              .update(outerRecords)
+              .set({
+                revision: SET_ASIDE_HELD_NO_REVISION,
+                position: sql`${RECORD_PENDING_POSITION} + ${outerRecords.logSequence}`,
+              })
+              .where(
+                inArray(
+                  outerRecords.recordId,
+                  toPendSetAside.slice(at, at + UNTAKEN_DELETED_AT_ONCE),
+                ),
+              )
+              .run(),
+          )
+        for (
+          let at = 0;
+          at < toPendConfirmed.length;
+          at += UNTAKEN_DELETED_AT_ONCE
         )
-        yield* stored(recordsMovedInPlace(database, moving))
+          yield* stored(
+            db
+              .update(outerRecords)
+              .set({
+                state: "pending",
+                revision: null,
+                position: sql`${RECORD_PENDING_POSITION} + ${outerRecords.logSequence}`,
+                setAsideReason: null,
+              })
+              .where(
+                inArray(
+                  outerRecords.recordId,
+                  toPendConfirmed.slice(at, at + UNTAKEN_DELETED_AT_ONCE),
+                ),
+              )
+              .run(),
+          )
+        if (toPend.length > 0)
+          yield* stored(recordsMovedInPlace(database, toPend))
         yield* announceHistoryStale(database, {
           taskIds: [
             ...new Set(
@@ -1057,11 +1088,10 @@ export const leadReplicaLayer = Layer.effect(
             code: "records_pending_again",
             owner,
             above: keep,
-            records: moving.length,
+            records: toPend.length,
+            settledReplayed: settledOwn.size,
             retaken: untaken.length,
-            keptSetAside:
-              moving.filter((row) => row.state === "set_aside").length -
-              untaken.length,
+            keptSetAside: toPendSetAside.length,
           },
         )
         return true
@@ -1070,6 +1100,7 @@ export const leadReplicaLayer = Layer.effect(
       owner: LeadOwner,
       to: LeadCursor,
       taken?: ReadonlySet<string>,
+      settled?: ReadonlySet<string>,
     ) =>
       withSqliteTransaction(
         Effect.gen(function* () {
@@ -1172,7 +1203,7 @@ export const leadReplicaLayer = Layer.effect(
                 .where(eq(outerLeadObjects.owner, id))
                 .run(),
             )
-          yield* pendAbove(id, keep, taken)
+          yield* pendAbove(id, keep, taken, settled)
           yield* announce(id)
           yield* afterSqliteTransactionCommit(
             PubSub.publish(rollbacks, id).pipe(Effect.asVoid),

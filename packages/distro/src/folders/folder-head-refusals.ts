@@ -1,5 +1,8 @@
 import {
   type LeadOwner,
+  leadFolderHeadKey,
+  leadFolderOfHeadKey,
+  LeadFolderHeadValueSchema,
   leadOwnerId,
   leadSpaceRulesKey,
 } from "@outer/gate/contracts/lead"
@@ -85,7 +88,6 @@ import {
   queueObjectWrite,
 } from "#outer/lead/lead-record-sender"
 
-const FOLDER_HEAD_KEY = /^folder\/([^/]+)\/head$/u
 const SPACE_RULES_KEY = /^space\/([^/]+)\/rules$/u
 const LINEAGE_STEPS_MAX = 100_000
 const MERGE_TRIES_MAX = 24
@@ -93,9 +95,7 @@ const MERGE_TRIES_MAX = 24
 const MAKER_STEPS_MAX = 64
 const MERGE_DEADLINE_MILLIS = 600_000
 
-const decodeHeadEntry = Schema.decodeUnknownOption(
-  Schema.Struct({ entry: Schema.String }),
-)
+const decodeHeadEntry = Schema.decodeUnknownOption(LeadFolderHeadValueSchema)
 const decodeRulesVersion = Schema.decodeUnknownOption(
   Schema.Struct({ versionId: Schema.String }),
 )
@@ -598,7 +598,7 @@ export const folderHeadRefusals = Effect.gen(function* () {
     })
   const settleFolder = (refused: RefusedHeadWrite) =>
     Effect.gen(function* () {
-      const folderId = FOLDER_HEAD_KEY.exec(refused.key)?.[1]
+      const folderId = leadFolderOfHeadKey(refused.key)
       if (folderId === undefined || Option.isNone(store))
         return yield* abandon(refused, "this computer holds no Folder store")
       const owner = leadOwnerId(refused.owner)
@@ -951,7 +951,7 @@ export const folderHeadRefusals = Effect.gen(function* () {
         .from(outerSpaceFolders)
         .where(eq(outerSpaceFolders.spaceId, spaceId))
         .all()
-      const keys = folders.map((row) => `folder/${row.folderId}/head`)
+      const keys = folders.map((row) => leadFolderHeadKey(row.folderId))
       const folderPending =
         keys.length > 0 &&
         (yield* database.db
@@ -1028,7 +1028,7 @@ export const folderHeadRefusals = Effect.gen(function* () {
     )
   const dropFolderWrite = (dropped: DroppedHeadWrite) =>
     Effect.gen(function* () {
-      const folderId = FOLDER_HEAD_KEY.exec(dropped.key)?.[1]
+      const folderId = leadFolderOfHeadKey(dropped.key)
       if (folderId === undefined) return
       const owner = leadOwnerId(dropped.owner)
       const follow = followFolderHeadObject(database, { owner, folderId })
@@ -1076,7 +1076,7 @@ export const folderHeadRefusals = Effect.gen(function* () {
     })
   return [
     {
-      owns: (key) => FOLDER_HEAD_KEY.test(key),
+      owns: (key) => leadFolderOfHeadKey(key) !== undefined,
       settle: settleFolder,
       drop: dropFolderWrite,
     },

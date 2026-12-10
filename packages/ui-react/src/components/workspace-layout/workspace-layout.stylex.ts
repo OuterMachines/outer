@@ -93,6 +93,8 @@ export const styles = stylex.create({
   drawerOnlyWide: { display: { default: "contents", [NARROW]: "none" } },
   drawerPageInset: { flexDirection: { default: null, [NARROW]: "column" } },
   drawerBar: {
+    position: "relative",
+    zIndex: 1,
     display: { default: "none", [NARROW]: "flex" },
     alignItems: "center",
     flexShrink: 0,
@@ -120,6 +122,7 @@ export const styles = stylex.create({
     outline: { default: "none", ":focus-visible": "2px solid" },
     outlineColor: { default: "transparent", ":focus-visible": t.focusRing },
     WebkitTapHighlightColor: "transparent",
+    WebkitAppRegion: "no-drag",
   },
   drawerContent: { borderRadius: { default: 16, [NARROW]: 0 } },
   sidebarResizeEnd: { position: "absolute", top: 0, bottom: 0, right: 0 },
@@ -185,12 +188,15 @@ export const styles = stylex.create({
     opacity: 0.4,
     pointerEvents: "none",
   },
+  // Painted below content (zIndex: 1) and sidebarArea (zIndex: 3) so explicit
+  // no-drag controls extending into the top 32px carve out clickable holes
+  // instead of being re-covered by this drag strip in Electron.
   titlebarDragLayer: {
     position: "absolute",
     top: 0,
     right: 0,
     left: 0,
-    zIndex: 1,
+    zIndex: 0,
     height: 32,
     WebkitAppRegion: "drag",
     userSelect: "none",
@@ -199,6 +205,7 @@ export const styles = stylex.create({
   mobileInset: { flexDirection: "column" },
   content: {
     position: "relative",
+    zIndex: 1,
     isolation: "isolate",
     display: "flex",
     flex: 1,

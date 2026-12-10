@@ -1,6 +1,6 @@
 {
   "schemaId": "outer.product-store",
-  "generation": 15,
+  "generation": 16,
   "objectCount": 618,
   "generations": [
     {
@@ -153,6 +153,14 @@
       "name": "20261209211628_remove_outward_effects_and_reach",
       "catalogFingerprint": "sha256:3267d37da0affe6aa1d15d281db218fc67c63886d9fe869340e4b3122aee00cd",
       "statements": []
+    },
+    {
+      "generation": 16,
+      "name": "20261210004510_space_rules_derived_version",
+      "catalogFingerprint": "sha256:bae54c9edae831613bf1e7f9101578bc30a6d31546401ac32de7601851b72b88",
+      "statements": [
+        "ALTER TABLE `outer_user_spaces` ADD `derived_rules_version_id` text;"
+      ]
     }
   ],
   "modules": [
@@ -1462,7 +1470,7 @@
           "type": "table",
           "name": "outer_user_spaces",
           "tableName": "outer_user_spaces",
-          "sql": "CREATE TABLE \"outer_user_spaces\" (\"id\" text PRIMARY KEY NOT NULL, \"owner_principal_kind\" text NOT NULL, \"owner_principal_id\" text NOT NULL, \"slug\" text NOT NULL, \"display_name\" text NOT NULL, \"description\" text, \"workspace_mode\" text NOT NULL, \"working_directory\" text, \"provenance_json\" text, \"owner_app_connection_id\" text, \"owner_app_id\" text, \"created_at\" text NOT NULL, \"updated_at\" text NOT NULL, CONSTRAINT \"outer_user_spaces_owner_kind_check\" CHECK (\"outer_user_spaces\".\"owner_principal_kind\" IN ('context_identity', 'collective')), CONSTRAINT \"outer_user_spaces_owner_id_check\" CHECK (length(trim(\"outer_user_spaces\".\"owner_principal_id\")) > 0 AND \"outer_user_spaces\".\"owner_principal_id\" <> '__global__'), CONSTRAINT \"outer_user_spaces_slug_check\" CHECK (length(trim(\"outer_user_spaces\".\"slug\")) > 0))"
+          "sql": "CREATE TABLE \"outer_user_spaces\" (\"id\" text PRIMARY KEY NOT NULL, \"owner_principal_kind\" text NOT NULL, \"owner_principal_id\" text NOT NULL, \"slug\" text NOT NULL, \"display_name\" text NOT NULL, \"description\" text, \"workspace_mode\" text NOT NULL, \"working_directory\" text, \"provenance_json\" text, \"owner_app_connection_id\" text, \"owner_app_id\" text, \"created_at\" text NOT NULL, \"updated_at\" text NOT NULL, `derived_rules_version_id` text, CONSTRAINT \"outer_user_spaces_owner_kind_check\" CHECK (\"outer_user_spaces\".\"owner_principal_kind\" IN ('context_identity', 'collective')), CONSTRAINT \"outer_user_spaces_owner_id_check\" CHECK (length(trim(\"outer_user_spaces\".\"owner_principal_id\")) > 0 AND \"outer_user_spaces\".\"owner_principal_id\" <> '__global__'), CONSTRAINT \"outer_user_spaces_slug_check\" CHECK (length(trim(\"outer_user_spaces\".\"slug\")) > 0))"
         },
         {
           "type": "trigger",

@@ -3,6 +3,7 @@ import {
   LeadConnectionStatementSchema,
   LeadContentAddressSchema,
   LeadFeedEntrySchema,
+  LeadFolderHeadValueSchema,
   LeadHandoffSchema,
   LeadJsonSchema,
   LeadOwnerSchema,
@@ -400,9 +401,7 @@ export const LeadCarryPiecesClearSchema = Schema.Struct({
   pieces: Schema.Array(LeadContentAddressSchema),
 })
 
-export const LeadFolderHeadClearSchema = Schema.Struct({
-  entry: Schema.String,
-})
+export const LeadFolderHeadClearSchema = LeadFolderHeadValueSchema
 
 export const LeadSpaceRulesClearSchema = Schema.Struct({
   access: LeadSpaceAccessSchema,
@@ -485,8 +484,8 @@ export const LEAD_CLEAR_VALUES = [
     on: "write",
     where: "folder/<folder>/head",
     schema: LeadFolderHeadClearSchema,
-    paths: ["entry"],
-    why: "A Folder's head names the record it moved to, which must be in the feed.",
+    paths: ["entry", "kind"],
+    why: "A Folder's head names the version-bearing record (folder.registered or folder.head-advanced) it moved to, which must be in the feed.",
   },
   {
     on: "write",

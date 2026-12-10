@@ -26,12 +26,14 @@ import {
   eq,
   gt,
   inArray,
+  isNull,
   like,
   lt,
   lte,
   max,
   ne,
   notExists,
+  or,
 } from "drizzle-orm"
 import {
   Cause,
@@ -50,6 +52,12 @@ import {
 } from "effect"
 import { LocalComputerIdentity } from "#outer/computers/local-computer-identity"
 import { OwnOuterUpdater } from "#outer/fleet/own-outer-updater"
+import {
+  outerSpaceFolderHeads,
+  outerSpaceFolders,
+} from "#outer/database/space-folder-schema"
+import { outerUserSpaces } from "#outer/database/space-ownership-schema"
+import { openFolderHeadHub } from "#outer/folders/folder-head-changes"
 import { withSqliteTransaction } from "#outer/database/sqlite-transaction"
 import type { WaitingReason } from "#outer/execution-core/ports"
 import { AttemptWakes } from "#outer/execution-host/attempt-wakes"
@@ -752,6 +760,73 @@ const untakenEntries = (
     .limit(LEAD_MAX_WATCH_ENTRIES)
     .all()
 
+const spaceFolderNeedsDerivation = (
+  database: SqliteGatewayDatabaseService,
+  owner: LeadOwner,
+  spaceId: string,
+  folderId: string,
+  versionId: string,
+) =>
+  database.db
+    .select({ folderId: outerSpaceFolders.folderId })
+    .from(outerSpaceFolders)
+    .innerJoin(
+      outerUserSpaces,
+      eq(outerUserSpaces.id, outerSpaceFolders.spaceId),
+    )
+    .where(
+      and(
+        eq(outerSpaceFolders.folderId, folderId),
+        eq(outerSpaceFolders.spaceId, spaceId),
+        eq(outerSpaceFolders.role, "space_folder"),
+        eq(outerSpaceFolders.status, "active"),
+        eq(outerUserSpaces.ownerPrincipalKind, owner.kind),
+        eq(outerUserSpaces.ownerPrincipalId, leadOwnerId(owner)),
+        or(
+          isNull(outerUserSpaces.derivedRulesVersionId),
+          ne(outerUserSpaces.derivedRulesVersionId, versionId),
+        ),
+      ),
+    )
+    .limit(1)
+    .get()
+    .pipe(Effect.map((row) => row !== undefined))
+
+const underivedSpaceIds = (
+  database: SqliteGatewayDatabaseService,
+  owner: LeadOwner,
+) =>
+  database.db
+    .select({ spaceId: outerUserSpaces.id })
+    .from(outerUserSpaces)
+    .innerJoin(
+      outerSpaceFolders,
+      and(
+        eq(outerSpaceFolders.spaceId, outerUserSpaces.id),
+        eq(outerSpaceFolders.role, "space_folder"),
+        eq(outerSpaceFolders.status, "active"),
+      ),
+    )
+    .innerJoin(
+      outerSpaceFolderHeads,
+      eq(outerSpaceFolderHeads.folderId, outerSpaceFolders.folderId),
+    )
+    .where(
+      and(
+        eq(outerUserSpaces.ownerPrincipalKind, owner.kind),
+        eq(outerUserSpaces.ownerPrincipalId, leadOwnerId(owner)),
+        or(
+          isNull(outerUserSpaces.derivedRulesVersionId),
+          ne(
+            outerUserSpaces.derivedRulesVersionId,
+            outerSpaceFolderHeads.versionId,
+          ),
+        ),
+      ),
+    )
+    .all()
+    .pipe(Effect.map((rows) => rows.map((row) => row.spaceId)))
+
 const newestTaken = (
   database: SqliteGatewayDatabaseService,
   owner: string,
@@ -850,20 +925,63 @@ export const runLeadRecordIntake = (owner: LeadOwner) =>
       let localCaughtUp = false
       const deferredRuled = new Set<string>()
       const deferredAdmitted = new Set<string>()
+      const enqueueDerive = (spaceId: string) =>
+        Effect.gen(function* () {
+          if (queued.has(spaceId)) return
+          queued.add(spaceId)
+          yield* Queue.offer(toDerive, spaceId)
+        })
       const flushDeferred = Effect.gen(function* () {
         if (Option.isSome(startup)) {
           for (const spaceId of deferredAdmitted)
             yield* startup.value.rootsDeclared(spaceId)
           deferredAdmitted.clear()
         }
-        for (const spaceId of deferredRuled) {
-          if (queued.has(spaceId)) continue
-          queued.add(spaceId)
-          yield* Queue.offer(toDerive, spaceId)
-        }
+        const underived = yield* underivedSpaceIds(database, owner).pipe(
+          Effect.orElseSucceed((): ReadonlyArray<string> => []),
+        )
+        for (const spaceId of underived) deferredRuled.add(spaceId)
+        for (const spaceId of deferredRuled) yield* enqueueDerive(spaceId)
         deferredRuled.clear()
         yield* setTipIntakeReady(database, id, true)
       })
+      if (Option.isSome(derivation)) {
+        const heads = yield* openFolderHeadHub(database)
+        yield* Stream.fromPubSub(heads).pipe(
+          Stream.runForEach((change) =>
+            Effect.gen(function* () {
+              if (
+                !(yield* spaceFolderNeedsDerivation(
+                  database,
+                  owner,
+                  change.spaceId,
+                  change.folderId,
+                  change.versionId,
+                ))
+              )
+                return
+              const deferring =
+                !localCaughtUp ||
+                (yield* isConnectionFollowingUnsynced(database, id))
+              if (deferring) {
+                deferredRuled.add(change.spaceId)
+                return
+              }
+              yield* enqueueDerive(change.spaceId)
+            }).pipe(
+              Effect.catchCause((cause) =>
+                Cause.hasInterruptsOnly(cause)
+                  ? Effect.failCause(cause)
+                  : Effect.logWarning(
+                      "This computer could not schedule Space rules derivation after a Folder head moved; it catches up on the next sync.",
+                      { owner: id, spaceId: change.spaceId, cause },
+                    ),
+              ),
+            ),
+          ),
+          Effect.forkScoped,
+        )
+      }
       const applied = (taken: {
         readonly ruled: ReadonlySet<string>
         readonly admitted: ReadonlySet<string>
@@ -883,11 +1001,7 @@ export const runLeadRecordIntake = (owner: LeadOwner) =>
           if (Option.isSome(startup))
             for (const spaceId of taken.admitted)
               yield* startup.value.rootsDeclared(spaceId)
-          for (const spaceId of taken.ruled) {
-            if (queued.has(spaceId)) continue
-            queued.add(spaceId)
-            yield* Queue.offer(toDerive, spaceId)
-          }
+          for (const spaceId of taken.ruled) yield* enqueueDerive(spaceId)
         })
       const fetchOne = (address: string) =>
         Effect.gen(function* () {

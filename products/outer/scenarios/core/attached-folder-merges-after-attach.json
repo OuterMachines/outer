@@ -1,0 +1,662 @@
+{
+  "id": "attached-folder-merges-after-attach",
+  "lane": "L2",
+  "budgetMs": 300000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "core",
+    "shows": "A Folder attached to a Space takes a Task's merge right after it is attached, and takes another merge after it is detached and attached again, without stalling on a false head conflict",
+    "finding": "Attaching or detaching a Folder does not overwrite its lead head pointer with folder.attachment.set, so merges land immediately"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "af-register",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "spaceFolders.register",
+        "input": {
+          "body": {
+            "spaceId": {
+              "$binding": "space"
+            },
+            "displayName": "Attached Merge",
+            "mentionHandle": "attached-merge",
+            "boundaryRequirement": null,
+            "family": "materializable_file_tree",
+            "kindId": "outer.native.managed-file-tree",
+            "descriptorSchemaVersion": "managed-file-tree-descriptor.v1",
+            "descriptor": {},
+            "credentialBinding": null
+          }
+        },
+        "select": "/data/folderId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "af-attach",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "spaceFolders.attach",
+        "input": {
+          "body": {
+            "folderId": {
+              "$binding": "af-register"
+            },
+            "spaceId": {
+              "$binding": "space"
+            }
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "af-task-1",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "af-task-1",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "af-task-1",
+                "goal": {
+                  "statement": "Write a file in attached-merge and merge it. [af-1]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "af-first-1",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "af-task-1"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "af-running-1",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "af-task-1"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "af-write-1",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "af-first-1"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "write",
+              "path": "attached-merge/game.py",
+              "text": "board = 8\n"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "af-written-1",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "af-task-1"
+        },
+        "match": {
+          "messageIncludes": [
+            "Made attached-merge/game.py on your own branch of attached-merge/: 10 bytes"
+          ]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "af-merge-1",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "af-written-1"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "merge"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "af-merged-1",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "af-task-1"
+        },
+        "match": {
+          "messageIncludes": ["Merged your changes into"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "af-head-1",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "spaceFolders.head",
+        "input": {
+          "query": {
+            "folderId": {
+              "$binding": "af-register"
+            }
+          }
+        },
+        "select": "/data"
+      },
+      "assert": [
+        {
+          "pointer": "/producerTaskRef/taskId",
+          "expect": {
+            "equals": {
+              "$binding": "af-task-1"
+            }
+          }
+        },
+        {
+          "pointer": "/ref/ordinal",
+          "expect": {
+            "equals": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "af-answer-1",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "af-merged-1"
+        },
+        "actions": [
+          {
+            "say": "Merged first change."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "af-done-1",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "af-task-1"
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    },
+    {
+      "id": "af-detach",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "spaceFolders.detach",
+        "input": {
+          "body": {
+            "folderId": {
+              "$binding": "af-register"
+            },
+            "spaceId": {
+              "$binding": "space"
+            }
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "af-reattach",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "spaceFolders.attach",
+        "input": {
+          "body": {
+            "folderId": {
+              "$binding": "af-register"
+            },
+            "spaceId": {
+              "$binding": "space"
+            }
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "af-task-2",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "af-task-2",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "af-task-2",
+                "goal": {
+                  "statement": "Read game.py and write a second file in attached-merge, then merge it. [af-2]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "af-first-2",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "af-task-2"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "af-read-2",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "af-first-2"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "read",
+              "path": "attached-merge/game.py",
+              "origin": true
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "af-read-seen-2",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "af-task-2"
+        },
+        "match": {
+          "messageIncludes": ["board = 8"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "af-write-2",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "af-read-seen-2"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "write",
+              "path": "attached-merge/second.py",
+              "text": "turn = 2\n"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "af-written-2",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "af-task-2"
+        },
+        "match": {
+          "messageIncludes": [
+            "Made attached-merge/second.py on your own branch of attached-merge/: 9 bytes"
+          ]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "af-merge-2",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "af-written-2"
+        },
+        "actions": [
+          {
+            "tool": "task_files",
+            "input": {
+              "action": "merge"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "af-merged-2",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "af-task-2"
+        },
+        "match": {
+          "messageIncludes": ["Merged your changes into"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "af-head-2",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "spaceFolders.head",
+        "input": {
+          "query": {
+            "folderId": {
+              "$binding": "af-register"
+            }
+          }
+        },
+        "select": "/data"
+      },
+      "assert": [
+        {
+          "pointer": "/producerTaskRef/taskId",
+          "expect": {
+            "equals": {
+              "$binding": "af-task-2"
+            }
+          }
+        },
+        {
+          "pointer": "/ref/ordinal",
+          "expect": {
+            "equals": 2
+          }
+        }
+      ]
+    },
+    {
+      "id": "af-answer-2",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "af-merged-2"
+        },
+        "actions": [
+          {
+            "say": "Merged second change."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "af-done-2",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "af-task-2"
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,5 +1,5 @@
 {
-  "generation": 15,
+  "generation": 16,
   "migrations": {
     "20261206100807_baseline": "sha256:d405a26929446b2ee21acf2ea793812136985086a5195e4d8a827fa2e47272f8",
     "20261206130359_shallow_puff_adder": "sha256:6154aae0b3e475f48b6f173d4fe2054f507f9460c8a48edb5740cb8f2940a231",
@@ -15,6 +15,7 @@
     "20261208034303_source_event_repair": "sha256:45a6261bfe49c7a548aed5a5ba780ac4e48afa1f0449d69a9c11572f179c09e9",
     "20261208040210_recover_partial_task_folds": "sha256:91c41fec2295f77a60d0dd34184e89c7831e971b286630bafec8891700acfb62",
     "20261209031535_graceful_hellfire_club": "sha256:e20bf839c665e8f8d29724727c7fa3f187b8e6c0d69b25829cf6209a1462c4fd",
-    "20261209211628_remove_outward_effects_and_reach": "sha256:ee2a8edacdc99885dfda99eee285ed70d5b945ae26e0c1b4bd1c5e0f557e4d7a"
+    "20261209211628_remove_outward_effects_and_reach": "sha256:ee2a8edacdc99885dfda99eee285ed70d5b945ae26e0c1b4bd1c5e0f557e4d7a",
+    "20261210004510_space_rules_derived_version": "sha256:614c12c4233127cafef98aa1a7996814f1bbff82b39097e2111c024d4dd73712"
   }
 }

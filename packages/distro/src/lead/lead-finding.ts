@@ -452,7 +452,7 @@ type LeadChoice =
       readonly kind: "lead"
       readonly at: number
       readonly why: string
-      readonly how: "planned" | "person" | "rule"
+      readonly how: "planned" | "quorum" | "person" | "alone"
     }
   | {
       readonly kind: "wait"
@@ -476,6 +476,7 @@ export const chooseLead = (input: {
   readonly personWaits: boolean
   readonly expect: string | null
   readonly passedOver: ReadonlyArray<string>
+  readonly passedOverBeaten?: ReadonlyArray<string>
   readonly declinedFrom: string | null
   readonly handoverPending: boolean
 }): LeadChoice => {
@@ -524,6 +525,7 @@ export const chooseLead = (input: {
   const others = input.order.filter(
     (computer) => computer !== input.self && !unable.has(computer),
   )
+  const quorum = Math.floor((others.length + 1) / 2) + 1
   const answered = others.flatMap((computer) => {
     const found = reached.find(
       (one): one is Extract<Reached, { kind: "follows" }> =>
@@ -532,6 +534,8 @@ export const chooseLead = (input: {
     return found === undefined ? [] : [found]
   })
   const idle = answered.filter((one) => one.follows === null)
+  const participating = 1 + idle.length
+  const hasQuorum = others.length === 0 || participating >= quorum
   const noneLeads = others.length > 0 && idle.length === others.length
   const noneReachedLeads =
     answered.length > 0 && idle.length === answered.length
@@ -561,7 +565,7 @@ export const chooseLead = (input: {
     return {
       kind: "lead",
       at: input.now,
-      how: "rule",
+      how: "quorum",
       why: "Every other computer of the order answered that it leads no one and follows no one, and this computer holds the newest copy of the owner's feed.",
     }
   if (
@@ -573,7 +577,7 @@ export const chooseLead = (input: {
     return {
       kind: "lead",
       at: input.now,
-      how: "rule",
+      how: "quorum",
       why: "Every other computer of the order answered and none leads or follows a lead, and this computer ranks first of them.",
     }
   if (
@@ -613,8 +617,13 @@ export const chooseLead = (input: {
       retryMillis: HIGHER_RETRY_MILLIS,
       why: `${waitFor.computer} ranks above this computer and is in reach, so this computer waits for it to lead.`,
     }
+  const passedOverBeaten = input.passedOverBeaten ?? []
+  const beatenSet = new Set(passedOverBeaten)
   const provisionalAbove = input.passedOver
-    .filter((computer) => rank(computer) < rank(input.self))
+    .filter(
+      (computer) =>
+        !beatenSet.has(computer) && rank(computer) < rank(input.self),
+    )
     .toSorted((left, right) => rank(left) - rank(right))[0]
   if (provisionalAbove !== undefined)
     return {
@@ -628,6 +637,16 @@ export const chooseLead = (input: {
       retryMillis: HIGHER_RETRY_MILLIS,
       why: "This computer holds none of its owner's feed yet, so it waits until it reaches the owner's lead.",
     }
+  if (passedOverBeaten.length > 0 && !input.handoverPending) {
+    const quorumWithBeaten =
+      others.length === 0 || participating + passedOverBeaten.length >= quorum
+    return {
+      kind: "lead",
+      at: input.now,
+      how: quorumWithBeaten ? "quorum" : "alone",
+      why: `${passedOverBeaten.join(", ")} leads only provisionally without entries this computer holds, so this computer leads and lets it follow.`,
+    }
+  }
   const declined = reached.find(
     (one) =>
       one.kind === "follows" &&
@@ -638,7 +657,7 @@ export const chooseLead = (input: {
     return {
       kind: "lead",
       at: input.now,
-      how: "rule",
+      how: hasQuorum ? "quorum" : "alone",
       why: `${declined.computer} handed this computer the lead, which it could not take up, and answers that it does not lead, so this computer leads.`,
     }
   const lost = input.handedTo ?? newest.lead
@@ -663,7 +682,7 @@ export const chooseLead = (input: {
     return {
       kind: "lead",
       at: input.now,
-      how: "rule",
+      how: hasQuorum ? "quorum" : "alone",
       why: `${lost}, the lead this computer followed, answers that its store takes no write and it cannot lead, so this computer leads without waiting out the grace.`,
     }
   if (input.handoverPending)
@@ -673,10 +692,11 @@ export const chooseLead = (input: {
       why: "This computer was restored from a backup and none of its former paired computers has taken it in place of the computer it was restored from yet, so it leads no term on the grace; it follows the owner's lead once one pairs with it, and leads only provisionally for a person who uses it meanwhile.",
     }
   const at = input.heardAt + LEAD_UNHEARD_GRACE_MILLIS
+  const quorumOnGrace = hasQuorum && copiesKnown && newestHolder === undefined
   return {
     kind: "lead",
     at,
-    how: "rule",
+    how: quorumOnGrace ? "quorum" : "alone",
     why:
       lost === input.self
         ? `This computer led its owner's feed before it started or woke, and no lead is in reach since ${new Date(input.heardAt).toISOString()}; it leads in a new term once ${LEAD_UNHEARD_GRACE_MILLIS / 1000} s have passed since then, unless a computer it reaches leads first.`

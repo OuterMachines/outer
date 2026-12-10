@@ -48,6 +48,7 @@
         "forbidden-command-is-refused-through-wrappers",
         "pull-brings-the-folder-into-a-checkout",
         "folder-prewarm-follows-its-setting",
+        "attached-folder-merges-after-attach",
         "task-cannot-attach-a-place-through-module-mutations",
         "review-that-cannot-run-ends-denied",
         "reviewers-missing-folder-is-its-own-error"
@@ -484,6 +485,7 @@
         "sleeping-computer-hands-its-seats-over",
         "task-starts-when-an-unheard-computer-answers",
         "space-deleted-on-second-is-gone-from-first",
+        "folder-revoked-on-second-keeps-standing-task-running-on-first",
         "message-at-once-after-pairing-reaches-the-model",
         "child-crashed-on-second-wakes-its-parent-on-first",
         "lone-computer-keeps-its-schedule",

@@ -16,6 +16,7 @@ import { Journal } from "#outer/journal/journal"
 import { NativeManagedFileTreeKindMetadata } from "#outer/folders/kind-registry"
 import { FolderHeads } from "#outer/folders/folder-heads"
 import {
+  commitFolderHead,
   commitFolderStream,
   readFolderSharing,
 } from "#outer/folders/folder-stream"
@@ -84,6 +85,14 @@ export function makeRepositoryRecords(
     input: Parameters<typeof commitFolderStream<E, R>>[0],
   ) =>
     commitFolderStream(input).pipe(
+      Effect.provideService(Journal, journal),
+      Effect.provideService(Crypto.Crypto, digestCrypto),
+    )
+
+  const recordFolderHead = <E, R>(
+    input: Parameters<typeof commitFolderHead<E, R>>[0],
+  ) =>
+    commitFolderHead(input).pipe(
       Effect.provideService(Journal, journal),
       Effect.provideService(FolderHeads, heads),
       Effect.provideService(Crypto.Crypto, digestCrypto),
@@ -767,6 +776,7 @@ export function makeRepositoryRecords(
     journal,
     heads,
     recordFolderStream,
+    recordFolderHead,
     readyCustody,
     folderStreamFailure,
     assertHandleFree,

@@ -6,6 +6,7 @@ import {
   LeadHandoffSchema,
   LEAD_CONNECTION_KEY_PREFIX,
   leadConnectionKey,
+  leadFolderOfHeadKey,
   leadTaskOfHolderKey,
   type LeadWrite,
   LEAD_MAX_JSON_DEPTH,
@@ -183,7 +184,7 @@ type LeadApi = {
   readonly append: (
     session: LeadSession,
     request: LeadAppend,
-    source?: "journal_commit",
+    source?: "journal_commit" | "tail_replay",
   ) => Effect.Effect<LeadAppendAnswer, LeadError>
   readonly write: (
     session: LeadSession,
@@ -276,7 +277,6 @@ const decodeValue = Schema.decodeUnknownEffect(
 )
 const decodeHolder = Schema.decodeUnknownOption(LeadHolderClearSchema)
 const WROTE_SINCE_KEPT = 16
-const FOLDER_HEAD_OBJECT_KEY = /^folder\/([^/]+)\/head$/u
 const decodeHeadEntry = Schema.decodeUnknownOption(LeadFolderHeadClearSchema)
 const decodeCarry = Schema.decodeUnknownOption(LeadCarryClearSchema)
 const decodeCarryPieces = Schema.decodeUnknownOption(
@@ -880,10 +880,99 @@ export const leadLayer = Layer.effect(
         births.set(task, birth)
         return Option.some(birth)
       })
+    const uncontestedPriorClaim = (input: {
+      readonly owner: string
+      readonly taskId: string
+      readonly author: string
+      readonly claim: string
+      readonly sameFirst: boolean
+      readonly holderRevision: number | null
+    }) =>
+      Effect.gen(function* () {
+        if (input.holderRevision === null) return false
+        let claimRevision: number | undefined
+        if (
+          input.sameFirst &&
+          input.claim === taskBirthStamp(input.taskId, input.author)
+        ) {
+          const birthRow = yield* stored(
+            db
+              .select({ revision: outerLeadFeed.revision })
+              .from(outerLeadFeed)
+              .where(
+                and(
+                  eq(outerLeadFeed.owner, input.owner),
+                  leadAdmissionRow(outerLeadFeed),
+                  eq(leadRecordTask(outerLeadFeed), input.taskId),
+                ),
+              )
+              .orderBy(outerLeadFeed.revision)
+              .limit(1)
+              .get(),
+          )
+          claimRevision = birthRow?.revision
+        } else {
+          const claimRow = yield* stored(
+            db
+              .select({
+                revision: outerLeadFeed.revision,
+                entryJson: outerLeadFeed.entryJson,
+              })
+              .from(outerLeadFeed)
+              .where(
+                and(
+                  eq(outerLeadFeed.owner, input.owner),
+                  eq(outerLeadFeed.itemId, input.claim),
+                  eq(outerLeadFeed.kind, "write"),
+                  eq(outerLeadFeed.objectKey, leadTaskHolderKey(input.taskId)),
+                ),
+              )
+              .limit(1)
+              .get(),
+          )
+          if (claimRow === undefined) return false
+          const claimEntry = decodeFeedEntry(claimRow.entryJson)
+          if (
+            Option.isNone(claimEntry) ||
+            claimEntry.value.item.kind !== "write"
+          )
+            return false
+          const claimed = decodeHolder(claimEntry.value.item.write.body.value)
+          if (Option.isNone(claimed) || claimed.value.computer !== input.author)
+            return false
+          claimRevision = claimRow.revision
+        }
+        if (
+          claimRevision === undefined ||
+          claimRevision >= input.holderRevision
+        )
+          return false
+        const birthStamp = taskBirthStamp(input.taskId, input.author)
+        const contested = yield* stored(
+          db
+            .select({ revision: outerLeadFeed.revision })
+            .from(outerLeadFeed)
+            .where(
+              and(
+                eq(outerLeadFeed.owner, input.owner),
+                eq(outerLeadFeed.task, input.taskId),
+                eq(outerLeadFeed.kind, "record"),
+                gt(outerLeadFeed.revision, claimRevision),
+                sql`json_extract(${outerLeadFeed.entryJson}, '$.item.record.body.claim') IS NOT NULL`,
+                sql`json_extract(${outerLeadFeed.entryJson}, '$.item.record.body.claim') <> ${input.claim}`,
+                sql`NOT (${outerLeadFeed.author} = ${input.author} AND json_extract(${outerLeadFeed.entryJson}, '$.item.record.body.claim') = ${birthStamp})`,
+              ),
+            )
+            .limit(1)
+            .get(),
+        )
+        return contested === undefined
+      })
     const setAsideReason = (
       owner: string,
       record: LeadRecord,
       ownersComputer: boolean,
+      replayingTail: boolean,
     ) =>
       Effect.gen(function* () {
         const { body } = record
@@ -920,14 +1009,33 @@ export const leadLayer = Layer.effect(
             holder.version !== body.claim ||
             Option.isNone(held) ||
             held.value.computer !== body.author
-          )
-            return Option.some<{
-              readonly reason: LeadSetAsideReason
-              readonly message: string
-            }>({
-              reason: "claim_not_current",
-              message: `${body.author} wrote this for Task ${body.task} under a claim that is no longer the Task's current one.`,
-            })
+          ) {
+            const self = yield* selfId.pipe(Effect.option)
+            const idleHolder =
+              Option.isNone(held) ||
+              (Option.isSome(self) &&
+                held.value.computer === self.value &&
+                !(yield* workHere.live(body.task)))
+            const uncontested =
+              replayingTail &&
+              idleHolder &&
+              (yield* uncontestedPriorClaim({
+                owner,
+                taskId: body.task,
+                author: body.author,
+                claim: body.claim,
+                sameFirst,
+                holderRevision: holder.revision,
+              }))
+            if (!uncontested)
+              return Option.some<{
+                readonly reason: LeadSetAsideReason
+                readonly message: string
+              }>({
+                reason: "claim_not_current",
+                message: `${body.author} wrote this for Task ${body.task} under a claim that is no longer the Task's current one.`,
+              })
+          }
         }
         if (body.space !== null && !ownersComputer) {
           const rules = yield* objectNow(owner, leadSpaceRulesKey(body.space))
@@ -1055,6 +1163,7 @@ export const leadLayer = Layer.effect(
       record: LeadRecord,
       ownersComputer: boolean,
       committingHere: string | undefined,
+      replayingTail: boolean,
     ): Effect.Effect<LeadRecordOutcome, LeadError> =>
       Effect.gen(function* () {
         const { id, body } = record
@@ -1122,7 +1231,12 @@ export const leadLayer = Layer.effect(
               "The record cites something that is not a record in this owner's feed yet.",
             )
         }
-        const aside = yield* setAsideReason(owner, record, ownersComputer)
+        const aside = yield* setAsideReason(
+          owner,
+          record,
+          ownersComputer,
+          replayingTail,
+        )
         const missing =
           Option.isSome(aside) || body.author === committingHere
             ? []
@@ -1215,7 +1329,7 @@ export const leadLayer = Layer.effect(
     const append = (
       session: LeadSession,
       request: LeadAppend,
-      source?: "journal_commit",
+      source?: "journal_commit" | "tail_replay",
     ) =>
       serving(
         session,
@@ -1293,6 +1407,7 @@ export const leadLayer = Layer.effect(
                         check.record,
                         check.ownersComputer,
                         committingHere,
+                        source === "tail_replay",
                       )
                     : check.outcome
                 if (outcome.outcome === "refused" && one.author !== null)
@@ -1325,7 +1440,7 @@ export const leadLayer = Layer.effect(
           revision !== null &&
           revision > term.value.from
         )
-          return at
+          return Math.max(at, termStartedAt.get(owner) ?? startedAt)
         const key = `${owner}\u0000${Option.isSome(term) ? term.value.term : 0}`
         const known = termSeenHere.get(key)
         if (known !== undefined) return known
@@ -1718,7 +1833,7 @@ export const leadLayer = Layer.effect(
               )
               if (guarded !== undefined) return guarded
               const policy = yield* policyOf(session.owner)
-              const headFolder = FOLDER_HEAD_OBJECT_KEY.exec(body.key)?.[1]
+              const headFolder = leadFolderOfHeadKey(body.key)
               const skipContent =
                 !policy.keepsFiles &&
                 (headFolder !== undefined ||
@@ -1737,11 +1852,13 @@ export const leadLayer = Layer.effect(
                     `The lead does not hold content the write names for this owner: ${missing.join(", ")}.`,
                   )
               }
-              const announced = Option.flatMap(
-                Option.fromNullishOr(headFolder),
-                () => decodeHeadEntry(body.value),
-              )
-              if (Option.isSome(announced)) {
+              if (headFolder !== undefined) {
+                const announced = decodeHeadEntry(body.value)
+                if (Option.isNone(announced))
+                  return refuseWrite(
+                    "invalid",
+                    "A Folder's head names only a folder.registered or folder.head-advanced entry.",
+                  )
                 const record = yield* placedItem(owner, announced.value.entry)
                 if (
                   Option.isNone(record) ||

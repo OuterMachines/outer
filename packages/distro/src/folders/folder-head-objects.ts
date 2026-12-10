@@ -1,3 +1,7 @@
+import {
+  leadFolderHeadKey,
+  LeadFolderHeadValueSchema,
+} from "@outer/gate/contracts/lead"
 import type { SqliteGatewayDatabaseService } from "@outer/gate-adapters/sqlite"
 import { and, eq } from "drizzle-orm"
 import { Effect, Option, Schema } from "effect"
@@ -8,7 +12,7 @@ import {
 import { journalPersistence } from "#outer/journal/entry"
 import { readJournalEntry } from "#outer/journal/record-reads"
 import { outerLeadObjects } from "#outer/lead/lead-schema"
-import { outerLeadWriteOutbox } from "#outer/lead/records-schema"
+import { outerLeadWriteOutbox, outerRecords } from "#outer/lead/records-schema"
 import { announceFolderHead } from "#outer/folders/folder-head-changes"
 import {
   FOLDER_HEAD_ADVANCED,
@@ -136,11 +140,67 @@ export function descendsFrom(
   })
 }
 
-const FolderHeadObjectSchema = Schema.Struct({ entry: Schema.String })
+const LegacyFolderHeadObjectSchema = Schema.Struct({
+  entry: Schema.String.check(Schema.isMinLength(1)),
+  kind: Schema.String.check(Schema.isMinLength(1)),
+})
 
 const decodeHeadObject = Schema.decodeUnknownOption(
-  Schema.fromJsonString(FolderHeadObjectSchema),
+  Schema.fromJsonString(LeadFolderHeadValueSchema),
 )
+
+const decodeLegacyHeadObject = Schema.decodeUnknownOption(
+  Schema.fromJsonString(LegacyFolderHeadObjectSchema),
+)
+
+type FolderHeadObjectState =
+  | {
+      readonly kind: "version"
+      readonly versionId: string
+      readonly entryId: string
+    }
+  | {
+      readonly kind: "no_baseline"
+      readonly entryId: string
+    }
+  | {
+      readonly kind: "entry_missing"
+      readonly entryId: string
+    }
+  | {
+      readonly kind: "non_version_entry"
+      readonly entryId: string
+      readonly entryKind: string
+    }
+  | {
+      readonly kind: "invalid"
+    }
+
+export const folderHeadWriterComputer = (
+  database: SqliteGatewayDatabaseService,
+  input: { readonly owner: string; readonly folderId: string },
+) =>
+  Effect.gen(function* () {
+    const object = yield* database.db
+      .select({ valueJson: outerLeadObjects.valueJson })
+      .from(outerLeadObjects)
+      .where(
+        and(
+          eq(outerLeadObjects.owner, input.owner),
+          eq(outerLeadObjects.key, leadFolderHeadKey(input.folderId)),
+        ),
+      )
+      .get()
+    if (object === undefined) return null
+    const parsed = decodeHeadObject(object.valueJson)
+    if (Option.isNone(parsed)) return null
+    const record = yield* database.db
+      .select({ computer: outerRecords.authorComputerId })
+      .from(outerRecords)
+      .where(eq(outerRecords.recordId, parsed.value.entry))
+      .get()
+    return record?.computer ?? null
+  }).pipe(Effect.orElseSucceed(() => null))
 
 export const followFolderHeadObject = (
   database: SqliteGatewayDatabaseService,
@@ -152,7 +212,7 @@ export const followFolderHeadObject = (
   },
 ) =>
   Effect.gen(function* () {
-    const key = `folder/${input.folderId}/head`
+    const key = leadFolderHeadKey(input.folderId)
     const object = yield* database.db
       .select({ valueJson: outerLeadObjects.valueJson })
       .from(outerLeadObjects)
@@ -247,7 +307,7 @@ export const headObjectHere = (
   input: { readonly owner: string; readonly folderId: string },
 ) =>
   Effect.gen(function* () {
-    const key = `folder/${input.folderId}/head`
+    const key = leadFolderHeadKey(input.folderId)
     const object = yield* database.db
       .select({
         version: outerLeadObjects.version,
@@ -286,28 +346,55 @@ export const headObjectHere = (
         ),
       )
     const named = decodeHeadObject(object.valueJson)
-    const entry = Option.isNone(named)
-      ? null
-      : yield* readJournalEntry({
-          database,
-          entryId: named.value.entry,
-        }).pipe(Effect.orElseSucceed(() => null))
-    const names =
-      entry === null
-        ? Option.none<string>()
-        : entry.kind === FOLDER_HEAD_ADVANCED
-          ? Option.map(
-              decodeHeadAdvanced(entry.value),
-              (value) => value.version.ref.versionId,
-            )
-          : entry.kind === FOLDER_REGISTERED
-            ? Option.flatMap(decodeRegistered(entry.value), (value) =>
-                Option.fromNullishOr(value.baseline?.ref.versionId),
-              )
-            : Option.none<string>()
+    let state: FolderHeadObjectState
+    if (Option.isNone(named)) {
+      const legacy = decodeLegacyHeadObject(object.valueJson)
+      state = Option.isSome(legacy)
+        ? {
+            kind: "non_version_entry",
+            entryId: legacy.value.entry,
+            entryKind: legacy.value.kind,
+          }
+        : { kind: "invalid" }
+    } else {
+      const entryId = named.value.entry
+      const entry = yield* readJournalEntry({
+        database,
+        entryId,
+      }).pipe(Effect.orElseSucceed(() => null))
+      if (entry === null) {
+        state = { kind: "entry_missing", entryId }
+      } else if (entry.kind === FOLDER_HEAD_ADVANCED) {
+        const decoded = decodeHeadAdvanced(entry.value)
+        state = Option.isSome(decoded)
+          ? {
+              kind: "version",
+              versionId: decoded.value.version.ref.versionId,
+              entryId,
+            }
+          : { kind: "invalid" }
+      } else if (entry.kind === FOLDER_REGISTERED) {
+        const decoded = decodeRegistered(entry.value)
+        state = Option.isNone(decoded)
+          ? { kind: "invalid" }
+          : decoded.value.baseline !== null
+            ? {
+                kind: "version",
+                versionId: decoded.value.baseline.ref.versionId,
+                entryId,
+              }
+            : { kind: "no_baseline", entryId }
+      } else {
+        state = {
+          kind: "non_version_entry",
+          entryId,
+          entryKind: entry.kind,
+        }
+      }
+    }
     return Option.some({
       version: object.version,
-      names,
+      state,
       queuedHere: queued !== undefined,
     })
   })

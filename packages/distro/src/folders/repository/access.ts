@@ -212,7 +212,7 @@ export function makeRepositoryAccess(scope: RepositoryRecordsScope) {
     readonly value: Effect.Effect<FleetFactJsonValue, SpaceFolderError>
   }) =>
     recordFolderStream({
-      head: {
+      folder: {
         folderId: input.current.row.folderId,
         spaceId: input.current.row.spaceId,
         ownerPrincipal: input.current.owner,

@@ -1,0 +1,1 @@
+ALTER TABLE `outer_user_spaces` ADD `derived_rules_version_id` text;

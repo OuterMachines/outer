@@ -351,6 +351,7 @@ const LEAD_GATE_IMPORTS: ReadonlyMap<string, ReadonlyArray<string>> = new Map<
       "leadChainAt",
       "leadConnectionKey",
       "leadDigest",
+      "leadFolderOfHeadKey",
       "leadJsonDepthWithin",
       "leadOwnerId",
       "leadSignedText",
@@ -434,9 +435,9 @@ const WRITERS: ReadonlyMap<Schema.Top, WrittenBy> = new Map<
   [
     LeadClear.LeadFolderHeadClearSchema,
     {
-      writtenIn: `${DISTRO}src/folders/folder-heads.ts`,
-      writes: "value: { entry: input.entry, kind: input.kind }",
-      why: "a Folder's head is written as a typed object, not through a schema",
+      writers: [
+        ["LeadFolderHeadValueSchema", LeadContract.LeadFolderHeadValueSchema],
+      ],
     },
   ],
   [

@@ -11,7 +11,10 @@ import {
 import { parentRootOfVersion } from "#outer/lead/lead-folder-puts"
 import {
   LEAD_WRITE_SCHEMA,
+  leadFolderHeadKey,
+  LeadFolderHeadValueSchema,
   leadOwnerId,
+  type LeadFolderHeadKind,
   type LeadOwner,
 } from "@outer/gate/contracts/lead"
 import type { OwnerPrincipalRef } from "@outer/gate/contracts/owner-principal"
@@ -44,7 +47,7 @@ export type FolderHeadInput = {
 
 type FolderHeadRecord = {
   readonly entry: string
-  readonly kind: string
+  readonly kind: LeadFolderHeadKind
 }
 
 type FolderHeadContent = {
@@ -53,19 +56,17 @@ type FolderHeadContent = {
   readonly content?: ReadonlyArray<string>
 }
 
-const folderHeadKey = (folderId: string) => `folder/${folderId}/head`
-
 const HEAD_FOLLOW_BOUND = Duration.seconds(5)
 const HEAD_FOLLOW_SPACING = Duration.millis(100)
 
-const FolderHeadValueSchema = Schema.Struct({
-  entry: Schema.String,
-  kind: Schema.String,
-})
-
-const decodeHead = Schema.decodeUnknownOption(FolderHeadValueSchema)
+const decodeHead = Schema.decodeUnknownOption(LeadFolderHeadValueSchema)
 
 export class FolderHeadMoved extends Data.TaggedError("FolderHeadMoved")<{
+  readonly message: string
+  readonly cause?: unknown
+}> {}
+
+export class FolderHeadStalled extends Data.TaggedError("FolderHeadStalled")<{
   readonly message: string
   readonly cause?: unknown
 }> {}
@@ -91,7 +92,10 @@ type FolderHeadsApi = {
   readonly baseFor: (
     input: FolderHeadInput,
     expectedVersionId: string | null,
-  ) => Effect.Effect<string | null, FolderHeadMoved | FolderHeadUnreachable>
+  ) => Effect.Effect<
+    string | null,
+    FolderHeadMoved | FolderHeadStalled | FolderHeadUnreachable
+  >
   readonly advance: (
     input: FolderHeadInput & FolderHeadRecord & FolderHeadContent,
   ) => Effect.Effect<string, FolderHeadMoved | FolderHeadUnreachable>
@@ -154,7 +158,7 @@ export const folderHeadsLayer = Layer.effect(
       Effect.gen(function* () {
         const answer = yield* clients
           .of(ownerOf(input.ownerPrincipal))
-          .read({ keys: [folderHeadKey(input.folderId)] })
+          .read({ keys: [leadFolderHeadKey(input.folderId)] })
           .pipe(Effect.mapError(unreachable))
         if (answer.outcome !== "read")
           return yield* Effect.fail(unreachable(answer.message))
@@ -182,7 +186,7 @@ export const folderHeadsLayer = Layer.effect(
               outerLeadObjects.owner,
               leadOwnerId(ownerOf(input.ownerPrincipal)),
             ),
-            eq(outerLeadObjects.key, folderHeadKey(input.folderId)),
+            eq(outerLeadObjects.key, leadFolderHeadKey(input.folderId)),
           ),
         )
         .get()
@@ -206,10 +210,16 @@ export const folderHeadsLayer = Layer.effect(
           folderId: input.folderId,
         })
         if (Option.isNone(object) || object.value.queuedHere) return true
-        return (
-          Option.getOrNull(object.value.names) ===
-          (yield* readFolderHead(database, input.folderId))
-        )
+        const { state } = object.value
+        if (state.kind === "version")
+          return (
+            state.versionId ===
+            (yield* readFolderHead(database, input.folderId))
+          )
+        if (state.kind === "no_baseline")
+          return (yield* readFolderHead(database, input.folderId)) === null
+        if (state.kind === "entry_missing") return false
+        return true
       })
     const untilFollowed = (input: FolderHeadInput) =>
       Effect.gen(function* () {
@@ -235,7 +245,7 @@ export const folderHeadsLayer = Layer.effect(
             millis,
           },
         )
-        return yield* new FolderHeadMoved({
+        return yield* new FolderHeadStalled({
           message:
             "This computer's Folder head did not follow the newer version its lead holds in time.",
         })
@@ -250,18 +260,34 @@ export const folderHeadsLayer = Layer.effect(
           folderId: input.folderId,
         }).pipe(Effect.mapError(unreachable))
         if (Option.isNone(object)) return null
-        const { version, names, queuedHere } = object.value
-        if (
-          expectedVersionId === null ||
-          queuedHere ||
-          Option.getOrNull(names) === expectedVersionId
-        )
+        const { version, state, queuedHere } = object.value
+        if (expectedVersionId === null || queuedHere) return version
+        if (state.kind === "version" && state.versionId === expectedVersionId)
           return version
+        if (state.kind === "non_version_entry") {
+          yield* Effect.logInfo(
+            "Healing a Folder head object at the lead that pointed at a non-version entry.",
+            {
+              code: "folder_head_healed",
+              folderId: input.folderId,
+              entryKind: state.entryKind,
+            },
+          )
+          return version
+        }
+        if (state.kind === "invalid")
+          return yield* new FolderHeadStalled({
+            message: "This Folder's head object at its lead is unreadable.",
+          })
         const here = yield* readFolderHead(database, input.folderId).pipe(
           Effect.option,
         )
         const behind =
-          Option.isSome(here) && Option.getOrNull(names) !== here.value
+          state.kind === "entry_missing" ||
+          (Option.isSome(here) &&
+            (state.kind === "version"
+              ? state.versionId !== here.value
+              : here.value !== null))
         return yield* new FolderHeadMoved({
           message:
             "The folder's head object at the lead names a newer version than the one this change was prepared on.",
@@ -286,7 +312,7 @@ export const folderHeadsLayer = Layer.effect(
             schema: LEAD_WRITE_SCHEMA,
             author: yield* clients.computer.pipe(Effect.mapError(unreachable)),
             owner,
-            key: folderHeadKey(input.folderId),
+            key: leadFolderHeadKey(input.folderId),
             expected: input.base,
             value: { entry: input.entry, kind: input.kind },
             content: [...(input.content ?? [])],
@@ -316,7 +342,7 @@ export const folderHeadsLayer = Layer.effect(
           { sender, signer, author: clients.computer },
           {
             owner,
-            key: folderHeadKey(input.folderId),
+            key: leadFolderHeadKey(input.folderId),
             base: input.base,
             value: { entry: input.entry, kind: input.kind },
             ...(input.content === undefined ? {} : { content: input.content }),

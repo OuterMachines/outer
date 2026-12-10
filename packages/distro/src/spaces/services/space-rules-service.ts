@@ -16,6 +16,8 @@ import {
   type SpaceModuleMutationResult,
   type SpaceModuleMutationsInput,
 } from "@outer/gate"
+import { eq } from "drizzle-orm"
+import { outerUserSpaces } from "#outer/database/space-ownership-schema"
 import { SqliteGatewayDatabase } from "@outer/gate-adapters/sqlite"
 import {
   type OwnerPrincipalRef,
@@ -639,6 +641,7 @@ const makeSpaceRulesService = Effect.gen(function* () {
                 space,
                 before: before?.file ?? null,
                 rules: change.rules,
+                versionId: view.revision.versionId,
                 at,
                 ...(change.ownerApp === undefined
                   ? {}
@@ -1049,7 +1052,9 @@ function deriveRulesWrites(input: {
   readonly space: RuntimeUserSpaceRecord
   readonly before: SpaceRules | null
   readonly rules: SpaceRules
+  readonly versionId: string
   readonly at: string
+  readonly identityChanged?: boolean
   readonly ownerApp?: {
     readonly connectionId: string | null
     readonly appId: string | null
@@ -1074,7 +1079,16 @@ function deriveRulesWrites(input: {
           }),
       updatedAt: input.at,
     })
-    if (spaceIdentityChanged(input.before, input.rules))
+    const database = yield* SqliteGatewayDatabase
+    yield* database.db
+      .update(outerUserSpaces)
+      .set({ derivedRulesVersionId: input.versionId })
+      .where(eq(outerUserSpaces.id, input.space.id))
+      .run()
+    if (
+      input.identityChanged === true ||
+      spaceIdentityChanged(input.before, input.rules)
+    )
       yield* announceSpaceIdentityChange({
         owner: input.owner,
         space: input.space,
@@ -1151,12 +1165,10 @@ function rulesDeclaringRoots(rules: SpaceRules) {
   })
 }
 
-function deriveSpaceRulesHere(
-  spaceId: string,
-  derivedVersions: Map<string, string>,
-) {
+function deriveSpaceRulesHere(spaceId: string) {
   return Effect.gen(function* () {
     const store = yield* SpaceRulesStore
+    const database = yield* SqliteGatewayDatabase
     const view = yield* store.current(spaceId).pipe(
       Effect.map(Option.some),
       Effect.catchIf(
@@ -1166,50 +1178,73 @@ function deriveSpaceRulesHere(
     )
     if (Option.isNone(view)) return false
     const versionId = view.value.revision.versionId
-    if (derivedVersions.get(spaceId) === versionId) return false
+    const persisted = yield* database.db
+      .select({ derivedRulesVersionId: outerUserSpaces.derivedRulesVersionId })
+      .from(outerUserSpaces)
+      .where(eq(outerUserSpaces.id, spaceId))
+      .get()
+    if (persisted?.derivedRulesVersionId === versionId) return false
     const space = yield* (yield* OuterSpacesRepository).getUserSpaceById(
       view.value.owner,
       spaceId,
     )
     if (space === null) return false
-    const version = yield* (yield* SpaceFolderRepository).getVersion(
-      view.value.owner,
-      Schema.decodeUnknownSync(SpaceFolderVersionIdSchema)(
-        view.value.revision.versionId,
-      ),
-    )
-    const before =
-      version.parentVersionRef === null
+    const readRulesAt = (pinVersionId: string) =>
+      store
+        .at({
+          spaceId,
+          pin: {
+            versionId: pinVersionId,
+            mainVersionId: null,
+          },
+        })
+        .pipe(
+          Effect.map((prior): SpaceRules | null => prior.file),
+          Effect.catch(() => Effect.succeed<SpaceRules | null>(null)),
+        )
+    const priorDerivedVersionId = persisted?.derivedRulesVersionId ?? null
+    const beforeFromDerived =
+      priorDerivedVersionId === null
         ? null
-        : yield* store
-            .at({
-              spaceId,
-              pin: {
-                versionId: version.parentVersionRef.versionId,
-                mainVersionId: null,
-              },
-            })
-            .pipe(
-              Effect.map((prior) => prior.file),
-              Effect.catch(() => Effect.succeed(null)),
+        : yield* readRulesAt(priorDerivedVersionId)
+    const before =
+      beforeFromDerived !== null
+        ? beforeFromDerived
+        : yield* Effect.gen(function* () {
+            const version = yield* (yield* SpaceFolderRepository).getVersion(
+              view.value.owner,
+              Schema.decodeUnknownSync(SpaceFolderVersionIdSchema)(
+                view.value.revision.versionId,
+              ),
             )
+            return version.parentVersionRef === null
+              ? null
+              : yield* readRulesAt(version.parentVersionRef.versionId)
+          })
+    const identityDrifted =
+      priorDerivedVersionId === null &&
+      (space.displayName !== view.value.file.name ||
+        space.description !== (view.value.file.description ?? null))
+    const identityChanged =
+      identityDrifted || spaceIdentityChanged(before, view.value.file)
     const tenant = ownerPerson(view.value.owner)
     const at = new Date(yield* Clock.currentTimeMillis).toISOString()
-    const database = yield* SqliteGatewayDatabase
     yield* withSqliteTransaction(
       deriveRulesWrites({
         owner: view.value.owner,
         space,
         before,
         rules: view.value.file,
+        versionId,
         at,
+        identityChanged,
       }),
       database,
     )
     const reach = spaceRulesChangeReach(before, view.value.file)
     if (reach.runtime)
       yield* announceArrivedSpacePlacesChanged({ spaceId, database })
-    if (spaceIdentityChanged(before, view.value.file))
+    if (identityChanged)
       yield* announceArrivedSpaceIdentityChanged({ spaceId, database })
     if (
       reach.runtime &&
@@ -1227,7 +1262,6 @@ function deriveSpaceRulesHere(
             : "all",
         callables: reach.callables,
       })
-    derivedVersions.set(spaceId, versionId)
     return (
       before === null ||
       rulesDeclaringRoots(before) !== rulesDeclaringRoots(view.value.file)
@@ -1242,10 +1276,9 @@ export const spaceRulesDerivationLayer = Layer.effect(
       yield* Effect.context<
         Effect.Services<ReturnType<typeof deriveSpaceRulesHere>>
       >()
-    const derivedVersions = new Map<string, string>()
     return SpaceRulesDerivation.of({
       derive: (spaceId) =>
-        deriveSpaceRulesHere(spaceId, derivedVersions).pipe(
+        deriveSpaceRulesHere(spaceId).pipe(
           Effect.provide(context),
           Effect.catch((cause) =>
             Effect.logError(

@@ -4,6 +4,7 @@ import { retireCopies } from "#outer/folders/copy-on-edit/copies"
 import { folderUses } from "#outer/folders/copy-on-edit/schema"
 import { Journal } from "#outer/journal/journal"
 import {
+  bindingsLeaving,
   folderAttachmentSetKind,
   folderRegisteredKind,
   folderRevokedKind,
@@ -33,9 +34,7 @@ import { Clock, Duration, Effect, Option, Schema } from "effect"
 import { outerUserSpaces } from "#outer/database/space-ownership-schema"
 import {
   outerFolderCustodies,
-  outerFolderFetchGrants,
   outerFolderProviderPreparations,
-  outerFolderWriterLeases,
   outerSpaceFolderCredentialBindings,
   outerSpaceFolderRestrictions,
   outerSpaceFolders,
@@ -45,7 +44,6 @@ import {
 import { withSqliteTransaction } from "#outer/database/sqlite-transaction"
 import { taskRows } from "#outer/execution-core/task-row-schema"
 import {
-  bindingsLeaving,
   decodeStoredJson,
   decodeFolderSpaceId,
   decodeMentionLookupResult,
@@ -71,6 +69,7 @@ export function makeRepositoryRegistrations(scope: RepositoryHeadsScope) {
     digestCrypto,
     journal,
     recordFolderStream,
+    recordFolderHead,
     folderStreamFailure,
     assertHandleFree,
     spaceOwner,
@@ -312,7 +311,7 @@ export function makeRepositoryRegistrations(scope: RepositoryHeadsScope) {
             handle: folder.mentionHandle,
             folderId: folder.folderId,
           })
-          yield* recordFolderStream({
+          yield* recordFolderHead({
             head: {
               folderId: folder.folderId,
               spaceId: folder.spaceId,
@@ -574,7 +573,7 @@ export function makeRepositoryRegistrations(scope: RepositoryHeadsScope) {
           revocationReceiptId,
         })
         yield* recordFolderStream({
-          head: {
+          folder: {
             folderId: current.folderId,
             spaceId: current.spaceId,
             ownerPrincipal: yield* spaceOwner(current.spaceId),
@@ -599,53 +598,6 @@ export function makeRepositoryRegistrations(scope: RepositoryHeadsScope) {
             }
           }),
         }).pipe(Effect.mapError(folderStreamFailure))
-        yield* db
-          .update(outerSpaceFolderCredentialBindings)
-          .set({
-            generation: next.generation,
-            revokedAt: now,
-            status: "revoked",
-            updatedAt: now,
-          })
-          .where(
-            and(
-              eq(outerSpaceFolderCredentialBindings.folderId, input.folderId),
-              eq(outerSpaceFolderCredentialBindings.status, "active"),
-            ),
-          )
-          .pipe(
-            Effect.mapError((cause) =>
-              failure(
-                "credential_binding_unavailable",
-                "Folder credential binding revocation failed.",
-                {
-                  folderId: input.folderId,
-                  cause,
-                },
-              ),
-            ),
-          )
-        yield* revokeHeldBindings(input.folderId, now)
-        yield* db
-          .update(outerFolderWriterLeases)
-          .set({ status: "revoked", releasedAt: now })
-          .where(
-            and(
-              eq(outerFolderWriterLeases.folderId, input.folderId),
-              eq(outerFolderWriterLeases.status, "active"),
-            ),
-          )
-          .pipe(Effect.orDie)
-        yield* db
-          .update(outerFolderFetchGrants)
-          .set({ status: "revoked", revokedAt: now })
-          .where(
-            and(
-              eq(outerFolderFetchGrants.folderId, input.folderId),
-              eq(outerFolderFetchGrants.status, "active"),
-            ),
-          )
-          .pipe(Effect.orDie)
         yield* recordReceipt(
           receipt({
             receiptId: revocationReceiptId,
@@ -662,60 +614,6 @@ export function makeRepositoryRegistrations(scope: RepositoryHeadsScope) {
       }),
       database,
     ).pipe(Effect.provideService(SqliteGatewayDatabase, database))
-
-  const revokeHeldBindings = (folderId: SpaceFolderId, now: string) =>
-    Effect.gen(function* () {
-      const holders = yield* db
-        .select({ taskId: outerTaskFolderBindings.taskId })
-        .from(outerTaskFolderBindings)
-        .where(
-          and(
-            eq(outerTaskFolderBindings.folderId, folderId),
-            eq(outerTaskFolderBindings.status, "active"),
-          ),
-        )
-        .all()
-        .pipe(Effect.orDie)
-      yield* db
-        .update(outerTaskFolderBindings)
-        .set({ status: "revoked", releasedAt: now })
-        .where(
-          and(
-            eq(outerTaskFolderBindings.folderId, folderId),
-            inArray(outerTaskFolderBindings.status, ["active", "released"]),
-          ),
-        )
-        .pipe(Effect.orDie)
-      if (holders.length === 0) return
-      const tasks = yield* db
-        .select()
-        .from(taskRows)
-        .where(
-          inArray(
-            taskRows.taskId,
-            holders.map(({ taskId }) => taskId),
-          ),
-        )
-        .all()
-        .pipe(Effect.orDie)
-      yield* Effect.forEach(
-        tasks,
-        (row) =>
-          Effect.gen(function* () {
-            const task = yield* parseTask(database, row)
-            yield* rebindTaskFolders(
-              task,
-              bindingsLeaving(
-                task.folderBindings,
-                (binding) => binding.folderId === folderId,
-                "revoked",
-              ),
-              now,
-            )
-          }),
-        { discard: true },
-      )
-    })
 
   const revoke: SpaceFolderRepositoryApi["revoke"] = (actor, input) =>
     revokeFolder(actor, input, (row) => refuseSpaceFolder(row, "revoked"))
@@ -1157,7 +1055,6 @@ export function makeRepositoryRegistrations(scope: RepositoryHeadsScope) {
     finalizePreparedRegistration,
     listRecoverableRegistrations,
     revokeFolder,
-    revokeHeldBindings,
     revoke,
     abandonPreparedRegistration,
     retireOwnerFolder,

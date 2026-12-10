@@ -1,24 +1,11 @@
-We're launching Outer: the first public release, in alpha, free and open source.
+Outer 0.10.1-beta.1 fixes folder merges and revocations across paired computers, hardens lead failover and Space rule sync, and keeps controls near the top of the desktop window clickable.
 
-Outer puts agents to work where you want them and how you want them. Give everything its own persistent agent: one for your site, one for your inbox, one for the trip. Each keeps its own memory, tools and computers, works while you're away and asks before it acts. Hand one a task and it comes back when it needs you or when the work is done.
+## Folders and paired computers
 
-Read [Introducing Outer](https://outer.computer/blog/introducing-outer/) for why we built it and how it works.
+- **Attached folders merge cleanly and self-heal.** Attaching or detaching a folder no longer overwrites its version pointer on the lead, preventing stalled merges. Any folder already affected heals automatically on its next merge.
+- **Folder revocations carry through to running Tasks.** Revoking a folder on one paired computer now clears its active Task bindings, leases, and grants on every peer so standing Tasks keep running cleanly on their next turn.
+- **Safer lead failover and Space rule sync.** Lead failover now waits for a majority quorum of caught-up computers before taking over, lets an ahead computer reclaim lead on reconnect without rolling back, and respects the holder grace period. Space rules also stay in sync with committed folder heads across catch-up and startup.
 
-## What's in it
+## Desktop app
 
-- **As many agents as you want.** Each Space is an agent of its own, with its own conversation, memory, tools, computers and rules.
-- **Whole tasks, not single prompts.** Tasks split big work into tasks of their own, wait on them and pick up the results. They start on their own too: on a schedule, when a message arrives, when a folder changes or when another task finishes.
-- **Your computers, as one.** Pair your Mac, a Linux box, a VM or a computer in the cloud and they act like one, so the work carries on with your lid closed.
-- **Your subscriptions.** Claude, Codex, Cursor, OpenCode and Pi run natively on the accounts you already pay for, and each Space chooses its own.
-- **Your tools.** Add plugins, connect MCP servers and write skills. Each Space gets only the tools you give it.
-- **It answers to you.** It asks before it changes its rules, its tools, its accounts or where it works. Keys stay on your computers, and every step is on the record.
-
-## Get it
-
-- **macOS:** the `.dmg` for Apple silicon or Intel, below.
-- **Linux:** the AppImage or `.deb` for x64 or ARM64, below.
-- **Command line:** `curl -fsSL https://outer.computer/install.sh | sh`, then `outer start`.
-
-Windows isn't supported yet. [Getting started](https://outer.computer/getting-started/) walks you through setup.
-
-Outer is in alpha: expect rough edges, and expect things to change between releases.
+- **Top-bar workspace controls stay clickable.** The Electron titlebar drag layer now sits below workspace content and narrow-view drawer controls so buttons extending into the top strip remain clickable instead of triggering window drag.

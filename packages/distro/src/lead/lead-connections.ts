@@ -114,13 +114,18 @@ import { catchUpUsage } from "#outer/lead/usage-catch-up"
 import {
   LeadRecordSender,
   runLeadRecordSender,
+  settleLeadRecordAnswers,
 } from "#outer/lead/lead-record-sender"
 import { LeadClients } from "#outer/lead/lead-client"
 import { LeadReplica } from "#outer/lead/lead-replica"
 import { LEAD_ADMISSION_KIND } from "@outer/gate/contracts/lead-clear"
 import { Lead } from "#outer/lead/lead-service"
 import { LeadContent } from "#outer/lead/lead-content"
-import { putContentTheLeadLacks, replayTail } from "#outer/lead/tail-replay"
+import {
+  putContentTheLeadLacks,
+  replayTail,
+  type ReplayedRecordOutcome,
+} from "#outer/lead/tail-replay"
 import {
   type LeadPresenceChange,
   LeadRole,
@@ -199,6 +204,7 @@ type Standing = {
   storeStuck: boolean
   tickedAt: number
   provisionalUntil: number
+  provisionalAlone: boolean
   successorHolds: boolean
   switching: boolean
   contentFilledFor: string | null
@@ -514,6 +520,7 @@ export const leadConnectionsLayer = Layer.effectContext(
           storeStuck: false,
           tickedAt: startedAt,
           provisionalUntil: 0,
+          provisionalAlone: false,
           successorHolds: false,
           switching: false,
           contentFilledFor: null,
@@ -560,6 +567,10 @@ export const leadConnectionsLayer = Layer.effectContext(
         const wasLeading = standing.state === "leading"
         if (change.state !== undefined && change.noLead === undefined)
           standing.noLead = false
+        if (change.state !== undefined && change.state !== "leading") {
+          standing.provisionalAlone = false
+          standing.provisionalUntil = 0
+        }
         Object.assign(standing, change)
         levelsHere.set(leadOwnerId(owner), isLevel(standing))
         if (!wasLeading && standing.state === "leading")
@@ -786,15 +797,18 @@ export const leadConnectionsLayer = Layer.effectContext(
           const standing = yield* standingOf(owner)
           return (
             standing.state === "leading" &&
-            (yield* Clock.currentTimeMillis) < standing.provisionalUntil
+            (standing.provisionalAlone ||
+              (yield* Clock.currentTimeMillis) < standing.provisionalUntil)
           )
         }),
       servedLevel: (owner, computer, revision) =>
-        Effect.sync(() => {
+        Effect.gen(function* () {
           const id = leadOwnerId(owner)
           const held = levelAt.get(id) ?? new Map<string, number>()
+          const first = !held.has(computer)
           held.set(computer, revision)
           levelAt.set(id, held)
+          if (first) yield* Queue.offer(yield* ownerWake(owner), undefined)
         }),
       presentLevel: (owner) =>
         Effect.sync(() => {
@@ -877,14 +891,18 @@ export const leadConnectionsLayer = Layer.effectContext(
               ? {}
               : { term: { term: cursor.term.term, lead: cursor.term.lead } }),
           }
+          const now = yield* Clock.currentTimeMillis
           const provisional =
             standing.state === "leading" &&
-            (yield* Clock.currentTimeMillis) < standing.provisionalUntil
+            (standing.provisionalAlone || now < standing.provisionalUntil)
           const shown = provisional
             ? {
                 ...view,
                 provisionalUntil: new Date(
-                  standing.provisionalUntil,
+                  Math.max(
+                    standing.provisionalUntil,
+                    now + LEAD_UNHEARD_GRACE_MILLIS,
+                  ),
                 ).toISOString(),
               }
             : view
@@ -903,8 +921,6 @@ export const leadConnectionsLayer = Layer.effectContext(
             const held = servingNow.get(id) ?? new Map<symbol, Serving>()
             held.set(token, serving)
             servingNow.set(id, held)
-            if (held.size === 1)
-              yield* Queue.offer(yield* ownerWake(owner), undefined)
             if (began) yield* changed(serving, "began", now)
             return { id, token, serving }
           }),
@@ -912,10 +928,13 @@ export const leadConnectionsLayer = Layer.effectContext(
             Effect.gen(function* () {
               servingNow.get(id)?.delete(token)
               if (servingNow.get(id)?.size === 0) servingNow.delete(id)
-              if (!holds(id, serving.computer))
-                levelAt.get(id)?.delete(serving.computer)
-              if (!holds(id, serving.computer))
+              if (!holds(id, serving.computer)) {
+                const followed =
+                  levelAt.get(id)?.delete(serving.computer) ?? false
                 yield* changed(serving, "ended", yield* Clock.currentTimeMillis)
+                if (!followed && standings.get(id)?.provisionalAlone === true)
+                  yield* Queue.offer(yield* ownerWake(serving.owner), undefined)
+              }
             }),
         ).pipe(Effect.asVoid),
       present: (owner) => Effect.sync(() => presentOf(leadOwnerId(owner))),
@@ -1078,7 +1097,7 @@ const acceptingOf = (standing: Standing, now: number) =>
   standing.movingTo !== null ||
   standing.switching
     ? "no"
-    : standing.provisionalUntil > now
+    : standing.provisionalAlone || standing.provisionalUntil > now
       ? "provisional"
       : "standing"
 
@@ -1404,6 +1423,7 @@ type TailPassed = {
   readonly switchStartedAt: number
   readonly rounds: number
   readonly taken: ReadonlySet<string>
+  readonly settled: ReadonlyMap<string, ReplayedRecordOutcome>
 }
 
 const tickingWhile = <A, E, R>(
@@ -1435,6 +1455,7 @@ const passTailWhileLeading = (owner: LeadOwner, link: LeadLink) =>
     let after = (yield* sharedWithLead(owner, link)).revision
     let leftBefore = Number.POSITIVE_INFINITY
     const taken = new Set<string>()
+    const settled = new Map<string, ReplayedRecordOutcome>()
     for (let round = 1; ; round += 1) {
       const through = (yield* replica.held(owner)).revision
       const left = through - after
@@ -1488,12 +1509,15 @@ const passTailWhileLeading = (owner: LeadOwner, link: LeadLink) =>
             }
             if (!passed.value.complete) return Option.none<TailPassed>()
             for (const id of passed.value.taken) taken.add(id)
+            for (const [id, outcome] of passed.value.settled)
+              settled.set(id, outcome)
           }
           return Option.some({
             through: last,
             switchStartedAt,
             rounds: round,
             taken,
+            settled,
           })
         }).pipe(
           Effect.onExit((exit) =>
@@ -1520,6 +1544,7 @@ const passTailWhileLeading = (owner: LeadOwner, link: LeadLink) =>
       )
       if (!passed.complete) return Option.none<TailPassed>()
       for (const id of passed.taken) taken.add(id)
+      for (const [id, outcome] of passed.settled) settled.set(id, outcome)
       after = through
     }
   })
@@ -1599,6 +1624,7 @@ const follow = (input: {
       shared.revision < heard.revision ||
       (shared.revision === heard.revision && shared.chain !== heard.chain)
     const taken = new Set(input.passed?.taken)
+    const settled = new Map(input.passed?.settled)
     if (input.passed === undefined && diverged) {
       const passed = yield* replayTail({
         owner,
@@ -1618,11 +1644,26 @@ const follow = (input: {
         }
       }
       for (const id of passed.taken) taken.add(id)
+      for (const [id, outcome] of passed.settled) settled.set(id, outcome)
     }
+    const settledOwn = [...settled.entries()]
+      .filter(([, outcome]) => outcome.author === input.self)
+      .map(([recordId, outcome]) => ({
+        recordId,
+        revision: outcome.revision,
+        setAside: outcome.setAside,
+      }))
+      .toSorted((left, right) => left.revision - right.revision)
+    const settledOwnIds = new Set(settledOwn.map((one) => one.recordId))
     const start = diverged
-      ? yield* replica.rollBack(owner, shared, taken)
+      ? yield* replica.rollBack(owner, shared, taken, settledOwnIds)
       : heard
-    yield* replica.repend(owner, start.revision)
+    if (diverged && settledOwn.length > 0) {
+      if (!(yield* settleLeadRecordAnswers(owner, settledOwn)))
+        yield* replica.repend(owner, start.revision)
+    } else if (!diverged) {
+      yield* replica.repend(owner, start.revision)
+    }
     yield* connections.stand(owner, {
       state: "following",
       lead: link.lead,
@@ -2217,12 +2258,13 @@ type Round =
 const becomeLead = (
   owner: LeadOwner,
   why: string,
-  how: "planned" | "person" | "rule" = "rule",
+  how: "planned" | "quorum" | "person" | "alone" = "quorum",
 ) =>
   Effect.gen(function* () {
     const connections = yield* LeadConnections
     const replica = yield* LeadReplica
     const planned = how === "planned"
+    const provisionalTerm = how === "person" || how === "alone"
     const was = { ...(yield* connections.standingOf(owner)) }
     if (was.state !== "leading" && !planned)
       yield* replica.repend(owner, (yield* replica.held(owner)).revision)
@@ -2250,8 +2292,10 @@ const becomeLead = (
       ...(was.state === "leading"
         ? {}
         : {
-            provisionalUntil:
-              how === "person" ? now + LEAD_UNHEARD_GRACE_MILLIS : 0,
+            provisionalUntil: provisionalTerm
+              ? now + LEAD_UNHEARD_GRACE_MILLIS
+              : 0,
+            provisionalAlone: provisionalTerm,
           }),
     })
     if (was.state === "leading") return
@@ -2275,7 +2319,6 @@ const becomeLead = (
                     ? restateConnectionsForTerm({
                         owner,
                         previous,
-                        heardAt: now,
                         answered: [],
                         cannotLead: [],
                       })
@@ -2285,7 +2328,6 @@ const becomeLead = (
             : restateConnectionsForTerm({
                 owner,
                 previous,
-                heardAt: was.heardAt,
                 answered:
                   now - was.surveyedAt < PERSON_SURVEY_FRESH_MILLIS
                     ? was.surveyAnswered
@@ -2542,11 +2584,39 @@ const roundOf = (input: {
       )
       return { kind: "leading" } satisfies Round
     }
-    const provisional = leading && roundStartedAt < standing.provisionalUntil
-    const selfRank = rankIn(order, self)
     const everyone = [...new Set([...order, ...input.paired])].filter(
       (computer) => computer !== self,
     )
+    const quorum = Math.floor((everyone.length + 1) / 2) + 1
+    if (
+      leading &&
+      standing.provisionalAlone &&
+      !standing.switching &&
+      standing.movingTo === null
+    ) {
+      const followers = yield* connections.presentLevel(owner)
+      if (1 + followers.length >= quorum) {
+        yield* connections.stand(owner, {
+          provisionalAlone: false,
+          provisionalUntil: 0,
+        })
+        standing.provisionalAlone = false
+        standing.provisionalUntil = 0
+        yield* Effect.logInfo(
+          "This computer's provisional term reached a quorum and now stands.",
+          {
+            code: "provisional_graduated",
+            owner: leadOwnerId(owner),
+            present: followers.length,
+            quorum,
+          },
+        )
+      }
+    }
+    const provisional =
+      leading &&
+      (standing.provisionalAlone || roundStartedAt < standing.provisionalUntil)
+    const selfRank = rankIn(order, self)
     const onlyAbove = leading && !provisional
     const served = onlyAbove
       ? new Set((yield* connections.present(owner)).map((one) => one.computer))
@@ -2616,17 +2686,38 @@ const roundOf = (input: {
         until: yield* Clock.currentTimeMillis,
       } satisfies Round
     }
-    const followable = (one: (typeof surveyed)[number]) => {
-      if (one.kind !== "leads" || !one.provisional) return true
-      if (provisional) return rankIn(order, one.computer) < selfRank
-      const shared = one.link.welcome.shared
-      return (
-        !leading &&
-        shared.revision === heard.revision &&
-        shared.chain === heard.chain
-      )
+    const reached: Array<(typeof surveyed)[number]> = []
+    const passedOver: Array<(typeof surveyed)[number]> = []
+    const passedOverBeaten: Array<string> = []
+    for (const one of surveyed) {
+      if (one.kind !== "leads" || !one.provisional) {
+        reached.push(one)
+        continue
+      }
+      if (leading && !provisional) {
+        passedOver.push(one)
+        passedOverBeaten.push(one.computer)
+        continue
+      }
+      const shared = yield* sharedWithLead(owner, one.link)
+      const diverged =
+        shared.revision < heard.revision ||
+        (shared.revision === heard.revision && shared.chain !== heard.chain)
+      const selfAhead = Math.max(0, heard.revision - shared.revision)
+      const peerAhead = Math.max(0, one.link.welcome.revision - shared.revision)
+      const selfBeatsPeer =
+        selfAhead > peerAhead ||
+        (selfAhead === peerAhead && selfRank < rankIn(order, one.computer))
+      const canFollow = provisional
+        ? !selfBeatsPeer
+        : !diverged || !selfBeatsPeer
+      if (canFollow) {
+        reached.push(one)
+      } else {
+        passedOver.push(one)
+        passedOverBeaten.push(one.computer)
+      }
     }
-    const passedOver = surveyed.filter((one) => !followable(one))
     yield* Effect.forEach(
       passedOver,
       (one) =>
@@ -2653,7 +2744,6 @@ const roundOf = (input: {
           : Effect.void,
       { discard: true },
     )
-    const reached = surveyed.filter(followable)
     const incompatible = reached.some((one) => one.kind === "incompatible")
     if (!leading)
       yield* connections.stand(owner, {
@@ -2692,6 +2782,7 @@ const roundOf = (input: {
       personWaits: standing.personWaits,
       expect: expecting ? standing.expect : null,
       passedOver: passedOver.map((one) => one.computer),
+      passedOverBeaten,
       declinedFrom: standing.declinedFrom,
     })
     yield* Effect.forEach(
@@ -2954,8 +3045,10 @@ const runOwner = (owner: LeadOwner, self: string) =>
         }
         lastTick = tickNow
         yield* connections.stand(owner, { tickedAt: lastTick })
+        const currentStanding = yield* connections.standingOf(owner)
         const provisional =
-          lastTick < (yield* connections.standingOf(owner)).provisionalUntil
+          currentStanding.provisionalAlone ||
+          lastTick < currentStanding.provisionalUntil
         yield* Effect.raceFirst(
           Effect.sleep(
             "passAgain" in round

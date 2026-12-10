@@ -640,9 +640,13 @@ export const serveLeadConnection = (input: {
             const sending = records
             records = []
             for (let at = 0; at < sending.length; at += LEAD_MAX_APPEND) {
-              const answer = yield* lead.append(session, {
-                records: sending.slice(at, at + LEAD_MAX_APPEND),
-              })
+              const answer = yield* lead.append(
+                session,
+                {
+                  records: sending.slice(at, at + LEAD_MAX_APPEND),
+                },
+                "tail_replay",
+              )
               if (answer.outcome !== "appended")
                 return Option.some({
                   reason: answer.reason,

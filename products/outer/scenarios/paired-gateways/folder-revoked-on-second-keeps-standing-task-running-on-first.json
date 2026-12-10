@@ -1,0 +1,456 @@
+{
+  "id": "folder-revoked-on-second-keeps-standing-task-running-on-first",
+  "lane": "L2",
+  "budgetMs": 240000,
+  "prerequisites": [
+    "The paired configure unit and the prepare-space setup have completed; both Gateways use isolated roots and the same scripted model server"
+  ],
+  "artifacts": {
+    "suite": "paired-gateways",
+    "shows": "When second revokes a Folder bound to a standing Task on first, folding folder.revoked on first revokes the Task's binding so the standing Task's next turn on first succeeds instead of failing with binding_generation_stale",
+    "guards": "Revoking a Folder on one computer only revoked active Task bindings locally on the revoking computer, leaving standing Tasks on paired computers holding stale active bindings that failed every subsequent turn with The registered Folder source, provider, descriptor, or generation changed after admission"
+  },
+  "requires": ["paired-space-id", "harness"],
+  "setup": "paired-gateways/prepare-space",
+  "steps": [
+    {
+      "id": "fr-register",
+      "gateway": "first",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "spaceFolders.register",
+        "input": {
+          "body": {
+            "spaceId": {
+              "$binding": "paired-space-id"
+            },
+            "displayName": "Peer Revoke",
+            "mentionHandle": "peer-revoke",
+            "boundaryRequirement": null,
+            "family": "materializable_file_tree",
+            "kindId": "outer.native.managed-file-tree",
+            "descriptorSchemaVersion": "managed-file-tree-descriptor.v1",
+            "descriptor": {},
+            "credentialBinding": null
+          }
+        },
+        "select": "/data/folderId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "fr-attach",
+      "gateway": "first",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "spaceFolders.attach",
+        "input": {
+          "body": {
+            "folderId": {
+              "$binding": "fr-register"
+            },
+            "spaceId": {
+              "$binding": "paired-space-id"
+            }
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "fr-task",
+      "gateway": "first",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "fr-standing-task",
+            "space": {
+              "$binding": "paired-space-id"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "fr-standing-task",
+                "goal": {
+                  "statement": "Answer each turn briefly while bound to peer-revoke. [fr]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed",
+                "standing": true
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "fr-req-1",
+      "gateway": "first",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "fr-task"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "fr-inspect-1",
+      "gateway": "first",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "fr-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/number",
+          "expect": {
+            "equals": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "fr-bound-active",
+      "gateway": "first",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "fr-task"
+            }
+          }
+        },
+        "select": "/data/task/folderBindings/bindings/*/folderId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "contains": {
+              "$binding": "fr-register"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "fr-answer-1",
+      "gateway": "first",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "fr-req-1"
+        },
+        "actions": [
+          {
+            "say": "First turn done."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "fr-ended-1",
+      "gateway": "first",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "fr-task"
+        },
+        "attemptId": {
+          "$binding": "fr-inspect-1",
+          "pointer": "/attempt/attemptId"
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "fr-second-sees-folder",
+      "gateway": "second",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "spaceFolders.get",
+          "input": {
+            "query": {
+              "folderId": {
+                "$binding": "fr-register"
+              }
+            }
+          },
+          "select": "/data/status"
+        },
+        "pointer": "",
+        "expect": {
+          "equals": "active"
+        },
+        "timeoutMs": 30000,
+        "retryStatuses": [400, 404, 409, 503]
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "active"
+          }
+        }
+      ]
+    },
+    {
+      "id": "fr-revoke-on-second",
+      "gateway": "second",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "spaceFolders.revoke",
+        "input": {
+          "body": {
+            "folderId": {
+              "$binding": "fr-register"
+            },
+            "expectedGeneration": 1,
+            "reason": "Deleted on second computer."
+          }
+        },
+        "select": "/data/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "revoked"
+          }
+        }
+      ]
+    },
+    {
+      "id": "fr-first-sees-revoked",
+      "gateway": "first",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "spaceFolders.get",
+          "input": {
+            "query": {
+              "folderId": {
+                "$binding": "fr-register"
+              }
+            }
+          },
+          "select": "/data/status"
+        },
+        "pointer": "",
+        "expect": {
+          "equals": "revoked"
+        },
+        "timeoutMs": 30000,
+        "retryStatuses": [400, 404, 409, 503]
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": "revoked"
+          }
+        }
+      ]
+    },
+    {
+      "id": "fr-turn-2",
+      "gateway": "first",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.turn",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "fr-task"
+            }
+          },
+          "body": {
+            "text": "Continue after peer-revoke was deleted on second.",
+            "key": "fr-turn-2"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "fr-req-2",
+      "gateway": "first",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "fr-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "Continue after peer-revoke was deleted on second."
+          ]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "fr-inspect-2",
+      "gateway": "first",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "fr-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/number",
+          "expect": {
+            "equals": 2
+          }
+        }
+      ]
+    },
+    {
+      "id": "fr-answer-2",
+      "gateway": "first",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "fr-req-2"
+        },
+        "actions": [
+          {
+            "say": "Second turn succeeded after folder revocation."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "fr-ended-2",
+      "gateway": "first",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "fr-task"
+        },
+        "attemptId": {
+          "$binding": "fr-inspect-2",
+          "pointer": "/attempt/attemptId"
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    }
+  ]
+}

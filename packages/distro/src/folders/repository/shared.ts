@@ -64,7 +64,6 @@ import {
   outerTaskFolderExecutionContexts,
 } from "#outer/database/space-folder-schema"
 import { taskRows } from "#outer/execution-core/task-row-schema"
-import type { TaskRecord } from "@outer/gate/contracts/task"
 
 const StoredJsonSchema = Schema.fromJsonString(Schema.Unknown)
 
@@ -103,32 +102,6 @@ export const decodeFolderSpaceId = Schema.decodeUnknownSync(
 export const decodeMentionLookupResult = Schema.decodeUnknownSync(
   SpaceFolderMentionLookupResultSchema,
 )
-
-type TaskFolderBindingSet = TaskRecord["folderBindings"]
-
-export function bindingsLeaving(
-  set: TaskFolderBindingSet,
-  leaving: (binding: TaskFolderBindingSet["bindings"][number]) => boolean,
-  status: "released" | "revoked",
-): TaskFolderBindingSet {
-  const bindings = set.bindings.map((binding) =>
-    binding.status === "active" && leaving(binding)
-      ? { ...binding, status }
-      : binding,
-  )
-  const activeWorkspaces = bindings.filter(
-    (binding) => binding.kind === "workspace" && binding.status === "active",
-  )
-  return {
-    revision: set.revision + 1,
-    bindings,
-    primaryFolderId: activeWorkspaces.some(
-      (binding) => binding.folderId === set.primaryFolderId,
-    )
-      ? set.primaryFolderId
-      : (activeWorkspaces[0]?.folderId ?? null),
-  }
-}
 
 export function ownerId(actor: OwnerPrincipalRef): string {
   return actor.kind === "context_identity"

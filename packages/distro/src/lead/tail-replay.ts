@@ -2,6 +2,7 @@ import {
   LEAD_CONNECTION_KEY_PREFIX,
   LEAD_HANDOFF_KEY,
   LeadFeedEntrySchema,
+  leadFolderOfHeadKey,
   leadOwnerId,
   type LeadOwner,
   type LeadRecord,
@@ -45,6 +46,12 @@ import { outerLeadFeed } from "#outer/lead/lead-schema"
 import { LeadContent } from "#outer/lead/lead-content"
 import { LEAD_MAX_CHUNK_BYTES } from "@outer/gate/contracts/lead-verbs"
 
+export type ReplayedRecordOutcome = {
+  readonly author: string
+  readonly revision: number
+  readonly setAside: string | null
+}
+
 const BATCH_BYTES = 2_097_152
 const CONTENT_PIECE_BYTES = 131_072
 const ENTRIES_READ_AT_ONCE = 512
@@ -67,7 +74,7 @@ const PUT_REFUSED_FOR_GOOD: ReadonlySet<string> = new Set([
   "digest_mismatch",
   "too_large",
 ])
-const FOLDER_HEAD_KEY = /^folder\/[^/]+\/head$/u
+const isFolderHeadKey = (key: string) => leadFolderOfHeadKey(key) !== undefined
 
 const decodeEntry = Schema.decodeUnknownEffect(
   Schema.fromJsonString(LeadFeedEntrySchema),
@@ -372,6 +379,7 @@ export const replayTail = (input: {
     )
     const refusals: Array<string> = []
     const taken: Array<string> = []
+    const settled = new Map<string, ReplayedRecordOutcome>()
     type Pending =
       | { readonly kind: "record"; readonly record: LeadRecord }
       | { readonly kind: "write"; readonly write: LeadWrite }
@@ -400,7 +408,7 @@ export const replayTail = (input: {
           : item.record.body.content
       const { key, content } = item.write.body
       return !keepsFiles &&
-        (FOLDER_HEAD_KEY.test(key) || leadTaskOfCarryKey(key) !== undefined)
+        (isFolderHeadKey(key) || leadTaskOfCarryKey(key) !== undefined)
         ? []
         : content
     }
@@ -551,10 +559,7 @@ export const replayTail = (input: {
         const folderRoots = new Set<string>()
         if (Option.isSome(folderPuts))
           for (const item of sending)
-            if (
-              item.kind === "write" &&
-              FOLDER_HEAD_KEY.test(item.write.body.key)
-            )
+            if (item.kind === "write" && isFolderHeadKey(item.write.body.key))
               for (const address of contentOf(item))
                 if (
                   lackingContent.has(address) &&
@@ -662,9 +667,21 @@ export const replayTail = (input: {
             if (outcome.outcome === "accepted") {
               replayed.accepted += 1
               taken.push(outcome.id)
+              if (author !== undefined)
+                settled.set(outcome.id, {
+                  author,
+                  revision: outcome.revision,
+                  setAside: null,
+                })
             } else if (outcome.outcome === "set_aside") {
               replayed.setAside += 1
               taken.push(outcome.id)
+              if (author !== undefined)
+                settled.set(outcome.id, {
+                  author,
+                  revision: outcome.revision,
+                  setAside: outcome.reason,
+                })
             } else if (outcome.outcome === "refused") {
               // The new feed may accept a record the old lead fenced. Send
               // its bytes only when the new lead asks for them.
@@ -802,5 +819,5 @@ export const replayTail = (input: {
         refusals: refusals.slice(0, 16),
       },
     )
-    return { ...replayed, complete: passing.going, taken }
+    return { ...replayed, complete: passing.going, taken, settled }
   })

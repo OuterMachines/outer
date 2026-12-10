@@ -29,6 +29,7 @@ export const outerUserSpaces = sqliteTable(
     provenanceJson: text("provenance_json"),
     ownerAppConnectionId: text("owner_app_connection_id"),
     ownerAppId: text("owner_app_id"),
+    derivedRulesVersionId: text("derived_rules_version_id"),
     createdAt: text("created_at").notNull(),
     updatedAt: text("updated_at").notNull(),
   },

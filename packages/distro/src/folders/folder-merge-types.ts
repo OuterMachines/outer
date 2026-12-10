@@ -19,6 +19,7 @@ export class FolderMergeRefused extends Data.TaggedError("FolderMergeRefused")<{
     | "failed"
   readonly message: string
   readonly moved?: true
+  readonly stalled?: true
   readonly approval?: true
   readonly named?: {
     readonly folderId: string
