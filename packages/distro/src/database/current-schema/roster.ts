@@ -19,8 +19,7 @@ import { computerPluginSetupTables } from "#outer/database/computer-plugin-setup
 import { gatewayStartTables } from "#outer/database/gateway-start-schema"
 import { leadTables } from "#outer/lead/lead-schema"
 import { recordsTables } from "#outer/lead/records-schema"
-import { placeHandleTables } from "#outer/database/place-handle-schema"
-import { placeVmTables } from "#outer/database/place-vm-schema"
+import { handleTables } from "#outer/database/handle-schema"
 import { joinedPlaceTables } from "#outer/database/joined-place-schema"
 import { processorModelDiscoveryTables } from "#outer/database/processor-model-discovery-schema"
 import { networkOptionSettingsTables } from "#outer/database/network-option-settings-schema"
@@ -140,14 +139,9 @@ export const distroDeclarativeCurrentSchemaModules: ReadonlyArray<CurrentSchemaM
       tables: Object.values(leadTables),
     }),
     currentSchemaModuleFromDrizzleTables({
-      id: "execution.place-vms",
+      id: "execution.handles",
       owner: "@outer/distro/execution",
-      tables: Object.values(placeVmTables),
-    }),
-    currentSchemaModuleFromDrizzleTables({
-      id: "execution.place-handles",
-      owner: "@outer/distro/execution",
-      tables: Object.values(placeHandleTables),
+      tables: Object.values(handleTables),
     }),
     currentSchemaModuleFromDrizzleTables({
       id: "execution.joined-places",

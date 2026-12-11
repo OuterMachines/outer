@@ -382,6 +382,8 @@ const clientSide = (socket: Net.Socket) =>
       Queue.offerUnsafe(incoming, hadError ? RESET : null),
     )
     socket.on("error", () => Queue.offerUnsafe(incoming, RESET))
+    if (socket.destroyed || socket.readableEnded)
+      Queue.offerUnsafe(incoming, null)
     return side
   })
 
@@ -408,18 +410,31 @@ const takeFromClient = (side: ClientSide) =>
 
 const writeToClient = (socket: Net.Socket, bytes: Uint8Array) =>
   Effect.callback<void, ServedPortPersonLeft>((resume) => {
-    if (socket.destroyed) return resume(Effect.fail(personLeft))
-    if (socket.write(bytes)) return resume(Effect.void)
-    const drained = () => {
+    if (socket.destroyed) {
+      resume(Effect.fail(personLeft))
+      return Effect.void
+    }
+    if (socket.write(bytes)) {
+      resume(Effect.void)
+      return Effect.void
+    }
+    const cleanup = () => {
+      socket.off("drain", drained)
       socket.off("close", closed)
+      socket.off("error", closed)
+    }
+    const drained = () => {
+      cleanup()
       resume(Effect.void)
     }
     const closed = () => {
-      socket.off("drain", drained)
+      cleanup()
       resume(Effect.fail(personLeft))
     }
     socket.once("drain", drained)
     socket.once("close", closed)
+    socket.once("error", closed)
+    return Effect.sync(cleanup)
   })
 
 const closedByPerson = (side: ClientSide) =>
@@ -549,11 +564,22 @@ const forwardRequest = (
       if (cut.body.byteLength > 0) yield* connection.write(cut.body)
     }
     const raw = request.upgrade ? yield* Deferred.await(switched) : false
-    if (raw && cut.after.byteLength > 0) yield* connection.write(cut.after)
+    if (!raw) {
+      return yield* Effect.raceFirst(
+        Effect.gen(function* () {
+          while (true) {
+            const chunk = yield* takeFromClient(side)
+            if (chunk === null) return yield* left
+          }
+        }),
+        Deferred.await(answered),
+      )
+    }
+    if (cut.after.byteLength > 0) yield* connection.write(cut.after)
     while (true) {
       const chunk = yield* takeFromClient(side)
-      if (chunk === null) return raw ? yield* connection.end : yield* left
-      if (raw) yield* connection.write(chunk)
+      if (chunk === null) return yield* connection.end
+      yield* connection.write(chunk)
     }
   })
 

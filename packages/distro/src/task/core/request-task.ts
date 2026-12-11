@@ -1096,6 +1096,12 @@ export const requestTaskServiceLayer = Layer.effect(
             message: "This request Task already has its first result.",
           })
         }
+        const answerPersonId =
+          settling.author.kind === "person"
+            ? "person" in settling.author
+              ? settling.author.person.contextIdentityId
+              : settling.author.personId
+            : settling.record.personId
         const fileQuestion = questionOfPayload(settling.record.payload)
         const claimed =
           !isAnswer || settling.response === null || fileQuestion === undefined
@@ -1103,7 +1109,7 @@ export const requestTaskServiceLayer = Layer.effect(
             : yield* claimAnsweredFiles({
                 question: fileQuestion,
                 response: settling.response,
-                personId: settling.record.personId,
+                personId: answerPersonId,
                 spaceId: settling.record.spaceId,
                 held: yield* heldFilesOf(settling.record.taskId),
                 uploads,
@@ -1154,7 +1160,7 @@ export const requestTaskServiceLayer = Layer.effect(
           const custody = yield* secretAnswerIssue({
             question: asked,
             values: input.response.values,
-            personId: input.record.personId,
+            personId: answerPersonId,
             spaces,
           })
           if (custody !== undefined)
@@ -2225,6 +2231,8 @@ export const requestTaskServiceLayer = Layer.effect(
         })
       })
 
+    const SPENT_APPROVAL_METADATA_KEY =
+      "outer.permission.approvalSpentByAttempt"
     const spentApprovals = new Set<string>()
     const askedPermission = (task: TaskView) =>
       Effect.gen(function* () {
@@ -2289,7 +2297,8 @@ export const requestTaskServiceLayer = Layer.effect(
               held.external.askingTaskId !== asking.taskId ||
               held.external.askingAttemptId === input.attemptId ||
               held.settlement?.externalResult?.kind !== "request" ||
-              held.settlement.externalResult.outcome !== "answered"
+              held.settlement.externalResult.outcome !== "answered" ||
+              held.metadata?.[SPENT_APPROVAL_METADATA_KEY] !== undefined
             )
               continue
             const approved = Schema.decodeUnknownOption(
@@ -2303,11 +2312,46 @@ export const requestTaskServiceLayer = Layer.effect(
               canonicalJson(approved.value.payload.patterns) !== wanted
             )
               continue
-            const taken = yield* Effect.sync(() => {
-              if (spentApprovals.has(held.taskId)) return false
-              spentApprovals.add(held.taskId)
-              return true
-            })
+            const taken = yield* commands.withTaskTransaction(
+              held.taskId,
+              Effect.gen(function* () {
+                if (spentApprovals.has(held.taskId)) return false
+                const fresh = Option.getOrUndefined(
+                  yield* queries.getTask(held.taskId),
+                )
+                if (
+                  fresh === undefined ||
+                  fresh.metadata?.[SPENT_APPROVAL_METADATA_KEY] !== undefined
+                ) {
+                  spentApprovals.add(held.taskId)
+                  return false
+                }
+                yield* tasks.writePendingTask(fresh.taskId)
+                yield* commitTaskUpdated({
+                  journal,
+                  place: yield* conversations.placeOfTask(fresh.taskId),
+                  taskId: fresh.taskId,
+                  updated: {
+                    changed: {
+                      metadata: {
+                        ...fresh.metadata,
+                        [SPENT_APPROVAL_METADATA_KEY]: input.attemptId,
+                      },
+                    },
+                    removed: [],
+                    reason:
+                      "One-time permission approval was spent by the waiting Attempt.",
+                  },
+                  key: [SPENT_APPROVAL_METADATA_KEY, fresh.taskId],
+                  author: {
+                    kind: "runtime",
+                    personId: fresh.identity.personId,
+                  },
+                })
+                spentApprovals.add(held.taskId)
+                return true
+              }),
+            )
             if (taken) return true
           }
           return false

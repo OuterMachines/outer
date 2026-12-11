@@ -444,6 +444,17 @@ export const attemptApiEgressAuthorityLayer = Layer.effect(
           return yield* attemptApiRefused("credential_unavailable")
         return responseForModel(result)
       })
+    const matchesOperationRoute = (template: string, pathname: string) => {
+      const expected = template.split("/")
+      const actual = pathname.split("/")
+      if (expected.length !== actual.length) return false
+      return expected.every((part, index) => {
+        const value = actual[index] ?? ""
+        return part.startsWith("{") && part.endsWith("}")
+          ? value.length > 0 && !/%2f|%5c|%2e|\\/iu.test(value)
+          : part === value
+      })
+    }
     const admittedOperation = (input: {
       readonly handle: AttemptApiHandle
       readonly endpoint: string
@@ -471,7 +482,8 @@ export const attemptApiEgressAuthorityLayer = Layer.effect(
           request.headers["x-outer-api-grant"] !== input.handle.digest ||
           request.headers["x-outer-api-attempt"] !== input.handle.attemptId ||
           !operation ||
-          operation.method !== request.method
+          operation.method !== request.method ||
+          !matchesOperationRoute(operation.path, request.url.pathname)
         )
           return yield* attemptApiRefused("operation_refused")
         const ungrantable = apiPermissionUngrantableClass(operation.operationId)

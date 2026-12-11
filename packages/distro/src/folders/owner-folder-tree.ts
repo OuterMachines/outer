@@ -179,13 +179,32 @@ export function publishManagedTreeIntoFolder(input: {
         const info = yield* fileSystem.stat(absolute).pipe(Effect.option)
         return Option.isSome(info) && info.value.type === "Directory"
       })
+    const ensureNoSymlinkAncestors = (entryPath: string) =>
+      Effect.gen(function* () {
+        const segments = entryPath.split("/").slice(0, -1)
+        let current = input.folder
+        for (const segment of segments) {
+          current = path.join(current, segment)
+          const link = yield* fileSystem.readLink(current).pipe(Effect.option)
+          if (Option.isSome(link)) {
+            yield* Effect.fail(
+              publicationError(
+                input.folderId,
+                `${entryPath} passes through a symbolic link in the folder, so the merge refused to follow it.`,
+                undefined,
+              ),
+            )
+          }
+        }
+      })
     const observe = (entryPath: string) =>
       Effect.gen(function* () {
+        yield* ensureNoSymlinkAncestors(entryPath)
         const absolute = path.join(input.folder, entryPath)
-        const info = yield* fileSystem.stat(absolute).pipe(Effect.option)
         const link = yield* fileSystem.readLink(absolute).pipe(Effect.option)
         if (link._tag === "Some")
           return { kind: "symlink", target: link.value } as const
+        const info = yield* fileSystem.stat(absolute).pipe(Effect.option)
         if (info._tag === "None") return { kind: "absent" } as const
         if (info.value.type === "Directory")
           return { kind: "directory" } as const
@@ -206,6 +225,7 @@ export function publishManagedTreeIntoFolder(input: {
       })
     const writeEntry = (entryPath: string, entry: ManagedFileTreeEntry) =>
       Effect.gen(function* () {
+        yield* ensureNoSymlinkAncestors(entryPath)
         const absolute = path.join(input.folder, entryPath)
         yield* fileSystem.makeDirectory(path.dirname(absolute), {
           recursive: true,
@@ -304,6 +324,7 @@ export function publishManagedTreeIntoFolder(input: {
       .filter((step) => step.entry === undefined)
       .sort((left, right) => depth(right.path) - depth(left.path))
     for (const step of removals) {
+      yield* ensureNoSymlinkAncestors(step.path)
       const absolute = path.join(input.folder, step.path)
       if (yield* folderAt(absolute)) yield* removeFolderIfEmpty(absolute)
       else yield* fileSystem.remove(absolute, { force: true })

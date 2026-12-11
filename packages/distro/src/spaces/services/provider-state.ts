@@ -37,6 +37,7 @@ const RuntimeProviderKindSchema = Schema.Literals([
   "sandbox",
   "transcription",
   "image",
+  "classifier",
 ])
 type RuntimeProviderKind = Schema.Schema.Type<typeof RuntimeProviderKindSchema>
 
@@ -76,6 +77,9 @@ function sourceHasProvider(input: {
     }),
     Match.when("image", () => {
       return providedFacet("image_service", ["imageServiceId", "id"])
+    }),
+    Match.when("classifier", () => {
+      return providedFacet("classifier_service", ["classifierServiceId", "id"])
     }),
     Match.exhaustive,
   )
@@ -185,7 +189,7 @@ function providerSourceFingerprint(input: {
 }
 
 export const AVAILABILITY_KEPT_ACROSS_RUNTIME_STARTS: ReadonlyArray<RuntimeProviderKind> =
-  ["transcription", "image"]
+  ["transcription", "image", "classifier"]
 
 function cacheProviderAvailability(input: {
   readonly kind: RuntimeProviderKind
@@ -305,6 +309,9 @@ function runtimeProviderServiceTarget(input: {
     }),
     Match.when("image", (): ProviderRuntimeTarget => {
       return { kind: "image", providerId: input.id }
+    }),
+    Match.when("classifier", (): ProviderRuntimeTarget => {
+      return { kind: "classifier", providerId: input.id }
     }),
     Match.exhaustive,
   )

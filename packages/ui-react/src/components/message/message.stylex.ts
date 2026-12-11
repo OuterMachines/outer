@@ -25,9 +25,13 @@ export const styles = stylex.create({
     justifyContent: "flex-start",
     width: "100%",
     minWidth: 0,
-    contentVisibility: { default: "auto", ":has(form)": "visible" },
-    containIntrinsicSize: "auto 64px",
+    contentVisibility: "auto",
+    containIntrinsicSize: "auto 96px",
   },
+  visibleContent: { contentVisibility: "visible" },
+  intrinsicHeight: (height: number) => ({
+    containIntrinsicSize: `auto ${height}px`,
+  }),
   spacing: (gap: number) => ({ marginTop: gap }),
   author: {
     display: "flex",
@@ -57,7 +61,6 @@ export const styles = stylex.create({
     lineHeight: "16px",
     fontVariantNumeric: "tabular-nums",
   },
-  interactiveMessage: { contentVisibility: "visible" },
   timeHoverArea: {
     position: "relative",
     "::after": {
@@ -92,7 +95,6 @@ export const styles = stylex.create({
   inlineMessage: {
     width: "auto",
     maxWidth: "100%",
-    contentVisibility: "visible",
   },
   cardRow: {
     display: "flex",
@@ -433,7 +435,7 @@ export const styles = stylex.create({
     borderWidth: 1,
     borderStyle: "solid",
     borderColor: `color-mix(in srgb, ${t.foregroundBase} 9%, transparent)`,
-    borderRadius: 16,
+    borderRadius: 18,
     backgroundColor: t.incomingBubble,
     boxShadow: `inset 0 1px 0 color-mix(in srgb, ${t.foregroundBase} 4%, transparent)`,
   },
@@ -463,7 +465,6 @@ export const styles = stylex.create({
     borderTopStyle: "solid",
     borderTopColor: `color-mix(in srgb, ${t.foregroundBase} 8%, transparent)`,
   },
-  singleLineContent: { borderRadius: 999 },
   outgoingContent: {
     backgroundColor: "#fe49ac",
     borderColor: "transparent",

@@ -105,12 +105,14 @@ function transcribed(input: {
             : { untranscribed: "Its transcription heard no words." }
         }),
         Effect.catchCause((cause) =>
-          Effect.succeed({
-            untranscribed: shortened(
-              messageFromUnknown(Cause.squash(cause)),
-              TRIGGER_DELIVERED_UNTRANSCRIBED_MAX_LENGTH,
-            ),
-          }),
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.interrupt
+            : Effect.succeed({
+                untranscribed: shortened(
+                  messageFromUnknown(Cause.squash(cause)),
+                  TRIGGER_DELIVERED_UNTRANSCRIBED_MAX_LENGTH,
+                ),
+              }),
         ),
       )
   })
@@ -255,11 +257,13 @@ export function keepChannelMessageFiles(input: {
       }).pipe(
         Effect.map((file) => [file]),
         Effect.catchCause((cause) =>
-          Effect.logWarning("A channel message's file was not kept.", {
-            code: "channel_message_file_unkept",
-            messageId: input.messageId,
-            reason: messageFromUnknown(Cause.squash(cause)),
-          }).pipe(Effect.as(none)),
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.interrupt
+            : Effect.logWarning("A channel message's file was not kept.", {
+                code: "channel_message_file_unkept",
+                messageId: input.messageId,
+                reason: messageFromUnknown(Cause.squash(cause)),
+              }).pipe(Effect.as(none)),
         ),
       ),
     )

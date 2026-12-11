@@ -18,6 +18,7 @@ import {
   SandboxHostSpaceRuntimeService,
   sandboxRunInputFromRunnerSessionInput,
   type PreparedWorkspaceRun,
+  PreparedWorkspaceRunSchema,
   prepareHostFolderWorkspace,
   type SandboxHostPreparedSkillPackage,
   WorkspaceProviderService,
@@ -34,7 +35,15 @@ import {
 } from "@outer/services/folder-content"
 import { nodeStreamingHashLayer } from "@outer/services/streaming-hash"
 import { BunPath } from "@effect/platform-bun"
-import { Effect, Layer, Option, Ref, Schema, type Types } from "effect"
+import {
+  Deferred,
+  Effect,
+  Layer,
+  Option,
+  Ref,
+  Schema,
+  type Types,
+} from "effect"
 import { FileSystem } from "effect/FileSystem"
 import { Path } from "effect/Path"
 import { type GatewayWorkspaceProviderRuntimeSource } from "#outer/plugins/runtime-place-source"
@@ -73,6 +82,7 @@ type KeptSkills = {
 type StagedContent = {
   readonly key: string
   readonly root: string
+  readonly ready: Deferred.Deferred<void, unknown>
   holders: number
 }
 
@@ -346,10 +356,13 @@ export function resolveWorkspaceLayerFactory(
             }),
           prepare: (serviceInput, executionBoundary) =>
             call("prepare", serviceInput, executionBoundary).pipe(
-              Effect.flatMap(Schema.decodeUnknownEffect(Schema.Any)),
-              Effect.map(
-                (decodedAtTheBoundary): PreparedWorkspaceRun =>
-                  decodedAtTheBoundary,
+              Effect.flatMap(
+                Schema.decodeUnknownEffect(PreparedWorkspaceRunSchema),
+              ),
+              Effect.mapError((cause) =>
+                cause instanceof Error
+                  ? cause
+                  : new Error(messageFromUnknown(cause)),
               ),
             ),
           release: (serviceInput, executionBoundary) =>
@@ -415,12 +428,38 @@ function workspaceProviderLayer<R>(
       const providerCustodies = yield* Ref.make(
         new Map<string, WorkspaceProviderCustody>(),
       )
+      const letGoStaged = (staged: StagedContent) =>
+        Effect.suspend(() => {
+          staged.holders -= 1
+          if (staged.holders > 0 || stagedContent.get(spaceKey) === staged)
+            return Effect.void
+          retiredStagedContent.delete(staged)
+          return fileSystem
+            .remove(staged.root, { recursive: true, force: true })
+            .pipe(Effect.ignore)
+        })
       yield* Effect.addFinalizer(() =>
-        Ref.get(providerCustodies).pipe(
+        Ref.getAndSet(
+          providerCustodies,
+          new Map<string, WorkspaceProviderCustody>(),
+        ).pipe(
           Effect.flatMap((custodies) =>
             Effect.forEach(
               custodies.values(),
-              (custody) => custody.lease.release,
+              (custody) =>
+                custody.lease.release.pipe(
+                  Effect.ignore,
+                  Effect.andThen(
+                    custody.staged === undefined
+                      ? fileSystem
+                          .remove(custody.contentRoot, {
+                            recursive: true,
+                            force: true,
+                          })
+                          .pipe(Effect.ignore)
+                      : letGoStaged(custody.staged),
+                  ),
+                ),
               { concurrency: "unbounded", discard: true },
             ),
           ),
@@ -471,16 +510,6 @@ function workspaceProviderLayer<R>(
           keptSkills.set(hostPaths, made)
           return made
         })
-      const letGoStaged = (staged: StagedContent) =>
-        Effect.suspend(() => {
-          staged.holders -= 1
-          if (staged.holders > 0 || stagedContent.get(spaceKey) === staged)
-            return Effect.void
-          retiredStagedContent.delete(staged)
-          return fileSystem
-            .remove(staged.root, { recursive: true, force: true })
-            .pipe(Effect.ignore)
-        })
       const holdStagedContent = (input: {
         readonly directory: string
         readonly refs: ReturnType<typeof folderContentDigests>
@@ -499,7 +528,7 @@ function workspaceProviderLayer<R>(
           const current = stagedContent.get(spaceKey)
           if (current !== undefined && current.key === key) {
             current.holders += 1
-            return current
+            return { staged: current, creator: false as const }
           }
           const made: StagedContent = {
             key,
@@ -507,6 +536,7 @@ function workspaceProviderLayer<R>(
               input.directory,
               `${STAGED_CONTENT_PREFIX}${key.slice(0, 16)}-${yield* crypto.randomUUIDv4}`,
             ),
+            ready: yield* Deferred.make<void, unknown>(),
             holders: 1,
           }
           stagedContent.set(spaceKey, made)
@@ -538,7 +568,7 @@ function workspaceProviderLayer<R>(
             ),
             Effect.ignore,
           )
-          return made
+          return { staged: made, creator: true as const }
         })
       return WorkspaceProviderService.of({
         prepare: (prepareInput) =>
@@ -782,28 +812,53 @@ function workspaceProviderLayer<R>(
             yield* fileSystem.makeDirectory(contentDirectory, {
               recursive: true,
             })
-            const staged =
+            const stagedHold =
               stagedMaterializations === undefined
                 ? undefined
                 : yield* holdStagedContent({
                     directory: contentDirectory,
                     refs: folderContentDigests(stagedMaterializations),
                   })
+            const staged = stagedHold?.staged
             const contentRoot =
               staged?.root ??
               path.join(
                 contentDirectory,
                 encodeURIComponent(prepareInput.init.attempt.attemptId),
               )
-            yield* fileSystem
-              .makeDirectory(contentRoot, {
-                recursive: true,
-              })
-              .pipe(
-                Effect.onError(() =>
-                  staged === undefined ? Effect.void : letGoStaged(staged),
-                ),
-              )
+            const cleanupContentOnFailure = () =>
+              staged === undefined
+                ? fileSystem
+                    .remove(contentRoot, { recursive: true, force: true })
+                    .pipe(Effect.ignore)
+                : Effect.suspend(() => {
+                    if (
+                      stagedHold?.creator &&
+                      stagedContent.get(spaceKey) === staged
+                    ) {
+                      stagedContent.delete(spaceKey)
+                    }
+                    return letGoStaged(staged)
+                  })
+            yield* stagedHold === undefined || stagedHold.creator
+              ? fileSystem
+                  .makeDirectory(contentRoot, {
+                    recursive: true,
+                  })
+                  .pipe(
+                    Effect.onError((cause) =>
+                      stagedHold?.creator
+                        ? Deferred.failCause(
+                            stagedHold.staged.ready,
+                            cause,
+                          ).pipe(
+                            Effect.ignore,
+                            Effect.andThen(cleanupContentOnFailure()),
+                          )
+                        : cleanupContentOnFailure(),
+                    ),
+                  )
+              : Effect.void
             const executionBoundary = workspaceProviderExecutionBoundary({
               attemptId: prepareInput.init.attempt.attemptId,
               contentRoot,
@@ -853,6 +908,7 @@ function workspaceProviderLayer<R>(
             return yield* Effect.uninterruptibleMask((restore) =>
               Effect.gen(function* () {
                 const custody = yield* backend.acquire(executionBoundary)
+                const releaseCustody = () => custody.release.pipe(Effect.ignore)
                 const workspaceHostPathsForProvider = {
                   sharedDataUserDir: workspaceHostPaths.sharedDataUserDir,
                   sharedSpaceThreadDir,
@@ -864,17 +920,36 @@ function workspaceProviderLayer<R>(
                     workspaceHostPaths.runScopedIpcInputDir,
                   processorWorkspaceInput: skills.processorWorkspaceInput,
                 }
-                if (stagedMaterializations !== undefined)
-                  yield* stageFolderContent({
-                    content,
-                    contentRoot,
-                    materializations: stagedMaterializations,
-                  })
+                if (
+                  stagedMaterializations !== undefined &&
+                  stagedHold !== undefined
+                ) {
+                  if (stagedHold.creator) {
+                    yield* stageFolderContent({
+                      content,
+                      contentRoot,
+                      materializations: stagedMaterializations,
+                    }).pipe(
+                      Effect.tap(() =>
+                        Deferred.succeed(stagedHold.staged.ready, undefined),
+                      ),
+                      Effect.onError((cause) =>
+                        Deferred.failCause(stagedHold.staged.ready, cause).pipe(
+                          Effect.ignore,
+                          Effect.andThen(releaseCustody()),
+                        ),
+                      ),
+                    )
+                  } else {
+                    yield* restore(
+                      Deferred.await(stagedHold.staged.ready),
+                    ).pipe(Effect.onError(() => releaseCustody()))
+                  }
+                }
                 Object.assign(workspaceHostPathsForProvider, {
-                  runtimeSandboxAuthPath:
-                    yield* hostAuth.resolveRuntimeSandboxAuthPath(
-                      space.personId,
-                    ),
+                  runtimeSandboxAuthPath: yield* hostAuth
+                    .resolveRuntimeSandboxAuthPath(space.personId)
+                    .pipe(Effect.onError(() => releaseCustody())),
                 })
                 const held = gatewayHeldCapabilitiesOf(prepareInput.init)
                 const prepare = backend
@@ -919,7 +994,7 @@ function workspaceProviderLayer<R>(
                       }),
                     ),
                   ),
-                ).pipe(Effect.onError(() => custody.release))
+                ).pipe(Effect.onError(() => releaseCustody()))
                 const accepted = yield* Ref.modify(
                   providerCustodies,
                   (current) => {
@@ -937,7 +1012,7 @@ function workspaceProviderLayer<R>(
                   },
                 )
                 if (!accepted) {
-                  yield* custody.release
+                  yield* releaseCustody()
                   return yield* Effect.fail(
                     new Error(
                       `Workspace lease ${prepared.lease.leaseId} was prepared more than once.`,
@@ -950,13 +1025,17 @@ function workspaceProviderLayer<R>(
                     prepareInput.workspaceMaterialization,
                   skills: skills.processorWorkspaceInput,
                   runnerDirectories: runnerProjection.runnerDirectories,
-                })
+                }).pipe(
+                  Effect.onError(() =>
+                    Ref.update(providerCustodies, (current) => {
+                      const next = new Map(current)
+                      next.delete(prepared.lease.leaseId)
+                      return next
+                    }).pipe(Effect.andThen(releaseCustody())),
+                  ),
+                )
               }),
-            ).pipe(
-              Effect.onError(() =>
-                staged === undefined ? Effect.void : letGoStaged(staged),
-              ),
-            )
+            ).pipe(Effect.onError(() => cleanupContentOnFailure()))
           }).pipe(
             Effect.provide(BunPath.layer),
             Effect.provideService(FileSystem, fileSystem),

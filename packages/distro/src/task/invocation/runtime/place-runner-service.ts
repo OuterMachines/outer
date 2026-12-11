@@ -48,6 +48,7 @@ import {
   Duration,
   Effect,
   Context as EffectContext,
+  Exit,
   Fiber,
   Layer,
   Option,
@@ -149,7 +150,7 @@ type PendingRunnerSteer = {
 
 type RunnerSteers = {
   readonly pending: Map<string, PendingRunnerSteer>
-  fallback: Fiber.Fiber<void> | undefined
+  readonly fallbacks: Array<Fiber.Fiber<void>>
   interrupted: boolean
 }
 
@@ -188,8 +189,10 @@ export function runnerReady(attemptId: string): Effect.Effect<void> {
 }
 
 export function forgetRunnerWait(attemptId: string): Effect.Effect<void> {
-  return Effect.sync(() => {
+  return Effect.gen(function* () {
+    const waiter = runnerWaiters.get(attemptId)
     runnerWaiters.delete(attemptId)
+    if (waiter !== undefined) yield* Deferred.succeed(waiter, undefined)
   })
 }
 
@@ -483,14 +486,30 @@ export function steerActiveRunner(
     if (active === undefined) return "after_turn"
     if (!active.ready || !active.takesSteers) return "unavailable"
     if (active.steers.pending.has(input.steerId)) return "sent"
-    active.steers.pending.set(input.steerId, {
+    const pendingSteer: PendingRunnerSteer = {
       outcome: Deferred.makeUnsafe<boolean>(),
       taken: input.taken,
       refused: input.refused,
       untaken: input.untaken,
-    })
-    if (yield* active.sendSteer(input)) return "sent"
-    active.steers.pending.delete(input.steerId)
+    }
+    active.steers.pending.set(input.steerId, pendingSteer)
+    const sent = yield* active.sendSteer(input).pipe(
+      Effect.onInterrupt(() =>
+        Effect.sync(() => {
+          if (
+            active.steers.pending.get(input.steerId) === pendingSteer &&
+            !Deferred.isDoneUnsafe(pendingSteer.outcome)
+          )
+            active.steers.pending.delete(input.steerId)
+        }),
+      ),
+    )
+    if (sent) return "sent"
+    if (
+      active.steers.pending.get(input.steerId) === pendingSteer &&
+      !Deferred.isDoneUnsafe(pendingSteer.outcome)
+    )
+      active.steers.pending.delete(input.steerId)
     return "unavailable"
   })
 }
@@ -628,8 +647,7 @@ function settleRunnerSteer(input: {
     if (!(yield* Deferred.succeed(steer.outcome, input.taken)))
       return yield* Effect.void
     if (input.taken) return yield* steer.taken
-    if (input.steers.fallback === undefined)
-      input.steers.fallback = yield* Effect.forkChild(steer.refused)
+    input.steers.fallbacks.push(yield* Effect.forkChild(steer.refused))
     return yield* Effect.void
   })
 }
@@ -923,7 +941,17 @@ export const runnerLifecycleServiceLive = Layer.effect(
         }
         return decision.disposition === "terminal_no_mutation"
           ? Effect.void
-          : input.channel.send(input.envelope)
+          : input.channel
+              .send(input.envelope)
+              .pipe(
+                Effect.onExit((exit) =>
+                  Exit.isFailure(exit)
+                    ? Effect.sync(() =>
+                        input.dispatcher.abandon(input.envelope),
+                      )
+                    : Effect.void,
+                ),
+              )
       })
 
     const sayStillWorking = (input: {
@@ -1584,60 +1612,63 @@ export const runnerLifecycleServiceLive = Layer.effect(
                     try: () => transportAdmission.reserveCorrelatedOperation(),
                     catch: transportCapacityError,
                   })
+                  const resolveEnvelope = runnerEnvelope({
+                    kind: "host.tool_program.resolve",
+                    payload: resolution,
+                  })
+                  let reservationReleased = false
+                  const releasePending = Effect.sync(() => {
+                    const stillPending =
+                      pendingToolProgramHostResolutions.get(
+                        command.resolutionId,
+                      )?.acknowledgement === acknowledgement
+                    if (stillPending) {
+                      pendingToolProgramHostResolutions.delete(
+                        command.resolutionId,
+                      )
+                      dispatcher.abandon(resolveEnvelope)
+                    }
+                    if (!reservationReleased) {
+                      reservationReleased = true
+                      transportReservation.release()
+                    }
+                  })
                   pendingToolProgramHostResolutions.set(command.resolutionId, {
                     resolution,
                     acknowledgement,
                     transportReservation,
                   })
-                  yield* sendEnvelope({
-                    channel: input.channel,
-                    dispatcher,
-                    envelope: runnerEnvelope({
-                      kind: "host.tool_program.resolve",
-                      payload: resolution,
-                    }),
-                  }).pipe(
-                    Effect.tapError(() =>
-                      Effect.sync(() => {
-                        pendingToolProgramHostResolutions.delete(
-                          command.resolutionId,
-                        )
-                        transportReservation.release()
-                      }),
-                    ),
-                  )
-                  const timeoutMs = Math.max(
-                    1,
-                    Math.min(
-                      policy.heartbeat.timeoutMs,
-                      Date.parse(command.expiresAt) - Date.now(),
-                    ),
-                  )
-                  return yield* Deferred.await(acknowledgement).pipe(
-                    Effect.raceFirst(
-                      Effect.sleep(Duration.millis(timeoutMs)).pipe(
-                        Effect.andThen(
-                          Effect.fail(
-                            runnerProtocolError({
-                              code: "heartbeat_timeout",
-                              message:
-                                "Tool Program host-resolution acknowledgement timed out.",
-                              fatal: true,
-                              retryable: false,
-                            }),
+                  return yield* Effect.gen(function* () {
+                    yield* sendEnvelope({
+                      channel: input.channel,
+                      dispatcher,
+                      envelope: resolveEnvelope,
+                    })
+                    const timeoutMs = Math.max(
+                      1,
+                      Math.min(
+                        policy.heartbeat.timeoutMs,
+                        Date.parse(command.expiresAt) - Date.now(),
+                      ),
+                    )
+                    return yield* Deferred.await(acknowledgement).pipe(
+                      Effect.raceFirst(
+                        Effect.sleep(Duration.millis(timeoutMs)).pipe(
+                          Effect.andThen(
+                            Effect.fail(
+                              runnerProtocolError({
+                                code: "heartbeat_timeout",
+                                message:
+                                  "Tool Program host-resolution acknowledgement timed out.",
+                                fatal: true,
+                                retryable: false,
+                              }),
+                            ),
                           ),
                         ),
                       ),
-                    ),
-                    Effect.ensuring(
-                      Effect.sync(() => {
-                        pendingToolProgramHostResolutions.delete(
-                          command.resolutionId,
-                        )
-                        transportReservation.release()
-                      }),
-                    ),
-                  )
+                    )
+                  }).pipe(Effect.ensuring(releasePending))
                 }),
             }
             yield* input.onToolProgramHostControl(control)
@@ -1662,7 +1693,7 @@ export const runnerLifecycleServiceLive = Layer.effect(
             })
           const steers: RunnerSteers = {
             pending: new Map(),
-            fallback: undefined,
+            fallbacks: [],
             interrupted: false,
           }
           const toolResultRecorded = new Set<Deferred.Deferred<void>>()
@@ -1788,6 +1819,7 @@ export const runnerLifecycleServiceLive = Layer.effect(
           }).pipe(
             Effect.ensuring(
               Effect.gen(function* () {
+                yield* forgetRunnerWait(turn.attemptId)
                 yield* releaseSteering
                 if (liveCall) yield* closeLiveCall(turn.attemptId)
                 if (steers.interrupted && !turnDispatchStarted)
@@ -1796,8 +1828,11 @@ export const runnerLifecycleServiceLive = Layer.effect(
                   if (yield* Deferred.succeed(steer.outcome, false))
                     yield* steer.untaken
                 steers.pending.clear()
-                if (steers.fallback !== undefined)
-                  yield* Fiber.await(steers.fallback)
+                if (steers.fallbacks.length > 0)
+                  yield* Effect.forEach(steers.fallbacks, Fiber.await, {
+                    concurrency: "unbounded",
+                    discard: true,
+                  })
                 for (const waiting of fileRequests.values())
                   yield* Deferred.fail(
                     waiting,

@@ -14,6 +14,8 @@ import {
 import * as Crypto from "@outer/utils/crypto"
 import * as Hex from "effect/encoding/Hex"
 
+export const MAX_MESSAGE_FILE_BYTES = 256 * 1024 * 1024
+
 export class MessageFileStoreError extends Data.TaggedError(
   "MessageFileStoreError",
 )<{
@@ -115,11 +117,34 @@ export const messageFileStoreLayer = Layer.effect(
         return { sha256: stored.contentAddress, sizeBytes: stored.byteLength }
       })
 
-    const stageStream: MessageFileStoreApi["stageStream"] = (input) =>
-      objects
+    const stageStream: MessageFileStoreApi["stageStream"] = (input) => {
+      if (input.sizeBytes > MAX_MESSAGE_FILE_BYTES) {
+        return Effect.fail(
+          new MessageFileStoreError({
+            code: "storage_failure",
+            message: `Message file size (${input.sizeBytes} bytes) exceeds the ${MAX_MESSAGE_FILE_BYTES}-byte limit.`,
+          }),
+        )
+      }
+      let streamedBytes = 0
+      const boundedChunks = input.chunks.pipe(
+        Stream.mapEffect((chunk) => {
+          streamedBytes += chunk.byteLength
+          if (streamedBytes > MAX_MESSAGE_FILE_BYTES) {
+            return Effect.fail(
+              new MessageFileStoreError({
+                code: "storage_failure",
+                message: `Message file stream exceeds the ${MAX_MESSAGE_FILE_BYTES}-byte limit.`,
+              }),
+            )
+          }
+          return Effect.succeed(chunk)
+        }),
+      )
+      return objects
         .stageStream({
           mediaType: input.mediaType,
-          chunks: input.chunks,
+          chunks: boundedChunks,
           byteLength: input.sizeBytes,
         })
         .pipe(
@@ -132,6 +157,7 @@ export const messageFileStoreLayer = Layer.effect(
             publish: staged.publish.pipe(Effect.mapError(storageFailure)),
           })),
         )
+    }
 
     const read: MessageFileStoreApi["read"] = (file) =>
       objects.read({ contentAddress: file.sha256 }).pipe(

@@ -1,5 +1,6 @@
 import { RECORDS_CHANGED_HOSTED_SETUP_SUBJECT } from "@outer/gate/contracts/runtime-rpc"
 import { shownChangeAnnouncer } from "#outer/journal/records-admitted"
+import { OuterUsersRepository } from "#outer/users/repository"
 import {
   FleetProvisioningOperationState,
   FleetAddComputerInputSchema,
@@ -447,6 +448,32 @@ export const fleetProvisioningServiceLayer = Layer.effect(
       yield* Effect.context<
         Effect.Services<ReturnType<typeof personHasPluginAccount>>
       >()
+    const users = yield* Effect.serviceOption(OuterUsersRepository)
+    const isHostOwner = (personId: string) =>
+      Option.isNone(users)
+        ? Effect.succeed(true)
+        : users.value.getServerSettings(null).pipe(
+            Effect.map(
+              (settings) =>
+                settings.hostOwnerPersonId === null ||
+                settings.hostOwnerPersonId === personId,
+            ),
+            Effect.orElseSucceed(() => false),
+          )
+    const requireHostOwner = (personId: string, providerId = "") =>
+      isHostOwner(personId).pipe(
+        Effect.flatMap((allowed) =>
+          allowed
+            ? Effect.void
+            : Effect.fail(
+                new FleetProviderUnavailableError({
+                  providerId,
+                  message:
+                    "Only this computer's owner may manage hosted computers with its provider accounts.",
+                }),
+              ),
+        ),
+      )
     const operations = yield* Ref.make<
       ReadonlyMap<string, FleetProvisioningOperation>
     >(new Map())
@@ -705,21 +732,25 @@ export const fleetProvisioningServiceLayer = Layer.effect(
                   const credential = provider.credential
                   if (credential === undefined || input === undefined)
                     return { ...provider, runnable: true }
-                  const held = yield* personHasPluginAccount({
-                    personId: input.personId,
-                    pluginId: credential.providerId,
-                  }).pipe(
-                    Effect.provide(accountServices),
-                    Effect.orElseSucceed(() => false),
-                  )
-                  const capabilities = held
-                    ? yield* hosts
-                        .capabilities(provider.providerId)
-                        .pipe(
-                          Effect.timeoutOption(PROVIDER_CAPABILITIES_TIMEOUT),
-                          Effect.map(Option.getOrUndefined),
-                        )
-                    : undefined
+                  const ownerAllowed = yield* isHostOwner(input.personId)
+                  const held = ownerAllowed
+                    ? yield* personHasPluginAccount({
+                        personId: input.personId,
+                        pluginId: credential.providerId,
+                      }).pipe(
+                        Effect.provide(accountServices),
+                        Effect.orElseSucceed(() => false),
+                      )
+                    : false
+                  const capabilities =
+                    ownerAllowed && held
+                      ? yield* hosts
+                          .capabilities(provider.providerId)
+                          .pipe(
+                            Effect.timeoutOption(PROVIDER_CAPABILITIES_TIMEOUT),
+                            Effect.map(Option.getOrUndefined),
+                          )
+                      : undefined
                   return {
                     ...provider,
                     ...(capabilities === undefined ? {} : { capabilities }),
@@ -746,6 +777,7 @@ export const fleetProvisioningServiceLayer = Layer.effect(
         ),
       addComputer: ({ personId, computer }) =>
         Effect.gen(function* () {
+          yield* requireHostOwner(personId, computer.providerId)
           const provider = yield* findProvider(
             yield* providers(),
             computer.providerId,
@@ -894,19 +926,26 @@ export const fleetProvisioningServiceLayer = Layer.effect(
           ),
         ),
       listComputers: ({ personId }) =>
-        ownedHosts(personId).pipe(
-          Effect.map((views) =>
-            [...views].sort((left, right) =>
-              left.computerId < right.computerId
-                ? -1
-                : left.computerId > right.computerId
-                  ? 1
-                  : 0,
-            ),
+        isHostOwner(personId).pipe(
+          Effect.flatMap((allowed) =>
+            allowed
+              ? ownedHosts(personId).pipe(
+                  Effect.map((views) =>
+                    [...views].sort((left, right) =>
+                      left.computerId < right.computerId
+                        ? -1
+                        : left.computerId > right.computerId
+                          ? 1
+                          : 0,
+                    ),
+                  ),
+                )
+              : Effect.succeed([]),
           ),
         ),
       computerNetwork: ({ personId, computerId }) =>
         Effect.gen(function* () {
+          yield* requireHostOwner(personId)
           const view = yield* ownedView(personId, computerId)
           const optionId = view?.host.labels[HOSTED_NETWORK_LABEL]
           if (view === null || optionId === undefined)
@@ -915,10 +954,13 @@ export const fleetProvisioningServiceLayer = Layer.effect(
               message:
                 "This computer did not set up that hosted computer, so it cannot read its network over the provider's setup channel.",
             })
+          const provider = (yield* providers()).find(
+            (candidate) => candidate.providerId === view.providerId,
+          )
           const execKey = yield* ensureFleetSshClientKey({
             secretStore,
             personId,
-            providerId: view.providerId,
+            providerId: provider?.credential?.providerId ?? view.providerId,
           }).pipe(Effect.provideService(FleetRosterCrypto, roster))
           const read = yield* hosts.networkStatus(view.host.hostId, {
             optionId,
@@ -928,6 +970,7 @@ export const fleetProvisioningServiceLayer = Layer.effect(
         }),
       destroyComputer: ({ personId, destroy }) =>
         Effect.gen(function* () {
+          yield* requireHostOwner(personId)
           if (
             !(destroy.retainArchive ?? true) &&
             destroy.confirmation !== "destroy_substrate"
@@ -961,6 +1004,7 @@ export const fleetProvisioningServiceLayer = Layer.effect(
         }),
       destroyRemovedComputer: ({ personId, computerId }) =>
         Effect.gen(function* () {
+          if (!(yield* isHostOwner(personId))) return false
           const current = yield* ownedView(personId, computerId)
           if (current === null || current.host.observedState === "destroyed")
             return false

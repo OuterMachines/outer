@@ -1,5 +1,5 @@
 {
-  "revision": 10,
+  "revision": 11,
   "peerProtocol": 104,
   "messages": {
     "http:appPlaces.pair request": {
@@ -141841,6 +141841,16 @@
         },
         "expiresAt": {
           "type": "string"
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "height": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
         }
       },
       "required": [
@@ -141848,7 +141858,7 @@
         "expiresAt"
       ],
       "additionalProperties": true,
-      "description": "A short-lived address on this Gateway that serves one file on a Task's message to a media element, with byte ranges, and no bearer."
+      "description": "A short-lived address on this Gateway that serves one file on a Task's message to a media element, with byte ranges, optional intrinsic image dimensions, and no bearer."
     },
     "TaskMessageFileDiff": {
       "type": "object",

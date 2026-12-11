@@ -7,36 +7,51 @@ import * as stylex from "@stylexjs/stylex"
 import { Icon } from "#components/icon/icon"
 import { AudioAttachment } from "#components/attachment/audio-attachment"
 import { messageForegroundColor } from "@outer/design-contract"
-import { useCallback, useState } from "react"
-import { flushSync } from "react-dom"
+import { observeIntersection } from "#internal/observe-intersection"
 import {
-  animateSentArrival,
-  prefersReducedMotion,
-} from "#components/space-thread-pane/conversation-motion"
+  getKnownMediaDimensions,
+  isMediaImageDecoded,
+  rememberDecodedMediaImage,
+} from "#internal/media-preload-cache"
+import { useCallback, useState } from "react"
 
-const SHOWN_IMAGES_KEPT = 1024
-const shownImages = new Set<string>()
+const THUMBNAIL_MAX_WIDTH = 300
+const THUMBNAIL_MAX_HEIGHT = 220
+const MEDIA_PRELOAD_MARGIN = "300px 0px"
 
-const markImageShown = (src: string) => {
-  shownImages.add(src)
-  for (const oldest of shownImages) {
-    if (shownImages.size <= SHOWN_IMAGES_KEPT) return
-    shownImages.delete(oldest)
-  }
+const fittedThumbnailWidth = (width: number, height: number): number => {
+  const scale = Math.min(
+    1,
+    THUMBNAIL_MAX_WIDTH / width,
+    THUMBNAIL_MAX_HEIGHT / height,
+  )
+  return Math.max(1, Math.round(width * scale))
 }
 
 function ArrivingImage({
   src,
   alt,
   name,
+  width,
+  height,
   tile = false,
 }: {
   readonly src: string
   readonly alt: string
   readonly name: string
+  readonly width?: number
+  readonly height?: number
   readonly tile?: boolean
 }) {
-  const [shown, setShown] = useState(() => shownImages.has(src))
+  const [shown, setShown] = useState(() => isMediaImageDecoded(src))
+  const known = getKnownMediaDimensions(src)
+  const resolvedWidth = width ?? known?.width
+  const resolvedHeight = height ?? known?.height
+  const hasDimensions =
+    resolvedWidth !== undefined &&
+    resolvedHeight !== undefined &&
+    resolvedWidth > 0 &&
+    resolvedHeight > 0
   const settleLoaded = useCallback(
     (image: HTMLImageElement | null) => {
       if (
@@ -46,30 +61,48 @@ function ArrivingImage({
         image.naturalWidth === 0
       )
         return
-      markImageShown(src)
+      rememberDecodedMediaImage(
+        src,
+        image.naturalWidth || resolvedWidth,
+        image.naturalHeight || resolvedHeight,
+      )
       setShown(true)
     },
-    [shown, src],
+    [resolvedHeight, resolvedWidth, shown, src],
   )
+  const imageStyle = tile
+    ? [s0.galleryImage, !shown && s0.galleryImageLoading]
+    : [
+        s0.thumbnail,
+        s0.mediaBorder,
+        hasDimensions
+          ? s0.thumbnailSized(
+              fittedThumbnailWidth(resolvedWidth, resolvedHeight),
+              `${resolvedWidth} / ${resolvedHeight}`,
+            )
+          : s0.thumbnailUnsized,
+        !shown && s0.thumbnailPending,
+      ]
   return (
     <img
       ref={settleLoaded}
-      {...stylex.props(
-        tile ? s0.galleryImage : [s0.thumbnail, s0.mediaBorder],
-        !shown && (tile ? s0.galleryImageLoading : s0.thumbnailLoading),
-      )}
+      {...stylex.props(imageStyle)}
       src={src}
       alt={alt}
+      width={hasDimensions ? resolvedWidth : undefined}
+      height={hasDimensions ? resolvedHeight : undefined}
+      decoding="async"
       data-outer-media-kind="image"
       data-outer-media-name={name}
       data-outer-media-src={src}
       onLoad={(event) => {
-        markImageShown(src)
-        if (shown) return
-        const image = event.currentTarget
-        flushSync(() => setShown(true))
-        if (!prefersReducedMotion() && image.closest("[inert]") === null)
-          animateSentArrival(image)
+        const element = event.currentTarget
+        rememberDecodedMediaImage(
+          src,
+          element.naturalWidth || resolvedWidth,
+          element.naturalHeight || resolvedHeight,
+        )
+        if (!shown) setShown(true)
       }}
       onError={() => setShown(true)}
     />
@@ -92,8 +125,15 @@ export interface AttachmentPresentation {
     readonly src: string
     readonly poster?: string
     readonly durationSeconds?: number
+    readonly width?: number
+    readonly height?: number
   }
-  readonly preview?: { readonly src: string; readonly alt: string }
+  readonly preview?: {
+    readonly src: string
+    readonly alt: string
+    readonly width?: number
+    readonly height?: number
+  }
 }
 
 const fileKindLabel = (attachment: AttachmentPresentation): string => {
@@ -117,12 +157,22 @@ function VideoAttachment({
   readonly outgoingColor?: string
 }) {
   const [failedSrc, setFailedSrc] = useState<string>()
+  const [preloadMetadata, setPreloadMetadata] = useState(false)
   const unplayable = failedSrc === video.src
   const checkVideo = useCallback(
     (element: HTMLVideoElement | null) => {
-      if (element !== null && element.error !== null) setFailedSrc(video.src)
+      if (element === null) return undefined
+      if (element.error !== null) setFailedSrc(video.src)
+      if (preloadMetadata) return undefined
+      return observeIntersection(
+        element,
+        (entry) => {
+          if (entry.isIntersecting) setPreloadMetadata(true)
+        },
+        { rootMargin: MEDIA_PRELOAD_MARGIN },
+      )
     },
-    [video.src],
+    [preloadMetadata, video.src],
   )
   if (unplayable) {
     return (
@@ -174,7 +224,7 @@ function VideoAttachment({
         {...stylex.props(s0.videoThumbnail)}
         src={video.src}
         poster={video.poster}
-        preload="metadata"
+        preload={preloadMetadata ? "metadata" : "none"}
         muted
         playsInline
         aria-hidden="true"
@@ -270,6 +320,8 @@ export function Attachment({
         src={attachment.preview.src}
         alt={attachment.preview.alt}
         name={attachment.name}
+        width={attachment.preview.width}
+        height={attachment.preview.height}
       />
     </button>
   )
@@ -342,6 +394,8 @@ export function MessageAttachments({
                     src={attachment.preview.src}
                     alt={attachment.preview.alt}
                     name={attachment.name}
+                    width={attachment.preview.width}
+                    height={attachment.preview.height}
                     tile
                   />
                 )}

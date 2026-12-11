@@ -21,6 +21,7 @@ import {
   type BearerExchangeHold,
 } from "#outer/model-egress/bearer-exchange"
 import { createHash } from "node:crypto"
+import { isIP } from "node:net"
 import type {
   ExecutionCredentialRef,
   ExecutionCredentialScope,
@@ -705,11 +706,12 @@ function normalizedBasePath(pathname: string) {
 }
 
 function classifyIpv4Host(ipv4: string): ModelEgressDestinationClass {
-  if (ipv4.startsWith("127.") || ipv4 === "0.0.0.0") return "loopback"
+  if (ipv4.startsWith("127.") || ipv4.startsWith("0.")) return "loopback"
   if (
     ipv4.startsWith("10.") ||
     ipv4.startsWith("192.168.") ||
     ipv4.startsWith("169.254.") ||
+    ipv4 === "168.63.129.16" ||
     /^172\.(?:1[6-9]|2\d|3[01])\./u.test(ipv4) ||
     /^100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./u.test(ipv4)
   ) {
@@ -718,14 +720,29 @@ function classifyIpv4Host(ipv4: string): ModelEgressDestinationClass {
   return "remote"
 }
 
-function ipv4FromMappedIpv6(hostname: string): string | undefined {
-  const dotted = /^::ffff:(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/u.exec(hostname)
+function ipv4FromEmbeddedIpv6(hostname: string): string | undefined {
+  const dotted =
+    /^(?:::ffff:|::|64:ff9b::)(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/u.exec(
+      hostname,
+    )
   if (dotted?.[1]) return dotted[1]
-  const hex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/u.exec(hostname)
-  if (!hex?.[1] || !hex[2]) return undefined
-  const high = Number.parseInt(hex[1], 16)
-  const low = Number.parseInt(hex[2], 16)
-  return `${(high >> 8) & 255}.${high & 255}.${(low >> 8) & 255}.${low & 255}`
+  const hex = /^(?:::ffff:|::|64:ff9b::)([0-9a-f]{1,4}):([0-9a-f]{1,4})$/u.exec(
+    hostname,
+  )
+  if (hex?.[1] && hex[2]) {
+    const high = Number.parseInt(hex[1], 16)
+    const low = Number.parseInt(hex[2], 16)
+    return `${(high >> 8) & 255}.${high & 255}.${(low >> 8) & 255}.${low & 255}`
+  }
+  const sixToFour = /^2002:([0-9a-f]{1,4}):([0-9a-f]{1,4})(?::|$)/u.exec(
+    hostname,
+  )
+  if (sixToFour?.[1] && sixToFour[2]) {
+    const high = Number.parseInt(sixToFour[1], 16)
+    const low = Number.parseInt(sixToFour[2], 16)
+    return `${(high >> 8) & 255}.${high & 255}.${(low >> 8) & 255}.${low & 255}`
+  }
+  return undefined
 }
 
 function destinationClass(
@@ -747,13 +764,16 @@ function destinationClass(
   ) {
     return "loopback"
   }
-  const mappedIpv4 = ipv4FromMappedIpv6(hostname)
-  if (mappedIpv4 !== undefined) return classifyIpv4Host(mappedIpv4)
-  if (/^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$/u.test(hostname)) {
+  const ipVersion = isIP(hostname)
+  if (ipVersion === 4) {
     return classifyIpv4Host(hostname)
   }
-  if (/^(?:fc|fd|fe8|fe9|fea|feb)/u.test(hostname)) {
-    return "private_network"
+  if (ipVersion === 6) {
+    const embeddedIpv4 = ipv4FromEmbeddedIpv6(hostname)
+    if (embeddedIpv4 !== undefined) return classifyIpv4Host(embeddedIpv4)
+    if (/^(?:fc|fd|fe8|fe9|fea|feb)/u.test(hostname)) {
+      return "private_network"
+    }
   }
   return "remote"
 }
@@ -2278,11 +2298,18 @@ export function createAuthorizedModelEgressSession(
     call: AuthorizedModelEgressCallState,
     physicalAttemptIndex: number,
     relationship: ModelEgressAttemptRelationship,
+    options?: { readonly internalExchange?: boolean },
   ): Effect.Effect<ModelEgressAttemptTicket, RunnerError> =>
     Effect.gen(function* () {
-      const existing = call.attemptTickets.get(physicalAttemptIndex)
+      const internalExchange = options?.internalExchange === true
+      const existing = internalExchange
+        ? undefined
+        : call.attemptTickets.get(physicalAttemptIndex)
       if (existing) return existing
-      if (physicalAttemptIndex !== call.attemptTickets.size) {
+      if (
+        !internalExchange &&
+        physicalAttemptIndex !== call.attemptTickets.size
+      ) {
         return yield* Effect.fail(
           transportError({
             code: "model_egress_attempt_out_of_sequence",
@@ -2294,6 +2321,7 @@ export function createAuthorizedModelEgressSession(
       const semanticAttemptIndex =
         budgetState.providerAttemptsBySemanticCall.get(call.budgetKey) ?? 0
       if (
+        !internalExchange &&
         call.grant.ceilings.modelProviderAttempts !== undefined &&
         semanticAttemptIndex >= call.grant.ceilings.modelProviderAttempts
       ) {
@@ -2305,8 +2333,10 @@ export function createAuthorizedModelEgressSession(
         )
       }
       if (
+        !internalExchange &&
         budgetState.providerAttemptsIssued >=
-        (call.grant.ceilings.modelProviderAttempts ?? Number.POSITIVE_INFINITY)
+          (call.grant.ceilings.modelProviderAttempts ??
+            Number.POSITIVE_INFINITY)
       ) {
         return yield* Effect.fail(
           transportError({
@@ -2363,12 +2393,14 @@ export function createAuthorizedModelEgressSession(
         notAfter: call.grant.deadlineAt,
         state: "issued" as const,
       }
-      budgetState.providerAttemptsIssued += 1
-      budgetState.providerAttemptsBySemanticCall.set(
-        call.budgetKey,
-        semanticAttemptIndex + 1,
-      )
-      call.attemptTickets.set(physicalAttemptIndex, ticket)
+      if (!internalExchange) {
+        budgetState.providerAttemptsIssued += 1
+        budgetState.providerAttemptsBySemanticCall.set(
+          call.budgetKey,
+          semanticAttemptIndex + 1,
+        )
+        call.attemptTickets.set(physicalAttemptIndex, ticket)
+      }
       return ticket
     })
 
@@ -3019,6 +3051,7 @@ export function createAuthorizedModelEgressSession(
                 options.call,
                 options.call.attemptTickets.size,
                 "initial",
+                { internalExchange: true },
               )
               yield* reserveAttemptBudget(
                 options.call,
@@ -3561,6 +3594,16 @@ export function createAuthorizedModelEgressSession(
           try {
             if (state.abortController.signal.aborted) {
               fail(state.abortController.signal.reason)
+              return
+            }
+            if (route.credentialPresentation?.kind === "bearer_exchange") {
+              fail(
+                transportError({
+                  code: "model_egress_transport_unsupported",
+                  message:
+                    "WebSocket model transport is not permitted on bearer-exchange routes.",
+                }),
+              )
               return
             }
             const headers = outboundHeaders(

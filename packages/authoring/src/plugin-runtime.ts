@@ -775,6 +775,8 @@ export function createOuterPluginRuntime(plugin, callbacks = {}) {
         return entry?.transcriptionServiceId ?? entry?.id
       case "image":
         return entry?.imageServiceId ?? entry?.id
+      case "classifier":
+        return entry?.classifierServiceId ?? entry?.id
       case "passwordSource":
         return entry?.passwordSourceId ?? entry?.id
       case "processor":
@@ -880,6 +882,13 @@ export function createOuterPluginRuntime(plugin, callbacks = {}) {
           "image_service",
           targetId,
           ["imageServiceId", "id"],
+        )
+      case "classifier":
+        return providerDefinitionsForProvide(
+          capabilities,
+          "classifier_service",
+          targetId,
+          ["classifierServiceId", "id"],
         )
       case "passwordSource":
         return providerDefinitionsForProvide(
@@ -1067,6 +1076,16 @@ export function createOuterPluginRuntime(plugin, callbacks = {}) {
         const { RuntimeImageService } = await import("@outer/services/image")
         return await runtimeServiceFromLayer(
           RuntimeImageService,
+          definition.createRuntimeLayer(runtime),
+          Effect,
+        )
+      }
+      case "classifier": {
+        const { Effect } = await import("effect")
+        const { RuntimeClassifierService } =
+          await import("@outer/services/classifier")
+        return await runtimeServiceFromLayer(
+          RuntimeClassifierService,
           definition.createRuntimeLayer(runtime),
           Effect,
         )
@@ -1323,6 +1342,14 @@ export function createOuterPluginRuntime(plugin, callbacks = {}) {
         return {
           handled: true,
           value: await callWith(RuntimeImageService),
+        }
+      }
+      case "classifier": {
+        const { RuntimeClassifierService } =
+          await import("@outer/services/classifier")
+        return {
+          handled: true,
+          value: await callWith(RuntimeClassifierService),
         }
       }
       case "passwordSource": {

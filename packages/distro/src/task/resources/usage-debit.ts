@@ -34,35 +34,46 @@ export const usageDebitRecordedKind = defineJournalKind({
       Effect.map((debit) => debit.debitId),
       Effect.orElseSucceed(() => ""),
     ),
-  validate: ({ entry, value }) =>
-    entry.content.length === 0 && entry.changes.length === 0
-      ? decodeDebit(value.debit).pipe(
-          Effect.flatMap((debit) =>
-            debit.debitId === entry.subject &&
-            debit.subject.spaceId !== undefined &&
-            entry.scope.kind === "space"
-              ? Effect.void
-              : Effect.fail(
-                  journalRefusal(
-                    "invalid_entry",
-                    "A usage debit is recorded under its own debit id in the Space it was made in.",
-                  ),
-                ),
-          ),
-          Effect.mapError((cause) =>
-            journalRefusal(
-              "invalid_entry",
-              "A usage debit carries one exact current debit and nothing else.",
-              cause,
-            ),
-          ),
-        )
-      : Effect.fail(
-          journalRefusal(
-            "invalid_entry",
-            "A usage debit carries one exact current debit and nothing else.",
-          ),
+  validate: ({ entry, value }) => {
+    if (
+      entry.content.length !== 0 ||
+      entry.changes.length !== 0 ||
+      entry.scope.kind !== "space" ||
+      entry.author.kind !== "runtime"
+    ) {
+      return Effect.fail(
+        journalRefusal(
+          "invalid_entry",
+          "A usage debit carries one exact current debit and nothing else.",
         ),
+      )
+    }
+    const scopeSpaceId = entry.scope.space.spaceId
+    const authorFor = entry.author.for
+    return decodeDebit(value.debit).pipe(
+      Effect.flatMap((debit) =>
+        debit.debitId === entry.subject &&
+        debit.subject.spaceId === scopeSpaceId &&
+        (debit.subject.personId === undefined ||
+          (authorFor.kind === "context_identity" &&
+            debit.subject.personId === authorFor.contextIdentityId))
+          ? Effect.void
+          : Effect.fail(
+              journalRefusal(
+                "invalid_entry",
+                "A usage debit is recorded under its own debit id in the Space it was made in.",
+              ),
+            ),
+      ),
+      Effect.mapError((cause) =>
+        journalRefusal(
+          "invalid_entry",
+          "A usage debit carries one exact current debit and nothing else.",
+          cause,
+        ),
+      ),
+    )
+  },
   summary: () => "Recorded the usage of one model request.",
   fold: ({ value, database }) =>
     decodeDebit(value.debit).pipe(

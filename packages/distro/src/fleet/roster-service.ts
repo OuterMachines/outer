@@ -29,6 +29,7 @@ import {
   fleetRosterSigningBytes,
 } from "@outer/gate/contracts/fleet-roster"
 import { canonicalJson } from "#outer/space-lanes/canonical-json"
+import { compareCanonicalText } from "@outer/utils/canonical-json"
 import { Data, Effect, Context as EffectContext, Layer } from "effect"
 import { makeKeyedPermits } from "#outer/fleet/keyed-permits"
 import {
@@ -227,22 +228,36 @@ function failure(input: {
   })
 }
 
+function isPrivateIpv4Hostname(hostname: string) {
+  const parts = hostname.split(".")
+  if (parts.length !== 4) return false
+  const octets = parts.map((part) =>
+    /^(?:0|[1-9]\d{0,2})$/u.test(part) ? Number(part) : Number.NaN,
+  )
+  if (octets.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return false
+  const [a, b] = octets
+  return (
+    a === 10 ||
+    (a === 127 && b === 0 && octets[2] === 0 && octets[3] === 1) ||
+    (a === 192 && b === 168) ||
+    (a === 172 && b !== undefined && b >= 16 && b <= 31) ||
+    (a === 169 && b === 254)
+  )
+}
+
 function localDevelopmentOrigin(origin: string) {
   const hostname = new URL(origin).hostname
     .toLowerCase()
     .replace(/^\[|\]$/gu, "")
   return (
     hostname === "localhost" ||
-    hostname === "127.0.0.1" ||
     hostname === "::1" ||
     hostname.endsWith(".local") ||
-    hostname.startsWith("10.") ||
-    hostname.startsWith("192.168.") ||
-    hostname.startsWith("172.") ||
-    hostname.startsWith("169.254.") ||
-    hostname.startsWith("fc") ||
-    hostname.startsWith("fd") ||
-    hostname.startsWith("fe80:")
+    isPrivateIpv4Hostname(hostname) ||
+    (hostname.includes(":") &&
+      (hostname.startsWith("fc") ||
+        hostname.startsWith("fd") ||
+        hostname.startsWith("fe80:")))
   )
 }
 
@@ -475,7 +490,6 @@ function buildRevocations(input: {
   for (const descriptor of input.current?.roster.payload.computers ?? []) {
     if (
       activeComputers.has(descriptor.computer.computerId) ||
-      !input.pairedComputerIds.has(descriptor.computer.computerId) ||
       input.listedComputerIds.has(descriptor.computer.computerId)
     )
       continue
@@ -516,7 +530,8 @@ function buildRevocations(input: {
     }
   }
   return [...records.values()].sort((left, right) =>
-    fleetRevocationSubjectKey(left.subject).localeCompare(
+    compareCanonicalText(
+      fleetRevocationSubjectKey(left.subject),
       fleetRevocationSubjectKey(right.subject),
     ),
   )
@@ -559,9 +574,16 @@ function currentCoversThisComputer(input: {
     Date.parse(payload.expiresAt) - Date.parse(input.now) >
       FLEET_ROSTER_REFRESH_LEAD_MS &&
     canonicalJson(payload.context) === canonicalJson(input.identity) &&
-    input.computers.every(({ computer }) =>
+    input.computers.every((descriptor) =>
       payload.computers.some(
-        (named) => named.computer.computerId === computer.computerId,
+        (named) =>
+          named.computer.computerId === descriptor.computer.computerId &&
+          named.gatewayOrigin.origin === descriptor.gatewayOrigin.origin &&
+          named.gatewayOrigin.security === descriptor.gatewayOrigin.security &&
+          named.pointerGeneration === descriptor.pointerGeneration &&
+          named.locationGeneration === descriptor.locationGeneration &&
+          canonicalJson(named.capabilities) ===
+            canonicalJson(descriptor.capabilities),
       ),
     ) &&
     payload.computers.every(
@@ -787,7 +809,10 @@ function makeFleetRosterService(
             ]
           })
           .sort((left, right) =>
-            left.computer.computerId.localeCompare(right.computer.computerId),
+            compareCanonicalText(
+              left.computer.computerId,
+              right.computer.computerId,
+            ),
           )
         if (descriptors.length === 0) {
           return yield* Effect.fail(
@@ -859,7 +884,9 @@ function makeFleetRosterService(
         ]
           .filter((spaceId) => !revokedSpaceIds.has(spaceId))
           .map((spaceId) => ({ kind: "space" as const, spaceId }))
-          .sort((left, right) => left.spaceId.localeCompare(right.spaceId))
+          .sort((left, right) =>
+            compareCanonicalText(left.spaceId, right.spaceId),
+          )
         const revokedPairings = revokedPairingSources(devicePairings)
         const fingerprint = sourceFingerprint({
           identity,

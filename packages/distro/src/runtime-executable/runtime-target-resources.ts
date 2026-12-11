@@ -392,17 +392,25 @@ const verifyRuntimeTargetResource = (
   target: RuntimeExecutableTarget,
   resource: RuntimeExecutableResolvedTargetArtifact,
 ) =>
-  verifyRuntimeTargetExecutableBytes({
-    executablePath: resource.executablePath,
-    byteCount: resource.manifest.byteCount,
-    sha256: resource.manifest.identity.sha256,
-    linuxTarget:
-      target.platform === "linux"
-        ? {
-            architecture: target.architecture,
-            compatibilityTier: target.compatibilityTier,
-          }
-        : null,
+  Effect.gen(function* () {
+    yield* verifyRuntimeTargetExecutableBytes({
+      executablePath: resource.executablePath,
+      byteCount: resource.manifest.byteCount,
+      sha256: resource.manifest.identity.sha256,
+      linuxTarget:
+        target.platform === "linux"
+          ? {
+              architecture: target.architecture,
+              compatibilityTier: target.compatibilityTier,
+            }
+          : null,
+    })
+    yield* verifyRuntimeTargetExecutableBytes({
+      executablePath: resource.execServer.executablePath,
+      byteCount: resource.execServer.byteCount,
+      sha256: resource.execServer.sha256,
+      linuxTarget: null,
+    })
   }).pipe(Effect.provide(nodeStreamingHashLayer))
 
 const runtimeTargetVerificationFailed = (cause: unknown) =>
@@ -458,6 +466,12 @@ export const hostExecServerPath = Effect.gen(function* () {
     return yield* Effect.fail(
       new Error("The exec server escaped its release root."),
     )
+  yield* verifyRuntimeTargetExecutableBytes({
+    executablePath,
+    byteCount: manifest.execServer.byteCount,
+    sha256: manifest.execServer.sha256,
+    linuxTarget: null,
+  }).pipe(Effect.provide(nodeStreamingHashLayer))
   return executablePath
 })
 
@@ -484,11 +498,18 @@ export const bundledRuntimeTargetArtifactsLayer = Layer.effect(
             target,
           })
           const info = yield* fs.stat(resource.executablePath)
+          const execServerInfo = yield* fs.stat(
+            resource.execServer.executablePath,
+          )
           const stamp = [
             resource.manifest.identity.sha256,
             String(info.size),
             String(Option.getOrUndefined(info.mtime)?.getTime()),
             String(Option.getOrUndefined(info.ino)),
+            resource.execServer.sha256,
+            String(execServerInfo.size),
+            String(Option.getOrUndefined(execServerInfo.mtime)?.getTime()),
+            String(Option.getOrUndefined(execServerInfo.ino)),
           ].join(":")
           if ((yield* Ref.get(verified)).get(resource.executablePath) === stamp)
             return resource

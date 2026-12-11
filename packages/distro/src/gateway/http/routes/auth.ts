@@ -40,6 +40,7 @@ import type {
   GatewayRouteContext,
   GatewayRouteInput,
 } from "#outer/gateway/http/routes/context"
+import { isPersonPrincipal } from "#outer/gateway/http/routes/authorization"
 import {
   localTokenAuthError,
   localTokenOriginError,
@@ -52,6 +53,13 @@ function requireAdmin(context: GatewayRouteContext, action: string) {
         context.request,
         context.options,
         "Missing bearer token",
+      )
+    }
+    if (!isPersonPrincipal(context.auth)) {
+      return forbidden(
+        context.request,
+        context.options,
+        `Person admin token required for ${action}`,
       )
     }
     const users = yield* OuterUsersRepository

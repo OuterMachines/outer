@@ -240,6 +240,14 @@ const BULK: ReadonlySet<PlacePeerAction["kind"]> = new Set([
   "app_place.read",
 ])
 
+const LONG_WAIT_OPERATIONS: ReadonlySet<string> = new Set([
+  "process.output",
+  "process.run",
+  "pull",
+])
+
+const LONG_WAIT_SLOW_AFTER_MS = PLACE_PEER_HOLD_MS + 5_000
+
 const isCopyChange = (
   action: PlacePeerAction,
 ): action is Extract<
@@ -332,6 +340,10 @@ export const placesPeerLinkLayer = Layer.effect(
         kind: "refused",
         message: `This computer no longer holds Task ${input.taskId}, so it asked ${input.computer} to change nothing.`,
       } satisfies PlacePeerReply)
+      const longWait =
+        input.action.kind === "await" ||
+        (input.action.kind === "call" &&
+          LONG_WAIT_OPERATIONS.has(input.action.operation.kind))
       const target = {
         personId: input.personId,
         computerId: input.computerId,
@@ -343,6 +355,7 @@ export const placesPeerLinkLayer = Layer.effect(
             ? `call ${input.action.operation.kind}`
             : input.action.kind,
         starts: startsWork(input.action),
+        slowAfterMs: longWait ? LONG_WAIT_SLOW_AFTER_MS : undefined,
       } as const
       const action = input.action
       const asked = isCopyChange(action)

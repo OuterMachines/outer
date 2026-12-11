@@ -182,14 +182,22 @@ export const importCarriedFile = <E, R>(input: {
     if (yield* heldInFolderStore(input.digest)) return
     const fileSystem = yield* FileSystem.FileSystem
     const path = yield* Path.Path
-    const staged = path.join(input.folder, `${input.digest}.entry`)
-    yield* fileSystem.makeDirectory(input.folder, { recursive: true })
-    yield* Effect.scoped(
-      Effect.gen(function* () {
-        const out = yield* fileSystem.open(staged, { flag: "w" })
-        yield* input.pieces((bytes) => out.writeAll(bytes))
-      }),
+    const staged = path.join(
+      input.folder,
+      `${input.digest}.${crypto.randomUUID()}.entry`,
     )
-    yield* content.value.importFile(staged)
-    yield* fileSystem.remove(staged, { force: true })
+    yield* fileSystem.makeDirectory(input.folder, { recursive: true })
+    yield* Effect.gen(function* () {
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const out = yield* fileSystem.open(staged, { flag: "w" })
+          yield* input.pieces((bytes) => out.writeAll(bytes))
+        }),
+      )
+      yield* content.value.importFile(staged)
+    }).pipe(
+      Effect.ensuring(
+        fileSystem.remove(staged, { force: true }).pipe(Effect.ignore),
+      ),
+    )
   })

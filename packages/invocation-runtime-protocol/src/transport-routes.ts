@@ -59,6 +59,7 @@ export type RunnerTransportDispatcher = {
     readonly envelope: RunnerEnvelope
     readonly direction: RunnerTransportDirection
   }) => RunnerTransportDispatchDecision
+  readonly abandon: (envelope: RunnerEnvelope) => void
   readonly close: () => ReadonlyArray<RunnerTransportPendingRoute>
   readonly snapshot: () => RunnerTransportDispatcherSnapshot
 }
@@ -710,8 +711,19 @@ export function makeRunnerTransportDispatcher(input: {
     return outstanding
   }
 
+  const abandon: RunnerTransportDispatcher["abandon"] = (envelope) => {
+    const family = routeFamily(envelope)
+    const correlationId = runnerTransportCorrelationId(envelope)
+    if (!family || !correlationId) return
+    const identity = pendingIdentity(family, correlationId)
+    if (pending.delete(identity)) {
+      rememberTerminal(identity)
+    }
+  }
+
   return {
     dispatch,
+    abandon,
     close,
     snapshot: () => ({
       closed,

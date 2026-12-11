@@ -69,6 +69,13 @@ export const KEYBOARD_SHORTCUT_COMMANDS: ReadonlyArray<KeyboardShortcutCommand> 
       when: "appShell",
     },
     {
+      command: "find.open",
+      field: "find",
+      title: "Find",
+      description: "Find text in the conversation or page in front.",
+      when: "appShell",
+    },
+    {
       command: "sidebar.toggle",
       field: "toggle-sidebar",
       title: "Toggle sidebar",

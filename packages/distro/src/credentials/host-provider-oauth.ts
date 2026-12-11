@@ -369,7 +369,13 @@ export function makeEnrolledHostOAuthAdapter(source: HostOAuthBinding) {
               raw,
             },
             validation,
-          ).pipe(Effect.catchCause(() => refuse("artifact_mismatch")))
+          ).pipe(
+            Effect.catchCause((cause) =>
+              Cause.hasInterruptsOnly(cause)
+                ? Effect.interrupt
+                : refuse("artifact_mismatch"),
+            ),
+          )
           const cacheRoot = path.join(
             outerRuntimeRoots(path).storeRoot,
             "host-credential-adapters",
@@ -390,10 +396,12 @@ export function makeEnrolledHostOAuthAdapter(source: HostOAuthBinding) {
                   .remove(root, { recursive: true, force: true })
                   .pipe(
                     Effect.catchCause((cause) =>
-                      Effect.logWarning(
-                        "A sign-in's temporary folder was not removed.",
-                        { cause },
-                      ),
+                      Cause.hasInterruptsOnly(cause)
+                        ? Effect.interrupt
+                        : Effect.logWarning(
+                            "A sign-in's temporary folder was not removed.",
+                            { cause },
+                          ),
                     ),
                   ),
             )
@@ -437,7 +445,13 @@ export function makeEnrolledHostOAuthAdapter(source: HostOAuthBinding) {
               raw,
             },
             validation,
-          ).pipe(Effect.catchCause(() => refuse("artifact_mismatch")))
+          ).pipe(
+            Effect.catchCause((cause) =>
+              Cause.hasInterruptsOnly(cause)
+                ? Effect.interrupt
+                : refuse("artifact_mismatch"),
+            ),
+          )
           const entrypoint = path.resolve(
             artifactRoot,
             plugin.pluginJson.entrypoint,
@@ -699,6 +713,7 @@ export function makeEnrolledHostOAuthAdapter(source: HostOAuthBinding) {
               never,
               HostOAuthOperationError | CredentialProviderCheckRefusal
             > => {
+              if (Cause.hasInterruptsOnly(cause)) return Effect.interrupt
               const error = cause.reasons.find(
                 (reason) => reason._tag === "Fail",
               )

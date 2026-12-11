@@ -13,7 +13,15 @@ import {
   type SqliteGatewayDatabaseService,
 } from "@outer/gate-adapters/sqlite"
 import { and, desc, eq, inArray, isNotNull } from "drizzle-orm"
-import { Clock, type Context, Effect, Option, Schedule, Schema } from "effect"
+import {
+  Cause,
+  Clock,
+  type Context,
+  Effect,
+  Option,
+  Schedule,
+  Schema,
+} from "effect"
 import { taskRows } from "#outer/execution-core/task-row-schema"
 import { LeadConnections } from "#outer/lead/lead-connections"
 import { LeadContent } from "#outer/lead/lead-content"
@@ -226,19 +234,26 @@ export const makeCarryUpkeep = (input: {
       const now = yield* Clock.currentTimeMillis
       const labels = yield* content.carryLabels(ownerId, task)
       if (labels.length === 0) return 0
-      const tasks = [...new Set(labels.map((label) => label.task))]
-      const kept = yield* keptOf(ownerId, tasks, now)
+      const allLabels = Option.isSome(task)
+        ? yield* content.carryLabels(ownerId, Option.none())
+        : labels
+      const allTasks = [...new Set(allLabels.map((label) => label.task))]
+      const kept = yield* keptOf(ownerId, allTasks, now)
       const named = yield* namedBy(
         ownerId,
-        tasks.filter((task) => kept.has(task)),
+        allTasks.filter((taskId) => kept.has(taskId)),
       )
-      const letGo = labels.flatMap((label) =>
-        !kept.has(label.task) ||
-        (!named.has(label.address) &&
-          Date.parse(label.putAt) + UNNAMED_CARRY_KEPT_MS <= now)
-          ? [label.address]
-          : [],
-      )
+      const letGo = [
+        ...new Set(
+          labels.flatMap((label) =>
+            !named.has(label.address) &&
+            (!kept.has(label.task) ||
+              Date.parse(label.putAt) + UNNAMED_CARRY_KEPT_MS <= now)
+              ? [label.address]
+              : [],
+          ),
+        ),
+      ]
       if (letGo.length > 0) {
         yield* content.letGoOf(ownerId, letGo, new Date(now).toISOString())
         yield* Effect.logInfo(
@@ -247,7 +262,7 @@ export const makeCarryUpkeep = (input: {
             code: "carry_content_let_go",
             owner: ownerId,
             pieces: letGo.length,
-            settledTasks: tasks.length - kept.size,
+            settledTasks: allTasks.length - kept.size,
           },
         )
       }
@@ -261,10 +276,12 @@ export const makeCarryUpkeep = (input: {
     for (const { owner } of owners) yield* upkeepOf(owner, Option.none())
   }).pipe(
     Effect.catchCause((cause) =>
-      Effect.logWarning(
-        "The lead could not let go of carried content no open Task names; it tries again on its next pass.",
-        { cause },
-      ),
+      Cause.hasInterruptsOnly(cause)
+        ? Effect.interrupt
+        : Effect.logWarning(
+            "The lead could not let go of carried content no open Task names; it tries again on its next pass.",
+            { cause },
+          ),
     ),
   )
   return { upkeepOf, pass }

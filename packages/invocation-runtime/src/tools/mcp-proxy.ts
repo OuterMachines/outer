@@ -299,11 +299,6 @@ function performInThePlace(input: {
       call: {
         callId: request.callId,
         answer,
-        sibling: (serverId) =>
-          executions.find(
-            (candidate) =>
-              candidate.serverId.toLowerCase() === serverId.toLowerCase(),
-          ),
       },
     })
   }

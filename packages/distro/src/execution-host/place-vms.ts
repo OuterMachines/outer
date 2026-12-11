@@ -1,15 +1,59 @@
 import type { SqliteGatewayDatabaseService } from "@outer/gate-adapters/sqlite"
+import { OUTER_VM_HANDLE_SERVER_ID } from "@outer/gate/contracts/handles"
 import { and, desc, eq, isNull } from "drizzle-orm"
 import { Effect, Random } from "effect"
 import {
-  outerPlaceVmHolds,
-  outerPlaceVms,
-} from "#outer/database/place-vm-schema"
+  outerHandleAttachments,
+  outerHandles,
+} from "#outer/database/handle-schema"
 
-type PlaceVmRecord = typeof outerPlaceVms.$inferSelect
+type PlaceVmRecord = {
+  readonly name: string
+  readonly placeId: string
+  readonly spaceId: string
+  readonly personId: string
+  readonly madeBy: string
+  readonly restricted: boolean
+  readonly madeAtMillis: number
+  readonly goneAtMillis: number | null
+}
+
 type PlaceVmHoldKind = "use" | "claim"
 
+type PlaceVmHoldRecord = {
+  readonly vmName: string
+  readonly taskId: string
+  readonly kind: PlaceVmHoldKind
+  readonly heldAtMillis: number
+  readonly usedAtMillis: number
+}
+
 const VM_NAME_LETTERS = "abcdefghijkmnpqrstuvwxyz23456789"
+
+function toVmRecord(row: typeof outerHandles.$inferSelect): PlaceVmRecord {
+  return {
+    name: row.handleId,
+    placeId: row.placeKey ?? "",
+    spaceId: row.spaceId,
+    personId: row.personId,
+    madeBy: row.madeByTaskId,
+    restricted: row.restricted,
+    madeAtMillis: row.createdAtMillis,
+    goneAtMillis: row.goneAtMillis,
+  }
+}
+
+function toVmHoldRecord(
+  row: typeof outerHandleAttachments.$inferSelect,
+): PlaceVmHoldRecord {
+  return {
+    vmName: row.handleId,
+    taskId: row.taskId,
+    kind: row.role === "use" ? "use" : "claim",
+    heldAtMillis: row.attachedAtMillis,
+    usedAtMillis: row.usedAtMillis,
+  }
+}
 
 export function placeVmNamed(
   database: SqliteGatewayDatabaseService,
@@ -17,10 +61,19 @@ export function placeVmNamed(
 ) {
   return database.db
     .select()
-    .from(outerPlaceVms)
-    .where(eq(outerPlaceVms.name, name))
+    .from(outerHandles)
+    .where(
+      and(
+        eq(outerHandles.serverId, OUTER_VM_HANDLE_SERVER_ID),
+        eq(outerHandles.handleId, name),
+      ),
+    )
     .all()
-    .pipe(Effect.map((rows) => rows[0]))
+    .pipe(
+      Effect.map((rows) =>
+        rows[0] === undefined ? undefined : toVmRecord(rows[0]),
+      ),
+    )
 }
 
 export function placeVmsOfSpace(
@@ -29,23 +82,31 @@ export function placeVmsOfSpace(
 ) {
   return database.db
     .select()
-    .from(outerPlaceVms)
+    .from(outerHandles)
     .where(
       and(
-        eq(outerPlaceVms.spaceId, spaceId),
-        isNull(outerPlaceVms.goneAtMillis),
+        eq(outerHandles.serverId, OUTER_VM_HANDLE_SERVER_ID),
+        eq(outerHandles.spaceId, spaceId),
+        isNull(outerHandles.goneAtMillis),
       ),
     )
-    .orderBy(outerPlaceVms.madeAtMillis)
+    .orderBy(outerHandles.createdAtMillis)
     .all()
+    .pipe(Effect.map((rows) => rows.map(toVmRecord)))
 }
 
 export function livePlaceVms(database: SqliteGatewayDatabaseService) {
   return database.db
     .select()
-    .from(outerPlaceVms)
-    .where(isNull(outerPlaceVms.goneAtMillis))
+    .from(outerHandles)
+    .where(
+      and(
+        eq(outerHandles.serverId, OUTER_VM_HANDLE_SERVER_ID),
+        isNull(outerHandles.goneAtMillis),
+      ),
+    )
     .all()
+    .pipe(Effect.map((rows) => rows.map(toVmRecord)))
 }
 
 export function holdsOfPlaceVm(
@@ -54,10 +115,17 @@ export function holdsOfPlaceVm(
 ) {
   return database.db
     .select()
-    .from(outerPlaceVmHolds)
-    .where(eq(outerPlaceVmHolds.vmName, name))
-    .orderBy(outerPlaceVmHolds.heldAtMillis)
+    .from(outerHandleAttachments)
+    .where(
+      and(
+        eq(outerHandleAttachments.serverId, OUTER_VM_HANDLE_SERVER_ID),
+        eq(outerHandleAttachments.handleId, name),
+        isNull(outerHandleAttachments.detachedReason),
+      ),
+    )
+    .orderBy(outerHandleAttachments.attachedAtMillis)
     .all()
+    .pipe(Effect.map((rows) => rows.map(toVmHoldRecord)))
 }
 
 export function placeVmsHeldBy(
@@ -65,17 +133,33 @@ export function placeVmsHeldBy(
   taskId: string,
 ) {
   return database.db
-    .select({ vm: outerPlaceVms, hold: outerPlaceVmHolds })
-    .from(outerPlaceVmHolds)
-    .innerJoin(outerPlaceVms, eq(outerPlaceVms.name, outerPlaceVmHolds.vmName))
-    .where(
+    .select({ vm: outerHandles, hold: outerHandleAttachments })
+    .from(outerHandleAttachments)
+    .innerJoin(
+      outerHandles,
       and(
-        eq(outerPlaceVmHolds.taskId, taskId),
-        isNull(outerPlaceVms.goneAtMillis),
+        eq(outerHandles.serverId, outerHandleAttachments.serverId),
+        eq(outerHandles.handleId, outerHandleAttachments.handleId),
       ),
     )
-    .orderBy(desc(outerPlaceVmHolds.usedAtMillis))
+    .where(
+      and(
+        eq(outerHandleAttachments.serverId, OUTER_VM_HANDLE_SERVER_ID),
+        eq(outerHandleAttachments.taskId, taskId),
+        isNull(outerHandleAttachments.detachedReason),
+        isNull(outerHandles.goneAtMillis),
+      ),
+    )
+    .orderBy(desc(outerHandleAttachments.usedAtMillis))
     .all()
+    .pipe(
+      Effect.map((rows) =>
+        rows.map((row) => ({
+          vm: toVmRecord(row.vm),
+          hold: toVmHoldRecord(row.hold),
+        })),
+      ),
+    )
 }
 
 export function freshPlaceVmName(database: SqliteGatewayDatabaseService) {
@@ -100,8 +184,32 @@ export function recordPlaceVm(
   vm: Omit<PlaceVmRecord, "goneAtMillis">,
 ) {
   return database.db
-    .insert(outerPlaceVms)
-    .values({ ...vm, goneAtMillis: null })
+    .insert(outerHandles)
+    .values({
+      serverId: OUTER_VM_HANDLE_SERVER_ID,
+      handleId: vm.name,
+      pluginId: null,
+      kind: "vm",
+      spaceId: vm.spaceId,
+      personId: vm.personId,
+      madeByTaskId: vm.madeBy,
+      restricted: vm.restricted,
+      locationKind: "place",
+      placeKey: vm.placeId,
+      vm: vm.name,
+      label: vm.name,
+      mode: null,
+      argument: null,
+      listTool: null,
+      wakeTool: null,
+      sharing: "space_person",
+      destroyWhen: "no_holders",
+      blocksSettle: false,
+      metadataJson: null,
+      createdAtMillis: vm.madeAtMillis,
+      endedReason: null,
+      goneAtMillis: null,
+    })
     .run()
 }
 
@@ -117,35 +225,50 @@ export function holdPlaceVm(
   return Effect.gen(function* () {
     const known = (yield* database.db
       .select()
-      .from(outerPlaceVmHolds)
+      .from(outerHandleAttachments)
       .where(
         and(
-          eq(outerPlaceVmHolds.vmName, hold.vmName),
-          eq(outerPlaceVmHolds.taskId, hold.taskId),
+          eq(outerHandleAttachments.serverId, OUTER_VM_HANDLE_SERVER_ID),
+          eq(outerHandleAttachments.handleId, hold.vmName),
+          eq(outerHandleAttachments.taskId, hold.taskId),
         ),
       )
       .all())[0]
     if (known === undefined) {
       yield* database.db
-        .insert(outerPlaceVmHolds)
+        .insert(outerHandleAttachments)
         .values({
-          vmName: hold.vmName,
+          serverId: OUTER_VM_HANDLE_SERVER_ID,
+          handleId: hold.vmName,
           taskId: hold.taskId,
-          kind: hold.kind,
-          heldAtMillis: hold.at,
+          role: hold.kind,
+          inherit: "none",
+          releaseOn: "task_end",
+          attachedAtMillis: hold.at,
           usedAtMillis: hold.at,
+          detachedReason: null,
+          stopOwedWhy: null,
+          endedListed: false,
         })
         .run()
       return hold.kind
     }
-    const kind = known.kind === "use" ? "use" : hold.kind
+    const kind =
+      known.detachedReason === null && known.role === "use" ? "use" : hold.kind
     yield* database.db
-      .update(outerPlaceVmHolds)
-      .set({ kind, usedAtMillis: hold.at })
+      .update(outerHandleAttachments)
+      .set({
+        role: kind,
+        usedAtMillis: hold.at,
+        detachedReason: null,
+        stopOwedWhy: null,
+        endedListed: false,
+      })
       .where(
         and(
-          eq(outerPlaceVmHolds.vmName, hold.vmName),
-          eq(outerPlaceVmHolds.taskId, hold.taskId),
+          eq(outerHandleAttachments.serverId, OUTER_VM_HANDLE_SERVER_ID),
+          eq(outerHandleAttachments.handleId, hold.vmName),
+          eq(outerHandleAttachments.taskId, hold.taskId),
         ),
       )
       .run()
@@ -158,12 +281,13 @@ export function usedPlaceVm(
   input: { readonly vmName: string; readonly taskId: string; at: number },
 ) {
   return database.db
-    .update(outerPlaceVmHolds)
+    .update(outerHandleAttachments)
     .set({ usedAtMillis: input.at })
     .where(
       and(
-        eq(outerPlaceVmHolds.vmName, input.vmName),
-        eq(outerPlaceVmHolds.taskId, input.taskId),
+        eq(outerHandleAttachments.serverId, OUTER_VM_HANDLE_SERVER_ID),
+        eq(outerHandleAttachments.handleId, input.vmName),
+        eq(outerHandleAttachments.taskId, input.taskId),
       ),
     )
     .run()
@@ -174,11 +298,12 @@ export function releasePlaceVm(
   input: { readonly vmName: string; readonly taskId: string },
 ) {
   return database.db
-    .delete(outerPlaceVmHolds)
+    .delete(outerHandleAttachments)
     .where(
       and(
-        eq(outerPlaceVmHolds.vmName, input.vmName),
-        eq(outerPlaceVmHolds.taskId, input.taskId),
+        eq(outerHandleAttachments.serverId, OUTER_VM_HANDLE_SERVER_ID),
+        eq(outerHandleAttachments.handleId, input.vmName),
+        eq(outerHandleAttachments.taskId, input.taskId),
       ),
     )
     .run()
@@ -191,22 +316,33 @@ export function releaseTaskPlaceVms(
   return Effect.gen(function* () {
     const held = yield* database.db
       .select()
-      .from(outerPlaceVmHolds)
-      .where(eq(outerPlaceVmHolds.taskId, taskId))
+      .from(outerHandleAttachments)
+      .where(
+        and(
+          eq(outerHandleAttachments.serverId, OUTER_VM_HANDLE_SERVER_ID),
+          eq(outerHandleAttachments.taskId, taskId),
+        ),
+      )
       .all()
     if (held.length > 0)
       yield* database.db
-        .delete(outerPlaceVmHolds)
-        .where(eq(outerPlaceVmHolds.taskId, taskId))
+        .delete(outerHandleAttachments)
+        .where(
+          and(
+            eq(outerHandleAttachments.serverId, OUTER_VM_HANDLE_SERVER_ID),
+            eq(outerHandleAttachments.taskId, taskId),
+          ),
+        )
         .run()
-    return held.map((hold) => hold.vmName)
+    return held.map((hold) => hold.handleId)
   })
 }
 
 export function taskIdsHoldingPlaceVms(database: SqliteGatewayDatabaseService) {
   return database.db
-    .selectDistinct({ taskId: outerPlaceVmHolds.taskId })
-    .from(outerPlaceVmHolds)
+    .selectDistinct({ taskId: outerHandleAttachments.taskId })
+    .from(outerHandleAttachments)
+    .where(eq(outerHandleAttachments.serverId, OUTER_VM_HANDLE_SERVER_ID))
     .all()
     .pipe(Effect.map((rows) => rows.map((row) => row.taskId)))
 }
@@ -217,16 +353,22 @@ export function placeVmGone(
 ) {
   return Effect.gen(function* () {
     yield* database.db
-      .delete(outerPlaceVmHolds)
-      .where(eq(outerPlaceVmHolds.vmName, input.name))
-      .run()
-    yield* database.db
-      .update(outerPlaceVms)
-      .set({ goneAtMillis: input.at })
+      .delete(outerHandleAttachments)
       .where(
         and(
-          eq(outerPlaceVms.name, input.name),
-          isNull(outerPlaceVms.goneAtMillis),
+          eq(outerHandleAttachments.serverId, OUTER_VM_HANDLE_SERVER_ID),
+          eq(outerHandleAttachments.handleId, input.name),
+        ),
+      )
+      .run()
+    yield* database.db
+      .update(outerHandles)
+      .set({ endedReason: "gone", goneAtMillis: input.at })
+      .where(
+        and(
+          eq(outerHandles.serverId, OUTER_VM_HANDLE_SERVER_ID),
+          eq(outerHandles.handleId, input.name),
+          isNull(outerHandles.goneAtMillis),
         ),
       )
       .run()

@@ -120,6 +120,9 @@ export const makeListenEntrances = (
               )
             continue
           }
+          if (Cause.hasInterruptsOnly(outcome.cause)) {
+            return yield* Effect.interrupt
+          }
           const failure = Exit.findErrorOption(outcome)
           const message = `Outer could not listen at ${bindLabel(entry)}: ${messageFromUnknown(Option.isSome(failure) ? failure.value : Cause.squash(outcome.cause))}`
           notes.push(message)

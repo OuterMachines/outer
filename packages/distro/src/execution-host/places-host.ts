@@ -133,6 +133,17 @@ export function answerPlaceFromPeer(input: {
         kind: "refused",
         message: "A computer passes on only its own person's calls.",
       } satisfies PlacePeerReply
+    const knownTask = yield* (yield* TaskQueryService)
+      .getTask(input.request.taskId)
+      .pipe(Effect.orElseSucceed(() => Option.none()))
+    if (
+      Option.isSome(knownTask) &&
+      knownTask.value.identity.personId !== input.personId
+    )
+      return {
+        kind: "refused",
+        message: "A computer passes on only its own person's calls.",
+      } satisfies PlacePeerReply
     const action = input.request.action
     const changes = changesWork(action)
     if (changes && action.kind !== "close" && (yield* gatewayIsStopping))

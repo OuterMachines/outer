@@ -1,3 +1,7 @@
+import {
+  TaskHandlesOverrideSchema,
+  TaskHandleSummarySchema,
+} from "@outer/gate/contracts/handles"
 import { taskFilePathIssue } from "@outer/gate/contracts/message-send"
 import { OUTER_TOOL_ADDRESS_PREFIX } from "@outer/gate/contracts/callable-admission"
 import { StoredMessageFileSchema } from "@outer/gate/contracts/task-files"
@@ -453,6 +457,10 @@ export const CreateTaskNodeSchema = Schema.Struct({
     description:
       "Ports of the server this Task starts, each opened for the person once the Task's place session is open: the person opens it as a link you send with send_message's links, from any of their computers, their phone or a browser. It closes when the Task's place session closes, never when it stops.",
   }),
+  handles: Schema.optional(TaskHandlesOverrideSchema).annotate({
+    description:
+      "Control which handles this Task inherits or attaches to on creation: set inherit false to opt out of inheriting parent handles, detach to exclude specific inherited handle ids, or attach to share handles you hold.",
+  }),
   triggers: Schema.optional(CreateTaskTriggersSchema).annotate({
     description:
       "The triggers this Task owns, each named by key. On a standing Task each event runs a new Attempt; on any other Task they are a wait: the Task starts when the first fires, or at the earliest expiresAt as expired, and they all close.",
@@ -895,6 +903,7 @@ export const ReadTaskOutputSchema = Schema.Union([
     goal: GoalContentSchema,
     goalRevision: NonNegativeIntegerSchema,
     entries: Schema.Array(ReadTaskEntrySchema),
+    handles: Schema.optional(Schema.Array(TaskHandleSummarySchema)),
     page: ReadTaskPageSchema,
   }),
   Schema.Struct({

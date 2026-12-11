@@ -161,8 +161,21 @@ const answerText = (input: {
     const peerDial = yield* PeerDial
     const told = yield* PeerCallMoved
     yield* moved(watch.progress, 0, told)
+    const MAX_PEER_ANSWER_BYTES = 32 * 1024 * 1024
+    let receivedBytes = 0
     const read = response.stream.pipe(
-      Stream.tap((chunk) => moved(watch.progress, chunk.byteLength, told)),
+      Stream.mapEffect((chunk) => {
+        receivedBytes += chunk.byteLength
+        if (receivedBytes > MAX_PEER_ANSWER_BYTES)
+          return Effect.fail(
+            new ComputerPeerRequestError({
+              message: "The peer answer exceeded the maximum allowed size.",
+            }),
+          )
+        return moved(watch.progress, chunk.byteLength, told).pipe(
+          Effect.as(chunk),
+        )
+      }),
       Stream.mkUint8Array,
       Effect.map((bytes) => new TextDecoder().decode(bytes)),
     )
@@ -178,6 +191,7 @@ const answerText = (input: {
               )
               .pipe(
                 Effect.flatMap((answer) => answer.text),
+                Effect.timeout("5 seconds"),
                 Effect.as(true),
                 Effect.orElseSucceed(() => false),
               )

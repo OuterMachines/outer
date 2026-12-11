@@ -397,6 +397,8 @@ function callPluginData(
             personId: actor.contextIdentityId,
           })
         : null
+    const isWorkflowProgramPath = (candidate: string) =>
+      /^\.outer\/workflows\/[a-z0-9][a-z0-9._-]{0,63}\.js$/u.test(candidate)
     const repository = yield* available(SpaceFolderRepository)
     const targetSpaceId = Schema.decodeUnknownSync(SpaceFolderSpaceIdSchema)(
       targetId,
@@ -405,12 +407,25 @@ function callPluginData(
       const prefix = yield* Schema.decodeUnknownEffect(Schema.String)(
         request.prefix,
       )
-      if (documentsDirectory !== null && !prefix.startsWith(documentsDirectory))
-        return yield* Effect.fail(
-          new Error(
-            `This plugin may only list files inside ${documentsDirectory}.`,
-          ),
-        )
+      if (documentsDirectory !== null) {
+        if (!prefix.startsWith(documentsDirectory))
+          return yield* Effect.fail(
+            new Error(
+              `This plugin may only list files inside ${documentsDirectory}.`,
+            ),
+          )
+      } else {
+        if (!maintenance || targetId !== space.id)
+          return yield* Effect.fail(
+            new Error("Only a declared Task lists files in the Space folder."),
+          )
+        if (!prefix.startsWith(".outer/workflows/"))
+          return yield* Effect.fail(
+            new Error(
+              "A plugin may only list workflow programs in the Space folder.",
+            ),
+          )
+      }
       const read = yield* repository.spaceFolder(targetSpaceId)
       if (read === null || (yield* restrictedFrom(read))) return []
       const head = yield* repository.head(tenancy, read.folderId)
@@ -422,8 +437,9 @@ function callPluginData(
           (entry) =>
             entry.kind === "file" &&
             entry.path.startsWith(prefix) &&
-            (documentsDirectory === null ||
-              isDocumentPathIn(entry.path, documentsDirectory)),
+            (documentsDirectory !== null
+              ? isDocumentPathIn(entry.path, documentsDirectory)
+              : isWorkflowProgramPath(entry.path)),
         )
         .map((entry) => entry.path)
         .sort()
@@ -436,15 +452,29 @@ function callPluginData(
       const name = yield* Schema.decodeUnknownEffect(Schema.String)(
         request.path,
       )
-      if (
-        documentsDirectory !== null &&
-        !isDocumentPathIn(name, documentsDirectory)
-      )
-        return yield* Effect.fail(
-          new Error(
-            `This plugin may only read Markdown documents inside ${documentsDirectory}.`,
-          ),
-        )
+      if (request.folder === true) {
+        if (documentsDirectory !== null) {
+          if (!isDocumentPathIn(name, documentsDirectory))
+            return yield* Effect.fail(
+              new Error(
+                `This plugin may only read Markdown documents inside ${documentsDirectory}.`,
+              ),
+            )
+        } else {
+          if (!maintenance || targetId !== space.id)
+            return yield* Effect.fail(
+              new Error(
+                "Only a declared Task reads files in the Space folder.",
+              ),
+            )
+          if (!isWorkflowProgramPath(name))
+            return yield* Effect.fail(
+              new Error(
+                "A plugin may only read workflow programs in the Space folder.",
+              ),
+            )
+        }
+      }
       const read = yield* held
       if (read === null || (yield* restrictedFrom(read))) return null
       const head = yield* repository.head(tenancy, read.folderId)
@@ -491,14 +521,7 @@ function callPluginData(
               `This plugin may only write Markdown documents inside ${documentsDirectory}.`,
             ),
           )
-      } else if (
-        files.some(
-          (file) =>
-            !/^\.outer\/workflows\/[a-z0-9][a-z0-9._-]{0,63}\.js$/u.test(
-              file.path,
-            ),
-        )
-      )
+      } else if (files.some((file) => !isWorkflowProgramPath(file.path)))
         return yield* Effect.fail(
           new Error(
             "A plugin may only save workflow programs in the Space folder.",
@@ -516,16 +539,28 @@ function callPluginData(
               }),
             ),
           )(request.expected)
-    if (
-      request.folder === true &&
-      documentsDirectory !== null &&
-      expected.some((file) => !isDocumentPathIn(file.path, documentsDirectory))
-    )
-      return yield* Effect.fail(
-        new Error(
-          `This plugin may only check Markdown documents inside ${documentsDirectory}.`,
-        ),
+    if (request.folder === true) {
+      if (
+        documentsDirectory !== null &&
+        expected.some(
+          (file) => !isDocumentPathIn(file.path, documentsDirectory),
+        )
       )
+        return yield* Effect.fail(
+          new Error(
+            `This plugin may only check Markdown documents inside ${documentsDirectory}.`,
+          ),
+        )
+      if (
+        documentsDirectory === null &&
+        expected.some((file) => !isWorkflowProgramPath(file.path))
+      )
+        return yield* Effect.fail(
+          new Error(
+            "A plugin may only check workflow programs in the Space folder.",
+          ),
+        )
+    }
     const key =
       request.folder === true
         ? `${targetId}:space-folder`

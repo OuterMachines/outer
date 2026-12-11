@@ -114,6 +114,7 @@ type PlacesChannelsApi = {
     readonly within: Duration.Duration
     readonly label?: string
     readonly starts?: boolean
+    readonly slowAfterMs?: number
   }) => Effect.Effect<
     PeerWireType<(typeof PEER_ASKED_REPLIES)[N]>,
     PlacesChannelFailure
@@ -389,45 +390,45 @@ export const placesChannelsLayer = Layer.effect(
     ) =>
       Effect.gen(function* () {
         const linkScope = yield* Scope.fork(scope)
-        const channel = yield* openWithin(
-          { ...input, use: "calls" },
-          linkScope,
-        ).pipe(
-          Effect.tapError((lost) =>
-            Effect.gen(function* () {
-              yield* Scope.close(linkScope, Exit.void)
-              if (lost.gap === true) gaps.set(input.computerId, lost.message)
-            }),
-          ),
-          Effect.mapError(failureOf),
-        )
-        gaps.delete(input.computerId)
-        yield* channel
-          .send(
-            jsonFrame({
-              lane: "calls",
-              ahead: Math.round(channel.peerAhead),
-            } satisfies PlacesChannelOpening),
-          )
-          .pipe(
+        return yield* Effect.gen(function* () {
+          const channel = yield* openWithin(
+            { ...input, use: "calls" },
+            linkScope,
+          ).pipe(
+            Effect.tapError((lost) =>
+              lost.gap === true
+                ? Effect.sync(() => {
+                    gaps.set(input.computerId, lost.message)
+                  })
+                : Effect.void,
+            ),
             Effect.mapError(failureOf),
-            Effect.tapError(() => Scope.close(linkScope, Exit.void)),
           )
-        const link: Link = {
-          channel,
-          pending: new Map(),
-          scope: linkScope,
-          asked: {
-            personId: input.personId,
-            computerId: input.computerId,
-            offer: input.offer,
-            lane: input.lane,
-          },
-          nextId: 1,
-          lastUsed: yield* Clock.currentTimeMillis,
-        }
-        yield* Effect.forkIn(readAnswers(key, link), linkScope)
-        return link
+          gaps.delete(input.computerId)
+          yield* channel
+            .send(
+              jsonFrame({
+                lane: "calls",
+                ahead: Math.round(channel.peerAhead),
+              } satisfies PlacesChannelOpening),
+            )
+            .pipe(Effect.mapError(failureOf))
+          const link: Link = {
+            channel,
+            pending: new Map(),
+            scope: linkScope,
+            asked: {
+              personId: input.personId,
+              computerId: input.computerId,
+              offer: input.offer,
+              lane: input.lane,
+            },
+            nextId: 1,
+            lastUsed: yield* Clock.currentTimeMillis,
+          }
+          yield* Effect.forkIn(readAnswers(key, link), linkScope)
+          return link
+        }).pipe(Effect.onError(() => Scope.close(linkScope, Exit.void)))
       })
     const linkFor = (input: {
       readonly personId: string
@@ -445,16 +446,18 @@ export const placesChannelsLayer = Layer.effect(
               times: REJOIN_POLLS,
             }),
           )
-        if (held !== undefined && held.channel.joined()) return held
+        if (held !== undefined && held.channel.joined()) {
+          held.lastUsed = yield* Clock.currentTimeMillis
+          return held
+        }
         const already = opening.get(key)
         if (already !== undefined) return yield* Deferred.await(already)
         const made = yield* Deferred.make<Link, PlacesChannelFailure>()
         opening.set(key, made)
         yield* openLink(input, key).pipe(
-          Effect.exit,
-          Effect.flatMap((opened) =>
+          Effect.onExit((opened) =>
             Effect.gen(function* () {
-              opening.delete(key)
+              if (opening.get(key) === made) opening.delete(key)
               if (Exit.isSuccess(opened)) {
                 const before = links.get(key)
                 if (before !== undefined && before !== opened.value)
@@ -464,6 +467,7 @@ export const placesChannelsLayer = Layer.effect(
               yield* Deferred.done(made, opened)
             }),
           ),
+          Effect.ignore,
           Effect.forkIn(scope),
         )
         return yield* Deferred.await(made)
@@ -491,7 +495,8 @@ export const placesChannelsLayer = Layer.effect(
           Effect.exit,
         )
         const waited = (yield* Clock.currentTimeMillis) - began
-        if (Exit.isFailure(answered) || waited > SLOW_CALL_MILLIS)
+        const slowAfterMs = input.slowAfterMs ?? SLOW_CALL_MILLIS
+        if (Exit.isFailure(answered) || waited > slowAfterMs)
           yield* Effect.logInfo(
             Exit.isFailure(answered)
               ? "A call through a channel failed."
@@ -639,62 +644,70 @@ export const placesChannelsLayer = Layer.effect(
               .pipe(Effect.mapError(failureOf)),
             link.scope,
           )
-          const laneStalled = Effect.gen(function* () {
-            let seen = link.channel.progress().acked
-            let since = yield* Clock.currentTimeMillis
-            for (;;) {
-              yield* Effect.sleep(LANE_STALL_POLL)
-              const now = yield* Clock.currentTimeMillis
-              const progress = link.channel.progress()
-              if (progress.acked !== seen || progress.unacked === 0) {
-                seen = progress.acked
-                since = now
-              } else if (now - since >= LANE_STALLED_MILLIS) return now - since
-            }
-          })
-          const left = yield* Effect.raceFirst(
-            Effect.raceFirst(
-              Deferred.await(stamped),
-              Fiber.join(sending).pipe(Effect.andThen(Effect.never)),
-            ).pipe(Effect.map(Option.some)),
-            laneStalled.pipe(Effect.as(Option.none())),
-          ).pipe(Effect.timeoutOption(input.within), Effect.map(Option.flatten))
-          if (Option.isNone(left)) {
-            yield* Fiber.interrupt(sending)
-            const went = yield* Deferred.poll(stamped)
-            if (
-              Option.isNone(went) ||
-              !Exit.isSuccess(yield* Fiber.await(sending))
+          return yield* Effect.gen(function* () {
+            const laneStalled = Effect.gen(function* () {
+              let seen = link.channel.progress().acked
+              let since = yield* Clock.currentTimeMillis
+              for (;;) {
+                yield* Effect.sleep(LANE_STALL_POLL)
+                const now = yield* Clock.currentTimeMillis
+                const progress = link.channel.progress()
+                if (progress.acked !== seen || progress.unacked === 0) {
+                  seen = progress.acked
+                  since = now
+                } else if (now - since >= LANE_STALLED_MILLIS)
+                  return now - since
+              }
+            })
+            const left = yield* Effect.raceFirst(
+              Effect.raceFirst(
+                Deferred.await(stamped),
+                Fiber.join(sending).pipe(Effect.andThen(Effect.never)),
+              ).pipe(Effect.map(Option.some)),
+              laneStalled.pipe(Effect.as(Option.none())),
+            ).pipe(
+              Effect.timeoutOption(input.within),
+              Effect.map(Option.flatten),
             )
-              return yield* new PlacesChannelFailure({
-                message: `the call to ${input.computerId} could not leave this computer: the calls ahead of it on its channel had no answer for ${LANE_STALLED_MILLIS / 1000} s`,
-                reached: "no",
-                transient: true,
-              })
-          }
-          const { before, waitFor } = Option.isSome(left)
-            ? left.value
-            : yield* Deferred.await(stamped)
-          const taken = yield* Fiber.join(sending).pipe(
-            Effect.andThen(Deferred.await(entry.taken)),
-            Effect.timeoutOption(
-              Duration.millis(
-                Math.max(
-                  0,
-                  before + TAKEN_LATE_MILLIS - (yield* Clock.currentTimeMillis),
+            if (Option.isNone(left)) {
+              yield* Fiber.interrupt(sending)
+              const went = yield* Deferred.poll(stamped)
+              if (
+                Option.isNone(went) ||
+                !Exit.isSuccess(yield* Fiber.await(sending))
+              )
+                return yield* new PlacesChannelFailure({
+                  message: `the call to ${input.computerId} could not leave this computer: the calls ahead of it on its channel had no answer for ${LANE_STALLED_MILLIS / 1000} s`,
+                  reached: "no",
+                  transient: true,
+                })
+            }
+            const { before, waitFor } = Option.isSome(left)
+              ? left.value
+              : yield* Deferred.await(stamped)
+            const taken = yield* Fiber.join(sending).pipe(
+              Effect.andThen(Deferred.await(entry.taken)),
+              Effect.timeoutOption(
+                Duration.millis(
+                  Math.max(
+                    0,
+                    before +
+                      TAKEN_LATE_MILLIS -
+                      (yield* Clock.currentTimeMillis),
+                  ),
                 ),
               ),
-            ),
-          )
-          if (Option.isNone(taken))
-            return yield* new PlacesChannelFailure({
-              message: `${input.computerId} did not take the call within ${Duration.format(Duration.millis(waitFor + TAKEN_LATE_MILLIS))}`,
-              reached: "unknown",
-              slow: true,
-            })
-          return yield* Deferred.await(entry.answered).pipe(
-            Effect.timeoutOption(input.within),
-          )
+            )
+            if (Option.isNone(taken))
+              return yield* new PlacesChannelFailure({
+                message: `${input.computerId} did not take the call within ${Duration.format(Duration.millis(waitFor + TAKEN_LATE_MILLIS))}`,
+                reached: "unknown",
+                slow: true,
+              })
+            return yield* Deferred.await(entry.answered).pipe(
+              Effect.timeoutOption(input.within),
+            )
+          }).pipe(Effect.ensuring(Fiber.interrupt(sending)))
         }).pipe(Effect.ensuring(Effect.sync(() => link.pending.delete(id))))
         link.lastUsed = yield* Clock.currentTimeMillis
         if (Option.isNone(answer))

@@ -364,6 +364,11 @@ function gatewayServiceTargets(
       records: providerCapabilities(source.providers, "image_service"),
     },
     {
+      kind: "classifier",
+      fields: ["classifierServiceId", "id"],
+      records: providerCapabilities(source.providers, "classifier_service"),
+    },
+    {
       kind: "passwordSource",
       fields: ["passwordSourceId", "id"],
       records: providerCapabilities(source.providers, "password_source"),
@@ -1939,11 +1944,7 @@ function startPluginUserRuntimeSource(input: {
     const runtimeLogger = yield* PluginRuntimeLogger
     const eventBus = yield* GatewayEventBus
     const sourceStartedAt = yield* Clock.currentTimeMillis
-    const startsWork =
-      managedAppMetadataForSource(source).size > 0 ||
-      source.activationEvents.includes("onUserRuntimeStart")
-    const sourceLog = startsWork ? runtimeLogger.info : runtimeLogger.debug
-    yield* sourceLog({
+    yield* runtimeLogger.debug({
       phase: "plugin.activate",
       pluginKey: source.pluginKey,
       pluginId: source.pluginId,
@@ -1965,7 +1966,9 @@ function startPluginUserRuntimeSource(input: {
       })
     }
     if (!source.activationEvents?.includes("onUserRuntimeStart")) {
-      yield* sourceLog({
+      const completedLog =
+        sourceStarted > 0 ? runtimeLogger.info : runtimeLogger.debug
+      yield* completedLog({
         phase: "plugin.activate",
         pluginKey: source.pluginKey,
         pluginId: source.pluginId,
@@ -1999,7 +2002,9 @@ function startPluginUserRuntimeSource(input: {
         }),
       )
     }
-    yield* sourceLog({
+    const completedLog =
+      sourceStarted > 0 ? runtimeLogger.info : runtimeLogger.debug
+    yield* completedLog({
       phase: "plugin.activate",
       pluginKey: source.pluginKey,
       pluginId: source.pluginId,
@@ -2053,7 +2058,7 @@ export function startPluginUserRuntime(input: { readonly personId: string }) {
       personId: input.personId,
     })
     const { sources, registered } = yield* registerPluginUserPlaces(input)
-    yield* runtimeLogger.info({
+    yield* runtimeLogger.debug({
       phase: "plugin.activate",
       scopeKey,
       target: "userRuntime",
@@ -2071,7 +2076,9 @@ export function startPluginUserRuntime(input: { readonly personId: string }) {
       { concurrency: USER_RUNTIME_START_CONCURRENCY },
     )
     const started = results.reduce((total, result) => total + result, 0)
-    yield* runtimeLogger.info({
+    const completedLog =
+      started > 0 || registered > 0 ? runtimeLogger.info : runtimeLogger.debug
+    yield* completedLog({
       phase: "plugin.activate",
       scopeKey,
       target: "userRuntime",

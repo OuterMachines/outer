@@ -3,7 +3,7 @@ import type { Duplex } from "node:stream"
 import { GatewaySocketUpgrade } from "@outer/gate/http"
 import { SqliteGatewayDatabase } from "@outer/gate-adapters/sqlite"
 import { PrivateNetworkError } from "@outer/services/private-network"
-import { Effect, Option } from "effect"
+import { Effect, Option, Queue } from "effect"
 import { HttpServerResponse } from "effect/http"
 import { Socket } from "effect/socket"
 import {
@@ -36,6 +36,8 @@ import {
   computerServiceStreamEnd,
   decodeStreamEnd,
 } from "#outer/private-network/computer-stream"
+import { personRef } from "@outer/gate/contracts/context-identity"
+import { CollectiveContextPersistenceRepository } from "#outer/database/collective-context-repository"
 import { FleetMembership } from "#outer/computers/fleet-membership"
 import { SpaceRulesStore } from "#outer/spaces/space-rules"
 import { readRulesSpace } from "#outer/spaces/space-rules-read"
@@ -47,22 +49,47 @@ const decodeRequest = decodePeerMessageOption("computer-service.request")
 const refuse = (message: string) =>
   Effect.fail(new PrivateNetworkError({ code: "destination", message }))
 
-const ownersComputer = (input: {
+const spaceFleetComputer = (input: {
   readonly space: string
+  readonly personId: string
   readonly asking: string
   readonly here: string
+  readonly requirePersonalOwner: boolean
 }) =>
   Effect.gen(function* () {
     const space = yield* readRulesSpace(
       yield* SqliteGatewayDatabase,
       input.space,
     )
-    if (space.owner.kind !== "context_identity") return false
+    if (input.requirePersonalOwner && space.owner.kind !== "context_identity")
+      return false
+    if (space.owner.kind === "collective") {
+      const collectiveContextId = space.owner.collectiveContextId
+      const collectives = yield* Effect.serviceOption(
+        CollectiveContextPersistenceRepository,
+      )
+      if (Option.isNone(collectives)) return false
+      const memberships = yield* collectives.value
+        .listMembershipsForMemberContext(input.personId)
+        .pipe(Effect.orElseSucceed(() => []))
+      const isCollectiveMember = memberships.some(
+        (member) =>
+          member.status === "joined" &&
+          member.collective.collectiveContextId === collectiveContextId,
+      )
+      if (!isCollectiveMember) return false
+    } else if (space.owner.contextIdentityId !== input.personId) {
+      return false
+    }
     const membership = yield* Effect.serviceOption(FleetMembership)
     if (Option.isNone(membership)) return false
+    const ownerRef =
+      space.owner.kind === "context_identity"
+        ? space.owner
+        : personRef(input.personId)
     const fleet = yield* membership.value.computers({
-      personId: space.owner.contextIdentityId,
-      owner: space.owner,
+      personId: ownerRef.contextIdentityId,
+      owner: ownerRef,
     })
     const members = new Set(
       [...fleet.members.values()].map((member) => member.identity.computerId),
@@ -72,6 +99,7 @@ const ownersComputer = (input: {
 
 function admit(input: {
   readonly space: string
+  readonly personId: string
   readonly task?: string
   readonly port: number
   readonly asking: string
@@ -89,10 +117,12 @@ function admit(input: {
       return yield* refuse(notListedRefusal(hostname, input.port))
     if (input.task === undefined) {
       if (
-        !(yield* ownersComputer({
+        !(yield* spaceFleetComputer({
           space: input.space,
+          personId: input.personId,
           asking: input.asking,
           here: here.computerId,
+          requirePersonalOwner: true,
         }))
       )
         return yield* refuse(
@@ -100,6 +130,18 @@ function admit(input: {
         )
       return yield* dialLoopbackService(hostname, input.port)
     }
+    if (
+      !(yield* spaceFleetComputer({
+        space: input.space,
+        personId: input.personId,
+        asking: input.asking,
+        here: here.computerId,
+        requirePersonalOwner: false,
+      }))
+    )
+      return yield* refuse(
+        `Only a computer in the Space's fleet reaches ${hostname}:${input.port}.`,
+      )
     const taskSpace = yield* cachedTaskSpaceId(
       yield* SqliteGatewayDatabase,
       input.task,
@@ -158,6 +200,7 @@ function openComputerServiceStream(context: GatewayRouteContext) {
     const { write } = yield* upgraded.socket.writer
     const admitted = yield* admit({
       ...asked.value,
+      personId: auth.personId,
       asking: auth.computerId,
     }).pipe(
       Effect.mapError((cause) =>
@@ -204,21 +247,74 @@ function openComputerServiceStream(context: GatewayRouteContext) {
         peerWireForOlder("computer-service.decision", agreed, { open: true }),
       ),
     )
-    const send = (chunk: Uint8Array | string | Socket.CloseEvent) =>
-      Effect.runFork(write(chunk).pipe(Effect.ignore))
-    service.on("data", (bytes: Buffer) => send(new Uint8Array(bytes)))
-    service.once("end", () => send(computerServiceStreamEnd(agreed)))
-    service.once("close", () => send(new Socket.CloseEvent(1000)))
-    service.on("error", () => service.destroy())
-    yield* runSocketRaw(upgraded.socket, (message) => {
-      if (typeof message === "string") {
-        if (Option.isSome(decodeStreamEnd(message, agreed))) service.end()
+    const MAX_OUTBOUND_QUEUE_FRAMES = 256
+    const MAX_OUTBOUND_QUEUE_BYTES = 2 * 1024 * 1024
+    const outbound = yield* Queue.bounded<
+      Uint8Array | string | Socket.CloseEvent
+    >(MAX_OUTBOUND_QUEUE_FRAMES)
+    let queuedBytes = 0
+    let servicePaused = false
+    const enqueue = (chunk: Uint8Array | string | Socket.CloseEvent) => {
+      const size =
+        chunk instanceof Uint8Array
+          ? chunk.byteLength
+          : typeof chunk === "string"
+            ? Buffer.byteLength(chunk, "utf8")
+            : 0
+      if (!Queue.offerUnsafe(outbound, chunk)) {
+        service.destroy()
         return
       }
-      service.write(message)
-    }).pipe(
-      Effect.ignore,
-      Effect.ensuring(Effect.sync(() => service.destroy())),
+      queuedBytes += size
+      if (!servicePaused && queuedBytes >= MAX_OUTBOUND_QUEUE_BYTES) {
+        servicePaused = true
+        service.pause()
+      }
+    }
+    service.on("data", (bytes: Buffer) => enqueue(new Uint8Array(bytes)))
+    service.once("end", () => enqueue(computerServiceStreamEnd(agreed)))
+    service.once("close", () => enqueue(new Socket.CloseEvent(1000)))
+    service.on("error", () => service.destroy())
+    const writer = Effect.forever(
+      Effect.gen(function* () {
+        const chunk = yield* Queue.take(outbound)
+        const size =
+          chunk instanceof Uint8Array
+            ? chunk.byteLength
+            : typeof chunk === "string"
+              ? Buffer.byteLength(chunk, "utf8")
+              : 0
+        queuedBytes = Math.max(0, queuedBytes - size)
+        if (servicePaused && queuedBytes < MAX_OUTBOUND_QUEUE_BYTES / 2) {
+          servicePaused = false
+          service.resume()
+        }
+        yield* write(chunk).pipe(Effect.ignore)
+        if (upgraded.backpressure.dropped()) {
+          service.destroy()
+          yield* Effect.interrupt
+        } else if (chunk instanceof Socket.CloseEvent) {
+          yield* Effect.interrupt
+        }
+      }),
+    )
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        yield* Effect.forkScoped(writer)
+        yield* runSocketRaw(upgraded.socket, (message) => {
+          if (typeof message === "string") {
+            if (Option.isSome(decodeStreamEnd(message, agreed))) service.end()
+            return
+          }
+          service.write(message)
+        }).pipe(Effect.ignore)
+      }),
+    ).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          service.destroy()
+        }).pipe(Effect.andThen(Queue.shutdown(outbound))),
+      ),
     )
     return HttpServerResponse.empty(socketUpgradeResponse({}))
   })

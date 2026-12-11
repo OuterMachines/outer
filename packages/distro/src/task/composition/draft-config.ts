@@ -24,13 +24,14 @@ import {
 import type { QuestionConfigField } from "@outer/gate/contracts/question"
 import { explainedDraftConfigRefusal } from "@outer/gate/contracts/task-tools"
 import { SqliteGatewayDatabase } from "@outer/gate-adapters/sqlite"
-import { eq, or } from "drizzle-orm"
+import { and, eq, inArray, or } from "drizzle-orm"
 import { Effect, Option, Predicate, Result, Schema, type Types } from "effect"
 import {
   type OfferedApp,
   type OfferedAppSetUp,
   offeredApps,
 } from "#outer/plugins/offered-apps"
+import { outerCollectiveMemberships } from "#outer/database/collective-context-schema"
 import { outerUserSpaces } from "#outer/database/space-ownership-schema"
 import { mediaTypeOfFileName } from "#outer/conversation/turn-attachments"
 import {
@@ -102,11 +103,50 @@ type ConfigDraftCheck = {
 function unknownSpaceTarget(check: ConfigDraftCheck, target: string) {
   return Effect.gen(function* () {
     const { db } = yield* SqliteGatewayDatabase
+    const memberships = yield* db
+      .select({
+        collectiveContextId: outerCollectiveMemberships.collectiveContextId,
+      })
+      .from(outerCollectiveMemberships)
+      .where(
+        and(
+          eq(
+            outerCollectiveMemberships.memberContextIdentityId,
+            check.personId,
+          ),
+          eq(outerCollectiveMemberships.status, "joined"),
+        ),
+      )
+      .all()
+    const collectiveIds = memberships.map((row) => row.collectiveContextId)
+    const ownershipFilter =
+      collectiveIds.length > 0
+        ? or(
+            eq(outerUserSpaces.id, check.spaceId),
+            and(
+              eq(outerUserSpaces.ownerPrincipalKind, "context_identity"),
+              eq(outerUserSpaces.ownerPrincipalId, check.personId),
+            ),
+            and(
+              eq(outerUserSpaces.ownerPrincipalKind, "collective"),
+              inArray(outerUserSpaces.ownerPrincipalId, collectiveIds),
+            ),
+          )
+        : or(
+            eq(outerUserSpaces.id, check.spaceId),
+            and(
+              eq(outerUserSpaces.ownerPrincipalKind, "context_identity"),
+              eq(outerUserSpaces.ownerPrincipalId, check.personId),
+            ),
+          )
     const named = yield* db
       .select({ id: outerUserSpaces.id })
       .from(outerUserSpaces)
       .where(
-        or(eq(outerUserSpaces.id, target), eq(outerUserSpaces.slug, target)),
+        and(
+          or(eq(outerUserSpaces.id, target), eq(outerUserSpaces.slug, target)),
+          ownershipFilter,
+        ),
       )
       .get()
     return named === undefined

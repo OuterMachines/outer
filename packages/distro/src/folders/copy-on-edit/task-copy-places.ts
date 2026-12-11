@@ -551,12 +551,36 @@ export const makeTaskCopyPlaces = Effect.gen(function* () {
           undo: Effect.void,
         }
       const { place, hub, before, set, keep } = first
+      const undo = gate.withPermits(1)(
+        Effect.sync(() => {
+          const restored: Array<string> = []
+          const underFile = (path: string) => {
+            for (
+              let cut = path.lastIndexOf("/");
+              cut > 0;
+              cut = path.lastIndexOf("/", cut - 1)
+            ) {
+              const above = hub.listing.get(path.slice(0, cut))
+              if (above !== undefined && above.kind !== "directory") return true
+            }
+            return false
+          }
+          for (const [path, was] of before) {
+            if (!sameEntry(hub.listing.get(path), set.get(path))) continue
+            if (was !== undefined && underFile(path)) continue
+            if (was === undefined) hub.listing.delete(path)
+            else hub.listing.set(path, was)
+            restored.push(path)
+          }
+          record(hub, restored)
+        }),
+      )
       const merged = yield* Effect.forEach(first.combining, (sides) =>
         (input.combine === undefined
           ? Effect.succeed(null)
           : input.combine(sides)
         ).pipe(Effect.map((entry) => ({ sides, entry }))),
-      )
+      ).pipe(Effect.onError(() => undo))
       return yield* gate.withPermits(1)(
         Effect.sync((): TaskCopyFolded => {
           const clashes = [...first.clashes]
@@ -598,31 +622,7 @@ export const makeTaskCopyPlaces = Effect.gen(function* () {
             clashes: [...new Set(clashes)].sort(),
             combined: combined.sort(),
             version: hub.version,
-            undo: gate.withPermits(1)(
-              Effect.sync(() => {
-                const restored: Array<string> = []
-                const underFile = (path: string) => {
-                  for (
-                    let cut = path.lastIndexOf("/");
-                    cut > 0;
-                    cut = path.lastIndexOf("/", cut - 1)
-                  ) {
-                    const above = hub.listing.get(path.slice(0, cut))
-                    if (above !== undefined && above.kind !== "directory")
-                      return true
-                  }
-                  return false
-                }
-                for (const [path, was] of before) {
-                  if (!sameEntry(hub.listing.get(path), set.get(path))) continue
-                  if (was !== undefined && underFile(path)) continue
-                  if (was === undefined) hub.listing.delete(path)
-                  else hub.listing.set(path, was)
-                  restored.push(path)
-                }
-                record(hub, restored)
-              }),
-            ),
+            undo,
           }
         }),
       )

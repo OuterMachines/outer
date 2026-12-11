@@ -4,7 +4,7 @@ import {
   PasswordRequestSchema,
 } from "@outer/gate/contracts/passwords"
 import { SqliteGatewayDatabase } from "@outer/gate-adapters/sqlite"
-import { Effect, Option, Schema } from "effect"
+import { Cause, Effect, Option, Schema } from "effect"
 import type { RuntimeInteractionRecord } from "#outer/runtime/interaction-repository"
 import { LocalComputerIdentity } from "#outer/computers/local-computer-identity"
 import {
@@ -50,10 +50,12 @@ export function answeredPasswordHere(input: {
     return yield* savedPasswordArrives(input).pipe(
       withPasswordVaultOf(database),
       Effect.catchCause((cause) =>
-        Effect.logInfo(
-          "Whether an answered password is on this computer could not be read; the answer is taken as it is.",
-          { cause },
-        ).pipe(Effect.as(true)),
+        Cause.hasInterruptsOnly(cause)
+          ? Effect.interrupt
+          : Effect.logInfo(
+              "Whether an answered password is on this computer could not be read; the answer is taken as it is.",
+              { cause },
+            ).pipe(Effect.as(true)),
       ),
     )
   })

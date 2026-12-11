@@ -40,6 +40,7 @@ const MAX_LIST_LIMIT = 1_000
 const HISTORY_VERSIONS_READ = 50
 const MAX_LOCAL_SEARCH_VISITS = 8_000
 const MAX_UPLOAD_TOTAL_BYTES = 64 * 1024 * 1024
+const MAX_READ_FILE_BYTES = 64 * 1024 * 1024
 const DEFAULT_FILE_MODE = 0o644
 const DEFAULT_DIR_MODE = 0o755
 
@@ -600,22 +601,26 @@ export function listFolderFiles(input: {
         if (query === "") {
           const dirents = Fs.readdirSync(dirDiskPath, { withFileTypes: true })
           for (const dirent of dirents) {
-            if (isVcsSegment(dirent.name)) continue
+            if (isVcsSegment(dirent.name) || dirent.isSymbolicLink()) continue
             const childRel = joinRelPath(relPath, dirent.name)
             const childDisk = Path.join(dirDiskPath, dirent.name)
             let stat: Fs.Stats
             try {
-              stat = Fs.statSync(childDisk)
+              stat = Fs.lstatSync(childDisk)
             } catch {
               continue
             }
+            if (stat.isSymbolicLink()) continue
             const isDir = stat.isDirectory()
             if (!isDir && !stat.isFile()) continue
             let itemCount: number | undefined
             if (isDir) {
               try {
-                itemCount = Fs.readdirSync(childDisk).filter(
-                  (name) => !isVcsSegment(name),
+                itemCount = Fs.readdirSync(childDisk, {
+                  withFileTypes: true,
+                }).filter(
+                  (child) =>
+                    !isVcsSegment(child.name) && !child.isSymbolicLink(),
                 ).length
               } catch {
                 itemCount = 0
@@ -644,6 +649,13 @@ export function listFolderFiles(input: {
         } else {
           const queue: Array<{ readonly rel: string; readonly disk: string }> =
             [{ rel: relPath, disk: dirDiskPath }]
+          const visitedDirs = new Set<string>()
+          try {
+            const rootStat = Fs.lstatSync(dirDiskPath)
+            visitedDirs.add(`${rootStat.dev}:${rootStat.ino}`)
+          } catch {
+            // ignore
+          }
           let visited = 0
           while (queue.length > 0 && entries.length < limit) {
             const current = queue.shift()
@@ -660,19 +672,28 @@ export function listFolderFiles(input: {
                 truncated = true
                 break
               }
-              if (isVcsSegment(dirent.name) || dirent.name === "node_modules")
+              if (
+                isVcsSegment(dirent.name) ||
+                dirent.name === "node_modules" ||
+                dirent.isSymbolicLink()
+              )
                 continue
               const childRel = joinRelPath(current.rel, dirent.name)
               const childDisk = Path.join(current.disk, dirent.name)
               let stat: Fs.Stats
               try {
-                stat = Fs.statSync(childDisk)
+                stat = Fs.lstatSync(childDisk)
               } catch {
                 continue
               }
+              if (stat.isSymbolicLink()) continue
               const isDir = stat.isDirectory()
               if (isDir) {
-                queue.push({ rel: childRel, disk: childDisk })
+                const dirKey = `${stat.dev}:${stat.ino}`
+                if (!visitedDirs.has(dirKey)) {
+                  visitedDirs.add(dirKey)
+                  queue.push({ rel: childRel, disk: childDisk })
+                }
               }
               if (!isDir && !stat.isFile()) continue
               if (
@@ -790,6 +811,15 @@ export function readFolderFileContent(input: {
           }),
         )
       }
+      if (entry.byteLength > MAX_READ_FILE_BYTES) {
+        return yield* Effect.fail(
+          new SpaceFolderError({
+            code: "manifest_invalid",
+            message: `File "${relPath}" exceeds the 64 MB preview limit.`,
+            folderId: folder.folderId,
+          }),
+        )
+      }
       const bytes = yield* runtime.spaceFolderBytes(
         entry.blobAddress,
         head.value,
@@ -816,24 +846,31 @@ export function readFolderFileContent(input: {
       relPath,
       folder.folderId,
     )
-    const bytes = yield* Effect.try({
-      try: () => {
-        const stat = Fs.statSync(fileDiskPath)
+    const bytes = yield* Effect.tryPromise({
+      try: async () => {
+        const stat = await Fs.promises.stat(fileDiskPath)
         if (!stat.isFile()) {
           throw new Error("not_a_file")
         }
-        return new Uint8Array(Fs.readFileSync(fileDiskPath))
+        if (stat.size > MAX_READ_FILE_BYTES) {
+          throw new Error("file_too_large")
+        }
+        return new Uint8Array(await Fs.promises.readFile(fileDiskPath))
       },
       catch: (cause) =>
         new SpaceFolderError({
           code:
-            cause instanceof Error && cause.message === "not_a_file"
+            cause instanceof Error &&
+            (cause.message === "not_a_file" ||
+              cause.message === "file_too_large")
               ? "manifest_invalid"
               : "managed_path_missing",
           message:
             cause instanceof Error && cause.message === "not_a_file"
               ? `"${relPath}" is not a regular file.`
-              : `File "${relPath}" could not be read.`,
+              : cause instanceof Error && cause.message === "file_too_large"
+                ? `File "${relPath}" exceeds the 64 MB preview limit.`
+                : `File "${relPath}" could not be read.`,
           folderId: folder.folderId,
           cause,
         }),

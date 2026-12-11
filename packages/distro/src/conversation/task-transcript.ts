@@ -37,7 +37,10 @@ import {
   type ThreadSummary,
 } from "#outer/conversation/conversation-reader"
 import { isReactionTurn } from "#outer/conversation/reaction-turn"
-import { journalSnapshotBehind } from "#outer/journal/journal-read-cache"
+import {
+  journalSnapshotBehind,
+  onJournalSubjectForgotten,
+} from "#outer/journal/journal-read-cache"
 import type { JournalHistoryReader } from "#outer/journal/read"
 import {
   notTakenShownTurns,
@@ -654,6 +657,10 @@ const keptThreads = new WeakMap<
   SqliteGatewayDatabaseService["db"],
   Map<string, KeptThread>
 >()
+
+onJournalSubjectForgotten((database) => {
+  keptThreads.get(database.db)?.clear()
+})
 
 function keptThreadsOf(database: SqliteGatewayDatabaseService["db"]) {
   const held = keptThreads.get(database)

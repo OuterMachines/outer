@@ -1,5 +1,9 @@
 import { Schema } from "effect"
 import {
+  LinkChaosConfigSchema,
+  ModelChaosConfigSchema,
+} from "#environment-driver/chaos-contracts"
+import {
   ConversationMatchSchema,
   CacheControlSchema,
   ScriptActionSchema,
@@ -138,6 +142,7 @@ export const StartSchema = Schema.Struct({
     Schema.Array(Schema.NonEmptyString).check(Schema.isMaxLength(100)),
   ),
   timeoutMs: Schema.optional(DeadlineSchema),
+  logLevel: Schema.optional(Schema.Literals(["debug", "info"])),
   spans: Schema.optional(Schema.Boolean),
   profile: Schema.optional(Schema.Literals(["cpu", "heap"])).annotate({
     description:
@@ -897,8 +902,30 @@ export const InvariantNameSchema = Schema.Literals([
   "no-open-streams",
   "no-pending-model-requests",
   "gateways-alive",
+  "no-unhandled-gateway-errors",
+  "no-dangling-staging-files",
+  "no-stuck-active-tasks",
+  "journal-sqlite-parity",
 ])
 export type InvariantName = typeof InvariantNameSchema.Type
+
+const KnownBugNameSchema = Schema.NonEmptyString.check(Schema.isMaxLength(100))
+
+export const MaskModeSchema = Schema.Literals(["mask", "run"])
+export type MaskMode = typeof MaskModeSchema.Type
+
+export const KnownBugSchema = Schema.Struct({
+  id: KnownBugNameSchema,
+  reason: Schema.optional(Schema.NonEmptyString.check(Schema.isMaxLength(400))),
+  invariant: Schema.optional(InvariantNameSchema),
+  stepId: Schema.optional(KnownBugNameSchema),
+  errorCode: Schema.optional(DriverErrorCodeSchema),
+  match: Schema.optional(Schema.NonEmptyString.check(Schema.isMaxLength(200))),
+}).annotate({
+  description:
+    "Declares a known bug mask. Under masks='mask' (default), matching failures are recorded as masked without stopping exploration or suite runs. Under masks='run', masks are lifted and matching failures fail hard so fixes can be verified.",
+})
+export type KnownBug = typeof KnownBugSchema.Type
 
 export const OperationSchemas = {
   "env.gateways": Schema.Struct({}),
@@ -1066,9 +1093,13 @@ export const OperationSchemas = {
       ),
     ),
     failOnViolation: Schema.optional(Schema.Boolean),
+    knownBugs: Schema.optional(
+      Schema.Array(KnownBugSchema).check(Schema.isMaxLength(64)),
+    ),
+    masks: Schema.optional(MaskModeSchema),
   }).annotate({
     description:
-      "Checks environment-wide invariants at the current point (default: no-leaked-secrets and no-open-streams). Reports named checks and violations; when failOnViolation is true, fails with verification_failed naming the first invariant:<name> violation.",
+      "Checks environment-wide invariants at the current point (default: no-leaked-secrets and no-open-streams). Reports named checks, violations, and optional knownBug mask verdicts; when failOnViolation is true, fails with verification_failed naming the first unmasked invariant:<name> violation.",
   }),
   "env.clock": Schema.Struct({
     advanceMs: Schema.optional(
@@ -1172,6 +1203,12 @@ export const OperationSchemas = {
       "Steps a held streaming model reply frame-by-frame: open releases the request into a paused stream after emitting emit frames (default 1), next pushes count more frames (default 1), finish sends all remaining frames and closes cleanly, and cut aborts the stream mid-flight (or emits a provider in-stream error when error is true).",
   }),
   "model.release": Schema.Struct({ requestId: Schema.NonEmptyString }),
+  "model.chaos": Schema.Struct({
+    chaos: Schema.optional(Schema.NullOr(ModelChaosConfigSchema)),
+  }).annotate({
+    description:
+      "Configures or reads deterministic seeded fault injection, mid-stream aborts, jitter, and concurrent request reordering on the loopback proxy in front of the scripted model server. Omit chaos to read current stats without changing settings; pass null or enabled: false to disable.",
+  }),
   "process.list": Schema.Struct({
     taskId: Schema.optional(Schema.NonEmptyString),
     parentPid: Schema.optional(Schema.Int.check(Schema.isGreaterThan(0))),
@@ -1215,6 +1252,10 @@ export const OperationSchemas = {
     from: Schema.optional(Schema.NonEmptyString).annotate({
       description:
         "Another Gateway of the environment: with state cut or restored, only the pairing between the step's Gateway and this one is cut or restored, both ways, on the plain http relays, which refuse a connection whose computer proof names that pairing; every other pairing keeps its link.",
+    }),
+    chaos: Schema.optional(Schema.NullOr(LinkChaosConfigSchema)).annotate({
+      description:
+        "Deterministic seeded fault, jitter, freeze, and PCT/random connection reordering rules applied on the chosen peer relays. Pass null or enabled: false to disable.",
     }),
   }),
   "env.freeze": Schema.Struct({

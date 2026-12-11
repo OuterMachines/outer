@@ -161,6 +161,15 @@ export function placeCopyChanges(
 ): Result.Result<PlaceCopyPlan, string> {
   if (returned.kind === "full") {
     const next = entriesByPath(returned.entries)
+    const settled = new Map(next)
+    for (const entryPath of ignored) {
+      const entry = held.get(entryPath)
+      if (entry !== undefined && !settled.has(entryPath))
+        settled.set(entryPath, entry)
+    }
+    const refusal = folderTreeSymbolicLinkRefusal([...settled.values()])
+    if (refusal !== undefined)
+      return Result.fail(folderTreeSymbolicLinkRefusalMessage(refusal))
     return Result.succeed({
       removed: longestFirst(
         [...held.values()]
@@ -175,14 +184,7 @@ export function placeCopyChanges(
         const before = held.get(entry.path)
         return before === undefined || !sameEntry(before, entry)
       }),
-      settle: () => {
-        for (const entryPath of ignored) {
-          const entry = held.get(entryPath)
-          if (entry !== undefined && !next.has(entryPath))
-            next.set(entryPath, entry)
-        }
-        return next
-      },
+      settle: () => settled,
       unheld: [],
     })
   }

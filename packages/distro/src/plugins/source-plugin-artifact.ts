@@ -84,15 +84,31 @@ export function sourcePluginFiles(root: string) {
   return Effect.gen(function* () {
     const fileSystem = yield* FileSystem
     const path = yield* Path
+    const realRoot = yield* fileSystem.realPath(root)
     const files: SourceFiles = {}
     let totalBytes = 0
-    for (const entry of yield* fileSystem.readDirectory(root, {
+    for (const entry of yield* fileSystem.readDirectory(realRoot, {
       recursive: true,
     })) {
-      const absolute = path.join(root, entry)
+      const absolute = path.join(realRoot, entry)
+      const link = yield* fileSystem.readLink(absolute).pipe(Effect.option)
+      if (Option.isSome(link)) {
+        return yield* Effect.fail(
+          new Error(`Source plugin folder must not contain symlinks: ${entry}`),
+        )
+      }
       const info = yield* fileSystem.stat(absolute)
       if (info.type !== "File") continue
-      const bytes = yield* fileSystem.readFile(absolute)
+      const realEntry = yield* fileSystem.realPath(absolute)
+      if (
+        realEntry !== realRoot &&
+        !realEntry.startsWith(`${realRoot}${path.sep}`)
+      ) {
+        return yield* Effect.fail(
+          new Error(`Source plugin file escapes its folder: ${entry}`),
+        )
+      }
+      const bytes = yield* fileSystem.readFile(realEntry)
       files[entry.split(path.sep).join("/")] = {
         sha256: yield* sha256Hex([bytes]),
         bytes: bytes.byteLength,

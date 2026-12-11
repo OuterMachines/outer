@@ -1093,10 +1093,12 @@ export function makeFolderRuntimePulls(
           )
         }).pipe(
           Effect.catchCause((cause) =>
-            Effect.logWarning(
-              "A merged edit copy could not be based on what it merged, so its next merge carries that again beside what is new.",
-              { copyId: merged.copyId, cause },
-            ),
+            Cause.hasInterruptsOnly(cause)
+              ? Effect.interrupt
+              : Effect.logWarning(
+                  "A merged edit copy could not be based on what it merged, so its next merge carries that again beside what is new.",
+                  { copyId: merged.copyId, cause },
+                ),
           ),
         ),
       { discard: true },

@@ -144,6 +144,18 @@ export function useOuterClientCommandChord(
   )
 }
 
+export function useOuterClientCommandChords(
+  commandId: string,
+): ReadonlyArray<ReactDomCommandKeymapV1["entries"][number]["chord"]> {
+  return useProjection(
+    useContext(OuterClientSessionCatalogContext),
+    (snapshot) =>
+      snapshot.value.commandKeymap.entries.flatMap((entry) =>
+        entry.commandId === commandId ? [entry.chord] : [],
+      ),
+  )
+}
+
 export function useOuterClientSessionSpaceCatalog(): OuterClientSpaceCatalog {
   return useProjection(
     useContext(OuterClientSessionCatalogContext),

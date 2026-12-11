@@ -138,7 +138,11 @@ type ScopedSpaceRuntimeContext = {
 
 type SpaceRuntimeContextMapEntry = {
   readonly scoped?: ScopedSpaceRuntimeContext
-  readonly inFlight?: Deferred.Deferred<ScopedSpaceRuntimeContext, unknown>
+  readonly inFlight?: {
+    readonly key: SpaceRuntimeContextKey
+    readonly deferred: Deferred.Deferred<ScopedSpaceRuntimeContext, unknown>
+    invalidated: boolean
+  }
 }
 
 type SpaceRuntimeContextAcquireAction =
@@ -773,16 +777,21 @@ function makeSpaceRuntimeContextMapLayerBase(
 
       const closeWhere = (
         stale: (held: ScopedSpaceRuntimeContext) => boolean,
+        staleKey?: (key: SpaceRuntimeContextKey) => boolean,
       ) =>
         Ref.modify(entries, (current) => {
           const next = new Map<string, SpaceRuntimeContextMapEntry>()
           const closed: ScopedSpaceRuntimeContext[] = []
           for (const [cacheKey, entry] of current.entries()) {
             const scoped = entry.scoped
+            const inFlight = entry.inFlight
+            if (inFlight !== undefined && staleKey?.(inFlight.key) === true) {
+              inFlight.invalidated = true
+            }
             if (scoped !== undefined && stale(scoped)) {
               closed.push(scoped)
-              if (entry.inFlight) {
-                next.set(cacheKey, { inFlight: entry.inFlight })
+              if (inFlight !== undefined) {
+                next.set(cacheKey, { inFlight })
               }
               continue
             }
@@ -822,12 +831,18 @@ function makeSpaceRuntimeContextMapLayerBase(
             if (entry?.inFlight) {
               const result: SpaceRuntimeContextAcquireAction = {
                 _tag: "in_flight",
-                deferred: entry.inFlight,
+                deferred: entry.inFlight.deferred,
               }
               return [result, current] as const
             }
             const next = new Map(current)
-            next.set(cacheKey, { inFlight: input.deferred })
+            next.set(cacheKey, {
+              inFlight: {
+                key: input.key,
+                deferred: input.deferred,
+                invalidated: false,
+              },
+            })
             const result: SpaceRuntimeContextAcquireAction = {
               _tag: "fetch",
               deferred: input.deferred,
@@ -997,57 +1012,86 @@ function makeSpaceRuntimeContextMapLayerBase(
 
           const forget = Ref.update(entries, (current) => {
             const cacheKey = entryKey(key)
-            if (current.get(cacheKey)?.inFlight !== action.deferred)
+            if (current.get(cacheKey)?.inFlight?.deferred !== action.deferred)
               return current
             const next = new Map(current)
             next.delete(cacheKey)
             return next
           })
-          const accountsAtBuild = accountsSeen()
-          const exit = yield* Effect.exit(buildScopedContext(key)).pipe(
-            Effect.onInterrupt(() =>
-              forget.pipe(
-                Effect.andThen(
-                  Deferred.fail(
+          return yield* Effect.uninterruptibleMask((restore) =>
+            Effect.gen(function* () {
+              for (let attempt = 0; ; attempt += 1) {
+                const accountsAtBuild = accountsSeen()
+                const exit = yield* Effect.exit(
+                  restore(buildScopedContext(key)),
+                )
+                if (Exit.isFailure(exit)) {
+                  yield* forget
+                  yield* Deferred.done(
                     action.deferred,
-                    new SpaceRuntimeContextError({
-                      reason: "stale_key",
-                      message: `Space runtime context build for @space ${key.spaceId} was abandoned before completion.`,
-                    }),
-                  ),
-                ),
-              ),
-            ),
+                    Cause.hasInterruptsOnly(exit.cause)
+                      ? Exit.fail(
+                          new SpaceRuntimeContextError({
+                            reason: "stale_key",
+                            message: `Space runtime context build for @space ${key.spaceId} was abandoned before completion.`,
+                          }),
+                        )
+                      : exit,
+                  )
+                  return yield* Effect.failCause(exit.cause)
+                }
+                const disposition = yield* Ref.modify(entries, (current) => {
+                  const cacheKey = entryKey(key)
+                  const entry = current.get(cacheKey)
+                  if (entry?.inFlight?.deferred !== action.deferred) {
+                    return ["dropped" as const, current] as const
+                  }
+                  if (entry.inFlight.invalidated && attempt < 4) {
+                    entry.inFlight.invalidated = false
+                    return ["retry" as const, current] as const
+                  }
+                  const next = new Map(current)
+                  if (entry.inFlight.invalidated) {
+                    next.delete(cacheKey)
+                    return ["stale_uncached" as const, next] as const
+                  }
+                  next.set(cacheKey, { scoped: exit.value })
+                  return ["stored" as const, next] as const
+                })
+                if (disposition === "retry") {
+                  yield* closeScopedContext(exit.value)
+                  continue
+                }
+                if (
+                  disposition === "dropped" ||
+                  disposition === "stale_uncached"
+                ) {
+                  yield* closeScopedContext(exit.value)
+                  const staleError = new SpaceRuntimeContextError({
+                    reason: "stale_key",
+                    message: `Space runtime context build for @space ${key.spaceId} was invalidated while building.`,
+                  })
+                  yield* Deferred.fail(action.deferred, staleError)
+                  return yield* Effect.fail(staleError)
+                }
+                refusalsCheckedAt.set(exit.value.context, {
+                  atMs: exit.value.context.snapshot.diagnostics.createdAtMs,
+                  accounts: accountsAtBuild,
+                  waitMs: MODEL_DISCOVERY_RETRY_MS,
+                })
+                yield* Deferred.done(action.deferred, exit)
+                return exit.value.context
+              }
+            }),
           )
-          yield* Ref.update(entries, (current) => {
-            const cacheKey = entryKey(key)
-            const entry = current.get(cacheKey)
-            if (entry?.inFlight !== action.deferred) return current
-            const next = new Map(current)
-            if (Exit.isSuccess(exit)) {
-              next.set(cacheKey, { scoped: exit.value })
-            } else {
-              next.delete(cacheKey)
-            }
-            return next
-          })
-          if (Exit.isSuccess(exit))
-            refusalsCheckedAt.set(exit.value.context, {
-              atMs: exit.value.context.snapshot.diagnostics.createdAtMs,
-              accounts: accountsAtBuild,
-              waitMs: MODEL_DISCOVERY_RETRY_MS,
-            })
-          yield* Deferred.done(action.deferred, exit)
-          if (Exit.isSuccess(exit)) return exit.value.context
-          return yield* Effect.failCause(exit.cause)
         })
 
-      const invalidateDecoded = (input: SpaceRuntimeContextInvalidation) =>
-        closeWhere(
-          ({ context: { key } }) =>
-            (!input.personId || key.personId === input.personId) &&
-            (!input.spaceId || key.spaceId === input.spaceId),
-        )
+      const invalidateDecoded = (input: SpaceRuntimeContextInvalidation) => {
+        const matchesKey = (key: SpaceRuntimeContextKey) =>
+          (!input.personId || key.personId === input.personId) &&
+          (!input.spaceId || key.spaceId === input.spaceId)
+        return closeWhere(({ context: { key } }) => matchesKey(key), matchesKey)
+      }
 
       const resolveCurrent = (input: SpaceRuntimeContextRequest) =>
         Effect.gen(function* () {

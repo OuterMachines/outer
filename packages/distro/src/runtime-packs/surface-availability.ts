@@ -13,6 +13,7 @@ import {
 } from "@outer/gate/contracts/runtime-packs"
 import { validateRuntimePackProvision } from "@outer/services/runtime-executable"
 import {
+  Cause,
   Context,
   Data,
   Deferred,
@@ -360,10 +361,12 @@ export const runtimePackSurfaceAvailabilityLayer = Layer.effect(
             Effect.exit,
             Effect.flatMap((exit) =>
               Exit.isFailure(exit)
-                ? Effect.logDebug(
-                    "This computer's runtime-pack supply could not be observed ahead of the next placement; that placement observes it.",
-                    { code: "runtime_pack_supply_ahead_failed" },
-                  )
+                ? Cause.hasInterruptsOnly(exit.cause)
+                  ? Effect.interrupt
+                  : Effect.logDebug(
+                      "This computer's runtime-pack supply could not be observed ahead of the next placement; that placement observes it.",
+                      { code: "runtime_pack_supply_ahead_failed" },
+                    )
                 : Effect.void,
             ),
           ),

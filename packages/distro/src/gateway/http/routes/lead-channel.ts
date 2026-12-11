@@ -84,7 +84,12 @@ function openLeadChannel(context: GatewayRouteContext) {
     const channels = yield* LeadChannels
     const upgraded = yield* Effect.orDie((yield* GatewaySocketUpgrade).upgrade)
     const { write } = yield* upgraded.socket.writer
-    const frames = yield* Queue.unbounded<Uint8Array>()
+    const MAX_LEAD_CHANNEL_QUEUED_FRAMES = 512
+    const MAX_LEAD_CHANNEL_QUEUED_BYTES = 16 * 1024 * 1024
+    const frames = yield* Queue.bounded<Uint8Array>(
+      MAX_LEAD_CHANNEL_QUEUED_FRAMES,
+    )
+    let queuedBytes = 0
     const ended = yield* Deferred.make<LeadChannelClose>()
     const heard = { at: yield* Clock.currentTimeMillis }
     const arrived: Arrived = { joined: false }
@@ -122,14 +127,28 @@ function openLeadChannel(context: GatewayRouteContext) {
         Deferred.doneUnsafe(ended, Effect.succeed(LEAD_CHANNEL_CLOSE.protocol))
         return
       }
-      Queue.offerUnsafe(frames, message)
+      if (
+        queuedBytes + message.byteLength > MAX_LEAD_CHANNEL_QUEUED_BYTES ||
+        !Queue.offerUnsafe(frames, message)
+      ) {
+        Deferred.doneUnsafe(ended, Effect.succeed(LEAD_CHANNEL_CLOSE.protocol))
+        return
+      }
+      queuedBytes += message.byteLength
     }).pipe(
       Effect.exit,
       Effect.flatMap((exit) => Deferred.succeed(ended, closeOf(exit))),
     )
     const serve = Effect.gen(function* () {
       const first = yield* Effect.raceFirst(
-        Queue.take(frames).pipe(Effect.map(Option.some)),
+        Queue.take(frames).pipe(
+          Effect.tap((frame) =>
+            Effect.sync(() => {
+              queuedBytes = Math.max(0, queuedBytes - frame.byteLength)
+            }),
+          ),
+          Effect.map(Option.some),
+        ),
         Deferred.await(ended).pipe(Effect.as(Option.none<Uint8Array>())),
       ).pipe(
         Effect.timeoutOption(Duration.millis(LEAD_CHANNEL_HELLO_WITHIN_MILLIS)),
@@ -146,11 +165,13 @@ function openLeadChannel(context: GatewayRouteContext) {
       })
       if (arrival === null) return
       arrived.joined = true
+      let closeReason: LeadChannelClose = LEAD_CHANNEL_CLOSE.protocol
       const pump = Effect.forever(
         Effect.uninterruptibleMask((restore) =>
           restore(Queue.take(frames)).pipe(
             Effect.flatMap((message) =>
               Effect.gen(function* () {
+                queuedBytes = Math.max(0, queuedBytes - message.byteLength)
                 heard.at = yield* Clock.currentTimeMillis
                 yield* channels.forward(arrival, message)
               }),
@@ -167,16 +188,28 @@ function openLeadChannel(context: GatewayRouteContext) {
           yield* Deferred.succeed(ended, LEAD_CHANNEL_CLOSE.silent)
         }),
       )
-      const close = yield* Effect.raceFirst(
+      yield* Effect.raceFirst(
         Effect.all([pump, watchdog], {
           concurrency: "unbounded",
           discard: true,
         }).pipe(Effect.as(LEAD_CHANNEL_CLOSE.protocol)),
         Deferred.await(ended),
+      ).pipe(
+        Effect.tap((close) =>
+          Effect.sync(() => {
+            closeReason = close
+          }),
+        ),
+        Effect.ensuring(
+          Effect.gen(function* () {
+            for (const message of yield* Queue.clear(frames)) {
+              queuedBytes = Math.max(0, queuedBytes - message.byteLength)
+              yield* channels.forward(arrival, message).pipe(Effect.ignore)
+            }
+            yield* channels.left(arrival, closeReason).pipe(Effect.ignore)
+          }),
+        ),
       )
-      for (const message of yield* Queue.clear(frames))
-        yield* channels.forward(arrival, message)
-      yield* channels.left(arrival, close)
     })
     yield* Effect.scoped(
       Effect.gen(function* () {

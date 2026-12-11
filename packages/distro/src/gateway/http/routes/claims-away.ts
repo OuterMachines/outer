@@ -1,4 +1,4 @@
-import { Clock, Effect, Option } from "effect"
+import { Cause, Clock, Effect, Option } from "effect"
 import {
   askWhoLeadsAfterAway,
   LeadConnections,
@@ -43,10 +43,12 @@ export const claimsAwayNonApiRoutes = {
         withinMs: LEAD_MOVES_BEFORE_SLEEP_WITHIN_MS,
       }).pipe(
         Effect.catchCause((cause) =>
-          Effect.logWarning(
-            "This computer could not hand on the leads it held before it sleeps; the other computers find a lead once it has been unheard for the grace.",
-            { cause },
-          ).pipe(Effect.as([])),
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.interrupt
+            : Effect.logWarning(
+                "This computer could not hand on the leads it held before it sleeps; the other computers find a lead once it has been unheard for the grace.",
+                { cause },
+              ).pipe(Effect.as([])),
         ),
       )
       const released = yield* releaseClaimsBeforeAway({
@@ -85,10 +87,12 @@ export const claimsAwayNonApiRoutes = {
       )
       yield* askWhoLeadsAfterAway("this computer woke").pipe(
         Effect.catchCause((cause) =>
-          Effect.logWarning(
-            "This computer could not ask who leads after it woke; it finds out at its next look.",
-            { cause },
-          ),
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.interrupt
+            : Effect.logWarning(
+                "This computer could not ask who leads after it woke; it finds out at its next look.",
+                { cause },
+              ),
         ),
       )
       return ok(input.request, input.options, yield* comeBackAfterAway)

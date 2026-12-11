@@ -910,13 +910,18 @@ function grantFoldersOf(task: TaskView): GrantPlan["folders"] {
 function withBorrowed(
   own: GrantPlan["folders"],
   parent: TaskView | null,
+  readOnly: boolean,
 ): GrantPlan["folders"] {
   if (parent === null) return own
   return [
     ...own,
-    ...grantFoldersOf(parent).filter(
-      (folder) => !own.some((held) => held.folderId === folder.folderId),
-    ),
+    ...grantFoldersOf(parent)
+      .filter(
+        (folder) => !own.some((held) => held.folderId === folder.folderId),
+      )
+      .map((folder) =>
+        readOnly ? { ...folder, mode: "read" as const } : folder,
+      ),
   ]
 }
 
@@ -1002,7 +1007,11 @@ export function planStart(input: {
         account: space.account,
         promptRef: space.promptRef,
         tools: [...attemptGrant.capabilityCeiling, ...tools],
-        folders: withBorrowed(grantFoldersOf(task), input.workspaceParent),
+        folders: withBorrowed(
+          grantFoldersOf(task),
+          input.workspaceParent,
+          task.place?.readOnly === true,
+        ),
         budgets: Object.entries(attemptGrant.ceilings).flatMap(
           ([name, limit]) =>
             typeof limit === "number" ? [{ name, limit }] : [],

@@ -286,6 +286,10 @@ const serve = (input: {
           }
           const upstream = reached.success
           return yield* Effect.sync(() => {
+            if (client.destroyed) {
+              upstream.destroy()
+              return
+            }
             upstream.on("error", () => client.destroy())
             client.once("close", () => upstream.destroy())
             upstream.once("close", () => client.destroy())

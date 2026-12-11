@@ -653,7 +653,7 @@ function makeUserRuntimeOperations() {
         mutex.withPersonId(
           personId,
           Effect.gen(function* () {
-            yield* log.info("User runtime start requested", {
+            yield* log.debug("User runtime start requested", {
               personId,
               reason: input.reason ?? "runtime_start",
             })
@@ -718,6 +718,10 @@ function makeUserRuntimeOperations() {
               }
               return toSnapshot(current)
             }
+            yield* log.info("User runtime start requested", {
+              personId,
+              reason: input.reason ?? "runtime_start",
+            })
             return yield* transitionRuntimeToStarting({
               record: current,
               reason: input.reason ?? null,

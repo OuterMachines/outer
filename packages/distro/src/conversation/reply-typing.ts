@@ -16,7 +16,7 @@ import {
   type SqliteGatewayDatabaseService,
 } from "@outer/gate-adapters/sqlite"
 import { and, desc, eq, inArray, sql } from "drizzle-orm"
-import { Effect, Option, Predicate, Schema } from "effect"
+import { Cause, Effect, Option, Predicate, Schema } from "effect"
 import { conversationTurnKind } from "#outer/conversation/conversation-kinds"
 import { restoredConversationOf } from "#outer/conversation/conversation-reader"
 import { personLineThread } from "#outer/conversation/person-line"
@@ -362,10 +362,12 @@ export const makeReplyTypingPublisher = Effect.gen(function* () {
       if (Option.isSome(fallback)) yield* publishTo(fallback.value, false)
     }).pipe(
       Effect.catchCause((cause) =>
-        Effect.logWarning(
-          "The reply typing update could not be published.",
-          cause,
-        ),
+        Cause.hasInterruptsOnly(cause)
+          ? Effect.interrupt
+          : Effect.logWarning(
+              "The reply typing update could not be published.",
+              cause,
+            ),
       ),
     )
   }

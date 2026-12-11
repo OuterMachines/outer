@@ -368,15 +368,15 @@ export function answerPeerProtocol<E, R>(input: {
   readonly answering: Effect.Effect<string, E, R>
 }) {
   return Effect.gen(function* () {
-    const version = Option.getOrElse(
-      decodeVersion(input.headers[PEER_PROTOCOL_HEADER]),
-      () => 0,
-    )
+    const decodedVersion = decodeVersion(input.headers[PEER_PROTOCOL_HEADER])
+    const version = Option.getOrElse(decodedVersion, () => 0)
+    const rangeHeader = answeredRange(input.headers[PEER_PROTOCOL_RANGE_HEADER])
     const stated = statedRange(
       version,
       input.headers[PEER_PROTOCOL_RANGE_HEADER],
     )
-    yield* hear(input.database, input.asking, stated)
+    if (Option.isSome(decodedVersion) || rangeHeader !== undefined)
+      yield* hear(input.database, input.asking, stated)
     if (SPOKEN.oldest <= version && version <= SPOKEN.newest) return null
     const shared = Option.getOrUndefined(commonPeerProtocol(SPOKEN, stated))
     return refusalBetween({

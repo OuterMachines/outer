@@ -1,4 +1,6 @@
 import type { EvidenceRecord } from "@outer/gate/contracts/evidence"
+import type { TaskHandleSummary } from "@outer/gate/contracts/handles"
+import type { OwnerPrincipalRef } from "@outer/gate/contracts/owner-principal"
 import {
   SpaceFolderIdSchema,
   SpaceFolderVersionIdSchema,
@@ -116,6 +118,9 @@ export function isReadTaskCallable(callable: PublishedCallable) {
 
 type ReadTaskDependencies = {
   readonly away: (task: TaskView) => Effect.Effect<Option.Option<TaskAway>>
+  readonly handles?:
+    | ((taskId: string) => Effect.Effect<ReadonlyArray<TaskHandleSummary>>)
+    | undefined
   readonly taskQueries: {
     readonly getTaskForIdentity: (input: {
       readonly taskId: string
@@ -130,10 +135,7 @@ type ReadTaskDependencies = {
     }) => Effect.Effect<Option.Option<TaskView>, Error>
     readonly getTaskOwnerBinding: (taskId: string) => Effect.Effect<
       {
-        readonly ownerPrincipal: {
-          readonly kind: "context_identity"
-          readonly contextIdentityId: string
-        }
+        readonly ownerPrincipal: OwnerPrincipalRef
       } | null,
       Error
     >
@@ -161,10 +163,7 @@ type ReadTaskDependencies = {
   }
   readonly folders: {
     readonly getVersion: (
-      ownerPrincipal: {
-        readonly kind: "context_identity"
-        readonly contextIdentityId: string
-      },
+      ownerPrincipal: OwnerPrincipalRef,
       versionId: Schema.Schema.Type<typeof SpaceFolderVersionIdSchema>,
     ) => Effect.Effect<
       {
@@ -177,10 +176,7 @@ type ReadTaskDependencies = {
       Error
     >
     readonly head: (
-      ownerPrincipal: {
-        readonly kind: "context_identity"
-        readonly contextIdentityId: string
-      },
+      ownerPrincipal: OwnerPrincipalRef,
       folderId: Schema.Schema.Type<typeof SpaceFolderIdSchema>,
     ) => Effect.Effect<
       {
@@ -621,11 +617,6 @@ function transcriptQuery(input: {
       taskId: input.target.taskId,
       personId: reader.identity.personId,
     })
-    yield* transcripts.recordRead({
-      taskId: reader.taskId,
-      spaceId: reader.identity.spaceId,
-      fromTaskId: input.target.taskId,
-    })
     const text = transcriptTextOf(
       source,
       yield* transcripts.heldElsewhere(source.items),
@@ -719,6 +710,13 @@ export function readTaskCallableHandler(dependencies: ReadTaskDependencies) {
         dependencies,
         text: request.taskId,
       })
+      if (target.taskId !== invocation.task.taskId) {
+        yield* dependencies.transcripts.recordRead({
+          taskId: invocation.task.taskId,
+          spaceId: invocation.task.identity.spaceId,
+          fromTaskId: target.taskId,
+        })
+      }
       if (transcript) {
         const read = yield* transcriptQuery({
           dependencies,
@@ -754,6 +752,10 @@ export function readTaskCallableHandler(dependencies: ReadTaskDependencies) {
         limit: request.limit ?? READ_ROOT_PAGE,
       })
       const away = yield* dependencies.away(target)
+      const handles =
+        dependencies.handles === undefined
+          ? []
+          : yield* dependencies.handles(target.taskId)
       const output = yield* Schema.decodeUnknownEffect(ReadTaskOutputSchema)(
         {
           kind: "task",
@@ -766,6 +768,7 @@ export function readTaskCallableHandler(dependencies: ReadTaskDependencies) {
           goal: target.goalContent,
           goalRevision: target.goal.revision,
           entries: page.entries,
+          ...(handles.length === 0 ? {} : { handles }),
           page: page.page,
         },
         { onExcessProperty: "error" },

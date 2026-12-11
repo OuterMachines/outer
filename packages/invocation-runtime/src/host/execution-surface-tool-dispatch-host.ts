@@ -782,59 +782,37 @@ function tokenizeQuery(query: string): string[] {
     .filter(Boolean)
 }
 
+const MAX_TOOL_PATH_DISTANCE_CHARS = 256
+
 function levenshteinDistance(left: string, right: string): number {
-  const rows = left.length + 1
-  const cols = right.length + 1
-  const distances = Array.from({ length: rows }, () =>
-    Array.from({ length: cols }, () => 0),
-  )
+  const a =
+    left.length > MAX_TOOL_PATH_DISTANCE_CHARS
+      ? left.slice(0, MAX_TOOL_PATH_DISTANCE_CHARS)
+      : left
+  const b =
+    right.length > MAX_TOOL_PATH_DISTANCE_CHARS
+      ? right.slice(0, MAX_TOOL_PATH_DISTANCE_CHARS)
+      : right
+  const shorter = a.length <= b.length ? a : b
+  const longer = a.length <= b.length ? b : a
+  let previous = Array.from({ length: shorter.length + 1 }, (_, i) => i)
+  let current = Array.from({ length: shorter.length + 1 }, () => 0)
 
-  const firstRow = distances[0]
-  if (!firstRow) {
-    throw new Error("Tool-path distance matrix has no initial row.")
-  }
-  for (let row = 0; row < rows; row += 1) {
-    const currentRow = distances[row]
-    if (!currentRow) {
-      throw new Error(`Tool-path distance matrix is missing row ${row}.`)
+  for (let row = 1; row <= longer.length; row += 1) {
+    current[0] = row
+    for (let col = 1; col <= shorter.length; col += 1) {
+      const cost = longer[row - 1] === shorter[col - 1] ? 0 : 1
+      const deletion = previous[col] ?? 0
+      const insertion = current[col - 1] ?? 0
+      const substitution = previous[col - 1] ?? 0
+      current[col] = Math.min(deletion + 1, insertion + 1, substitution + cost)
     }
-    currentRow[0] = row
-  }
-  for (let col = 0; col < cols; col += 1) firstRow[col] = col
-
-  for (let row = 1; row < rows; row += 1) {
-    const currentRow = distances[row]
-    const previousRow = distances[row - 1]
-    if (!currentRow || !previousRow) {
-      throw new Error(`Tool-path distance matrix is missing row ${row}.`)
-    }
-    for (let col = 1; col < cols; col += 1) {
-      const cost = left[row - 1] === right[col - 1] ? 0 : 1
-      const deletion = previousRow[col]
-      const insertion = currentRow[col - 1]
-      const substitution = previousRow[col - 1]
-      if (
-        deletion === undefined ||
-        insertion === undefined ||
-        substitution === undefined
-      ) {
-        throw new Error(
-          `Tool-path distance matrix is incomplete at row ${row}, column ${col}.`,
-        )
-      }
-      currentRow[col] = Math.min(
-        deletion + 1,
-        insertion + 1,
-        substitution + cost,
-      )
-    }
+    const swapped = previous
+    previous = current
+    current = swapped
   }
 
-  const distance = distances[left.length]?.[right.length]
-  if (distance === undefined) {
-    throw new Error("Tool-path distance matrix has no terminal value.")
-  }
-  return distance
+  return previous[shorter.length] ?? 0
 }
 
 function nearestToolPaths(

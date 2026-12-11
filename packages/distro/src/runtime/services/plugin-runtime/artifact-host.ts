@@ -873,6 +873,8 @@ function contributionId(record: GatewayRecord, kind: string) {
       return record.transcriptionServiceId ?? record.id
     case "image":
       return record.imageServiceId ?? record.id
+    case "classifier":
+      return record.classifierServiceId ?? record.id
     case "passwordSource":
       return record.passwordSourceId ?? record.id
     case "modelGraphProvider":
@@ -947,6 +949,8 @@ function sourceContributionsForProviderKind(
       return providerCapabilityContributions(source, "transcription_service")
     case "image":
       return providerCapabilityContributions(source, "image_service")
+    case "classifier":
+      return providerCapabilityContributions(source, "classifier_service")
     case "passwordSource":
       return providerCapabilityContributions(source, "password_source")
     case "processor":

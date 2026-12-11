@@ -50,6 +50,7 @@ const MANAGED_FILE_TREE_TEXT_DIFF_MAX_BYTES = 512 * 1024
 const MANAGED_FILE_TREE_TEXT_DIFF_MAX_LINES = 4_000
 const MANAGED_FILE_TREE_DIFF_READ_BYTES = 1024 * 1024
 const LIVE_DIFF_WALKED_ENTRIES = 50_000
+const COPIED_AT_CLOCK_MARGIN_MS = 50
 
 const decodeSpaceFolderArtifactId = Schema.decodeUnknownSync(
   SpaceFolderArtifactIdSchema,
@@ -449,7 +450,7 @@ export function applyManagedFileTreeChanges(input: {
       changed.filter((entryPath) => after.get(entryPath) !== undefined),
     )
     const madeHere = new Set<string>()
-    const foldedOnDisk = new Map<string, ReadonlySet<string>>()
+    const foldedOnDisk = new Map<string, Set<string>>()
     const listParents = (level: ReadonlyArray<string>) =>
       Effect.forEach(
         new Set(
@@ -481,11 +482,7 @@ export function applyManagedFileTreeChanges(input: {
     }
     const refuseFolding = (entryPath: string, absolute: string) =>
       Effect.gen(function* () {
-        if (
-          before.get(entryPath) !== undefined ||
-          nothingThere(absolute) ||
-          !(yield* fileSystem.exists(absolute))
-        )
+        if (before.get(entryPath) !== undefined || nothingThere(absolute))
           return yield* Effect.void
         const name = path.basename(absolute)
         const kept = (yield* fileSystem.readDirectory(
@@ -495,6 +492,8 @@ export function applyManagedFileTreeChanges(input: {
             candidate !== name &&
             foldedFolderPath(candidate) === foldedFolderPath(name),
         )
+        if (kept === undefined && !(yield* fileSystem.exists(absolute)))
+          return yield* Effect.void
         return yield* managedError(
           "manifest_invalid",
           folderTreeFoldingMessage([
@@ -507,13 +506,19 @@ export function applyManagedFileTreeChanges(input: {
         )
       })
     for (const [, level] of writes) {
-      const folds = new Set<string>()
-      const together = level.every((entryPath) => {
+      const folds = new Map<string, string>()
+      for (const entryPath of level) {
         const folded = foldedFolderPath(entryPath)
-        if (folds.has(folded)) return false
-        folds.add(folded)
-        return true
-      })
+        const previous = folds.get(folded)
+        if (previous !== undefined) {
+          return yield* managedError(
+            "manifest_invalid",
+            folderTreeFoldingMessage([previous, entryPath]),
+            input.folderId,
+          )
+        }
+        folds.set(folded, entryPath)
+      }
       yield* listParents(level)
       yield* Effect.forEach(
         level,
@@ -523,10 +528,16 @@ export function applyManagedFileTreeChanges(input: {
             const absolute = absoluteOf(entryPath)
             yield* open(path.dirname(absolute))
             yield* refuseFolding(entryPath, absolute)
+            const recordCreated = () => {
+              foldedOnDisk
+                .get(path.dirname(absolute))
+                ?.add(foldedFolderPath(path.basename(absolute)))
+            }
             if (entry.kind === "directory") {
               if (before.get(entryPath)?.kind === "directory") return
               yield* fileSystem.makeDirectory(absolute)
               madeHere.add(absolute)
+              recordCreated()
               if (input.sealed) opened.add(absolute)
               return
             }
@@ -534,6 +545,7 @@ export function applyManagedFileTreeChanges(input: {
               yield* fileSystem.remove(absolute, { force: true })
             if (entry.kind === "symlink") {
               yield* fileSystem.symlink(entry.target, absolute)
+              recordCreated()
               return
             }
             yield* input.content.exportFile({
@@ -541,13 +553,14 @@ export function applyManagedFileTreeChanges(input: {
               byteLength: entry.byteLength,
               targetPath: absolute,
             })
+            recordCreated()
             yield* fileSystem.chmod(
               absolute,
               input.sealed ? entry.mode & 0o555 : (entry.mode & 0o555) | 0o200,
             )
           }),
         {
-          concurrency: together ? TREE_CHANGE_CONCURRENCY : 1,
+          concurrency: TREE_CHANGE_CONCURRENCY,
           discard: true,
         },
       )
@@ -669,7 +682,7 @@ export function observeManagedFileTreeDiff(input: {
         if (
           input.copiedAt !== undefined &&
           was !== undefined &&
-          stat.ctime <= input.copiedAt &&
+          stat.ctime < input.copiedAt - COPIED_AT_CLOCK_MARGIN_MS &&
           was.byteLength === stat.size
         ) {
           entries.push({ ...was, mode: stat.mode })

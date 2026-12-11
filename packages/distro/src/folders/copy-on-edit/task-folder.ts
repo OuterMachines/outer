@@ -43,6 +43,7 @@ import {
 } from "effect"
 import { type CommitsInFolder, commitsMade } from "#outer/commits/commits-made"
 import { FileSystem } from "effect/FileSystem"
+import { makeKeyedPermits } from "#outer/fleet/keyed-permits"
 import {
   HELD_ASIDE,
   heldAsideIn,
@@ -661,22 +662,27 @@ export function makeTaskFolders(deps: {
         ),
       ),
     )
+  const readOnlyCheckoutLocks = makeKeyedPermits()
+  const readOnlyMetaLocks = makeKeyedPermits()
   const releaseReadOnlyCheckouts = (
     taskId: string,
     which: (checkout: ReadOnlyCheckout) => boolean,
   ) =>
-    Effect.gen(function* () {
-      const held = yield* readOnlyCheckoutsOf(taskId)
-      const released = held.filter(which)
-      if (released.length === 0) return
-      yield* Effect.forEach(released, releaseReadOnlyCheckout, {
-        discard: true,
-      })
-      yield* recordReadOnlyCheckouts(
-        taskId,
-        held.filter((checkout) => !which(checkout)),
-      ).pipe(Effect.ignore)
-    })
+    readOnlyMetaLocks.withPermit(
+      taskId,
+      Effect.gen(function* () {
+        const held = yield* readOnlyCheckoutsOf(taskId)
+        const released = held.filter(which)
+        if (released.length === 0) return
+        yield* Effect.forEach(released, releaseReadOnlyCheckout, {
+          discard: true,
+        })
+        yield* recordReadOnlyCheckouts(
+          taskId,
+          held.filter((checkout) => !which(checkout)),
+        ).pipe(Effect.ignore)
+      }),
+    )
 
   const dropReleasedLinks = (taskId: string) =>
     repository.getTaskRecord(taskId).pipe(
@@ -1311,148 +1317,172 @@ export function makeTaskFolders(deps: {
       readonly leftOut: CheckoutHolds
     },
   ) =>
-    Effect.gen(function* () {
-      const task = yield* repository.getTaskRecord(input.taskId)
-      const binding = task.folderBindings.bindings.find(
-        (candidate): candidate is WorkspaceBinding =>
-          candidate.kind === "workspace" &&
-          candidate.status === "active" &&
-          candidate.folderId === input.folderId,
-      )
-      if (binding === undefined || binding.access !== "read_only")
-        return yield* new SpaceFolderError({
-          code: "binding_missing",
-          message: `Task ${input.taskId} holds no read-only binding of Folder ${input.folderId} to check out.`,
-        })
-      const folder = yield* repository.getTaskBoundFolder(
-        actor,
-        input.taskId,
-        binding.folderId,
-      )
-      yield* deps.captureRemoteFolder(binding.folderId)
-      const version = yield* checkoutVersionOf(actor, binding.folderId)
-      const folderPath = yield* deps.folderOnThisComputer(binding.folderId)
-      if (folderPath === null)
-        yield* deps.versionHere({
-          spaceId: folder.spaceId,
-          folderId: folder.folderId,
-          versionId: version.versionId,
-        })
-      const held = yield* readOnlyCheckoutsOf(input.taskId)
-      const wanted = yield* input.leftOut(
-        held.find((checkout) => checkout.folderId === binding.folderId)
-          ?.leftOut ?? null,
-      )
-      const earlier = (checkout: ReadOnlyCheckout) =>
-        checkout.folderId === binding.folderId || checkout.path === input.target
-      yield* Effect.forEach(held.filter(earlier), releaseReadOnlyCheckout, {
-        discard: true,
-      })
-      const kept = held.filter((checkout) => !earlier(checkout))
-      yield* recordReadOnlyCheckouts(input.taskId, kept)
-      yield* setAsideForTask({
-        entry: input.target,
-        taskFolder: yield* folderOf(input.taskId),
-        privateFolder: yield* privateFolderOf(input.taskId),
-      }).pipe(
-        withTaskFolderFiles,
-        Effect.mapError((cause) =>
-          folderLinkError(
-            "What was at the Task's read-only checkout's place could not be moved aside.",
-            binding.folderId,
-            cause,
-          ),
-        ),
-      )
-      const stagingFolder = stagingFolderOf(
-        path,
-        deps.workspaceRoot(deps.computer.computerId),
-      )
-      yield* Effect.forEach(
-        [path.dirname(input.target), stagingFolder],
-        (made) => fileSystem.makeDirectory(made, { recursive: true }),
-        { discard: true },
-      ).pipe(
-        Effect.mapError((cause) =>
-          folderLinkError(
-            "The Task's folder could not be made for its read-only checkout.",
-            binding.folderId,
-            cause,
-          ),
-        ),
-      )
-      const staging = path.join(
-        stagingFolder,
-        yield* deps.digestCrypto.randomUUIDv4,
-      )
-      const request = {
-        context: deps.providerContext(folder),
-        custody: deps.mountGrant(deps.custodyPath(folder), "read_write"),
-        version,
-        staging: deps.mountGrant(staging, "read_write"),
-        target: deps.mountGrant(input.target, "read_write"),
-      }
-      const located =
-        folderPath === null
-          ? request
-          : { ...request, folder: deps.mountGrant(folderPath, "read_write") }
-      const made = yield* providerViews
-        .using(
-          folder,
-          deps.callProvider({
-            kindId: folder.kindId,
+    readOnlyCheckoutLocks.withPermit(
+      `${input.taskId}\u0000${input.folderId}`,
+      Effect.gen(function* () {
+        const task = yield* repository.getTaskRecord(input.taskId)
+        const binding = task.folderBindings.bindings.find(
+          (candidate): candidate is WorkspaceBinding =>
+            candidate.kind === "workspace" &&
+            candidate.status === "active" &&
+            candidate.folderId === input.folderId,
+        )
+        if (binding === undefined || binding.access !== "read_only")
+          return yield* new SpaceFolderError({
+            code: "binding_missing",
+            message: `Task ${input.taskId} holds no read-only binding of Folder ${input.folderId} to check out.`,
+          })
+        const folder = yield* repository.getTaskBoundFolder(
+          actor,
+          input.taskId,
+          binding.folderId,
+        )
+        yield* deps.captureRemoteFolder(binding.folderId)
+        const version = yield* checkoutVersionOf(actor, binding.folderId)
+        const folderPath = yield* deps.folderOnThisComputer(binding.folderId)
+        if (folderPath === null)
+          yield* deps.versionHere({
             spaceId: folder.spaceId,
-            operation: "editCopy",
-            payload:
-              wanted.length === 0
-                ? located
-                : { ...located, leftOutOfCheckout: wanted },
+            folderId: folder.folderId,
+            versionId: version.versionId,
+          })
+        const earlier = (checkout: ReadOnlyCheckout) =>
+          checkout.folderId === binding.folderId ||
+          checkout.path === input.target
+        const priorLeftOut = yield* readOnlyMetaLocks.withPermit(
+          input.taskId,
+          Effect.gen(function* () {
+            const held = yield* readOnlyCheckoutsOf(input.taskId)
+            const prev =
+              held.find((checkout) => checkout.folderId === binding.folderId)
+                ?.leftOut ?? null
+            yield* Effect.forEach(
+              held.filter(earlier),
+              releaseReadOnlyCheckout,
+              {
+                discard: true,
+              },
+            )
+            yield* recordReadOnlyCheckouts(
+              input.taskId,
+              held.filter((checkout) => !earlier(checkout)),
+            )
+            return prev
           }),
         )
-        .pipe(
+        const wanted = yield* input.leftOut(priorLeftOut)
+        yield* setAsideForTask({
+          entry: input.target,
+          taskFolder: yield* folderOf(input.taskId),
+          privateFolder: yield* privateFolderOf(input.taskId),
+        }).pipe(
+          withTaskFolderFiles,
           Effect.mapError((cause) =>
-            cause instanceof SpaceFolderError
-              ? cause
-              : folderLinkError(
-                  "The Folder's provider did not make the Task's read-only checkout.",
-                  binding.folderId,
-                  cause,
-                ),
-          ),
-          Effect.onError(() =>
-            removeSealedTree(staging).pipe(
-              Effect.provideService(FileSystem, fileSystem),
-              Effect.provideService(Path, path),
-              Effect.ignore,
-              Effect.forkIn(deps.background),
+            folderLinkError(
+              "What was at the Task's read-only checkout's place could not be moved aside.",
+              binding.folderId,
+              cause,
             ),
           ),
-          Effect.withSpan("copy_on_edit.read_only_checkout"),
         )
-      const leftOut = made.leftOutOfCheckout ?? []
-      yield* recordReadOnlyCheckouts(input.taskId, [
-        ...kept,
-        {
-          folderId: binding.folderId,
-          path: made.path,
-          versionId: version.versionId,
-          baseVersion: made.baseVersion,
-          leftOut,
-        },
-      ])
-      yield* sealTree(made.path).pipe(
-        Effect.provideService(FileSystem, fileSystem),
-        Effect.provideService(Path, path),
-        Effect.mapError((cause) =>
-          folderLinkError(
-            "The Task's read-only checkout could not be made unwritable.",
-            binding.folderId,
-            cause,
+        const stagingFolder = stagingFolderOf(
+          path,
+          deps.workspaceRoot(deps.computer.computerId),
+        )
+        yield* Effect.forEach(
+          [path.dirname(input.target), stagingFolder],
+          (made) => fileSystem.makeDirectory(made, { recursive: true }),
+          { discard: true },
+        ).pipe(
+          Effect.mapError((cause) =>
+            folderLinkError(
+              "The Task's folder could not be made for its read-only checkout.",
+              binding.folderId,
+              cause,
+            ),
           ),
-        ),
-      )
-      return { path: made.path, base: version, leftOut }
-    })
+        )
+        const staging = path.join(
+          stagingFolder,
+          yield* deps.digestCrypto.randomUUIDv4,
+        )
+        const request = {
+          context: deps.providerContext(folder),
+          custody: deps.mountGrant(deps.custodyPath(folder), "read_write"),
+          version,
+          staging: deps.mountGrant(staging, "read_write"),
+          target: deps.mountGrant(input.target, "read_write"),
+        }
+        const located =
+          folderPath === null
+            ? request
+            : { ...request, folder: deps.mountGrant(folderPath, "read_write") }
+        const made = yield* providerViews
+          .using(
+            folder,
+            deps.callProvider({
+              kindId: folder.kindId,
+              spaceId: folder.spaceId,
+              operation: "editCopy",
+              payload:
+                wanted.length === 0
+                  ? located
+                  : { ...located, leftOutOfCheckout: wanted },
+            }),
+          )
+          .pipe(
+            Effect.mapError((cause) =>
+              cause instanceof SpaceFolderError
+                ? cause
+                : folderLinkError(
+                    "The Folder's provider did not make the Task's read-only checkout.",
+                    binding.folderId,
+                    cause,
+                  ),
+            ),
+            Effect.onError(() =>
+              removeSealedTree(staging).pipe(
+                Effect.provideService(FileSystem, fileSystem),
+                Effect.provideService(Path, path),
+                Effect.ignore,
+                Effect.forkIn(deps.background),
+              ),
+            ),
+            Effect.withSpan("copy_on_edit.read_only_checkout"),
+          )
+        const leftOut = made.leftOutOfCheckout ?? []
+        yield* readOnlyMetaLocks.withPermit(
+          input.taskId,
+          Effect.gen(function* () {
+            const current = (yield* readOnlyCheckoutsOf(input.taskId)).filter(
+              (checkout) => !earlier(checkout),
+            )
+            yield* recordReadOnlyCheckouts(input.taskId, [
+              ...current,
+              {
+                folderId: binding.folderId,
+                path: made.path,
+                versionId: version.versionId,
+                baseVersion: made.baseVersion,
+                leftOut,
+              },
+            ])
+          }),
+        )
+        yield* sealTree(made.path).pipe(
+          Effect.provideService(FileSystem, fileSystem),
+          Effect.provideService(Path, path),
+          Effect.mapError((cause) =>
+            folderLinkError(
+              "The Task's read-only checkout could not be made unwritable.",
+              binding.folderId,
+              cause,
+            ),
+          ),
+        )
+        return { path: made.path, base: version, leftOut }
+      }),
+    )
 
   const widenCopy = (input: {
     readonly taskId: string

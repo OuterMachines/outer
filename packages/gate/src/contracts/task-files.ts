@@ -95,13 +95,17 @@ export const messageFilePlaybackPath = (ticket: string) =>
 export const messageFilePlaybackTicket = (pathname: string) =>
   messageFilePlaybackPathPattern.exec(pathname)?.[1]
 
+const positivePixelCount = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))
+
 export const TaskMessageFilePlaybackSchema = Schema.Struct({
   path: Schema.String.check(Schema.isPattern(messageFilePlaybackPathPattern)),
   expiresAt: Schema.String,
+  width: Schema.optional(positivePixelCount),
+  height: Schema.optional(positivePixelCount),
 }).annotate({
   identifier: "TaskMessageFilePlayback",
   description:
-    "A short-lived address on this Gateway that serves one file on a Task's message to a media element, with byte ranges, and no bearer.",
+    "A short-lived address on this Gateway that serves one file on a Task's message to a media element, with byte ranges, optional intrinsic image dimensions, and no bearer.",
 })
 export type TaskMessageFilePlayback = Schema.Schema.Type<
   typeof TaskMessageFilePlaybackSchema

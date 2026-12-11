@@ -5,7 +5,7 @@ import {
   type SpaceFolderVersionRef,
 } from "@outer/gate/contracts/space-folders"
 import type { CommitIdentity } from "@outer/gate/contracts/folder-commits"
-import { Effect, Schema } from "effect"
+import { Cause, Effect, Schema } from "effect"
 import { type CommitsInFolder, commitsMade } from "#outer/commits/commits-made"
 import {
   type EditCopy,
@@ -190,10 +190,12 @@ export function makeCopyBases(
       return sitting ?? copy
     }).pipe(
       Effect.catchCause((cause) =>
-        Effect.logInfo(
-          "Whether the copy's own commits sit on the Folder's current version could not be read, so the copy's base stays.",
-          { copyId: copy.copyId, folderId: copy.folderId, cause },
-        ).pipe(Effect.as(copy)),
+        Cause.hasInterruptsOnly(cause)
+          ? Effect.interrupt
+          : Effect.logInfo(
+              "Whether the copy's own commits sit on the Folder's current version could not be read, so the copy's base stays.",
+              { copyId: copy.copyId, folderId: copy.folderId, cause },
+            ).pipe(Effect.as(copy)),
       ),
     )
 

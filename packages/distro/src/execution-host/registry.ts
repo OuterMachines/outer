@@ -159,7 +159,15 @@ const makePlaceRegistry = Effect.gen(function* () {
       else next.set(registrationId, reason)
       return next
     })
-  const refreshing = yield* Ref.make(new Set<string>())
+  const refreshing = yield* Ref.make(new Map<string, PlaceProviderApi>())
+  const isCurrent = (registration: RegisteredPlace) =>
+    SubscriptionRef.get(registrations).pipe(
+      Effect.map(
+        (current) =>
+          current.get(registration.registrationId)?.provider ===
+          registration.provider,
+      ),
+    )
   const offerChanges = yield* PubSub.unbounded<void>()
   const announceWhen = (changed: boolean) =>
     changed ? PubSub.publish(offerChanges, undefined) : Effect.void
@@ -173,34 +181,51 @@ const makePlaceRegistry = Effect.gen(function* () {
   const reread = (registration: RegisteredPlace) =>
     registration.provider.capabilities.pipe(
       Effect.flatMap((fresh) =>
-        Ref.modify(offered, (current) => {
-          const known = current.get(registration.registrationId)
-          const text = JSON.stringify(fresh)
-          if (
-            known !== undefined &&
-            known.provider === registration.provider &&
-            known.text === text
-          )
-            return [{ report: known.report, changed: false }, current] as const
-          const offer = offerOf(fresh)
-          return [
-            { report: fresh, changed: known?.offer !== offer },
-            new Map(current).set(registration.registrationId, {
-              provider: registration.provider,
-              report: fresh,
-              offer,
-              text,
-            }),
-          ] as const
-        }).pipe(
-          Effect.tap(({ changed }) => announceWhen(changed)),
-          Effect.tap(() => refused(registration.registrationId, undefined)),
-          Effect.map(({ report }) => report),
+        isCurrent(registration).pipe(
+          Effect.flatMap((currentRegistration) =>
+            !currentRegistration
+              ? Effect.succeed(fresh)
+              : Ref.modify(offered, (current) => {
+                  const known = current.get(registration.registrationId)
+                  const text = JSON.stringify(fresh)
+                  if (
+                    known !== undefined &&
+                    known.provider === registration.provider &&
+                    known.text === text
+                  )
+                    return [
+                      { report: known.report, changed: false },
+                      current,
+                    ] as const
+                  const offer = offerOf(fresh)
+                  return [
+                    { report: fresh, changed: known?.offer !== offer },
+                    new Map(current).set(registration.registrationId, {
+                      provider: registration.provider,
+                      report: fresh,
+                      offer,
+                      text,
+                    }),
+                  ] as const
+                }).pipe(
+                  Effect.tap(({ changed }) => announceWhen(changed)),
+                  Effect.tap(() =>
+                    refused(registration.registrationId, undefined),
+                  ),
+                  Effect.map(({ report }) => report),
+                ),
+          ),
         ),
       ),
       Effect.tapError((error) =>
-        refused(registration.registrationId, error.message).pipe(
-          Effect.andThen(forget(registration.registrationId)),
+        isCurrent(registration).pipe(
+          Effect.flatMap((currentRegistration) =>
+            !currentRegistration
+              ? Effect.void
+              : refused(registration.registrationId, error.message).pipe(
+                  Effect.andThen(forget(registration.registrationId)),
+                ),
+          ),
         ),
       ),
     )
@@ -279,16 +304,17 @@ const makePlaceRegistry = Effect.gen(function* () {
         return known.report
       }
       const started = yield* Ref.modify(refreshing, (current) =>
-        current.has(id)
+        current.get(id) === registration.provider
           ? ([false, current] as const)
-          : ([true, new Set(current).add(id)] as const),
+          : ([true, new Map(current).set(id, registration.provider)] as const),
       )
       if (started)
         yield* reread(registration).pipe(
           Effect.ignore,
           Effect.ensuring(
             Ref.update(refreshing, (current) => {
-              const next = new Set(current)
+              if (current.get(id) !== registration.provider) return current
+              const next = new Map(current)
               next.delete(id)
               return next
             }),

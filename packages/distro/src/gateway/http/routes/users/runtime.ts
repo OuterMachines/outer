@@ -41,9 +41,13 @@ function leaseRuntime(input: GatewayRouteInput) {
   const { options, request } = input
   return Effect.gen(function* () {
     const body = yield* readJsonBody(request)
-    const lease = yield* Schema.decodeUnknownEffect(RuntimeLeaseRequestSchema)(
-      body,
-    ).pipe(Effect.catch(() => Effect.succeed({ clientKind: "web" })))
+    const rawLease = yield* Schema.decodeUnknownEffect(
+      RuntimeLeaseRequestSchema,
+    )(body).pipe(Effect.catch(() => Effect.succeed({ clientKind: "web" })))
+    const lease =
+      rawLease.clientKind?.trim().toLowerCase() === "runtime"
+        ? { ...rawLease, clientKind: "web" }
+        : rawLease
     const auth = yield* UsersAuthService
     const userRuntime = yield* UserRuntimeService
     const personId = input.auth?.personId ?? (yield* auth.currentPersonId())

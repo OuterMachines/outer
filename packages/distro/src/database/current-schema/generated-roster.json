@@ -1,6 +1,6 @@
 {
   "schemaId": "outer.product-store",
-  "generation": 18,
+  "generation": 19,
   "objectCount": 631,
   "generations": [
     {
@@ -191,6 +191,29 @@
         "CREATE INDEX `outer_request_task_projection_root_held_updated_idx` ON `outer_request_task_projection` (`root_id`,`held_by_task_id`,`updated_at`);",
         "CREATE INDEX `outer_request_task_projection_space_held_updated_idx` ON `outer_request_task_projection` (`space_id`,`held_by_task_id`,`updated_at`);",
         "CREATE INDEX `outer_tasks_fork_from_idx` ON `outer_tasks` (json_extract(\"fork_turns_json\", '$.fromTaskId'),`created_at`,`task_id`) WHERE \"outer_tasks\".\"task_id\" = \"outer_tasks\".\"root_id\" AND json_extract(\"fork_turns_json\", '$.fromTaskId') IS NOT NULL;"
+      ]
+    },
+    {
+      "generation": 19,
+      "name": "20261211043552_freezing_smiling_tiger",
+      "catalogFingerprint": "sha256:fe31ea0becbd696f2484100e2ca07b65aa62e4abd31897b99b6687146e0d797b",
+      "statements": [
+        "CREATE TABLE `outer_handles` (\n\t`server_id` text NOT NULL,\n\t`handle_id` text NOT NULL,\n\t`plugin_id` text,\n\t`kind` text NOT NULL,\n\t`space_id` text NOT NULL,\n\t`person_id` text NOT NULL,\n\t`made_by_task_id` text NOT NULL,\n\t`restricted` integer NOT NULL,\n\t`location_kind` text NOT NULL,\n\t`place_key` text,\n\t`vm` text,\n\t`label` text,\n\t`mode` text,\n\t`argument` text,\n\t`list_tool` text,\n\t`wake_tool` text,\n\t`sharing` text NOT NULL,\n\t`destroy_when` text NOT NULL,\n\t`blocks_settle` integer NOT NULL,\n\t`metadata_json` text,\n\t`created_at_millis` integer NOT NULL,\n\t`ended_reason` text,\n\t`gone_at_millis` integer,\n\tCONSTRAINT `outer_handles_pk` PRIMARY KEY(`server_id`, `handle_id`),\n\tCONSTRAINT \"outer_handles_location_kind_check\" CHECK(\"location_kind\" IN ('place', 'gateway')),\n\tCONSTRAINT \"outer_handles_sharing_check\" CHECK(\"sharing\" IN ('exclusive', 'subtree', 'space_person', 'space')),\n\tCONSTRAINT \"outer_handles_destroy_when_check\" CHECK(\"destroy_when\" IN ('owner_ended', 'no_holders', 'explicit'))\n);",
+        "CREATE TABLE `outer_handle_attachments` (\n\t`server_id` text NOT NULL,\n\t`handle_id` text NOT NULL,\n\t`task_id` text NOT NULL,\n\t`role` text NOT NULL,\n\t`inherit` text NOT NULL,\n\t`release_on` text NOT NULL,\n\t`attached_at_millis` integer NOT NULL,\n\t`used_at_millis` integer NOT NULL,\n\t`detached_reason` text,\n\t`stop_owed_why` text,\n\t`ended_listed` integer NOT NULL,\n\tCONSTRAINT `outer_handle_attachments_pk` PRIMARY KEY(`server_id`, `handle_id`, `task_id`),\n\tCONSTRAINT \"outer_handle_attachments_role_check\" CHECK(\"role\" IN ('owner', 'member', 'use', 'claim')),\n\tCONSTRAINT \"outer_handle_attachments_inherit_check\" CHECK(\"inherit\" IN ('none', 'children')),\n\tCONSTRAINT \"outer_handle_attachments_release_on_check\" CHECK(\"release_on\" IN ('attempt_stop', 'task_end'))\n);",
+        "DROP INDEX IF EXISTS `outer_place_vms_space_idx`;",
+        "DROP INDEX IF EXISTS `outer_place_vm_holds_task_idx`;",
+        "DROP INDEX IF EXISTS `outer_place_handles_server_idx`;",
+        "CREATE INDEX `outer_handles_space_kind_idx` ON `outer_handles` (`space_id`,`kind`);",
+        "CREATE INDEX `outer_handles_server_place_idx` ON `outer_handles` (`server_id`,`place_key`,`space_id`);",
+        "CREATE INDEX `outer_handles_handle_id_idx` ON `outer_handles` (`handle_id`);",
+        "CREATE INDEX `outer_handle_attachments_task_idx` ON `outer_handle_attachments` (`task_id`);",
+        "INSERT OR IGNORE INTO `outer_handles` (`server_id`, `handle_id`, `plugin_id`, `kind`, `space_id`, `person_id`, `made_by_task_id`, `restricted`, `location_kind`, `place_key`, `vm`, `label`, `mode`, `argument`, `list_tool`, `wake_tool`, `sharing`, `destroy_when`, `blocks_settle`, `metadata_json`, `created_at_millis`, `ended_reason`, `gone_at_millis`)\nSELECT `server_id`, `handle_id`, NULL, `server_id`, `space_id`, '', `task_id`, 0, 'place', `place_key`, `vm`, NULL, `mode`, `argument`, `list_tool`, `wake_tool`, 'exclusive', 'owner_ended', 0, NULL, `recorded_at_millis`, `ended_reason`, NULL FROM `outer_place_handles`;",
+        "INSERT OR IGNORE INTO `outer_handle_attachments` (`server_id`, `handle_id`, `task_id`, `role`, `inherit`, `release_on`, `attached_at_millis`, `used_at_millis`, `detached_reason`, `stop_owed_why`, `ended_listed`)\nSELECT `server_id`, `handle_id`, `task_id`, 'owner', 'none', 'attempt_stop', `recorded_at_millis`, `recorded_at_millis`, `ended_reason`, `stop_owed_why`, `ended_listed` FROM `outer_place_handles`;",
+        "INSERT OR IGNORE INTO `outer_handles` (`server_id`, `handle_id`, `plugin_id`, `kind`, `space_id`, `person_id`, `made_by_task_id`, `restricted`, `location_kind`, `place_key`, `vm`, `label`, `mode`, `argument`, `list_tool`, `wake_tool`, `sharing`, `destroy_when`, `blocks_settle`, `metadata_json`, `created_at_millis`, `ended_reason`, `gone_at_millis`)\nSELECT 'outer:vm', `name`, NULL, 'vm', `space_id`, `person_id`, `made_by`, `restricted`, 'place', `place_id`, `name`, `name`, NULL, NULL, NULL, NULL, 'space_person', 'no_holders', 0, NULL, `made_at_millis`, CASE WHEN `gone_at_millis` IS NULL THEN NULL ELSE 'gone' END, `gone_at_millis` FROM `outer_place_vms`;",
+        "INSERT OR IGNORE INTO `outer_handle_attachments` (`server_id`, `handle_id`, `task_id`, `role`, `inherit`, `release_on`, `attached_at_millis`, `used_at_millis`, `detached_reason`, `stop_owed_why`, `ended_listed`)\nSELECT 'outer:vm', `vm_name`, `task_id`, `kind`, 'none', 'task_end', `held_at_millis`, `used_at_millis`, NULL, NULL, 0 FROM `outer_place_vm_holds`;",
+        "DROP TABLE `outer_place_vms`;",
+        "DROP TABLE `outer_place_vm_holds`;",
+        "DROP TABLE `outer_place_handles`;"
       ]
     }
   ],
@@ -3389,52 +3412,45 @@
       ]
     },
     {
-      "id": "execution.place-vms",
+      "id": "execution.handles",
       "owner": "execution",
-      "source": "database/place-vm-schema",
+      "source": "database/handle-schema",
       "objects": [
         {
           "type": "index",
-          "name": "outer_place_vm_holds_task_idx",
-          "tableName": "outer_place_vm_holds",
-          "sql": "CREATE INDEX \"outer_place_vm_holds_task_idx\" ON \"outer_place_vm_holds\" (\"task_id\")"
+          "name": "outer_handle_attachments_task_idx",
+          "tableName": "outer_handle_attachments",
+          "sql": "CREATE INDEX `outer_handle_attachments_task_idx` ON `outer_handle_attachments` (`task_id`)"
         },
         {
           "type": "index",
-          "name": "outer_place_vms_space_idx",
-          "tableName": "outer_place_vms",
-          "sql": "CREATE INDEX \"outer_place_vms_space_idx\" ON \"outer_place_vms\" (\"space_id\", \"place_id\")"
+          "name": "outer_handles_handle_id_idx",
+          "tableName": "outer_handles",
+          "sql": "CREATE INDEX `outer_handles_handle_id_idx` ON `outer_handles` (`handle_id`)"
         },
-        {
-          "type": "table",
-          "name": "outer_place_vm_holds",
-          "tableName": "outer_place_vm_holds",
-          "sql": "CREATE TABLE \"outer_place_vm_holds\" (\"vm_name\" text NOT NULL, \"task_id\" text NOT NULL, \"kind\" text NOT NULL, \"held_at_millis\" integer NOT NULL, \"used_at_millis\" integer NOT NULL, CONSTRAINT \"outer_place_vm_holds_vm_name_task_id_pk\" PRIMARY KEY (\"vm_name\", \"task_id\"), CONSTRAINT \"outer_place_vm_holds_kind_check\" CHECK (\"outer_place_vm_holds\".\"kind\" IN ('use', 'claim')))"
-        },
-        {
-          "type": "table",
-          "name": "outer_place_vms",
-          "tableName": "outer_place_vms",
-          "sql": "CREATE TABLE \"outer_place_vms\" (\"name\" text PRIMARY KEY NOT NULL, \"place_id\" text NOT NULL, \"space_id\" text NOT NULL, \"person_id\" text NOT NULL, \"made_by\" text NOT NULL, \"restricted\" integer NOT NULL, \"made_at_millis\" integer NOT NULL, \"gone_at_millis\" integer)"
-        }
-      ]
-    },
-    {
-      "id": "execution.place-handles",
-      "owner": "execution",
-      "source": "database/place-handle-schema",
-      "objects": [
         {
           "type": "index",
-          "name": "outer_place_handles_server_idx",
-          "tableName": "outer_place_handles",
-          "sql": "CREATE INDEX \"outer_place_handles_server_idx\" ON \"outer_place_handles\" (\"server_id\", \"place_key\", \"space_id\")"
+          "name": "outer_handles_server_place_idx",
+          "tableName": "outer_handles",
+          "sql": "CREATE INDEX `outer_handles_server_place_idx` ON `outer_handles` (`server_id`,`place_key`,`space_id`)"
+        },
+        {
+          "type": "index",
+          "name": "outer_handles_space_kind_idx",
+          "tableName": "outer_handles",
+          "sql": "CREATE INDEX `outer_handles_space_kind_idx` ON `outer_handles` (`space_id`,`kind`)"
         },
         {
           "type": "table",
-          "name": "outer_place_handles",
-          "tableName": "outer_place_handles",
-          "sql": "CREATE TABLE \"outer_place_handles\" (\"task_id\" text NOT NULL, \"space_id\" text NOT NULL, \"server_id\" text NOT NULL, \"handle_id\" text NOT NULL, \"argument\" text NOT NULL, \"list_tool\" text, \"wake_tool\" text, \"place_key\" text NOT NULL, \"vm\" text, \"mode\" text, \"recorded_at_millis\" integer NOT NULL, \"ended_reason\" text, \"ended_listed\" integer NOT NULL, \"stop_owed_why\" text, CONSTRAINT \"outer_place_handles_task_id_server_id_handle_id_pk\" PRIMARY KEY (\"task_id\", \"server_id\", \"handle_id\"))"
+          "name": "outer_handle_attachments",
+          "tableName": "outer_handle_attachments",
+          "sql": "CREATE TABLE `outer_handle_attachments` (\n\t`server_id` text NOT NULL,\n\t`handle_id` text NOT NULL,\n\t`task_id` text NOT NULL,\n\t`role` text NOT NULL,\n\t`inherit` text NOT NULL,\n\t`release_on` text NOT NULL,\n\t`attached_at_millis` integer NOT NULL,\n\t`used_at_millis` integer NOT NULL,\n\t`detached_reason` text,\n\t`stop_owed_why` text,\n\t`ended_listed` integer NOT NULL,\n\tCONSTRAINT `outer_handle_attachments_pk` PRIMARY KEY(`server_id`, `handle_id`, `task_id`),\n\tCONSTRAINT \"outer_handle_attachments_role_check\" CHECK(\"role\" IN ('owner', 'member', 'use', 'claim')),\n\tCONSTRAINT \"outer_handle_attachments_inherit_check\" CHECK(\"inherit\" IN ('none', 'children')),\n\tCONSTRAINT \"outer_handle_attachments_release_on_check\" CHECK(\"release_on\" IN ('attempt_stop', 'task_end'))\n)"
+        },
+        {
+          "type": "table",
+          "name": "outer_handles",
+          "tableName": "outer_handles",
+          "sql": "CREATE TABLE `outer_handles` (\n\t`server_id` text NOT NULL,\n\t`handle_id` text NOT NULL,\n\t`plugin_id` text,\n\t`kind` text NOT NULL,\n\t`space_id` text NOT NULL,\n\t`person_id` text NOT NULL,\n\t`made_by_task_id` text NOT NULL,\n\t`restricted` integer NOT NULL,\n\t`location_kind` text NOT NULL,\n\t`place_key` text,\n\t`vm` text,\n\t`label` text,\n\t`mode` text,\n\t`argument` text,\n\t`list_tool` text,\n\t`wake_tool` text,\n\t`sharing` text NOT NULL,\n\t`destroy_when` text NOT NULL,\n\t`blocks_settle` integer NOT NULL,\n\t`metadata_json` text,\n\t`created_at_millis` integer NOT NULL,\n\t`ended_reason` text,\n\t`gone_at_millis` integer,\n\tCONSTRAINT `outer_handles_pk` PRIMARY KEY(`server_id`, `handle_id`),\n\tCONSTRAINT \"outer_handles_location_kind_check\" CHECK(\"location_kind\" IN ('place', 'gateway')),\n\tCONSTRAINT \"outer_handles_sharing_check\" CHECK(\"sharing\" IN ('exclusive', 'subtree', 'space_person', 'space')),\n\tCONSTRAINT \"outer_handles_destroy_when_check\" CHECK(\"destroy_when\" IN ('owner_ended', 'no_holders', 'explicit'))\n)"
         },
         {
           "type": "table",

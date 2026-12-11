@@ -19,6 +19,20 @@ import {
   type SpaceCallState,
 } from "#components/space-thread-pane/space-call-button"
 import { styles as s0 } from "#components/space-thread-pane/space-thread-pane.stylex"
+import {
+  holdsWindowedTranscript,
+  transcriptFindEngine,
+} from "#components/transcript/transcript"
+import { offerFindRegion } from "#internal/find-in-page"
+import { observeResize } from "#internal/observe-resize"
+import {
+  INITIAL_THREAD_HISTORY_AUTO_LOAD_STATE,
+  THREAD_HISTORY_LOAD_START_TIMEOUT_MS,
+  THREAD_HISTORY_SETTLE_TIMEOUT_MS,
+  advanceThreadHistoryAutoLoad,
+  type ThreadHistoryAutoLoadBoundary,
+  type ThreadHistoryAutoLoadViewport,
+} from "#internal/thread-history-auto-load"
 import { followIndicatorMotion } from "#internal/indicator-motion"
 import { styles as p0 } from "#internal/presentation/primitives.stylex"
 import { styles as m0 } from "#components/popup-menu/popup-menu.stylex"
@@ -55,17 +69,8 @@ import {
 } from "#internal/theme-bridge"
 import { Tooltip } from "@astryxdesign/core/Tooltip"
 
-// Within this of the bottom the reader counts as there: the jump control
-// stays hidden and history dropped. Wide enough that a row sliding in, or a
-// small drift, never counts as leaving.
 const NEAR_BOTTOM_PX = 160
-// Scrolling down into the at-bottom zone pulls the reader the rest of the
-// way and starts following, so counting as at the bottom and being pinned
-// there are the same thing.
 const PULL_TO_BOTTOM_PX = NEAR_BOTTOM_PX
-// Far enough from the top that history revealed on reaching it lands before
-// the reader runs out of rows.
-const NEAR_START_PX = 600
 const SCROLL_SETTLE_MS = 150
 const FLANK_EDGE = 16
 const FLANK_GAP = 8
@@ -75,12 +80,7 @@ function useMeasuredWidth() {
   const observe = useCallback((element: HTMLDivElement | null) => {
     if (element === null) return undefined
     setWidth(element.offsetWidth)
-    if (typeof ResizeObserver === "undefined") return undefined
-    const observer = new ResizeObserver(() => setWidth(element.offsetWidth))
-    observer.observe(element)
-    return () => {
-      observer.disconnect()
-    }
+    return observeResize(element, () => setWidth(element.offsetWidth))
   }, [])
   return [width, observe] as const
 }
@@ -114,6 +114,9 @@ export function SpaceThreadPane({
   fileDropLabel = "Drop files to attach",
   jumpToLatestLabel = "Jump to latest",
   loadingHistory = false,
+  hasMoreHistory,
+  leadingItemId,
+  compactTypingSpacing = false,
   onReachStart,
   onJumpToLatest,
   onAtBottomChange,
@@ -151,7 +154,9 @@ export function SpaceThreadPane({
   readonly fileDropLabel?: string
   readonly jumpToLatestLabel?: string
   readonly loadingHistory?: boolean
-  /** The reader has scrolled up to the oldest rows on show. */
+  readonly hasMoreHistory?: boolean
+  readonly leadingItemId?: string
+  readonly compactTypingSpacing?: boolean
   readonly onReachStart?: () => void
   /** The reader pressed the jump control back to the latest row. */
   readonly onJumpToLatest?: () => void
@@ -217,8 +222,136 @@ export function SpaceThreadPane({
   const documentOpen = spaceDocument?.open === true
   const popoutOpen = documentOpen && spaceDocument?.popout?.open === true
   const [atBottom, setAtBottom] = useState(true)
-  const nearStart = useRef(false)
   const lastScrollTop = useRef(0)
+  const historyAutoLoadState = useRef(INITIAL_THREAD_HISTORY_AUTO_LOAD_STATE)
+  const historyAutoLoadTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  const historySettleFrame = useRef<number | undefined>(undefined)
+  const historyScrollFrame = useRef<number | undefined>(undefined)
+  const historyPendingType = useRef<"scroll" | "intent-up">("scroll")
+  const onReachStartRef = useRef(onReachStart)
+  onReachStartRef.current = onReachStart
+  const hasMoreHistoryEffective = hasMoreHistory ?? onReachStart !== undefined
+  const currentBoundary: ThreadHistoryAutoLoadBoundary = {
+    hasMoreHistory: hasMoreHistoryEffective,
+    loading: loadingHistory,
+    leadingItemId: leadingItemId ?? null,
+  }
+  const boundaryRef = useRef(currentBoundary)
+  boundaryRef.current = currentBoundary
+  const viewportOfScroller = (
+    element: HTMLDivElement,
+  ): ThreadHistoryAutoLoadViewport => {
+    const maxScroll = Math.max(0, element.scrollHeight - element.clientHeight)
+    return {
+      scrollOffset: Math.max(0, maxScroll + element.scrollTop),
+      viewportSize: element.clientHeight,
+      contentSize: element.scrollHeight,
+      timestampMs: performance.now(),
+      suppressed: element.dataset.outerEasing !== undefined,
+    }
+  }
+  const clearHistoryWaitTimers = useCallback(() => {
+    if (historyAutoLoadTimer.current !== undefined) {
+      clearTimeout(historyAutoLoadTimer.current)
+      historyAutoLoadTimer.current = undefined
+    }
+    if (historySettleFrame.current !== undefined) {
+      cancelAnimationFrame(historySettleFrame.current)
+      historySettleFrame.current = undefined
+    }
+  }, [])
+  const clearHistoryAutoLoadTimers = useCallback(() => {
+    clearHistoryWaitTimers()
+    if (historyScrollFrame.current !== undefined) {
+      cancelAnimationFrame(historyScrollFrame.current)
+      historyScrollFrame.current = undefined
+    }
+  }, [clearHistoryWaitTimers])
+  const runHistoryAutoLoad = useCallback(
+    (
+      element: HTMLDivElement,
+      type: "scroll" | "intent-up" | "sync" | "layout-settled",
+    ) => {
+      if (
+        !boundaryRef.current.hasMoreHistory &&
+        !boundaryRef.current.loading &&
+        historyAutoLoadState.current.phase === "idle"
+      )
+        return
+      const previous = historyAutoLoadState.current
+      const transition = advanceThreadHistoryAutoLoad(previous, {
+        type,
+        viewport: viewportOfScroller(element),
+        boundary: boundaryRef.current,
+      })
+      const next = transition.state
+      historyAutoLoadState.current = next
+      const sameWait =
+        (previous.phase === "requesting" &&
+          next.phase === "requesting" &&
+          previous.startedAtMs === next.startedAtMs) ||
+        (previous.phase === "settling" &&
+          next.phase === "settling" &&
+          previous.startedAtMs === next.startedAtMs)
+      if (sameWait) return
+      clearHistoryWaitTimers()
+      if (next.phase === "requesting") {
+        historyAutoLoadTimer.current = setTimeout(() => {
+          historyAutoLoadTimer.current = undefined
+          if (element.isConnected) runHistoryAutoLoad(element, "sync")
+        }, THREAD_HISTORY_LOAD_START_TIMEOUT_MS)
+      } else if (next.phase === "settling") {
+        historySettleFrame.current = requestAnimationFrame(() => {
+          historySettleFrame.current = requestAnimationFrame(() => {
+            historySettleFrame.current = undefined
+            if (element.isConnected)
+              runHistoryAutoLoad(element, "layout-settled")
+          })
+        })
+        historyAutoLoadTimer.current = setTimeout(() => {
+          historyAutoLoadTimer.current = undefined
+          if (element.isConnected) runHistoryAutoLoad(element, "layout-settled")
+        }, THREAD_HISTORY_SETTLE_TIMEOUT_MS)
+      }
+      if (transition.shouldLoad) onReachStartRef.current?.()
+    },
+    [clearHistoryWaitTimers],
+  )
+  const scheduleHistoryAutoLoad = useCallback(
+    (element: HTMLDivElement, type: "scroll" | "intent-up") => {
+      if (!boundaryRef.current.hasMoreHistory && !boundaryRef.current.loading)
+        return
+      if (type === "intent-up") historyPendingType.current = "intent-up"
+      if (historyScrollFrame.current !== undefined) return
+      historyScrollFrame.current = requestAnimationFrame(() => {
+        historyScrollFrame.current = undefined
+        const pending = historyPendingType.current
+        historyPendingType.current = "scroll"
+        if (element.isConnected) runHistoryAutoLoad(element, pending)
+      })
+    },
+    [runHistoryAutoLoad],
+  )
+  const syncHistoryAutoLoad = useCallback(
+    (marker: HTMLSpanElement | null) => {
+      if (marker === null || scroller === null) return undefined
+      const frame = requestAnimationFrame(() => {
+        if (scroller.isConnected) runHistoryAutoLoad(scroller, "sync")
+      })
+      return () => {
+        cancelAnimationFrame(frame)
+        clearHistoryAutoLoadTimers()
+      }
+    },
+    [
+      scroller,
+      loadingHistory,
+      hasMoreHistoryEffective,
+      leadingItemId,
+      runHistoryAutoLoad,
+      clearHistoryAutoLoadTimers,
+    ],
+  )
   const [following, setFollowing] = useState(true)
   const [followedSignal, setFollowedSignal] = useState(followSignal)
   if (followSignal !== followedSignal) {
@@ -293,26 +426,8 @@ export function SpaceThreadPane({
       scrollSettle.current = undefined
       delete element.dataset.outerScrolling
       onScrollingChange?.(false)
-      requestAnimationFrame(() => {
-        if (
-          nearStart.current &&
-          element.scrollHeight - element.clientHeight + element.scrollTop >
-            NEAR_START_PX
-        ) {
-          nearStart.current = false
-        }
-      })
     }, SCROLL_SETTLE_MS)
   }
-  const observeHistoryLoading = useCallback(
-    (element: HTMLSpanElement | null) => {
-      if (element === null || !loadingHistory) return undefined
-      return () => {
-        nearStart.current = false
-      }
-    },
-    [loadingHistory],
-  )
   // The transcript's bottom inset follows the composer stack's real height,
   // so attachments and long drafts push the last message up instead of
   // covering it.
@@ -326,18 +441,17 @@ export function SpaceThreadPane({
     composerElement.current = element
     if (element === null) return undefined
     setComposerHeight(element.offsetHeight)
-    if (typeof ResizeObserver === "undefined") return undefined
-    const observer = new ResizeObserver(() => {
-      let committedHeight: number
-      do {
-        committedHeight = element.offsetHeight
-        flushSync(() => setComposerHeight(committedHeight))
-      } while (element.offsetHeight !== committedHeight)
-    })
-    observer.observe(element)
-    return () => {
-      observer.disconnect()
-    }
+    return observeResize(
+      element,
+      () => {
+        let committedHeight: number
+        do {
+          committedHeight = element.offsetHeight
+          flushSync(() => setComposerHeight(committedHeight))
+        } while (element.offsetHeight !== committedHeight)
+      },
+      { sync: false },
+    )
   }, [])
   const [fileDragging, setFileDragging] = useState(false)
   const acceptsFiles = (event: ReactDragEvent<HTMLDivElement>) =>
@@ -401,6 +515,20 @@ export function SpaceThreadPane({
     focusPromptNextFrame()
   }
 
+  const findable = thread === undefined && (!documentOpen || popoutOpen)
+  const offerFind = (pane: HTMLDivElement | null) =>
+    pane === null || scroller === null || !findable
+      ? undefined
+      : offerFindRegion(pane, {
+          anchor: scroller,
+          kind: "conversation",
+          label: `Find in ${label}`,
+          insetTop: 64,
+          more: hasMoreHistoryEffective,
+          engine: transcriptFindEngine(scroller),
+          available: () => holdsWindowedTranscript(scroller),
+          onMove: stopFollowing,
+        })
   const paneProps = stylex.props(s0.pane)
   return (
     <MessageSendAnimationProvider>
@@ -416,6 +544,7 @@ export function SpaceThreadPane({
         }
         aria-label={label}
         role="region"
+        ref={offerFind}
         onDragEnter={handleFileDrag}
         onDragOver={handleFileDrag}
         onDragLeave={handleFileDragLeave}
@@ -443,7 +572,10 @@ export function SpaceThreadPane({
             aria-label={`${label} transcript`}
             data-outer-following={following ? "" : undefined}
             onWheel={(event) => {
-              if (event.deltaY < 0) stopFollowing()
+              if (event.deltaY < 0) {
+                stopFollowing()
+                scheduleHistoryAutoLoad(event.currentTarget, "intent-up")
+              }
             }}
             onTouchMove={stopFollowing}
             onPointerDown={stopFollowing}
@@ -454,21 +586,18 @@ export function SpaceThreadPane({
                 event.key === "Home"
               ) {
                 stopFollowing()
+                scheduleHistoryAutoLoad(event.currentTarget, "intent-up")
               }
             }}
             onScroll={(event) => {
               const target = event.currentTarget
               noteScrolling(target)
-              // In a column-reverse scroller the bottom is scrollTop 0 and
-              // scrolling up drives it negative.
-              const { scrollTop, scrollHeight, clientHeight } = target
+              const { scrollTop } = target
               const nowAtBottom = -scrollTop <= NEAR_BOTTOM_PX
               if (nowAtBottom !== atBottom) {
                 setAtBottom(nowAtBottom)
                 onAtBottomChange?.(nowAtBottom)
               }
-              // Only a move toward the bottom pulls; appends drive scrollTop
-              // away from it, and scrolling up must be free to leave.
               const towardBottom = scrollTop > lastScrollTop.current
               lastScrollTop.current = scrollTop
               if (
@@ -476,35 +605,24 @@ export function SpaceThreadPane({
                 scrollTop !== 0 &&
                 -scrollTop <= PULL_TO_BOTTOM_PX
               ) {
-                // Pulled the rest of the way, and following from here on.
                 setFollowing(true)
                 easeToBottom(target)
               }
-              // Reported once per approach: revealing history moves the top
-              // away again, and loading completion re-arms nearStart.
-              const near =
-                scrollHeight - clientHeight + scrollTop <= NEAR_START_PX
-              if (near && !nearStart.current) {
-                nearStart.current = true
-                onReachStart?.()
-              } else if (!near && nearStart.current) {
-                nearStart.current = false
-              }
+              scheduleHistoryAutoLoad(target, "scroll")
             }}
           >
             <div
-              {...stylex.props(
-                s0.reading,
-                s0.conversationWidth,
-                stylex.defaultMarker(),
-              )}
+              {...stylex.props(s0.reading, s0.conversationWidth)}
               ref={observeReading}
             >
               <ConversationScrollerContext value={scroller}>
                 {children}
               </ConversationScrollerContext>
               {typingLabel ? (
-                <SpaceTypingIndicator label={typingLabel} />
+                <SpaceTypingIndicator
+                  label={typingLabel}
+                  compactTop={compactTypingSpacing}
+                />
               ) : null}
             </div>
             {following && followSignal !== undefined ? (
@@ -688,7 +806,7 @@ export function SpaceThreadPane({
               {actions}
             </div>
           ) : null}
-          {loadingHistory ? <span ref={observeHistoryLoading} hidden /> : null}
+          <span ref={syncHistoryAutoLoad} hidden />
           <div
             {...stylex.props(
               s0.jump,
@@ -1160,13 +1278,19 @@ const animateTypingIndicator = (element: HTMLDivElement | null) => {
   }
 }
 
-export function SpaceTypingIndicator({ label }: { readonly label: string }) {
+export function SpaceTypingIndicator({
+  label,
+  compactTop = false,
+}: {
+  readonly label: string
+  readonly compactTop?: boolean
+}) {
   return (
     <div
       role="status"
       aria-label={label}
       ref={animateTypingIndicator}
-      {...stylex.props(s0.typing)}
+      {...stylex.props(s0.typing, compactTop && s0.typingCompactTop)}
     >
       {[0, 1, 2, 3].map((index) => (
         <span

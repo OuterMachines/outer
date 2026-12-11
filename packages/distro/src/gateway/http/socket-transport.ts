@@ -733,7 +733,9 @@ export function runGatewaySocket<E, R, CloseE = never, CloseR = never>(input: {
       runRequest(
         input.onMessage(connectionAt(queuedSeq), inbound(message)).pipe(
           Effect.catchCause((cause) =>
-            Effect.sync(() => input.onFailure?.(cause)),
+            Cause.hasInterruptsOnly(cause)
+              ? Effect.interrupt
+              : Effect.sync(() => input.onFailure?.(cause)),
           ),
           Effect.ensuring(Effect.sync(ended)),
         ),
@@ -839,6 +841,7 @@ export function runGatewaySocket<E, R, CloseE = never, CloseR = never>(input: {
           leaveStartTurns(input.fairnessKey, startWaiter)
           signalMoved()
         }).pipe(
+          Effect.andThen(FiberSet.clear(requestFibers)),
           Effect.andThen(
             Effect.suspend(() => {
               const cleanup = input.onClose?.(

@@ -1,3 +1,4 @@
+import type { GatewayAuthContext } from "@outer/gate"
 import { Effect } from "effect"
 import {
   OuterUsersRepository,
@@ -6,6 +7,17 @@ import {
 } from "#outer/users/repository"
 import { forbidden, unauthorized } from "#outer/gateway/http/responses"
 import type { GatewayRouteContext } from "#outer/gateway/http/routes/context"
+
+export function isPersonPrincipal(
+  auth: GatewayAuthContext | null | undefined,
+): auth is GatewayAuthContext {
+  return (
+    auth != null &&
+    (auth.authPrincipal === "user_access_token" ||
+      auth.authPrincipal === "admin_env") &&
+    auth.apiGrant === undefined
+  )
+}
 
 export function requireActiveAdmin(
   context: GatewayRouteContext,
@@ -17,6 +29,13 @@ export function requireActiveAdmin(
         context.request,
         context.options,
         "Missing bearer token",
+      )
+    }
+    if (!isPersonPrincipal(context.auth)) {
+      return forbidden(
+        context.request,
+        context.options,
+        `Person admin token required for ${action}`,
       )
     }
     if (!(yield* personIsActiveAdmin(context.auth.personId))) {
@@ -41,6 +60,13 @@ export function requireActiveAdminOrSelf(
         context.request,
         context.options,
         "Missing bearer token",
+      )
+    }
+    if (!isPersonPrincipal(context.auth)) {
+      return forbidden(
+        context.request,
+        context.options,
+        `Person token required for ${action}`,
       )
     }
     const own = yield* (yield* OuterUsersRepository).loginOfPerson(

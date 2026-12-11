@@ -767,10 +767,18 @@ export const startJoinedPlaceOffers = Effect.gen(function* () {
     readonly prepared: PlaceHostPrepared
   }
   const openSessions = new Map<string, OpenSession>()
+  const preparingSessions = new Map<
+    string,
+    { readonly instanceId: string; readonly taskId: string }
+  >()
   const runtimesStopped = new Set<string>()
   const heldOpen = (instanceId: string, taskId: string) =>
     [...openSessions.values()].some(
       (open) => open.instanceId === instanceId && open.taskId === taskId,
+    ) ||
+    [...preparingSessions.values()].some(
+      (preparing) =>
+        preparing.instanceId === instanceId && preparing.taskId === taskId,
     )
   const stopSessionRuntime = (place: JoinedPlace, processId: string) =>
     runtimesStopped.has(processId)
@@ -833,7 +841,10 @@ export const startJoinedPlaceOffers = Effect.gen(function* () {
         database,
         place.instanceId,
       ))
-        if (!openSessions.has(row.processId))
+        if (
+          !openSessions.has(row.processId) &&
+          !preparingSessions.has(row.processId)
+        )
           byTask.set(row.taskId, [...(byTask.get(row.taskId) ?? []), row])
       let removed = 0
       for (const [taskId, rows] of byTask) {
@@ -978,161 +989,198 @@ export const startJoinedPlaceOffers = Effect.gen(function* () {
               (mount) => mount.targetPath,
             ),
           }
-          yield* insertJoinedPlaceSession(database, {
-            processId,
+          preparingSessions.set(processId, {
             instanceId: place.instanceId,
             taskId: handle.taskId,
-            targetsJson: JSON.stringify(handle.targets),
-            openedAtMillis: yield* Clock.currentTimeMillis,
-          }).pipe(Effect.orDie)
-          const prepared: PlaceDriverPrepared = {
-            recoveryHandle: handle,
-            value: handle,
-            environmentDigest: sha256(
-              canonicalJson({
-                instanceId: place.instanceId,
-                platform: place.platform,
-                architecture: place.architecture,
-                runtime: input.artifact.manifest.identity.sha256,
-              }),
-            ),
-            processId,
-            target: {
-              endpoint: endpointOf(place),
-              fence: fenceOf(place),
-              workspaceBase: place.workspaceRoot,
-              maxFrameBytes: MAX_FRAME_BYTES,
-              guestPlatform: place.platform,
-            },
-            shareId: `joined:${processId}`,
-          }
-          const reask: Effect.Effect<ExecEndpointAnswer, PlaceError> =
-            runningPlace(place.placeId).pipe(
-              Effect.flatMap(
-                (current): Effect.Effect<ExecEndpointAnswer, PlaceError> =>
-                  Option.isSome(current) &&
-                  current.value.instanceId === place.instanceId
-                    ? Effect.succeed({
-                        kind: "endpoint" as const,
-                        endpoint: endpointOf(place),
-                      })
-                    : awayNow(place).pipe(
-                        Effect.flatMap((away) =>
-                          away
-                            ? Effect.fail(
-                                placeError({
-                                  code: "shutdown",
-                                  message: goneSentence(place.name, "away"),
-                                }),
-                              )
-                            : Effect.succeed({ kind: "gone" as const }),
-                        ),
-                      ),
-              ),
-            )
-          const copiesWhenNeeded = input.guestPackCopiesWhenNeeded
-          const copyRoots = copyRootsOf(place)
-          const packsCopied = yield* Deferred.make<void, PlaceError>()
-          const sessionScope = yield* Effect.scope
-          let copyStarted = false
-          const packsReady = Effect.gen(function* () {
-            if (copiesWhenNeeded === undefined) return
-            if (!copyStarted) {
-              copyStarted = true
-              yield* copiesWhenNeeded.pipe(
-                Effect.flatMap((copies) =>
-                  copies.length === 0
-                    ? Effect.void
-                    : copyPacks(place, processId, copies),
-                ),
-                Effect.tapError((error) =>
-                  Effect.logWarning(
-                    "This computer's runtime packs were not copied into a joined place, so what needs them does not start there; its other calls run.",
-                    {
-                      code: "joined_place_packs_not_copied",
-                      place: place.placeId,
-                      message: error.message,
-                    },
-                  ),
-                ),
-                Effect.mapError((error) =>
-                  placeError({
-                    code: "launch_failed",
-                    message: `${place.name} did not get this computer's runtime packs, so what needs them does not start there; its other calls run: ${error.message}`,
-                  }),
-                ),
-                Deferred.into(packsCopied),
-                Effect.forkIn(sessionScope),
-              )
-            }
-            yield* Deferred.await(packsCopied)
           })
-          const opened = yield* makeEndpointTaskPlace({
-            preparation: input.preparation,
-            place: input.place,
-            artifact: input.artifact,
-            runtimeAdmission: input.runtimeAdmission,
-            workspace: input.workspace,
-            content: input.content,
-            prepared,
-            reask,
-            gone: goneSentence(place.name, "gone"),
-            dialer: (endpoint) =>
-              endpoint.path === endpointOf(place).path
-                ? joined.openStream(place.instanceId)
-                : undefined,
-            close: Effect.void,
-            unshare: () => Effect.void,
-            leaving: leavingOf(place.instanceId),
-            guestLaunch: guestLaunchOf(
-              place,
-              input.artifact.manifest.identity.sha256,
-            ),
-            readOnlyProcesses: "none",
-            jobEnvironment: true,
-            workspaceSession: TASK_FOLDER_SESSION,
-            workspaceTaskId: taskOf(handle.taskId),
-            reopensTaskFolders: place.reopensFolders ? true : undefined,
-            keepsTaskFolders: place.reopensFolders ? true : undefined,
-            takesOverTaskFolders:
-              place.reopensFolders && takesOver ? true : undefined,
-            keptToolServer: (key) => keeper.takeServer(place.instanceId, key),
-            beforeProcess: (start) =>
-              startNeedsGuestPacks(start, copyRoots) ? packsReady : Effect.void,
-            instanceId: `${place.instanceId}:${handle.taskId}`,
-            answerWithin: answerWithinOf(place),
-            keep: keepFor(place.instanceId),
-          }).pipe(Effect.provide(services))
-          yield* Effect.acquireRelease(
-            Effect.sync(() =>
-              openSessions.set(processId, {
-                instanceId: place.instanceId,
-                taskId: handle.taskId,
-                prepared: opened,
-              }),
-            ),
-            () =>
-              Effect.sync(() => openSessions.delete(processId)).pipe(
-                Effect.andThen(
-                  unlessStoppingSilently(
-                    runningPlace(place.placeId).pipe(
-                      Effect.flatMap((current) =>
-                        Option.isSome(current) &&
-                        current.value.instanceId === place.instanceId
-                          ? stopSessionRuntime(current.value, processId).pipe(
-                              Effect.andThen(
-                                sweepFolders(current.value, false),
-                              ),
-                            )
-                          : Effect.void,
+          return yield* Effect.gen(function* () {
+            yield* insertJoinedPlaceSession(database, {
+              processId,
+              instanceId: place.instanceId,
+              taskId: handle.taskId,
+              targetsJson: JSON.stringify(handle.targets),
+              openedAtMillis: yield* Clock.currentTimeMillis,
+            }).pipe(Effect.orDie)
+            const prepared: PlaceDriverPrepared = {
+              recoveryHandle: handle,
+              value: handle,
+              environmentDigest: sha256(
+                canonicalJson({
+                  instanceId: place.instanceId,
+                  platform: place.platform,
+                  architecture: place.architecture,
+                  runtime: input.artifact.manifest.identity.sha256,
+                }),
+              ),
+              processId,
+              target: {
+                endpoint: endpointOf(place),
+                fence: fenceOf(place),
+                workspaceBase: place.workspaceRoot,
+                maxFrameBytes: MAX_FRAME_BYTES,
+                guestPlatform: place.platform,
+              },
+              shareId: `joined:${processId}`,
+            }
+            const reask: Effect.Effect<ExecEndpointAnswer, PlaceError> =
+              runningPlace(place.placeId).pipe(
+                Effect.flatMap(
+                  (current): Effect.Effect<ExecEndpointAnswer, PlaceError> =>
+                    Option.isSome(current) &&
+                    current.value.instanceId === place.instanceId
+                      ? Effect.succeed({
+                          kind: "endpoint" as const,
+                          endpoint: endpointOf(place),
+                        })
+                      : awayNow(place).pipe(
+                          Effect.flatMap((away) =>
+                            away
+                              ? Effect.fail(
+                                  placeError({
+                                    code: "shutdown",
+                                    message: goneSentence(place.name, "away"),
+                                  }),
+                                )
+                              : Effect.succeed({ kind: "gone" as const }),
+                          ),
+                        ),
+                ),
+              )
+            const copiesWhenNeeded = input.guestPackCopiesWhenNeeded
+            const copyRoots = copyRootsOf(place)
+            let packsCopied: Deferred.Deferred<void, PlaceError> | undefined
+            const sessionScope = yield* Effect.scope
+            const packsReady = Effect.gen(function* () {
+              if (copiesWhenNeeded === undefined) return
+              let currentCopy = packsCopied
+              if (currentCopy === undefined) {
+                const copyDeferred = yield* Deferred.make<void, PlaceError>()
+                packsCopied = copyDeferred
+                currentCopy = copyDeferred
+                yield* copiesWhenNeeded.pipe(
+                  Effect.flatMap((copies) =>
+                    copies.length === 0
+                      ? Effect.void
+                      : copyPacks(place, processId, copies),
+                  ),
+                  Effect.tapError((error) =>
+                    Effect.logWarning(
+                      "This computer's runtime packs were not copied into a joined place, so what needs them does not start there; its other calls run.",
+                      {
+                        code: "joined_place_packs_not_copied",
+                        place: place.placeId,
+                        message: error.message,
+                      },
+                    ),
+                  ),
+                  Effect.mapError((error) =>
+                    placeError({
+                      code: "launch_failed",
+                      message: `${place.name} did not get this computer's runtime packs, so what needs them does not start there; its other calls run: ${error.message}`,
+                    }),
+                  ),
+                  Effect.tapError(() =>
+                    Effect.sync(() => {
+                      if (packsCopied === copyDeferred) packsCopied = undefined
+                    }),
+                  ),
+                  Effect.onInterrupt(() =>
+                    Effect.sync(() => {
+                      if (packsCopied === copyDeferred) packsCopied = undefined
+                    }).pipe(
+                      Effect.andThen(
+                        Deferred.fail(
+                          copyDeferred,
+                          placeError({
+                            code: "shutdown",
+                            message: `${place.name} session closed before runtime packs finished copying.`,
+                          }),
+                        ).pipe(Effect.ignore),
                       ),
-                      Effect.ignore,
+                    ),
+                  ),
+                  Deferred.into(copyDeferred),
+                  Effect.forkIn(sessionScope),
+                )
+              }
+              yield* Deferred.await(currentCopy)
+            })
+            const opened = yield* makeEndpointTaskPlace({
+              preparation: input.preparation,
+              place: input.place,
+              artifact: input.artifact,
+              runtimeAdmission: input.runtimeAdmission,
+              workspace: input.workspace,
+              content: input.content,
+              prepared,
+              reask,
+              gone: goneSentence(place.name, "gone"),
+              dialer: (endpoint) =>
+                endpoint.path === endpointOf(place).path
+                  ? joined.openStream(place.instanceId)
+                  : undefined,
+              close: Effect.void,
+              unshare: () => Effect.void,
+              leaving: leavingOf(place.instanceId),
+              guestLaunch: guestLaunchOf(
+                place,
+                input.artifact.manifest.identity.sha256,
+              ),
+              readOnlyProcesses: "none",
+              jobEnvironment: true,
+              workspaceSession: TASK_FOLDER_SESSION,
+              workspaceTaskId: taskOf(handle.taskId),
+              reopensTaskFolders: place.reopensFolders ? true : undefined,
+              keepsTaskFolders: place.reopensFolders ? true : undefined,
+              takesOverTaskFolders:
+                place.reopensFolders && takesOver ? true : undefined,
+              keptToolServer: (key) => keeper.takeServer(place.instanceId, key),
+              beforeProcess: (start) =>
+                startNeedsGuestPacks(start, copyRoots)
+                  ? packsReady
+                  : Effect.void,
+              instanceId: `${place.instanceId}:${handle.taskId}`,
+              answerWithin: answerWithinOf(place),
+              keep: keepFor(place.instanceId),
+            }).pipe(Effect.provide(services))
+            yield* Effect.acquireRelease(
+              Effect.sync(() => {
+                openSessions.set(processId, {
+                  instanceId: place.instanceId,
+                  taskId: handle.taskId,
+                  prepared: opened,
+                })
+                preparingSessions.delete(processId)
+              }),
+              () =>
+                Effect.sync(() => openSessions.delete(processId)).pipe(
+                  Effect.andThen(
+                    unlessStoppingSilently(
+                      runningPlace(place.placeId).pipe(
+                        Effect.flatMap((current) =>
+                          Option.isSome(current) &&
+                          current.value.instanceId === place.instanceId
+                            ? stopSessionRuntime(current.value, processId).pipe(
+                                Effect.andThen(
+                                  sweepFolders(current.value, false),
+                                ),
+                              )
+                            : Effect.void,
+                        ),
+                        Effect.ignore,
+                      ),
                     ),
                   ),
                 ),
-              ),
+            )
+            return opened
+          }).pipe(
+            Effect.ensuring(
+              Effect.sync(() => {
+                preparingSessions.delete(processId)
+              }),
+            ),
           )
-          return opened
         }),
       release: (input) =>
         Effect.gen(function* () {

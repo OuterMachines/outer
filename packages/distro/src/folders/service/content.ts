@@ -194,6 +194,12 @@ export function makeFolderRuntimeContent(scope: FolderRuntimeContextScope) {
     const contentGate = makeContentGate()
     const heldContent = makeHeldContent()
 
+    const treesHere = new Set<string>()
+    const reclaimedListeners = new Set<() => void>()
+    const onReclaimed = (listener: () => void) => {
+      reclaimedListeners.add(listener)
+    }
+
     const contentCollection = makeContentCollection({
       objects: input.objects,
       trees,
@@ -216,6 +222,8 @@ export function makeFolderRuntimeContent(scope: FolderRuntimeContextScope) {
         Effect.sync(() => {
           for (const address of completeTrees)
             if (!reachable.has(address)) completeTrees.delete(address)
+          for (const address of treesHere)
+            if (!reachable.has(address)) treesHere.delete(address)
           for (const [folderId, manifestAddress] of vouchedManifests)
             if (!reachable.has(manifestAddress))
               vouchedManifests.delete(folderId)
@@ -225,6 +233,7 @@ export function makeFolderRuntimeContent(scope: FolderRuntimeContextScope) {
           for (const [folderId, manifestAddress] of auditedByFolder)
             if (!reachable.has(manifestAddress))
               auditedByFolder.delete(folderId)
+          for (const listener of reclaimedListeners) listener()
         }),
     })
 
@@ -435,6 +444,7 @@ export function makeFolderRuntimeContent(scope: FolderRuntimeContextScope) {
           digests !== null && (yield* absentHere(digests)).length === 0
         if (!held || Option.isNone(listed)) {
           completeTrees.clear()
+          treesHere.clear()
           vouchedManifests.clear()
           auditedByFolder.clear()
           return null
@@ -587,8 +597,6 @@ export function makeFolderRuntimeContent(scope: FolderRuntimeContextScope) {
       readonly manifestAddress: string
       readonly preferPairId: string | null
     }
-
-    const treesHere = new Set<string>()
 
     const asFolderError = (cause: SpaceFolderError | FolderContentError) =>
       cause instanceof SpaceFolderError ? cause : contentFailure(cause)
@@ -1046,6 +1054,7 @@ export function makeFolderRuntimeContent(scope: FolderRuntimeContextScope) {
       contentGate,
       heldContent,
       contentCollection,
+      onReclaimed,
       folderCopies,
       copyManifestContent,
       manifestBytesHere,

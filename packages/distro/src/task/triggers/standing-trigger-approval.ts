@@ -2,6 +2,15 @@ import { answerApproves } from "#outer/task/authority/request-approval"
 import { TaskGraphAdmissionService } from "#outer/task/composition/task-graph-admission"
 import { AdmitSubmissionContractError } from "#outer/roots/admit-submission-command"
 import { TaskCommandService } from "#outer/task/commands/service"
+import { TaskQueryService } from "#outer/task/queries/service"
+import {
+  admitTaskTriggerSources,
+  scheduleProviderOrUnavailable,
+} from "#outer/task/triggers/trigger-admission"
+import { readSpaceRulesView } from "#outer/spaces/space-rules-read"
+import { LoadedPlugins } from "#outer/plugins/loaded-plugins-service"
+import { RuntimeSchedulerProviderService } from "@outer/services/scheduler"
+import { SqliteGatewayDatabase } from "@outer/gate-adapters/sqlite"
 import { TaskAuthorityRepository } from "#outer/roots/authority-repository"
 import type { RuntimeInteractionRecord } from "#outer/runtime/interaction-repository"
 import { GatewayJsonObjectSchema } from "@outer/gate/contracts/common"
@@ -201,6 +210,57 @@ const admitApprovedAddedTrigger = (interaction: RuntimeInteractionRecord) =>
         message: "The approved trigger could not be read, so it was not added.",
       })
     const { taskId, trigger } = decoded.value
+    const queries = yield* Effect.serviceOption(TaskQueryService)
+    if (Option.isSome(queries)) {
+      const task = yield* queries.value.getTask(taskId)
+      if (
+        Option.isNone(task) ||
+        task.value.settlement?.lifecycle === "terminal"
+      )
+        return Option.some<RequestRefusal>({
+          code: "not_authorized",
+          message:
+            "The Task is no longer open, so the approved trigger was not added.",
+        })
+      const database = yield* Effect.serviceOption(SqliteGatewayDatabase)
+      const loadedPlugins = yield* Effect.serviceOption(LoadedPlugins)
+      if (Option.isSome(database) && Option.isSome(loadedPlugins)) {
+        const rulesView = yield* readSpaceRulesView({
+          database: database.value,
+          spaceId: task.value.identity.spaceId,
+          versionId: null,
+          mainVersionId: undefined,
+        }).pipe(Effect.orElseSucceed(() => null))
+        const scheduler = yield* scheduleProviderOrUnavailable
+        const admitted = yield* admitTaskTriggerSources({
+          triggers: [trigger],
+          task: {
+            standing: task.value.standing === true,
+            lineage: task.value.lineage,
+            ...(task.value.external === undefined
+              ? {}
+              : { external: task.value.external }),
+          },
+          spaceId: task.value.identity.spaceId,
+          personId: task.value.identity.personId,
+          rules: rulesView?.rules ?? null,
+        }).pipe(
+          Effect.provideService(SqliteGatewayDatabase, database.value),
+          Effect.provideService(LoadedPlugins, loadedPlugins.value),
+          Effect.provideService(RuntimeSchedulerProviderService, scheduler),
+          Effect.as(Option.none<RequestRefusal>()),
+          Effect.catchTag("TaskTriggerAdmissionError", (error) =>
+            Effect.succeed(
+              Option.some<RequestRefusal>({
+                code: "not_authorized",
+                message: error.message,
+              }),
+            ),
+          ),
+        )
+        if (Option.isSome(admitted)) return admitted
+      }
+    }
     yield* (yield* TaskCommandService).replaceTriggers({
       taskId,
       change: (current) => [

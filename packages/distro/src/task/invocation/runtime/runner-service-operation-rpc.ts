@@ -143,6 +143,9 @@ function runContextEffect<A, E>(
       Effect.provideService(AttemptSchedulerService, context.attemptScheduler),
       Effect.provide(context.serviceOperationBinding.services),
     ),
+    context.hostOperationSignal
+      ? { signal: context.hostOperationSignal }
+      : undefined,
   )
 }
 
@@ -248,6 +251,9 @@ async function listSpaces(
       withRunnerSpaceProjection(context, (queries) =>
         queries.list(operationContext),
       ),
+      context.hostOperationSignal
+        ? { signal: context.hostOperationSignal }
+        : undefined,
     )
     return paginateSpaces(
       result.spaces.map((space) => ({
@@ -273,16 +279,21 @@ async function getSpace(
   if (!spaceSlug) throw new Error("spaceSlug is required.")
   if (context.spaceProjection) {
     const operationContext = spaceOperationContextForPerson(context.personId)
+    const signalOption = context.hostOperationSignal
+      ? { signal: context.hostOperationSignal }
+      : undefined
     const [space, composition] = await Promise.all([
       Effect.runPromise(
         withRunnerSpaceProjection(context, (queries) =>
           queries.get(operationContext, spaceSlug),
         ),
+        signalOption,
       ),
       Effect.runPromise(
         withRunnerSpaceProjection(context, (queries) =>
           queries.composition(operationContext, spaceSlug),
         ),
+        signalOption,
       ),
     ])
     return { ...space, composition }
@@ -437,6 +448,9 @@ export async function handleRunnerProviderRuntimeOperationRpc(input: {
         Effect.provide(BunPath.layer),
       ),
     )
+    const signalOption = input.context.hostOperationSignal
+      ? { signal: input.context.hostOperationSignal }
+      : undefined
     const stream = await Effect.runPromise(
       host.openProviderStream({
         source,
@@ -452,6 +466,7 @@ export async function handleRunnerProviderRuntimeOperationRpc(input: {
         },
         context: artifactContext,
       }),
+      signalOption,
     )
     let result: GatewayUnknownValue = null
     await Effect.runPromise(
@@ -530,6 +545,7 @@ export async function handleRunnerProviderRuntimeOperationRpc(input: {
         ),
         Stream.runDrain,
       ),
+      signalOption,
     )
     return serviceOperationReplyFromResult({
       requestId: operation.requestId,

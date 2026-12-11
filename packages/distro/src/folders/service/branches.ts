@@ -11,7 +11,7 @@ import type { FolderProviderOpaqueValue } from "@outer/gate/contracts/folder-kin
 import type { OwnerPrincipalRef } from "@outer/gate/contracts/owner-principal"
 import type { TaskPlaceBinding } from "@outer/gate/contracts/place"
 import { SqliteGatewayDatabase } from "@outer/gate-adapters/sqlite"
-import { Duration, Effect, Exit, Option, Ref, Schema } from "effect"
+import { Cause, Duration, Effect, Exit, Option, Ref, Schema } from "effect"
 import { FileSystem } from "effect/FileSystem"
 import { Path } from "effect/Path"
 import {
@@ -353,19 +353,18 @@ export function makeFolderRuntimeBranches(
     }).pipe(
       Effect.timeout(input.within),
       Effect.exit,
-      Effect.tap((outcome) =>
-        Exit.isSuccess(outcome)
-          ? Effect.void
-          : Effect.logInfo(
-              "A version of a Task's branch has not reached this computer yet.",
-              {
-                folderId: input.folderId,
-                versionIds: input.versionIds,
-                cause: outcome.cause,
-              },
-            ),
-      ),
-      Effect.map(Exit.isSuccess),
+      Effect.flatMap((outcome) => {
+        if (Exit.isSuccess(outcome)) return Effect.succeed(true)
+        if (Cause.hasInterruptsOnly(outcome.cause)) return Effect.interrupt
+        return Effect.logInfo(
+          "A version of a Task's branch has not reached this computer yet.",
+          {
+            folderId: input.folderId,
+            versionIds: input.versionIds,
+            cause: outcome.cause,
+          },
+        ).pipe(Effect.as(false))
+      }),
       Effect.withSpan("copy_on_edit.branch_versions_arrive"),
     )
 

@@ -1006,7 +1006,12 @@ export function authorizeOuterPermission(input: {
       ? yield* commandPermission({ commands: patterns, settings })
       : null
     const fullReview = input.review?.full === true
-    const decidedByHarness = metadata.decidedByHarness === true && !fullReview
+    const decidedByHarness =
+      metadata.decidedByHarness === true &&
+      !fullReview &&
+      calledPlace === undefined &&
+      !TOOL_CALL_PERMISSIONS.has(permission) &&
+      permission !== "network"
     const askedText =
       commandDecision === null
         ? patterns.join(", ")

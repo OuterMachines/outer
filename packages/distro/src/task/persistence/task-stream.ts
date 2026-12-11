@@ -1,3 +1,4 @@
+import { ownerPrincipalRefsEqual } from "@outer/gate/contracts/owner-principal"
 import { startsAgain } from "#outer/task/core/starts-again"
 import { awayGivenUpKey, stoppedForAway } from "#outer/task/core/away-stop"
 import { waitsOnTriggers } from "#outer/task/triggers/task-wait"
@@ -431,7 +432,12 @@ function answerBound(input: {
       answeredBy.taskId !== input.record.taskId
     )
   if (input.record.external.reviewer === undefined)
-    return answeredBy === undefined && author.kind === "person"
+    return (
+      answeredBy === undefined &&
+      author.kind === "person" &&
+      input.record.executor?.kind === "person" &&
+      ownerPrincipalRefsEqual(author.person, input.record.executor.person)
+    )
   if (answeredBy === undefined || author.kind !== "runtime") return false
   if (answeredBy.kind === "reviewer")
     return (
@@ -454,13 +460,13 @@ function answerBound(input: {
     input.entry.causes.some(
       (cause) => cause.factId === answeredBy.settlementRef,
     ) &&
-    (input.cited === null ||
-      (input.cited.kind === "read" &&
-        input.cited.entry.kind === TASK_SETTLED &&
-        input.cited.entry.subject === answeredBy.taskId &&
-        (input.cited.body === undefined ||
-          canonicalJson(input.cited.body) ===
-            canonicalJson(input.resultBody ?? null))))
+    input.cited !== null &&
+    input.cited.kind === "read" &&
+    input.cited.entry.kind === TASK_SETTLED &&
+    input.cited.entry.subject === answeredBy.taskId &&
+    (input.cited.body === undefined ||
+      canonicalJson(input.cited.body) ===
+        canonicalJson(input.resultBody ?? null))
   )
 }
 
@@ -595,6 +601,8 @@ function applyTaskEntry(
           : record.updatedAt,
     }
     if (entry.kind === TASK_GOAL_REVISED) {
+      if (record.settlement?.lifecycle === "terminal")
+        return yield* refuse("A terminal Task's goal cannot be revised.")
       const value = yield* Schema.decodeUnknownEffect(TaskGoalRevisedSchema)(
         entry.value,
       ).pipe(
@@ -775,6 +783,28 @@ function applyTaskEntry(
           ),
         ),
       )
+      if (
+        Object.hasOwn(value.changed, "external") ||
+        value.removed.includes("external") ||
+        (record.external?.kind === "request" &&
+          (Object.hasOwn(value.changed, "executor") ||
+            value.removed.includes("executor")))
+      )
+        return yield* refuse(
+          "A Task update cannot mutate or remove external or a request Task's executor.",
+        )
+      const nextTools = value.removed.includes("tools")
+        ? undefined
+        : (value.changed.tools ?? record.tools)
+      if (
+        !keepsAdmittedTools({
+          stored: { tools: record.tools },
+          next: { tools: nextTools },
+        })
+      )
+        return yield* refuse(
+          "A Task update cannot expand a Task's admitted tools.",
+        )
       const next = Struct.omit({ ...touched, ...value.changed }, value.removed)
       const forked =
         value.changed.metadata === undefined

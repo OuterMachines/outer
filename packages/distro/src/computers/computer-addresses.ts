@@ -280,7 +280,17 @@ export function computerAddressListDigest(
 export function computerAddressesDigest(
   addresses: ReadonlyArray<ComputerAddress>,
 ) {
-  return computerAddressListDigest(computerAddressEntries(addresses), null)
+  const certificateSha256 =
+    addresses.find(
+      (address) =>
+        address.advertised &&
+        address.trust === "pinned-certificate" &&
+        address.certificateSha256 !== null,
+    )?.certificateSha256 ?? null
+  return computerAddressListDigest(
+    computerAddressEntries(addresses),
+    certificateSha256,
+  )
 }
 
 export function advertisedAddress(addresses: ReadonlyArray<ComputerAddress>) {

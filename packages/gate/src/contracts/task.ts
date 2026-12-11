@@ -2169,6 +2169,7 @@ export const DEPENDENCY_HAND_IN_COMMAND_PREFIX = "task-dependency-hand-in:"
 
 export const RAISE_TURN_SOURCE = "raise"
 export const PLACE_JOB_SOURCE = "place_job"
+export const HANDLE_NOTIFY_SOURCE = "handle_notify"
 export const PLACES_WAIT_SOURCE = "places.wait"
 export const CARD_RAISED_SOURCE = "card"
 export const CARD_SETTLED_SOURCE = "card:settled"
@@ -2180,6 +2181,7 @@ export const RULES_REFUSED_SOURCE = "rules-refused"
 const AGENT_NOTE_SOURCES: ReadonlySet<string> = new Set([
   RAISE_TURN_SOURCE,
   PLACE_JOB_SOURCE,
+  HANDLE_NOTIFY_SOURCE,
   PLACES_WAIT_SOURCE,
   CARD_RAISED_SOURCE,
   CARD_SETTLED_SOURCE,

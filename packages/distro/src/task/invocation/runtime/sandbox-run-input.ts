@@ -952,11 +952,27 @@ function prepareTaskFolderContext(input: {
       )
     }
     const task = taskOption.value
+    const onDisk = taskPlaceBinding.workspaceIsolationOwner === "folder_owned"
+    const authorizeFolderProvisionUse = (purpose: "read" | "lease") =>
+      Effect.gen(function* () {
+        yield* authorizeProvisionUse({
+          provisionAuthority: yield* AttemptProvisionAuthority,
+          taskId: boundTaskId,
+          purpose,
+        })
+      })
     const parentTaskId = task.place?.parentWorkspace
     if (parentTaskId !== undefined) {
+      if (suppliedContextOnly || !input.taskFolders)
+        return scratchDirectory({
+          taskId: boundTaskId,
+          bindingRevision: task.folderBindings.revision,
+          taskCwd: task.cwd,
+        })
       const parent = yield* taskQueries.value.getTask(parentTaskId)
       if (
         Option.isNone(parent) ||
+        parent.value.identity.spaceId !== task.identity.spaceId ||
         parent.value.settlement?.lifecycle === "terminal" ||
         parent.value.folderBindings.primaryFolderId === null
       )
@@ -965,21 +981,55 @@ function prepareTaskFolderContext(input: {
             `Task ${boundTaskId} runs in the workspace of Task ${parentTaskId} above it, which holds no folder on this computer now.`,
           ),
         )
-      return yield* taskFolderContext({
-        holderTaskId: parentTaskId,
-        taskId: boundTaskId,
-        bindingRevision:
-          folderAuthoritySnapshot?.bindingRevision ??
-          task.folderBindings.revision,
-        primaryFolderId: parent.value.folderBindings.primaryFolderId,
-        bindings: yield* workspaceBindingsOf(
-          parent.value.folderBindings.bindings,
-        ),
-        taskCwd: task.cwd,
-        folderViews: input.folderViews,
-      })
+      const bindingRevision =
+        folderAuthoritySnapshot?.bindingRevision ?? task.folderBindings.revision
+      if (taskRunsIsolatedOnly(task))
+        return yield* noFolderContext({
+          task,
+          bindingRevision,
+          onDisk,
+        })
+      const readOnly = task.place?.readOnly === true
+      const rawParentBindings = yield* workspaceBindingsOf(
+        parent.value.folderBindings.bindings,
+      )
+      const parentBindings = readOnly
+        ? rawParentBindings.map((binding) => ({
+            ...binding,
+            access: "read_only" as const,
+          }))
+        : rawParentBindings
+      if (parentBindings.length > 0) {
+        yield* authorizeFolderProvisionUse("read")
+        yield* authorizeFolderProvisionUse("lease")
+      }
+      return parentBindings.length === 0
+        ? yield* noFolderContext({
+            task,
+            bindingRevision,
+            onDisk,
+          })
+        : onDisk
+          ? yield* taskFolderContext({
+              holderTaskId: parentTaskId,
+              taskId: boundTaskId,
+              bindingRevision,
+              primaryFolderId: parent.value.folderBindings.primaryFolderId,
+              bindings: parentBindings,
+              taskCwd: task.cwd,
+              folderViews: input.folderViews,
+            })
+          : yield* copiedInContext({
+              holderTaskId: parentTaskId,
+              taskId: boundTaskId,
+              bindingRevision,
+              primaryFolderId: parent.value.folderBindings.primaryFolderId,
+              workspaceBindings: parentBindings,
+              taskPlaceBinding,
+              taskCwd: task.cwd,
+              readOnly,
+            })
     }
-    const onDisk = taskPlaceBinding.workspaceIsolationOwner === "folder_owned"
     if (
       folderAuthoritySnapshot === null ||
       suppliedContextOnly ||
@@ -994,14 +1044,6 @@ function prepareTaskFolderContext(input: {
     const activeFolderBindings = frozenAuthority.bindingSet.bindings.filter(
       ({ status }) => status === "active",
     )
-    const authorizeFolderProvisionUse = (purpose: "read" | "lease") =>
-      Effect.gen(function* () {
-        yield* authorizeProvisionUse({
-          provisionAuthority: yield* AttemptProvisionAuthority,
-          taskId: boundTaskId,
-          purpose,
-        })
-      })
     if (activeFolderBindings.length > 0) {
       yield* requireFolderProvisionRead({
         folderAuthority: frozenAuthority,
@@ -1038,8 +1080,10 @@ function prepareTaskFolderContext(input: {
             folderViews: input.folderViews,
           })
         : yield* copiedInContext({
+            holderTaskId: boundTaskId,
             taskId: boundTaskId,
-            frozenAuthority,
+            bindingRevision: frozenAuthority.bindingRevision,
+            primaryFolderId: frozenAuthority.bindingSet.primaryFolderId,
             workspaceBindings,
             taskPlaceBinding,
             taskCwd: task.cwd,
@@ -1346,44 +1390,43 @@ export function taskCopyRescan(input: {
 }
 
 function copiedInContext(input: {
+  readonly holderTaskId: string
   readonly taskId: string
-  readonly frozenAuthority: Effect.Success<
-    ReturnType<typeof decodeAttemptFolderAuthoritySnapshot>
-  >
+  readonly bindingRevision: number
+  readonly primaryFolderId: string | null
   readonly workspaceBindings: ReadonlyArray<WorkspaceTaskFolderBinding>
   readonly taskPlaceBinding: Schema.Schema.Type<typeof TaskPlaceBindingSchema>
   readonly taskCwd: string | undefined
   readonly readOnly: boolean
 }) {
   return Effect.gen(function* () {
-    const frozenAuthority = input.frozenAuthority
     const runtime = yield* SpaceFolderRuntimeService
     const owner = yield* (yield* TaskQueryService).getTaskOwnerBinding(
-      input.taskId,
+      input.holderTaskId,
     )
     if (owner === null)
       return yield* Effect.fail(
         new Error(
-          `Folder workspace Task ${input.taskId} has no root Task tenancy owner.`,
+          `Folder workspace Task ${input.holderTaskId} has no root Task tenancy owner.`,
         ),
       )
     const links = yield* runtime.taskFolderLinks(owner.ownerPrincipal, {
-      taskId: input.taskId,
-      primaryFolderId: frozenAuthority.bindingSet.primaryFolderId,
+      taskId: input.holderTaskId,
+      primaryFolderId: input.primaryFolderId,
       bindings: input.workspaceBindings,
       copiedIn: true,
     })
     const primary = links.find(
-      (link) => link.folderId === frozenAuthority.bindingSet.primaryFolderId,
+      (link) => link.folderId === input.primaryFolderId,
     )
     if (primary === undefined)
       return yield* Effect.fail(
         new Error(
-          `Folder workspace Task ${input.taskId} has no primary Folder copied into its place.`,
+          `Folder workspace Task ${input.holderTaskId} has no primary Folder copied into its place.`,
         ),
       )
     const copies = yield* placeCopiesOf({
-      taskId: input.taskId,
+      taskId: input.holderTaskId,
       ownerPrincipal: owner.ownerPrincipal,
       links,
       readOnly: input.readOnly,
@@ -1397,7 +1440,7 @@ function copiedInContext(input: {
         Effect.gen(function* () {
           const targetPath = spaceFolderMountTargetPath(copy.link.folderId)
           const logicalInputs = yield* runtime.copyIntoPlace({
-            taskId: input.taskId,
+            taskId: input.holderTaskId,
             folderId: copy.link.folderId,
             folder: copy.folder,
             logicalTarget: targetPath,
@@ -1434,7 +1477,7 @@ function copiedInContext(input: {
       executionDirectory: yield* decodeSandboxFolderExecutionDirectory({
         kind: "folder_workspace",
         taskRef: { kind: "task", taskId: input.taskId },
-        bindingRevision: frozenAuthority.bindingRevision,
+        bindingRevision: input.bindingRevision,
         primaryFolderId: primary.folderId,
         cwd: taskExecutionCwd(
           spaceFolderMountTargetPath(primary.folderId),

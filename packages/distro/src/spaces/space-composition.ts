@@ -816,6 +816,11 @@ function facetId(capability: SpaceCompositionCapability): string | null {
         capabilityField(capability, "imageServiceId") ??
         capabilityField(capability, "id")
       )
+    case "classifier_service":
+      return (
+        capabilityField(capability, "classifierServiceId") ??
+        capabilityField(capability, "id")
+      )
     case "managed_mcp_server":
       return (
         capabilityField(capability, "serverId") ??

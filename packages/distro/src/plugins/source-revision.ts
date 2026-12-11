@@ -187,11 +187,9 @@ export const activeGatewayPluginRuntimeSourcesRevisionServiceLayer =
       )
       return yield* makeRevisionService({
         currentNumber: Ref.get(revision),
-        advance: Effect.gen(function* () {
-          const previous = yield* Ref.get(revision)
+        advance: Ref.modify(revision, (previous) => {
           const current = nextRevision(previous)
-          yield* Ref.set(revision, current)
-          return { previous, current }
+          return [{ previous, current }, current]
         }),
       })
     }),

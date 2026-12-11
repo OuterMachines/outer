@@ -10,6 +10,7 @@ import {
   purgePluginAccounts,
   removeKeychainTokens,
 } from "#outer/plugins/plugin-accounts"
+import { isOwnedPluginSettingSecret } from "#outer/plugins/plugin-secret-settings"
 import {
   outerRuntimeRoots,
   pluginStoragePaths,
@@ -69,7 +70,10 @@ export function purgePersonPluginSettings(input: {
     yield* removeKeychainTokens({
       personId: input.personId,
       names: Object.values(options).flatMap((value) =>
-        isSecretRef(value) ? [value.secret] : [],
+        isSecretRef(value) &&
+        isOwnedPluginSettingSecret(input.pluginId, value.secret)
+          ? [value.secret]
+          : [],
       ),
     })
     yield* updateAccountSettings({

@@ -1276,15 +1276,21 @@ export const makePasswordVault = Effect.gen(function* () {
           )
       }).pipe(
         Effect.onExit((exit) =>
-          Effect.flatMap(Clock.currentTimeMillis, (at) =>
-            Effect.logInfo("A saved secret was opened from the vault.", {
+          Effect.flatMap(Clock.currentTimeMillis, (at) => {
+            const totalMs = at - startedAt
+            const outcome = exit._tag === "Success" ? "opened" : "refused"
+            const log =
+              outcome === "opened" && totalMs < 1_000
+                ? Effect.logDebug
+                : Effect.logInfo
+            return log("A saved secret was opened from the vault.", {
               code: "vault_secret_opened",
               spaceId: input.spaceId,
-              outcome: exit._tag === "Success" ? "opened" : "refused",
-              totalMs: at - startedAt,
+              outcome,
+              totalMs,
               phases: phases.join(", "),
-            }),
-          ),
+            })
+          }),
         ),
       )
     })

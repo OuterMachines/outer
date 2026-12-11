@@ -24,7 +24,7 @@ import { resolveOuterRuntimeRoots } from "#outer/runtime/storage-roots"
 
 const DEFAULT_RING_SIZE = 512
 const DEFAULT_FILE_MAX_BYTES = 1024 * 1024
-const DEFAULT_TOTAL_MAX_BYTES = 100 * 1024 * 1024
+const DEFAULT_TOTAL_MAX_BYTES = 10 * 1024 * 1024
 const FLUSH_DELAY = "5 seconds"
 const TELEMETRY_FILE_PREFIX = "telemetry"
 const TELEMETRY_FILE_NAME = /^telemetry-(\d+)\.jsonl$/u

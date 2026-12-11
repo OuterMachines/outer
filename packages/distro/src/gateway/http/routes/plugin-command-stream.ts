@@ -31,6 +31,7 @@ import { resolveCommandSpace } from "#outer/runtime/services/command-runtime-con
 import { defaultRootFor } from "#outer/spaces/default-root"
 import { outerUserSpaces } from "#outer/database/space-ownership-schema"
 import { TaskPlaces } from "#outer/execution-host/task-places"
+import { HandleService } from "#outer/handles/service"
 import { LocalComputerIdentity } from "#outer/computers/local-computer-identity"
 import type {
   PluginCommandInput,
@@ -460,6 +461,77 @@ function openPluginCommandStream(context: GatewayRouteContext) {
           ...notes.map((note) => `${note}.`),
         ].join("\n"),
       )
+    }
+    const handlesService = yield* Effect.serviceOption(HandleService)
+    if (Option.isSome(handlesService)) {
+      const gatewayCommand = yield* handlesService.value.gatewayCommandInfo({
+        personId,
+        command,
+      })
+      if (Option.isSome(gatewayCommand)) {
+        if (
+          !named &&
+          verb !== undefined &&
+          gatewayCommand.value.list === verb
+        ) {
+          const owned = yield* ownedSpaces(personId)
+          const listed = yield* Effect.forEach(
+            owned,
+            (space) =>
+              handlesService.value
+                .runGatewayHandleCommand({
+                  personId,
+                  spaceId: space.id,
+                  command,
+                  argv: words,
+                })
+                .pipe(
+                  Effect.map((result) => ({ space, result })),
+                  Effect.orElseSucceed(() => ({
+                    space,
+                    result: Option.none(),
+                  })),
+                ),
+            { concurrency: 4 },
+          )
+          const blocks = listed.flatMap(({ space, result }) => {
+            if (Option.isNone(result) || !result.value.handled) return []
+            const text = result.value.output.trim()
+            if (text.length === 0) return []
+            return [`${space.name} (--space ${space.slug})\n${text}`]
+          })
+          const exitCode = Math.max(
+            0,
+            ...listed.map(({ result }) =>
+              Option.isSome(result) ? result.value.exitCode : 0,
+            ),
+          )
+          return yield* finish(
+            exitCode,
+            blocks.length === 0
+              ? `outer ${command} ${words.join(" ")} listed nothing in any of your Spaces.`
+              : blocks.join("\n\n"),
+          )
+        }
+        const answered = yield* handlesService.value
+          .runGatewayHandleCommand({
+            personId,
+            spaceId,
+            command,
+            argv: words,
+          })
+          .pipe(
+            Effect.orElseSucceed(() =>
+              Option.some({
+                handled: true,
+                exitCode: 1,
+                output: `outer ${command} ${words.join(" ")} failed.`,
+              }),
+            ),
+          )
+        if (Option.isSome(answered) && answered.value.handled)
+          return yield* finish(answered.value.exitCode, answered.value.output)
+      }
     }
     const found = (yield* declaredCommands(personId, spaceId)).find(
       (entry) => entry.declared.command === command,

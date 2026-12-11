@@ -20,9 +20,11 @@ import { SqliteGatewayDatabase } from "@outer/gate-adapters/sqlite"
 import { nodeStreamingHashLayer } from "@outer/services/streaming-hash"
 import { and, eq } from "drizzle-orm"
 import {
+  Cause,
   Context,
   Deferred,
   Effect,
+  Exit,
   Layer,
   Option,
   PubSub,
@@ -41,6 +43,7 @@ import {
   outerSpaceFolderVersions,
 } from "#outer/database/space-folder-schema"
 import { outerUserSpaces } from "#outer/database/space-ownership-schema"
+import { validatePluginArtifact } from "#outer/plugins/artifact-validator"
 import { ProductDistributionService } from "#outer/distribution/product-distribution"
 import { LocalComputerIdentity } from "#outer/computers/local-computer-identity"
 import { managedPluginDenial } from "@outer/gate/contracts/managed-policy"
@@ -665,30 +668,44 @@ const makeLoadedPlugins = Effect.gen(function* () {
           ),
         )
       const partial = `${target}.partial-${yield* crypto.randomUUIDv4}`
-      yield* runtime.materializeVersion({
-        spaceId: folder.spaceId,
-        version,
-        target: partial,
-      })
-      yield* sealEditedPlugin(partial).pipe(
-        Effect.flatMap((sealed) =>
-          sealed === null ? Effect.void : writeSealedPlugin(partial, sealed),
-        ),
-        Effect.tapError(() =>
-          removeSealedTree(partial).pipe(
-            Effect.provide(platform),
-            Effect.ignore,
-          ),
+      let moved = false
+      yield* Effect.gen(function* () {
+        yield* runtime.materializeVersion({
+          spaceId: folder.spaceId,
+          version,
+          target: partial,
+        })
+        const sealed = yield* sealEditedPlugin(partial)
+        if (sealed !== null) yield* writeSealedPlugin(partial, sealed)
+        const artifact = yield* readPluginArtifact({
+          artifactRoot: partial,
+        }).pipe(Effect.provide(platform))
+        yield* validatePluginArtifact(artifact, { builtIn: false }).pipe(
+          Effect.provide(platform),
+        )
+        yield* fileSystem.makeDirectory(path.dirname(target), {
+          recursive: true,
+        })
+        const renamed = yield* fileSystem
+          .rename(partial, target)
+          .pipe(Effect.result)
+        if (renamed._tag === "Success") {
+          moved = true
+          return
+        }
+        if (!(yield* fileSystem.exists(target))) {
+          yield* Effect.fail(renamed.failure)
+        }
+      }).pipe(
+        Effect.onExit((exit) =>
+          moved && Exit.isSuccess(exit)
+            ? Effect.void
+            : removeSealedTree(partial).pipe(
+                Effect.provide(platform),
+                Effect.ignore,
+              ),
         ),
       )
-      yield* fileSystem.makeDirectory(path.dirname(target), { recursive: true })
-      yield* fileSystem
-        .rename(partial, target)
-        .pipe(
-          Effect.catch(() =>
-            removeSealedTree(partial).pipe(Effect.provide(platform)),
-          ),
-        )
       return yield* Effect.void
     })
 
@@ -1202,7 +1219,9 @@ const makeLoadedPlugins = Effect.gen(function* () {
       }),
     ).pipe(
       Effect.catchCause((cause) =>
-        Effect.logWarning("plugin.copies_unchecked_after_start", { cause }),
+        Cause.hasInterruptsOnly(cause)
+          ? Effect.interrupt
+          : Effect.logWarning("plugin.copies_unchecked_after_start", { cause }),
       ),
     ),
     loadScope,
@@ -1241,11 +1260,25 @@ const makeLoadedPlugins = Effect.gen(function* () {
         liveTask = Option.some(probe)
       }),
     readCopyFile: (input) =>
-      input.root.startsWith(`${copiesRoot}${path.sep}`)
-        ? fileSystem
-            .readFileString(path.join(input.root, input.path))
-            .pipe(Effect.orElseSucceed(() => null))
-        : Effect.succeed(null),
+      Effect.gen(function* () {
+        if (
+          path.isAbsolute(input.path) ||
+          input.path.split(/[\\/]/u).includes("..")
+        )
+          return null
+        const realCopies = yield* fileSystem.realPath(copiesRoot)
+        const realRoot = yield* fileSystem.realPath(input.root)
+        if (!realRoot.startsWith(`${realCopies}${path.sep}`)) return null
+        const candidate = path.resolve(realRoot, input.path)
+        if (!candidate.startsWith(`${realRoot}${path.sep}`)) return null
+        const isSymlink = Option.isSome(
+          yield* fileSystem.readLink(candidate).pipe(Effect.option),
+        )
+        if (isSymlink) return null
+        const realTarget = yield* fileSystem.realPath(candidate)
+        if (!realTarget.startsWith(`${realRoot}${path.sep}`)) return null
+        return yield* fileSystem.readFileString(realTarget)
+      }).pipe(Effect.orElseSucceed(() => null)),
     copyChanged: (root) =>
       verified.has(root)
         ? unchangedCopy(root).pipe(

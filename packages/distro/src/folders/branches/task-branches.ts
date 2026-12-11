@@ -642,7 +642,18 @@ const makeTaskBranches = Effect.gen(function* () {
             paths: asked.paths,
             message: `The changes clash with ${branchSaid(target)} at ${asked.paths.join(", ")}, so nothing arrived there. Pull to bring that branch into your working copy, settle the clash there and merge again.`,
           })
-        if (asked.kind === "arrived")
+        if (asked.kind === "arrived") {
+          if (told.length > 0)
+            yield* stored(
+              recordStartedFrom({
+                copyId: input.copy.copyId,
+                startedFrom: from,
+              }),
+            ).pipe(
+              Effect.mapError(
+                asRefused("Where the working copy starts was not recorded."),
+              ),
+            )
           return {
             kind: "arrived" as const,
             taskId: target.taskId,
@@ -651,6 +662,7 @@ const makeTaskBranches = Effect.gen(function* () {
             changed: asked.changed,
             told,
           }
+        }
         if (asked.kind !== "moved_on")
           return yield* refuse(
             "unsupported",

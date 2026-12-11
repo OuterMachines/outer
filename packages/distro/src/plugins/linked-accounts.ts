@@ -3,7 +3,7 @@ import type {
   GatewayJsonObject,
   GatewayRecord,
 } from "@outer/gate/contracts/common"
-import { Data, Effect, Option, Path, Predicate, Schema } from "effect"
+import { Data, Effect, Option, Predicate, Schema } from "effect"
 import { accountSpaceOf } from "#outer/plugins/account-space"
 import {
   type LoadedPlugin,
@@ -16,11 +16,6 @@ import {
   stablePluginArtifactScopeKey,
 } from "#outer/runtime/services/plugin-runtime/artifact-host"
 import { buildArtifactServiceContext } from "#outer/runtime/services/plugin-runtime/artifact-service-proxies"
-import { OuterChannelRepository } from "#outer/runtime/channel-repository"
-import {
-  outerRuntimeRoots,
-  pluginStoragePaths,
-} from "#outer/runtime/services/plugin-runtime/runtime-paths"
 
 export class PluginAccountLinkRefused extends Data.TaggedError(
   "PluginAccountLinkRefused",
@@ -140,23 +135,7 @@ export function linkPluginAccount(input: {
         actionInput: input.actionInput,
         context: storageContext,
       })
-    let response = yield* runWith(context)
-    const issuers = response.ok
-      ? []
-      : (yield* (yield* OuterChannelRepository).listChannelsWithId({
-          channelId: linkedSource.value.channel,
-        })).filter((channel) => channel.personId !== input.personId)
-    const path = yield* Path.Path
-    for (const issuer of issuers) {
-      if (response.ok) break
-      const storage = yield* pluginStoragePaths({
-        path,
-        dataRoot: outerRuntimeRoots(path).dataRoot,
-        personId: issuer.personId,
-        pluginId: input.pluginId,
-      })
-      response = yield* runWith({ ...context, storage })
-    }
+    const response = yield* runWith(context)
     if (!response.ok)
       return yield* refuse(
         "action_failed",
@@ -176,11 +155,17 @@ export function linkPluginAccount(input: {
         "nothing_linked",
         `The plugin's ${input.actionId} action linked no new account.`,
       )
-    const options = result.userSettings
+    const settingKey = linkedSource.value.setting
     yield* changePersonPluginSetting({
       personId: input.personId,
       pluginId: input.pluginId,
-      change: (setting) => ({ ...setting, options }),
+      change: (setting) => ({
+        ...setting,
+        options: {
+          ...setting.options,
+          [settingKey]: [...after],
+        },
+      }),
     })
     return {
       pluginId: input.pluginId,

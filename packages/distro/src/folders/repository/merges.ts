@@ -15,7 +15,7 @@ import {
   type SpaceFolderId,
 } from "@outer/gate/contracts/space-folders"
 import { SqliteGatewayDatabase } from "@outer/gate-adapters/sqlite"
-import { and, asc, eq, inArray } from "drizzle-orm"
+import { and, asc, eq, inArray, ne } from "drizzle-orm"
 import { Effect, Option } from "effect"
 import {
   outerFolderCommitOperationItems,
@@ -811,9 +811,21 @@ export function makeRepositoryMerges(scope: RepositoryFoldersScope) {
               ),
             )
           }
+          const existing = parseCommitOperation(row)
+          if (
+            existing.status === "cleanup_pending" ||
+            existing.status === "completed"
+          ) {
+            return yield* Effect.fail(
+              failure(
+                "settlement_commit_failed",
+                "Folder commit operation has already finalized.",
+              ),
+            )
+          }
           const now = new Date().toISOString()
           const operation = decodeFolderCommitOperation({
-            ...parseCommitOperation(row),
+            ...existing,
             status: "finalizing",
             updatedAt: now,
           })
@@ -833,7 +845,13 @@ export function makeRepositoryMerges(scope: RepositoryFoldersScope) {
                 .update(outerFolderCommitOperationItems)
                 .set({ status: "finalizing", updatedAt: now })
                 .where(
-                  eq(outerFolderCommitOperationItems.operationId, operationId),
+                  and(
+                    eq(
+                      outerFolderCommitOperationItems.operationId,
+                      operationId,
+                    ),
+                    ne(outerFolderCommitOperationItems.status, "finalized"),
+                  ),
                 ),
             ],
             { discard: true },

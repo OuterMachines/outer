@@ -10,6 +10,7 @@ import {
 } from "@outer/process-environment/runtime-pack-child"
 import { canonicalJson } from "@outer/utils/canonical-json"
 import {
+  Cause,
   Clock,
   Data,
   Deferred,
@@ -313,10 +314,12 @@ function followRuntimePackSession(input: {
         receiveSessionOutput(session, output.kind, output.payload)
       }
     }).pipe(
-      Effect.catchCause(() =>
-        Effect.sync(() => {
-          session.status = "failed"
-        }),
+      Effect.catchCause((cause) =>
+        Cause.hasInterruptsOnly(cause)
+          ? Effect.interrupt
+          : Effect.sync(() => {
+              session.status = "failed"
+            }),
       ),
       Effect.ensuring(
         Effect.sync(() => {
@@ -941,6 +944,7 @@ export function makeRuntimePackPluginCellBroker(input: {
       retired: boolean
     }
     let commandServer: SharedCommandServer | null = null
+    let pendingSessions = 0
     let closed = false
     const requirePack = (ref: string) => {
       const pack = packByGrantRef.get(ref)
@@ -997,11 +1001,31 @@ export function makeRuntimePackPluginCellBroker(input: {
     ) =>
       redeeming.withPermit(
         Effect.suspend(() => {
-          const known = held.get(heldKey(grantRef, binding))
+          if (closed)
+            return Effect.fail(
+              brokerError("grant_refused", "Runtime-pack broker is closed."),
+            )
+          const key = heldKey(grantRef, binding)
+          const known = held.get(key)
           if (known !== undefined) return Effect.succeed(known)
           return redeem(grantRef, redemptionId, binding).pipe(
-            Effect.tap((launch) =>
-              Effect.sync(() => held.set(heldKey(grantRef, binding), launch)),
+            Effect.flatMap((launch) =>
+              closed
+                ? launch.release.pipe(
+                    Effect.ignore,
+                    Effect.andThen(
+                      Effect.fail(
+                        brokerError(
+                          "grant_refused",
+                          "Runtime-pack broker closed during redemption.",
+                        ),
+                      ),
+                    ),
+                  )
+                : Effect.sync(() => {
+                    held.set(key, launch)
+                    return launch
+                  }),
             ),
           )
         }),
@@ -1253,14 +1277,6 @@ export function makeRuntimePackPluginCellBroker(input: {
       taskPlaceBinding: TaskPlaceBinding | undefined,
     ) =>
       Effect.gen(function* () {
-        if (sessions.size >= maximumSessions) {
-          return yield* Effect.fail(
-            brokerError(
-              "spawn_failed",
-              "Runtime-pack child session limit was reached for this plugin cell.",
-            ),
-          )
-        }
         if (Option.isNone(execServers))
           return yield* Effect.fail(
             brokerError(
@@ -1268,60 +1284,84 @@ export function makeRuntimePackPluginCellBroker(input: {
               "A runtime-pack session runs in this computer's exec server, and this Gateway has none.",
             ),
           )
-        const prepared = yield* prepareLaunch(
-          request,
-          redemptionId,
-          taskPlaceBinding,
-          false,
-        )
-        const scope = yield* Scope.make()
-        const process = yield* execServers.value.open.pipe(
-          Effect.mapError((cause) =>
-            brokerError(
-              "spawn_failed",
-              "This computer's exec server could not start.",
-              cause,
-            ),
-          ),
-          Effect.flatMap((server) =>
-            startRuntimePackChild(prepared.child, server),
-          ),
-          Scope.provide(scope),
-          Effect.onError(() =>
-            Scope.close(scope, Exit.void).pipe(
-              Effect.andThen(prepared.release),
-              Effect.ignore,
-            ),
-          ),
-        )
-        const sessionId = `runtime-pack-session:${crypto.randomUUID()}`
-        const session = yield* followRuntimePackSession({
-          process,
-          scope,
-          release: prepared.release,
-        })
-        const accepted = yield* Effect.sync(() => {
-          if (closed) return false
-          sessions.set(sessionId, session)
+        const reserved = yield* Effect.sync(() => {
+          if (closed || sessions.size + pendingSessions >= maximumSessions)
+            return false
+          pendingSessions += 1
           return true
         })
-        if (!accepted) {
-          yield* stopSession(session)
+        if (!reserved) {
           return yield* Effect.fail(
             brokerError(
-              "grant_refused",
-              "Runtime-pack broker closed during child admission.",
+              closed ? "grant_refused" : "spawn_failed",
+              closed
+                ? "Runtime-pack broker is closed."
+                : "Runtime-pack child session limit was reached for this plugin cell.",
             ),
           )
         }
-        yield* Effect.forkIn(releaseSession(session), sessionScope)
-        return {
-          sessionId,
-          processId: process.processId,
-          ...(Object.keys(prepared.generatedSecrets).length === 0
-            ? {}
-            : { generatedSecrets: prepared.generatedSecrets }),
-        }
+        return yield* Effect.gen(function* () {
+          const prepared = yield* prepareLaunch(
+            request,
+            redemptionId,
+            taskPlaceBinding,
+            false,
+          )
+          const scope = yield* Scope.make()
+          const process = yield* execServers.value.open.pipe(
+            Effect.mapError((cause) =>
+              brokerError(
+                "spawn_failed",
+                "This computer's exec server could not start.",
+                cause,
+              ),
+            ),
+            Effect.flatMap((server) =>
+              startRuntimePackChild(prepared.child, server),
+            ),
+            Scope.provide(scope),
+            Effect.onError(() =>
+              Scope.close(scope, Exit.void).pipe(
+                Effect.andThen(prepared.release),
+                Effect.ignore,
+              ),
+            ),
+          )
+          const sessionId = `runtime-pack-session:${crypto.randomUUID()}`
+          const session = yield* followRuntimePackSession({
+            process,
+            scope,
+            release: prepared.release,
+          })
+          const accepted = yield* Effect.sync(() => {
+            if (closed) return false
+            sessions.set(sessionId, session)
+            return true
+          })
+          if (!accepted) {
+            yield* stopSession(session)
+            return yield* Effect.fail(
+              brokerError(
+                "grant_refused",
+                "Runtime-pack broker closed during child admission.",
+              ),
+            )
+          }
+          yield* Effect.forkIn(releaseSession(session), sessionScope)
+          return {
+            sessionId,
+            processId: process.processId,
+            ...(Object.keys(prepared.generatedSecrets).length === 0
+              ? {}
+              : { generatedSecrets: prepared.generatedSecrets }),
+          }
+        }).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              pendingSessions -= 1
+            }),
+          ),
+        )
       }).pipe(Effect.uninterruptible)
 
     const releaseSession = (session: Session) =>
@@ -1526,9 +1566,6 @@ export function makeRuntimePackPluginCellBroker(input: {
               const request = yield* Schema.decodeUnknownEffect(LocateSchema, {
                 onExcessProperty: "error",
               })(call.request)
-              const known = located.get(request.grantRef)
-              if (known)
-                return { path: known.path, environment: known.environment }
               const pack = yield* requirePack(request.grantRef)
               if (!input.operationLease)
                 return yield* Effect.fail(
@@ -1537,26 +1574,51 @@ export function makeRuntimePackPluginCellBroker(input: {
                     "This runtime-pack lease cannot locate an entrypoint for an Attempt.",
                   ),
                 )
-              const redeemed = yield* input.operationLease
-                .redeem({
-                  grantRef: pack.grantRef,
-                  redemptionId: `plugin-cell:${input.principalFingerprint}:locate:${pack.grantRef}`,
-                  taskPlaceBinding: call.taskPlaceBinding,
-                })
-                .pipe(
-                  Effect.mapError((cause) =>
-                    brokerError("grant_refused", cause.message, cause),
-                  ),
-                )
-              located.set(request.grantRef, {
-                path: redeemed.command,
-                environment: redeemed.environment,
-                release: redeemed.release,
-              })
-              return {
-                path: redeemed.command,
-                environment: redeemed.environment,
-              }
+              const operationLease = input.operationLease
+              const locateKey = heldKey(request.grantRef, call.taskPlaceBinding)
+              return yield* redeeming.withPermit(
+                Effect.gen(function* () {
+                  if (closed)
+                    return yield* Effect.fail(
+                      brokerError(
+                        "grant_refused",
+                        "Runtime-pack broker is closed.",
+                      ),
+                    )
+                  const known = located.get(locateKey)
+                  if (known)
+                    return { path: known.path, environment: known.environment }
+                  const redeemed = yield* operationLease
+                    .redeem({
+                      grantRef: pack.grantRef,
+                      redemptionId: `plugin-cell:${input.principalFingerprint}:locate:${pack.grantRef}`,
+                      taskPlaceBinding: call.taskPlaceBinding,
+                    })
+                    .pipe(
+                      Effect.mapError((cause) =>
+                        brokerError("grant_refused", cause.message, cause),
+                      ),
+                    )
+                  if (closed) {
+                    yield* redeemed.release.pipe(Effect.ignore)
+                    return yield* Effect.fail(
+                      brokerError(
+                        "grant_refused",
+                        "Runtime-pack broker closed during locate.",
+                      ),
+                    )
+                  }
+                  located.set(locateKey, {
+                    path: redeemed.command,
+                    environment: redeemed.environment,
+                    release: redeemed.release,
+                  })
+                  return {
+                    path: redeemed.command,
+                    environment: redeemed.environment,
+                  }
+                }),
+              )
             }
             default:
               return yield* Effect.fail(
@@ -1619,11 +1681,17 @@ export function makeRuntimePackPluginCellBroker(input: {
         Effect.ensuring(Scope.close(sessionScope, Exit.void)),
         Effect.ensuring(Effect.sync(() => sessions.clear())),
         Effect.ensuring(
-          Effect.forEach(
-            [...located.values()],
-            (entry) => entry.release.pipe(Effect.ignore),
-            { discard: true },
-          ).pipe(Effect.ensuring(Effect.sync(() => located.clear()))),
+          redeeming.withPermit(
+            Effect.suspend(() => {
+              const entries = [...located.values()]
+              located.clear()
+              return Effect.forEach(
+                entries,
+                (entry) => entry.release.pipe(Effect.ignore),
+                { discard: true },
+              )
+            }),
+          ),
         ),
         Effect.ensuring(releaseHeld),
       ),

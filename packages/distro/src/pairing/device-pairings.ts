@@ -13,10 +13,13 @@ import {
   type PairingCodeRefusalCode,
 } from "@outer/gate/contracts/device-pairing"
 import { FleetEd25519Verifier } from "@outer/gate/contracts/fleet-fact"
-import { SqliteGatewayDatabase } from "@outer/gate-adapters/sqlite"
+import {
+  SqliteGatewayDatabase,
+  type SqliteGatewayDatabaseService,
+} from "@outer/gate-adapters/sqlite"
 import { canonicalJson } from "@outer/utils/canonical-json"
 import { and, desc, eq, gt, lt, ne, or, sql } from "drizzle-orm"
-import { Clock, Data, Effect, Exit, Option, Schema } from "effect"
+import { Clock, Data, Effect, Exit, Fiber, Option, Schema } from "effect"
 import {
   formatAppPairingCode,
   mintAppPairingCode,
@@ -29,6 +32,20 @@ import { RECORDS_CHANGED_DEVICE_PAIRINGS_SUBJECT } from "@outer/gate/contracts/r
 import * as Crypto from "@outer/utils/crypto"
 
 const RETAINED_AFTER_EXPIRY_MS = 24 * 60 * 60 * 1_000
+
+const expiryFibersByDatabase = new WeakMap<
+  SqliteGatewayDatabaseService,
+  Map<string, Fiber.Fiber<void>>
+>()
+
+function expiryFibersFor(database: SqliteGatewayDatabaseService) {
+  let map = expiryFibersByDatabase.get(database)
+  if (map === undefined) {
+    map = new Map()
+    expiryFibersByDatabase.set(database, map)
+  }
+  return map
+}
 
 const pairingsChanged = (personIds: Iterable<string>) =>
   Effect.forEach(
@@ -179,10 +196,27 @@ export function createDevicePairing(input: {
     ).pipe(
       Effect.tap(() => pairingsChanged([input.personId])),
       Effect.tap(() =>
-        Effect.sleep(DEVICE_PAIRING_LIFETIME_MS + 1_000).pipe(
-          Effect.andThen(pairingsChanged([input.personId])),
-          Effect.forkDetach,
-        ),
+        Effect.gen(function* () {
+          const map = expiryFibersFor(database)
+          const key = `${input.personId}:${input.kind}`
+          const previous = map.get(key)
+          if (previous !== undefined) {
+            map.delete(key)
+            yield* Fiber.interrupt(previous)
+          }
+          const fiber = yield* Effect.sleep(
+            DEVICE_PAIRING_LIFETIME_MS + 1_000,
+          ).pipe(
+            Effect.andThen(pairingsChanged([input.personId])),
+            Effect.ensuring(
+              Effect.sync(() => {
+                if (map.get(key) === fiber) map.delete(key)
+              }),
+            ),
+            Effect.forkDetach,
+          )
+          map.set(key, fiber)
+        }),
       ),
     )
   }).pipe(Effect.orDie)

@@ -7,7 +7,7 @@ import {
   type SqliteGatewayDatabaseService,
 } from "@outer/gate-adapters/sqlite"
 import { eq } from "drizzle-orm"
-import { Clock, Effect } from "effect"
+import { Cause, Clock, Effect } from "effect"
 import { outerPluginAccounts } from "#outer/database/identity-auth-schema"
 import {
   accountSettingsForPerson,
@@ -160,10 +160,12 @@ function settingsFollowReplacedAccounts(personId: string) {
     })
   }).pipe(
     Effect.catchCause((cause) =>
-      Effect.logWarning(
-        "An agent's settings still name an account its twin replaced; its Tasks on this computer sign in with the twin.",
-        { personId, cause },
-      ),
+      Cause.hasInterruptsOnly(cause)
+        ? Effect.interrupt
+        : Effect.logWarning(
+            "An agent's settings still name an account its twin replaced; its Tasks on this computer sign in with the twin.",
+            { personId, cause },
+          ),
     ),
   )
 }

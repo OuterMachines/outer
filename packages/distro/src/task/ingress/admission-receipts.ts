@@ -17,7 +17,7 @@ import {
   type SqliteGatewayDatabaseService,
 } from "@outer/gate-adapters/sqlite"
 import { asc, eq } from "drizzle-orm"
-import { Context, Effect, Layer, Schema } from "effect"
+import { Cause, Context, Effect, Layer, Schema } from "effect"
 import {
   outerAdmissionReceiptBoundaryRefs,
   outerAdmissionReceipts,
@@ -984,10 +984,12 @@ export const drizzleAdmissionReceiptRepositoryLayer = Layer.effect(
             }
           }).pipe(
             Effect.catchCause((cause) =>
-              Effect.logWarning(
-                "An authoring address could not be recorded for the person's other computers.",
-                { placed, cause },
-              ),
+              Cause.hasInterruptsOnly(cause)
+                ? Effect.interrupt
+                : Effect.logWarning(
+                    "An authoring address could not be recorded for the person's other computers.",
+                    { placed, cause },
+                  ),
             ),
           ),
         )

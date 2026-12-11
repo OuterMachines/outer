@@ -239,6 +239,7 @@ const makePersonMembers = Effect.gen(function* () {
         (standing) =>
           standing.until === null &&
           standing.key.keyId === input.key.keyId &&
+          standing.key.publicKeyMultibase === input.key.publicKeyMultibase &&
           canonicalJson(standing.member) === canonicalJson(input.member),
       )
       if (known !== undefined) return Option.none<ContextMemberVoucher>()
@@ -305,7 +306,11 @@ const makePersonMembers = Effect.gen(function* () {
       if (record.member.kind !== "computer") return undefined
       const members = yield* view(owner)
       const standing = currentComputerMember(members, record.member.computerId)
-      if (standing !== undefined && standing.key.keyId === record.key.keyId)
+      if (
+        standing !== undefined &&
+        standing.key.keyId === record.key.keyId &&
+        standing.key.publicKeyMultibase === record.key.publicKeyMultibase
+      )
         return undefined
       if (
         members.standings.some(

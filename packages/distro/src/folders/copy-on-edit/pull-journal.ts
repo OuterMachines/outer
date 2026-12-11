@@ -10,7 +10,7 @@ import {
   taskCopyContent,
   type TaskCopyContent,
 } from "@outer/services/sandbox/task-copy-entry"
-import { Data, Effect, Exit, FileSystem, Path, Schema } from "effect"
+import { Cause, Data, Effect, Exit, FileSystem, Path, Schema } from "effect"
 import {
   decodeEditCopyBase,
   type EditCopy,
@@ -252,10 +252,12 @@ function settleEach(folders: ReadonlyArray<string>) {
       settleJournal(folder).pipe(
         Effect.flatMap((settled) => saidSettled(folder, settled)),
         Effect.catchCause((cause) =>
-          Effect.logWarning(
-            "A Task's copy could not be put back after a pull that stopped part way; Outer tries again when the copy is next opened.",
-            { journal: folder, cause },
-          ),
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.interrupt
+            : Effect.logWarning(
+                "A Task's copy could not be put back after a pull that stopped part way; Outer tries again when the copy is next opened.",
+                { journal: folder, cause },
+              ),
         ),
       ),
     { discard: true },
@@ -489,10 +491,12 @@ export function withUnfinishedPullSettled(input: {
     })
   }).pipe(
     Effect.catchCause((cause) =>
-      Effect.logWarning(
-        "A Task's copy could not be put back after a pull that stopped part way; Outer tries again when the copy is next opened.",
-        { copyId: input.copyId, cause },
-      ).pipe(Effect.as("undone" as const)),
+      Cause.hasInterruptsOnly(cause)
+        ? Effect.interrupt
+        : Effect.logWarning(
+            "A Task's copy could not be put back after a pull that stopped part way; Outer tries again when the copy is next opened.",
+            { copyId: input.copyId, cause },
+          ).pipe(Effect.as("undone" as const)),
     ),
   )
 }

@@ -40,6 +40,10 @@ import {
   RuntimeTranscriptionService,
 } from "@outer/services/transcription"
 import {
+  type RuntimeClassifyResult,
+  RuntimeClassifierService,
+} from "@outer/services/classifier"
+import {
   type RuntimeImageResult,
   RuntimeImageService,
 } from "@outer/services/image"
@@ -378,6 +382,7 @@ export function buildArtifactServiceContext(input: {
           "transcription_service",
         ),
         ...providerCapabilities(input.source.providers, "image_service"),
+        ...providerCapabilities(input.source.providers, "classifier_service"),
       ].flatMap(capabilityCredentialProviderIds),
     ])
     const credentialProfiles =
@@ -625,6 +630,7 @@ type ArtifactProviderCallInput<R = never> = {
     | "workspace"
     | "transcription"
     | "image"
+    | "classifier"
     | "passwordSource"
     | "processor"
     | "evidenceSearchProvider"
@@ -844,7 +850,12 @@ function streamArtifactProvider(input: {
   readonly host: PluginArtifactHostApi
   readonly source: GatewayPluginArtifactRuntimeSource
   readonly scopeKey: string
-  readonly kind: "workspace" | "modelProvider" | "transcription" | "image"
+  readonly kind:
+    | "workspace"
+    | "modelProvider"
+    | "transcription"
+    | "image"
+    | "classifier"
   readonly providerId: string
   readonly operation: string
   readonly serviceInput?: unknown
@@ -1026,7 +1037,7 @@ type ArtifactServiceModelEgressBinding = {
 
 function modelEgressServiceRouteFor(input: {
   readonly source: GatewayPluginArtifactRuntimeSource
-  readonly kind: "transcription" | "image"
+  readonly kind: "transcription" | "image" | "classifier"
   readonly providerId: string
   readonly operation: string
 }) {
@@ -1054,8 +1065,10 @@ function modelEgressServiceRouteFor(input: {
       }),
     ),
     Effect.flatMap((route) => {
-      const expectedOperation = input.kind
-      return route.operation === expectedOperation
+      const expectedOperation =
+        input.kind === "classifier" ? "classification" : input.kind
+      return route.operation === expectedOperation ||
+        (input.kind === "classifier" && route.operation === "completion")
         ? Effect.succeed(route)
         : Effect.fail(
             artifactProviderError({
@@ -1073,7 +1086,7 @@ function artifactServiceModelEgressBinding(input: {
   readonly source: GatewayPluginArtifactRuntimeSource
   readonly personId: string
   readonly spaceId: string
-  readonly kind: "transcription" | "image"
+  readonly kind: "transcription" | "image" | "classifier"
   readonly providerId: string
   readonly operation: string
   readonly modelId?: string | undefined
@@ -1131,7 +1144,7 @@ function callArtifactProviderThroughModelEgress<T>(input: {
   readonly host: PluginArtifactHostApi
   readonly source: GatewayPluginArtifactRuntimeSource
   readonly scopeKey: string
-  readonly kind: "transcription" | "image"
+  readonly kind: "transcription" | "image" | "classifier"
   readonly providerId: string
   readonly operation: string
   readonly serviceInput?: unknown
@@ -1596,6 +1609,89 @@ export function artifactImageRuntime(input: {
                     outputDirectory,
                   ],
                   allowedWritePaths: [outputDirectory],
+                },
+                context,
+                runtimeLogger,
+                egress,
+              },
+            )
+          }),
+        ),
+    })
+  })
+}
+
+export function artifactClassifierRuntime(input: {
+  readonly source: GatewayPluginArtifactRuntimeSource
+  readonly personId: string
+  readonly spaceId: string
+  readonly classifierServiceId: string
+}) {
+  return Effect.gen(function* () {
+    const host = yield* PluginArtifactHost
+    const runtimeLogger = yield* PluginRuntimeLogger
+    const users = yield* OuterUsersRepository
+    const resourceMeter = yield* Effect.serviceOption(ResourceMeterService)
+    const authorizedModelEgress = yield* AuthorizedModelEgressService
+    const scopeKey = pluginArtifactScopeKey({
+      scope: "user",
+      personId: input.personId,
+    })
+    const context = yield* buildArtifactServiceContext({
+      source: input.source,
+      personId: input.personId,
+      spaceId: input.spaceId,
+    })
+    const provider = matchingProviderContribution(input.source, {
+      kind: "classifier",
+      providerId: input.classifierServiceId,
+    })
+    const usesEgress =
+      provider !== undefined && provider.modelEgress !== undefined
+    return RuntimeClassifierService.of({
+      score: (serviceInput) =>
+        Effect.runPromise(
+          Effect.gen(function* () {
+            if (!usesEgress) {
+              return yield* callArtifactProvider<RuntimeClassifyResult>({
+                host,
+                source: input.source,
+                scopeKey,
+                kind: "classifier",
+                providerId: input.classifierServiceId,
+                operation: "score",
+                serviceInput,
+                context,
+                runtimeLogger,
+              })
+            }
+            const egress = yield* artifactServiceModelEgressBinding({
+              source: input.source,
+              personId: input.personId,
+              spaceId: input.spaceId,
+              kind: "classifier",
+              providerId: input.classifierServiceId,
+              operation: "score",
+              modelId: serviceInput.model,
+              users,
+              resourceMeter: Option.getOrUndefined(resourceMeter),
+              authorizedModelEgress,
+            })
+            return yield* callArtifactProviderThroughModelEgress<RuntimeClassifyResult>(
+              {
+                host,
+                source: input.source,
+                scopeKey,
+                kind: "classifier",
+                providerId: input.classifierServiceId,
+                operation: "score",
+                serviceInput,
+                executionBoundary: {
+                  kind: "granted_host_calls",
+                  grantRef: egress.binding.semanticRequestId,
+                  allowedHostCalls: [],
+                  allowedReadPaths: [],
+                  allowedWritePaths: [],
                 },
                 context,
                 runtimeLogger,

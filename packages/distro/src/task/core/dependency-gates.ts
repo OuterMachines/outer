@@ -11,6 +11,7 @@ import {
   keptTaskRow,
   type TaskRowMark,
   taskRowReaderOf,
+  taskRowSeenAt,
   taskRowValueFamily,
 } from "#outer/task/persistence/task-row-generations"
 import { tableReadFamily } from "#outer/database/table-read-cache"
@@ -1036,6 +1037,15 @@ function upstreamByMark(input: {
 }) {
   return Effect.gen(function* () {
     const reader = yield* taskRowReaderOf(input.database)
+    if (reader.kind === "write") {
+      return yield* loadUpstreamTask({
+        database: input.database,
+        taskIds: input.taskIds,
+        readerTaskId: input.readerTaskId,
+        content: false,
+        reads: input.reads,
+      })
+    }
     const key = closedGateKey(input.database, input.readerTaskId)
     const held = openGateUpstream.get(key) ?? new Map<string, HeldUpstream>()
     const upstream = new Map<string, UpstreamTask>()
@@ -1044,7 +1054,11 @@ function upstreamByMark(input: {
     for (const taskId of input.taskIds) {
       const mark = keptTaskRow(input.database, taskId, reader).mark
       const known = held.get(taskId)
+      const visible =
+        reader.kind === "none" ||
+        taskRowSeenAt(input.database, taskId, reader.openedAt)
       if (
+        visible &&
         known !== undefined &&
         known.mark.epoch === mark.epoch &&
         known.mark.generation === mark.generation
@@ -1074,7 +1088,15 @@ function upstreamByMark(input: {
       const facts = loaded.get(taskId)
       const mark = marks.get(taskId)
       if (facts !== undefined) upstream.set(taskId, facts)
-      if (facts === undefined || mark === undefined || !local.has(taskId))
+      const cacheable =
+        reader.kind === "none" ||
+        taskRowSeenAt(input.database, taskId, reader.openedAt)
+      if (
+        facts === undefined ||
+        mark === undefined ||
+        !local.has(taskId) ||
+        !cacheable
+      )
         next.delete(taskId)
       else next.set(taskId, { mark, facts })
     }

@@ -57,6 +57,7 @@ import {
   AppSidebarToggleAction,
 } from "#internal/app-sidebar-command"
 import { SettingsOpenAction } from "#internal/settings-command"
+import { FindOpenAction } from "#internal/find-command"
 import {
   OuterClientCommandShortcutsProvider,
   useOuterClientSessionSpaceCatalog,
@@ -270,6 +271,7 @@ export const OuterClientRootSurface: SurfaceDefinition<
     { readonly id: typeof AppSidebarToggleAction.id },
     { readonly id: typeof AppSidebarHideToggleAction.id },
     { readonly id: typeof SettingsOpenAction.id },
+    { readonly id: typeof FindOpenAction.id },
     { readonly id: typeof SetupStateAction.id },
     { readonly id: typeof ProviderConnectionAction.id },
     { readonly id: typeof ProviderSignInAction.id },
@@ -316,6 +318,7 @@ export const OuterClientRootSurface: SurfaceDefinition<
     { id: AppSidebarToggleAction.id },
     { id: AppSidebarHideToggleAction.id },
     { id: SettingsOpenAction.id },
+    { id: FindOpenAction.id },
     { id: SetupStateAction.id },
     { id: ProviderConnectionAction.id },
     { id: ProviderSignInAction.id },

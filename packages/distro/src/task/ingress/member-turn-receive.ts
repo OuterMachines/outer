@@ -131,6 +131,7 @@ function carryUploads(input: {
   readonly payload: Schema.Schema.Type<typeof MemberTurnPayloadSchema>
   readonly sourceComputerId: string
   readonly sourceEntryId: string
+  readonly fromOwnersComputer: boolean
 }) {
   return Effect.gen(function* () {
     const { payload } = input
@@ -159,9 +160,12 @@ function carryUploads(input: {
     if (waiting.length > 0) {
       const messageFiles = yield* MessageFileStore
       const heldHere = new Map<string, number>()
-      for (const upload of waiting) {
-        const held = yield* messageFiles.sizeOf(upload.contentSha256)
-        if (Option.isSome(held)) heldHere.set(upload.contentSha256, held.value)
+      if (input.fromOwnersComputer) {
+        for (const upload of waiting) {
+          const held = yield* messageFiles.sizeOf(upload.contentSha256)
+          if (Option.isSome(held))
+            heldHere.set(upload.contentSha256, held.value)
+        }
       }
       const fetching = waiting.filter(
         (upload) => !heldHere.has(upload.contentSha256),
@@ -368,6 +372,7 @@ export function receiveMemberTurn(input: JournalCommandReceiveInput) {
       payload,
       sourceComputerId: input.sourceComputer.computerId,
       sourceEntryId: input.sourceEntry.entryId,
+      fromOwnersComputer,
     }).pipe(Effect.result)
     if (Result.isFailure(carried)) {
       if (carried.failure instanceof JournalCommandRelayError)

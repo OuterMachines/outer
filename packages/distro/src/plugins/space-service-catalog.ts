@@ -10,7 +10,14 @@ import {
   UsersAuthService,
 } from "@outer/gate"
 import { GatewayJsonObjectSchema } from "@outer/gate/contracts/common"
-import { Effect, Context as EffectContext, Layer, Option, Schema } from "effect"
+import {
+  Cause,
+  Effect,
+  Context as EffectContext,
+  Layer,
+  Option,
+  Schema,
+} from "effect"
 import { FileSystem } from "effect/FileSystem"
 import { Path } from "effect/Path"
 import { ProductDistributionService } from "#outer/distribution/product-distribution"
@@ -360,7 +367,13 @@ function activeConnectionIdsForCurrentUser(
     if (Option.isNone(appsOption)) return new Set<string>()
     const result = yield* appsOption.value
       .listConnections()
-      .pipe(Effect.catchCause(() => Effect.succeed({ connections: [] })))
+      .pipe(
+        Effect.catchCause((cause) =>
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.interrupt
+            : Effect.succeed({ connections: [] }),
+        ),
+      )
     return new Set(
       result.connections.flatMap((connection) =>
         connection.status === "active"

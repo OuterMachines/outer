@@ -15,7 +15,7 @@ import {
   removeTaskCopyEntry,
   writeTaskCopyFile,
 } from "@outer/services/sandbox/task-copy-entry"
-import { Data, Effect, Option, Schema } from "effect"
+import { Cause, Data, Effect, Option, Schema } from "effect"
 import * as Hex from "effect/encoding/Hex"
 import { withSqliteTransaction } from "#outer/database/sqlite-transaction"
 import {
@@ -1084,10 +1084,12 @@ export function makeFolderRuntimeHeld(scope: FolderRuntimeVersionsScope) {
       }),
     ).pipe(
       Effect.catchCause((cause) =>
-        Effect.logWarning(
-          "What a merge landed could not be taken off the Task's branch, so its next merge carries it again beside what is new.",
-          { taskId: landed.taskId, folderId: landed.folderId, cause },
-        ),
+        Cause.hasInterruptsOnly(cause)
+          ? Effect.interrupt
+          : Effect.logWarning(
+              "What a merge landed could not be taken off the Task's branch, so its next merge carries it again beside what is new.",
+              { taskId: landed.taskId, folderId: landed.folderId, cause },
+            ),
       ),
     )
 
@@ -1222,10 +1224,12 @@ export function makeFolderRuntimeHeld(scope: FolderRuntimeVersionsScope) {
       ).pipe(
         Effect.andThen(taskFolders.sweepRetired),
         Effect.catchCause((cause) =>
-          Effect.logWarning(
-            "What a checkout took from a Task's branch stays on this computer's disk until its Task ends.",
-            { taskId: checkout.taskId, cause },
-          ),
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.interrupt
+            : Effect.logWarning(
+                "What a checkout took from a Task's branch stays on this computer's disk until its Task ends.",
+                { taskId: checkout.taskId, cause },
+              ),
         ),
       )
       return { paths: rows.map((row) => row.path), lay, letGo, cleared }

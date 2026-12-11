@@ -21,6 +21,30 @@ import {
 import { TaskQueryService } from "#outer/task/queries/service"
 import type { AccountFolderChange } from "#outer/users/account-folders"
 
+function describeComputerChange(change: AccountComputerChange): string {
+  const parts: Array<string> = []
+  if (change.enabled !== undefined) {
+    parts.push(
+      `${change.enabled ? "enable" : "disable"} public webhook reception on ${change.computerId}`,
+    )
+  }
+  if (change.leadKeepsFiles !== undefined) {
+    parts.push(
+      `${change.leadKeepsFiles ? "keep" : "stop keeping"} lead files on ${change.computerId}`,
+    )
+  }
+  if (change.leadHistoryRevisions !== undefined) {
+    parts.push(
+      change.leadHistoryRevisions === null
+        ? `reset lead history retention to default on ${change.computerId}`
+        : `set lead history retention to ${change.leadHistoryRevisions} revisions on ${change.computerId}`,
+    )
+  }
+  return parts.length > 0
+    ? parts.join(" and ")
+    : `update settings on ${change.computerId}`
+}
+
 function describe(removal: AccountAuthorityRemoval) {
   switch (removal.kind) {
     case "computer":
@@ -133,10 +157,7 @@ export function requestAccountAuthorityChange(input: {
               ...input.removals.map(describe),
               ...input.spaces.map(describeSpace),
               ...(input.folders ?? []).map(describeFolder),
-              ...(input.computers ?? []).map(
-                (change) =>
-                  `${change.enabled ? "enable" : "disable"} public webhook reception on ${change.computerId}`,
-              ),
+              ...(input.computers ?? []).map(describeComputerChange),
             ].join(", ")}. Allow it?`,
             options: [
               { id: "approve", label: "Allow" },

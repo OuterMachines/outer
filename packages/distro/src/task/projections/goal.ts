@@ -3,13 +3,11 @@ import { SqliteTransactionContext } from "#outer/database/sqlite-transaction"
 import { SqliteGatewayDatabase } from "@outer/gate-adapters/sqlite"
 import {
   type TaskGoalRef,
-  type TaskGoalRevision,
   TaskGoalRevisionSchema,
 } from "@outer/gate/contracts/root-goal"
 import { Data, Effect, Option, Schema } from "effect"
 import type { JournalReads } from "#outer/journal/journal-reads"
 import { readTaskGoal } from "#outer/task/persistence/task-goals"
-import { makeWeighedCache } from "#outer/util/weighed-cache"
 
 export class TaskGoalProjectionError extends Data.TaggedError(
   "TaskGoalProjectionError",
@@ -17,37 +15,10 @@ export class TaskGoalProjectionError extends Data.TaggedError(
   readonly message: string
 }> {}
 
-type ProjectedGoal = {
-  readonly goal: TaskGoalRevision
-  readonly goalContent: TaskGoalRevision["goal"]
-}
-
-const GOALS_KEPT = 16_384
-const GOAL_BYTES_KEPT = 8 * 1024 * 1024
-const GOAL_OVERHEAD_BYTES = 256
-
-const keptGoals = makeWeighedCache<string, ProjectedGoal>({
-  entries: GOALS_KEPT,
-  bytes: GOAL_BYTES_KEPT,
-  weigh: ({ goalContent }) =>
-    GOAL_OVERHEAD_BYTES +
-    2 * (goalContent.statement.length + (goalContent.details?.length ?? 0)),
-})
-
-function goalKey(
-  database: typeof SqliteGatewayDatabase.Service,
-  ref: TaskGoalRef,
-) {
-  return `${database.path}\u0000${ref.rootId}\u0000${ref.taskId}\u0000${ref.revisionId}`
-}
-
 export const makeTaskGoalProjection =
   (database: typeof SqliteGatewayDatabase.Service) =>
   (ref: TaskGoalRef, reads?: JournalReads) =>
     Effect.gen(function* () {
-      const key = goalKey(database, ref)
-      const kept = keptGoals.get(key)
-      if (kept !== undefined) return kept
       const held = yield* readTaskGoal({ database, ref, reads }).pipe(
         Effect.mapError(
           (cause) =>
@@ -57,9 +28,7 @@ export const makeTaskGoalProjection =
         ),
       )
       if (Option.isSome(held)) {
-        const projected = { goal: held.value, goalContent: held.value.goal }
-        keptGoals.set(key, projected)
-        return projected
+        return { goal: held.value, goalContent: held.value.goal }
       }
       const transaction = yield* SqliteTransactionContext
       const staged = yield* Effect.serviceOption(TaskGraphMaterialization)

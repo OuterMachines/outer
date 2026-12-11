@@ -89,13 +89,15 @@ export const runtimePackPreparationAuthorityLayer = Layer.effect(
           return yield* holdWhileScoped(input)
         }),
       permits: (input) =>
-        Effect.sync(() =>
-          (grants.get(input.owner.operationId) ?? []).some(
+        Effect.gen(function* () {
+          const now = yield* Clock.currentTimeMillis
+          return (grants.get(input.owner.operationId) ?? []).some(
             (grant) =>
               grant.selectedComputerId === input.selectedComputerId &&
+              grant.preparation.expiresAtEpochMs > now &&
               canonicalJson(grant.owner) === canonicalJson(input.owner),
-          ),
-        ),
+          )
+        }),
     })
   }),
 )

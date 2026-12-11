@@ -41,6 +41,23 @@ private final class VisorNetworkProcesses: @unchecked Sendable {
   }
 }
 
+internal func rotateVisorLogIfOversized(
+  _ url: URL,
+  maxBytes: UInt64 = 8 * 1024 * 1024
+) {
+  let fileManager = FileManager.default
+  guard
+    let attributes = try? fileManager.attributesOfItem(atPath: url.path),
+    let size = (attributes[.size] as? NSNumber)?.uint64Value,
+    size > maxBytes
+  else {
+    return
+  }
+  let rotated = URL(fileURLWithPath: "\(url.path).1")
+  try? fileManager.removeItem(at: rotated)
+  try? fileManager.moveItem(at: url, to: rotated)
+}
+
 private func networkCardRefusal(_ message: String) -> VisorControllerError {
   .refused(.networkModeUnavailable, message, false)
 }
@@ -161,6 +178,7 @@ func visorNetworkCardDevice(
     .write(to: configuration, options: .atomic)
   VisorNetworkProcesses.shared.replace(placeRoot.path, with: nil)
   try? FileManager.default.removeItem(at: ready)
+  rotateVisorLogIfOversized(log)
   if !FileManager.default.fileExists(atPath: log.path) {
     FileManager.default.createFile(
       atPath: log.path, contents: nil, attributes: [.posixPermissions: 0o600])

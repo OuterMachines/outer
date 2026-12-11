@@ -3,8 +3,9 @@ import { spawnBunProcess } from "@outer/process-environment/native"
 import { makeHostProcessEnvironment } from "@outer/process-environment/host"
 import { spawn } from "@outer/process-environment/native"
 
-import { randomBytes } from "node:crypto"
+import { randomBytes, randomUUID } from "node:crypto"
 import { closeSync, openSync } from "node:fs"
+import { rename, unlink, writeFile } from "node:fs/promises"
 import { homedir, userInfo } from "node:os"
 import { probeGatewayLock, readGatewayPointer } from "@outer/gate/substrate"
 import type { GatewayPointerDocument } from "@outer/gate/host"
@@ -341,8 +342,20 @@ export function parseRuntimeExecutableInstallOptions(
     argumentError("--runtime-root must not be empty.")
   }
   if (!serviceLabel) argumentError("--service-label must not be empty.")
+  if (!/^[A-Za-z0-9._-]+$/u.test(serviceLabel) || serviceLabel.includes(".."))
+    argumentError(
+      "--service-label may only contain letters, digits, '.', '_' and '-'.",
+    )
   if (!systemdUnit) argumentError("--systemd-unit must not be empty.")
   if (!systemdUnit.endsWith(".service")) systemdUnit = `${systemdUnit}.service`
+  if (!/^[A-Za-z0-9._-]+$/u.test(systemdUnit) || systemdUnit.includes(".."))
+    argumentError(
+      "--systemd-unit may only contain letters, digits, '.', '_' and '-'.",
+    )
+  if (/[\r\n\0]/u.test(host))
+    argumentError("--host must not contain control characters.")
+  if (runtimeRoot && /[\r\n\0]/u.test(runtimeRoot))
+    argumentError("--runtime-root must not contain control characters.")
   return {
     dryRun,
     host,
@@ -487,22 +500,27 @@ function ensureLifecycleDirectories(paths: LifecyclePaths) {
 }
 
 function writePrivateJson(path: string, value: LifecycleState | TokenRecord) {
-  return Effect.gen(function* () {
-    const fileSystem = yield* FileSystem
-    yield* fileSystem.writeFileString(
-      path,
-      `${JSON.stringify(value, null, 2)}\n`,
-    )
-    yield* fileSystem.chmod(path, 0o600)
-  }).pipe(
-    Effect.mapError((cause) =>
+  const tempPath = `${path}.${randomUUID()}.tmp`
+  return Effect.tryPromise({
+    try: async () => {
+      try {
+        await writeFile(tempPath, `${JSON.stringify(value, null, 2)}\n`, {
+          mode: 0o600,
+          flag: "wx",
+        })
+        await rename(tempPath, path)
+      } catch (error) {
+        await unlink(tempPath).catch(() => undefined)
+        throw error
+      }
+    },
+    catch: (cause) =>
       lifecycleError(
         "public_filesystem_failed",
         `Could not write private lifecycle file ${path}.`,
         cause,
       ),
-    ),
-  )
+  })
 }
 
 function readJson(path: string) {
@@ -599,14 +617,32 @@ function ensurePassphrase(paths: LifecyclePaths) {
     if (process.env.OUTER_SECRET_STORE_WRAP_PASSPHRASE_FILE?.trim()) {
       return process.env.OUTER_SECRET_STORE_WRAP_PASSPHRASE_FILE.trim()
     }
-    const fileSystem = yield* FileSystem
-    if (!(yield* fileSystem.exists(paths.passphraseFile))) {
-      yield* fileSystem.writeFileString(
-        paths.passphraseFile,
-        `${randomToken("outer_wrap")}\n`,
-      )
-      yield* fileSystem.chmod(paths.passphraseFile, 0o600)
-    }
+    yield* Effect.tryPromise({
+      try: async () => {
+        try {
+          await writeFile(
+            paths.passphraseFile,
+            `${randomToken("outer_wrap")}\n`,
+            { mode: 0o600, flag: "wx" },
+          )
+        } catch (error) {
+          if (
+            typeof error === "object" &&
+            error !== null &&
+            "code" in error &&
+            error.code === "EEXIST"
+          )
+            return
+          throw error
+        }
+      },
+      catch: (cause) =>
+        lifecycleError(
+          "public_filesystem_failed",
+          `Could not create secret store passphrase file ${paths.passphraseFile}.`,
+          cause,
+        ),
+    })
     return paths.passphraseFile
   })
 }
@@ -752,7 +788,9 @@ function gatewayEnvironment(input: {
         "gateway.sqlite",
       ),
       OUTER_LAUNCH_SOURCE: "runtime-executable",
+      OUTER_LOG_DIR: path.dirname(input.paths.logFile),
       OUTER_LOG_STREAM_REF: input.paths.logFile,
+      ...(process.env.LOG_LEVEL ? { LOG_LEVEL: process.env.LOG_LEVEL } : {}),
       [GATEWAY_START_FAILURE_FILE_ENV]: input.paths.startFailureFile,
       OUTER_PROCESS_NAME: "Outer Gateway",
       OUTER_RUNTIME_ROOT: input.paths.runtimeRoot,
@@ -1437,9 +1475,11 @@ function stopGateway(argv: ReadonlyArray<string>) {
         ),
       )
     }
+    const shutdownToken =
+      (yield* readShutdownToken(owned)) ?? (yield* readShutdownToken(paths))
     const answer = yield* requestShutdown({
       url: pointer.url,
-      shutdownToken: yield* readShutdownToken(paths),
+      shutdownToken,
       restart,
     })
     if (answer === "absent") {
@@ -1513,9 +1553,19 @@ function xmlEscape(value: string) {
     .replaceAll("'", "&apos;")
 }
 
+function rejectServiceControlChars(name: string, value: string) {
+  if (/[\r\n\0]/u.test(value))
+    throw new Error(`${name} must not contain control characters.`)
+}
+
 function systemdQuote(value: string) {
-  if (/^[A-Za-z0-9_/:=.,@%+-]+$/.test(value)) return value
-  return `'${value.replaceAll("'", "'\\''")}'`
+  rejectServiceControlChars("systemd argument", value)
+  const escaped = value
+    .replaceAll("\\", "\\\\")
+    .replaceAll('"', '\\"')
+    .replaceAll("%", "%%")
+  if (/^[A-Za-z0-9_/:=.,@+-]+$/u.test(value)) return escaped
+  return `"${escaped}"`
 }
 
 export function renderRuntimeExecutableService(input: {
@@ -1581,8 +1631,13 @@ ${values}
 </plist>
 `
   }
-  const escapeEnvironment = (value: string) =>
-    value.replaceAll("\\", "\\\\").replaceAll('"', '\\"')
+  const escapeEnvironment = (value: string) => {
+    rejectServiceControlChars("systemd environment value", value)
+    return value
+      .replaceAll("\\", "\\\\")
+      .replaceAll('"', '\\"')
+      .replaceAll("%", "%%")
+  }
   return `[Unit]
 Description=Outer Gateway
 After=network-online.target

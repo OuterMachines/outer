@@ -172,22 +172,24 @@ export const placeDriverRegistryLayer = Layer.effect(
         Effect.asVoid,
       )
     const admissionOf = (pluginId: string) =>
-      Effect.suspend(() => {
-        const known = admissions.get(pluginId)
-        return known !== undefined
-          ? Effect.succeed(Option.some(known))
-          : Stream.fromPubSub(admittedAgain).pipe(
-              Stream.filter((admitted) => admitted === pluginId),
-              Stream.runHead,
-              Effect.timeoutOption(ADMISSION_WAIT),
-              Effect.map(() => Option.fromNullishOr(admissions.get(pluginId))),
-            )
-      })
+      Effect.scoped(
+        Effect.gen(function* () {
+          const subscription = yield* PubSub.subscribe(admittedAgain)
+          const known = admissions.get(pluginId)
+          if (known !== undefined) return Option.some(known)
+          yield* Stream.fromSubscription(subscription).pipe(
+            Stream.filter((admitted) => admitted === pluginId),
+            Stream.runHead,
+            Effect.timeoutOption(ADMISSION_WAIT),
+          )
+          return Option.fromNullishOr(admissions.get(pluginId))
+        }),
+      )
     const held = yield* Ref.make<ReadonlyMap<string, HeldDriver>>(new Map())
     const coreDrivers = yield* Ref.make<
       ReadonlyArray<ExecutionEnvironmentHostBrokerDriver>
     >([])
-    const retiring: Array<HeldDriver> = []
+    const retiring = new Set<HeldDriver>()
     const lock = yield* Semaphore.make(1)
     const computerId = Option.isSome(localComputer)
       ? localComputer.value.current().pipe(
@@ -328,23 +330,28 @@ export const placeDriverRegistryLayer = Layer.effect(
         }
         const open = (clientScope: Scope.Scope) =>
           Effect.gen(function* () {
-            const adapter = yield* openPluginHostAdapter({
-              key: pluginHostKey({ target, artifactFingerprint: fingerprint }),
-              pluginId,
-              placement: pluginHostPlacement({
-                distribution,
+            const adapter = yield* Effect.acquireRelease(
+              openPluginHostAdapter({
+                key: pluginHostKey({
+                  target,
+                  artifactFingerprint: fingerprint,
+                }),
                 pluginId,
-                artifactFingerprint: fingerprint,
-                target,
+                placement: pluginHostPlacement({
+                  distribution,
+                  pluginId,
+                  artifactFingerprint: fingerprint,
+                  target,
+                }),
+                adapter: {
+                  kind: "place-driver",
+                  modulePath: path.resolve(read.rootPath, declaration.module),
+                  exportName: declaration.exportName,
+                  opening,
+                },
               }),
-              adapter: {
-                kind: "place-driver",
-                modulePath: path.resolve(read.rootPath, declaration.module),
-                exportName: declaration.exportName,
-                opening,
-              },
-            })
-            yield* Scope.addFinalizer(clientScope, adapter.close)
+              (opened) => opened.close,
+            ).pipe(Scope.provide(clientScope))
             return yield* openPlaceDriverClient({
               providerId: declaration.providerId,
               adapter,
@@ -544,7 +551,11 @@ export const placeDriverRegistryLayer = Layer.effect(
             yield* opened.success.ended
             yield* Ref.set(current, Option.none())
             yield* Ref.set(endedAt, yield* Clock.currentTimeMillis)
-            admissions.delete(pluginId)
+            if (
+              (yield* Ref.get(held)).get(declaration.providerId)?.scope ===
+              scope
+            )
+              admissions.delete(pluginId)
             yield* Scope.close(clientScope, Exit.void)
             if (yield* gatewayIsStopping) break
             yield* Effect.logWarning(
@@ -583,14 +594,24 @@ export const placeDriverRegistryLayer = Layer.effect(
           declaration,
           client,
           restarted: (after) =>
-            Stream.fromPubSub(replaced).pipe(
-              Stream.filter((next) => next !== after),
-              Stream.runHead,
-              Effect.raceFirst(
-                Deferred.await(down).pipe(
-                  Effect.as(Option.none<PlaceDriverClient>()),
-                ),
-              ),
+            Effect.scoped(
+              Effect.gen(function* () {
+                const subscription = yield* PubSub.subscribe(replaced)
+                const now = yield* Ref.get(current)
+                if (Option.isSome(now) && now.value.client !== after)
+                  return Option.some(now.value.client)
+                if (yield* Deferred.isDone(down))
+                  return Option.none<PlaceDriverClient>()
+                return yield* Stream.fromSubscription(subscription).pipe(
+                  Stream.filter((next) => next !== after),
+                  Stream.runHead,
+                  Effect.raceFirst(
+                    Deferred.await(down).pipe(
+                      Effect.as(Option.none<PlaceDriverClient>()),
+                    ),
+                  ),
+                )
+              }),
             ),
           leaving: (recoveryHandle) =>
             Deferred.await(leavingOf(recoveryHandle)),
@@ -761,6 +782,7 @@ export const placeDriverRegistryLayer = Layer.effect(
         const active = yield* activeDrivers
         const previous = yield* Ref.get(held)
         const next = new Map<string, HeldDriver>()
+        const toRetire: Array<HeldDriver> = []
         for (const entry of active) {
           const providerId = entry.declaration.providerId
           const key = canonicalJson([
@@ -786,7 +808,7 @@ export const placeDriverRegistryLayer = Layer.effect(
             if (before !== undefined) next.set(providerId, before)
             continue
           }
-          if (before !== undefined) retiring.push(before)
+          if (before !== undefined) toRetire.push(before)
           next.set(providerId, {
             key,
             pluginId: entry.artifact.pluginId,
@@ -800,7 +822,7 @@ export const placeDriverRegistryLayer = Layer.effect(
           })
         }
         for (const [providerId, before] of previous)
-          if (!next.has(providerId)) retiring.push(before)
+          if (!next.has(providerId)) toRetire.push(before)
         yield* Ref.set(held, next)
         if (
           previous.size !== next.size ||
@@ -809,7 +831,8 @@ export const placeDriverRegistryLayer = Layer.effect(
           )
         )
           yield* PubSub.publish(loadedChanged, undefined)
-        for (const old of retiring.splice(0))
+        for (const old of toRetire) {
+          retiring.add(old)
           yield* old.retire.pipe(
             Effect.tap((live) =>
               Effect.logInfo(
@@ -838,8 +861,10 @@ export const placeDriverRegistryLayer = Layer.effect(
                 providerId: old.driver.providerId,
               }),
             ),
+            Effect.ensuring(Effect.sync(() => retiring.delete(old))),
             Effect.forkIn(layerScope),
           )
+        }
       }).pipe(
         Effect.provide(services),
         Effect.catchCause((cause) =>
@@ -851,7 +876,9 @@ export const placeDriverRegistryLayer = Layer.effect(
     const closeForStop = Effect.gen(function* () {
       const startedAt = yield* Clock.currentTimeMillis
       const closing = yield* Ref.getAndSet(held, new Map())
-      const drivers = [...closing.values(), ...retiring.splice(0)]
+      const retiringNow = [...retiring]
+      retiring.clear()
+      const drivers = [...closing.values(), ...retiringNow]
       if (drivers.length === 0) return
       const how =
         (yield* Ref.get(yield* LocalPlacesStopping)) === "quit"

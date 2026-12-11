@@ -30,7 +30,9 @@ import type {
 } from "@outer/services/sandbox"
 import type { RuntimeTranscriptionService } from "@outer/services/transcription"
 import type { RuntimeImageService } from "@outer/services/image"
+import type { RuntimeClassifierService } from "@outer/services/classifier"
 import type { Layer } from "effect"
+import type { HandleDeclaration } from "@outer/gate/contracts/handles"
 import type { PluginCommandDeclaration } from "@outer/gate/contracts/place-server"
 import type {
   AuthoringValue,
@@ -223,6 +225,17 @@ export type PluginProviderServiceCapability =
       }>
       defaultModel?: string
     } & PluginProviderCapabilityLifecycle)
+  | (PluginProviderCapabilityBase<"classifier_service"> & {
+      classifierServiceId: string
+      serviceId?: string
+      displayName?: string | null
+      description?: string | null
+      models?: ReadonlyArray<{
+        readonly modelId: string
+        readonly displayName: string
+      }>
+      defaultModel?: string
+    } & PluginProviderCapabilityLifecycle)
   | (PluginProviderCapabilityBase<"password_source"> & {
       passwordSourceId: string
       serviceId?: string
@@ -270,7 +283,7 @@ export type PluginManagedRuntimeProviderCapability =
       serves?: "task"
       describes?: ReadonlyArray<string>
       wake?: string
-      handles?: { argument: string; list?: string }
+      handles?: HandleDeclaration
       commands?: ReadonlyArray<PluginCommandDeclaration>
     } & PluginProviderCapabilityLifecycle)
   | (PluginProviderCapabilityBase<"managed_app"> & {
@@ -457,6 +470,7 @@ export type PluginUserServiceRuntimeContract =
   | RuntimeExecutionSurfaceService
   | RuntimeTranscriptionService
   | RuntimeImageService
+  | RuntimeClassifierService
   | WorkspaceProviderService
   | PlaceProvider
   | PlaceProviderOpsService

@@ -5,6 +5,7 @@ import {
   type PointerMenuItem,
   PointerMenu,
 } from "#components/popup-menu/popup-menu"
+import { rememberDecodedMediaImage } from "#internal/media-preload-cache"
 import * as stylex from "@stylexjs/stylex"
 import {
   type MouseEvent,
@@ -182,7 +183,20 @@ function LinkCardBody({
         {image === undefined ? (
           <LinkGlobe />
         ) : (
-          <img {...stylex.props(s0.image)} src={image} alt="" />
+          <img
+            {...stylex.props(s0.image)}
+            src={image}
+            alt=""
+            decoding="async"
+            onLoad={(event) => {
+              const element = event.currentTarget
+              rememberDecodedMediaImage(
+                image,
+                element.naturalWidth || undefined,
+                element.naturalHeight || undefined,
+              )
+            }}
+          />
         )}
       </div>
       <div {...stylex.props(s0.footer)}>

@@ -84,16 +84,56 @@ function cloneFailure(message: string, cause?: unknown) {
   })
 }
 
+const MAX_SYMLINK_DEPTH = 40
+
+function isInsideRoot(root: string, candidate: string, path: Path.Path) {
+  return candidate === root || candidate.startsWith(`${root}${path.sep}`)
+}
+
 function linkEscapesRoot(input: {
+  readonly realSourceRoot: string
   readonly relativeParent: string
   readonly target: string
+  readonly fileSystem: FileSystem
   readonly path: Path.Path
-}) {
-  if (input.path.isAbsolute(input.target)) return true
-  const resolved = input.path.normalize(
-    input.path.join(input.relativeParent, input.target),
-  )
-  return resolved === ".." || resolved.startsWith(`..${input.path.sep}`)
+}): Effect.Effect<boolean> {
+  return Effect.gen(function* () {
+    const { realSourceRoot, fileSystem, path } = input
+    if (path.isAbsolute(input.target)) return true
+    const lexical = path.normalize(
+      path.join(input.relativeParent, input.target),
+    )
+    if (lexical === ".." || lexical.startsWith(`..${path.sep}`)) return true
+    const initialDir =
+      input.relativeParent === "." || input.relativeParent === ""
+        ? realSourceRoot
+        : path.join(realSourceRoot, input.relativeParent)
+    let current = initialDir
+    const queue = input.target.split(/[\\/]+/u)
+    let depth = 0
+    while (queue.length > 0) {
+      const segment = queue.shift()!
+      if (segment === "" || segment === ".") continue
+      if (segment === "..") {
+        current = path.dirname(current)
+        if (!isInsideRoot(realSourceRoot, current, path)) return true
+        continue
+      }
+      const next = path.join(current, segment)
+      if (!isInsideRoot(realSourceRoot, next, path)) return true
+      const linked = yield* fileSystem.readLink(next).pipe(Effect.option)
+      if (linked._tag === "Some") {
+        depth += 1
+        if (depth > MAX_SYMLINK_DEPTH) return true
+        if (path.isAbsolute(linked.value)) return true
+        const nextParts = linked.value.split(/[\\/]+/u)
+        queue.unshift(...nextParts)
+        continue
+      }
+      current = next
+    }
+    return !isInsideRoot(realSourceRoot, current, path)
+  })
 }
 
 function invalidCloneRequest(cause: unknown) {
@@ -107,6 +147,13 @@ function inspectWorkspaceSource(
   return Effect.gen(function* () {
     const fileSystem = yield* FileSystem
     const path = yield* Path.Path
+    const realSourceRoot = yield* fileSystem
+      .realPath(sourcePath)
+      .pipe(
+        Effect.mapError((cause) =>
+          cloneFailure("Workspace source root could not be resolved.", cause),
+        ),
+      )
     const inspectEntry = (
       source: string,
       relative: string,
@@ -116,17 +163,19 @@ function inspectWorkspaceSource(
         Effect.flatMap(
           (linkTarget): Effect.Effect<InspectedCloneEntry, SpaceFolderError> =>
             linkTarget._tag === "Some"
-              ? Effect.succeed({
-                  source,
-                  relative,
-                  kind: linkEscapesRoot({
-                    relativeParent: path.dirname(relative),
-                    target: linkTarget.value,
-                    path,
-                  })
-                    ? "escaping_link"
-                    : "link",
-                })
+              ? linkEscapesRoot({
+                  realSourceRoot,
+                  relativeParent: path.dirname(relative),
+                  target: linkTarget.value,
+                  fileSystem,
+                  path,
+                }).pipe(
+                  Effect.map((escapes) => ({
+                    source,
+                    relative,
+                    kind: escapes ? "escaping_link" : "link",
+                  })),
+                )
               : fileSystem.stat(source).pipe(
                   Effect.mapError((cause) =>
                     cloneFailure(
@@ -238,11 +287,7 @@ function cloneInspectedSource(
         : path.join(request.stagingFolder, crypto.randomUUID()),
     ),
     Effect.flatMap((stagingPath) =>
-      cloneThroughStaging(request, stagingPath, backend).pipe(
-        Effect.onInterrupt(() =>
-          removeSealedTree(stagingPath).pipe(Effect.ignore),
-        ),
-      ),
+      cloneThroughStaging(request, stagingPath, backend),
     ),
   )
 }
@@ -263,117 +308,131 @@ function cloneThroughStaging(
       return yield* Effect.fail(
         cloneFailure("Workspace clone destination already exists."),
       )
-    const result: WorkspaceClonePrimitiveResult = backend
-      ? yield* backend
-          .cloneDirectory({ sourcePath: request.sourcePath, stagingPath })
-          .pipe(
+    let claimed = false
+    return yield* Effect.gen(function* () {
+      claimed = true
+      const result: WorkspaceClonePrimitiveResult = backend
+        ? yield* backend
+            .cloneDirectory({ sourcePath: request.sourcePath, stagingPath })
+            .pipe(
+              Effect.tapError(() =>
+                removeSealedTree(stagingPath).pipe(Effect.ignore),
+              ),
+            )
+        : yield* cloneTree(
+            request.sourcePath,
+            stagingPath,
+            request.leaveOut,
+            request.folderEntries,
+            request.readOnlyLinks === true ? "link" : "copy",
+          ).pipe(
+            Effect.map(
+              (copied): WorkspaceClonePrimitiveResult =>
+                copied === "copied"
+                  ? {
+                      strategy: "byte_copy",
+                      fallbackReason: "copy_on_write_unavailable",
+                    }
+                  : copied === "linked"
+                    ? {
+                        strategy: "hard_link",
+                        fallbackReason: "copy_on_write_unavailable",
+                      }
+                    : {
+                        strategy:
+                          process.platform === "darwin"
+                            ? "clonefile"
+                            : "reflink",
+                        fallbackReason: null,
+                      },
+            ),
             Effect.tapError(() =>
               removeSealedTree(stagingPath).pipe(Effect.ignore),
             ),
+            Effect.mapError((cause) =>
+              cloneFailure("Workspace could not be cloned.", cause),
+            ),
+            Effect.withSpan("workspace_clone.clone"),
           )
-      : yield* cloneTree(
-          request.sourcePath,
-          stagingPath,
-          request.leaveOut,
-          request.folderEntries,
-          request.readOnlyLinks === true ? "link" : "copy",
-        ).pipe(
-          Effect.map(
-            (copied): WorkspaceClonePrimitiveResult =>
-              copied === "copied"
-                ? {
-                    strategy: "byte_copy",
-                    fallbackReason: "copy_on_write_unavailable",
-                  }
-                : copied === "linked"
-                  ? {
-                      strategy: "hard_link",
-                      fallbackReason: "copy_on_write_unavailable",
-                    }
-                  : {
-                      strategy:
-                        process.platform === "darwin" ? "clonefile" : "reflink",
-                      fallbackReason: null,
-                    },
-          ),
+      const executionOwner =
+        request.executionOwner ??
+        (typeof process.getuid === "function" &&
+        typeof process.getgid === "function"
+          ? { uid: process.getuid(), gid: process.getgid() }
+          : null)
+      const currentOwner =
+        typeof process.getuid === "function" &&
+        typeof process.getgid === "function"
+          ? { uid: process.getuid(), gid: process.getgid() }
+          : null
+      if (
+        executionOwner &&
+        (currentOwner === null ||
+          currentOwner.uid !== executionOwner.uid ||
+          currentOwner.gid !== executionOwner.gid)
+      ) {
+        const normalizeOwnership = (
+          target: string,
+        ): Effect.Effect<void, SpaceFolderError> =>
+          Effect.gen(function* () {
+            if (
+              (yield* fileSystem.readLink(target).pipe(Effect.option))._tag ===
+              "Some"
+            ) {
+              return
+            }
+            const info = yield* fileSystem.stat(target)
+            if (info.type === "Directory") {
+              for (const name of yield* fileSystem.readDirectory(target)) {
+                yield* normalizeOwnership(path.join(target, name))
+              }
+            }
+            yield* fileSystem.chown(
+              target,
+              executionOwner.uid,
+              executionOwner.gid,
+            )
+          }).pipe(
+            Effect.mapError((cause) =>
+              cause instanceof SpaceFolderError
+                ? cause
+                : cloneFailure(
+                    "Workspace clone ownership could not be normalized to the execution principal.",
+                    cause,
+                  ),
+            ),
+          )
+        yield* normalizeOwnership(stagingPath).pipe(
           Effect.tapError(() =>
             removeSealedTree(stagingPath).pipe(Effect.ignore),
           ),
-          Effect.mapError((cause) =>
-            cloneFailure("Workspace could not be cloned.", cause),
-          ),
-          Effect.withSpan("workspace_clone.clone"),
         )
-    const executionOwner =
-      request.executionOwner ??
-      (typeof process.getuid === "function" &&
-      typeof process.getgid === "function"
-        ? { uid: process.getuid(), gid: process.getgid() }
-        : null)
-    const currentOwner =
-      typeof process.getuid === "function" &&
-      typeof process.getgid === "function"
-        ? { uid: process.getuid(), gid: process.getgid() }
-        : null
-    if (
-      executionOwner &&
-      (currentOwner === null ||
-        currentOwner.uid !== executionOwner.uid ||
-        currentOwner.gid !== executionOwner.gid)
-    ) {
-      const normalizeOwnership = (
-        target: string,
-      ): Effect.Effect<void, SpaceFolderError> =>
-        Effect.gen(function* () {
-          if (
-            (yield* fileSystem.readLink(target).pipe(Effect.option))._tag ===
-            "Some"
-          ) {
-            return
-          }
-          const info = yield* fileSystem.stat(target)
-          if (info.type === "Directory") {
-            for (const name of yield* fileSystem.readDirectory(target)) {
-              yield* normalizeOwnership(path.join(target, name))
-            }
-          }
-          yield* fileSystem.chown(
-            target,
-            executionOwner.uid,
-            executionOwner.gid,
-          )
-        }).pipe(
-          Effect.mapError((cause) =>
-            cause instanceof SpaceFolderError
-              ? cause
-              : cloneFailure(
-                  "Workspace clone ownership could not be normalized to the execution principal.",
-                  cause,
-                ),
-          ),
+      }
+      if (request.staged === true) return result
+      if (yield* fileSystem.exists(request.targetPath)) {
+        yield* removeSealedTree(stagingPath)
+        return yield* Effect.fail(
+          cloneFailure("Workspace clone destination already exists."),
         )
-      yield* normalizeOwnership(stagingPath).pipe(
+      }
+      yield* moveIntoPlace(stagingPath, request.targetPath).pipe(
         Effect.tapError(() =>
           removeSealedTree(stagingPath).pipe(Effect.ignore),
         ),
-      )
-    }
-    if (request.staged === true) return result
-    if (yield* fileSystem.exists(request.targetPath)) {
-      yield* removeSealedTree(stagingPath)
-      return yield* Effect.fail(
-        cloneFailure("Workspace clone destination already exists."),
-      )
-    }
-    yield* moveIntoPlace(stagingPath, request.targetPath).pipe(
-      Effect.tapError(() => removeSealedTree(stagingPath).pipe(Effect.ignore)),
-      Effect.mapError((cause) =>
-        cloneFailure(
-          "Workspace clone could not be atomically published.",
-          cause,
+        Effect.mapError((cause) =>
+          cloneFailure(
+            "Workspace clone could not be atomically published.",
+            cause,
+          ),
         ),
+      )
+      return result
+    }).pipe(
+      Effect.onInterrupt(() =>
+        claimed
+          ? removeSealedTree(stagingPath).pipe(Effect.ignore)
+          : Effect.void,
       ),
     )
-    return result
   })
 }

@@ -248,16 +248,26 @@ export const styles = stylex.create({
   thumbnail: {
     display: "block",
     width: "auto",
-    maxWidth: 300,
+    maxWidth: "min(300px, 100%)",
     height: "auto",
     maxHeight: 220,
     borderRadius: 24,
     backgroundColor: t.borderBase,
+    transitionProperty: "opacity",
+    transitionDuration: "140ms",
   },
-  thumbnailLoading: {
+  thumbnailSized: (width: number, aspectRatio: string) => ({
+    width,
+    aspectRatio,
+    objectFit: "cover",
+  }),
+  thumbnailUnsized: {
     width: 240,
-    maxWidth: "100%",
     aspectRatio: "4 / 3",
+    objectFit: "contain",
+  },
+  thumbnailPending: {
+    opacity: 0.72,
   },
   gallery: {
     display: "grid",

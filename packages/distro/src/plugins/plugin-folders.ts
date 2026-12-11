@@ -26,6 +26,7 @@ import { spaceStanders, spaceStanding } from "#outer/spaces/space-standing"
 import { readRulesSpace } from "#outer/spaces/space-rules-read"
 import { eq, inArray } from "drizzle-orm"
 import {
+  Cause,
   Clock,
   Data,
   Effect,
@@ -591,10 +592,12 @@ function announceSpacePluginsChanged(space: {
     )
   }).pipe(
     Effect.catchCause((cause) =>
-      Effect.logWarning(
-        "A Space's plugins changed but the change was not announced; its pages show it on their next read.",
-        cause,
-      ),
+      Cause.hasInterruptsOnly(cause)
+        ? Effect.interrupt
+        : Effect.logWarning(
+            "A Space's plugins changed but the change was not announced; its pages show it on their next read.",
+            cause,
+          ),
     ),
   )
 }
@@ -606,6 +609,10 @@ export function changeSpacePins(input: {
 }) {
   return Effect.gen(function* () {
     const person = personRef(input.personId)
+    const space = yield* spaceAdministeredBy({
+      person,
+      spaceId: input.spaceId,
+    })
     const store = yield* SpaceRulesStore
     const initial = yield* store.current(input.spaceId)
     yield* placePluginCopies({
@@ -667,10 +674,6 @@ export function changeSpacePins(input: {
           }),
         { discard: true },
       )
-      const space = yield* spaceAdministeredBy({
-        person,
-        spaceId: input.spaceId,
-      })
       const committed = yield* (yield* SpaceRulesService).commit({
         personId: input.personId,
         spaceId: input.spaceId,
@@ -827,11 +830,13 @@ export const retireUninstalledPlugin = (pluginId: string) =>
             .retirePlugin({ pluginId })
             .pipe(
               Effect.catchCause((cause) =>
-                Effect.logWarning(
-                  "An uninstalled plugin's processes could not be stopped; they stop when the Gateway restarts.",
-                  { pluginId },
-                  cause,
-                ),
+                Cause.hasInterruptsOnly(cause)
+                  ? Effect.interrupt
+                  : Effect.logWarning(
+                      "An uninstalled plugin's processes could not be stopped; they stop when the Gateway restarts.",
+                      { pluginId },
+                      cause,
+                    ),
               ),
             ),
       }),

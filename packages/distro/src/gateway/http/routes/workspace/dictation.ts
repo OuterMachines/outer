@@ -5,7 +5,8 @@ import {
   TranscriptionService,
   UsersAuthService,
 } from "@outer/gate"
-import { Effect, Predicate } from "effect"
+import { ByteSize, Effect, Predicate } from "effect"
+import { HttpIncomingMessage } from "effect/http"
 import {
   dictationSelection,
   listDictationServices,
@@ -39,12 +40,19 @@ function headerString(
   return Predicate.isString(value) && value.trim() ? value.trim() : undefined
 }
 
+const MAX_DICTATION_AUDIO_BYTES = 25 * 1024 * 1024
+
 function readRawTranscriptionInput(
   context: GatewayRouteContext,
   personId: string,
 ) {
   return Effect.gen(function* () {
-    const buffer = yield* context.request.arrayBuffer
+    const buffer = yield* context.request.arrayBuffer.pipe(
+      Effect.provideService(
+        HttpIncomingMessage.MaxBodySize,
+        ByteSize.bytes(MAX_DICTATION_AUDIO_BYTES),
+      ),
+    )
     const headers = context.request.headers
     const mimeType =
       headerString(headers, "x-outer-mime-type") ??

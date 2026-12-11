@@ -346,11 +346,11 @@ type RunnerProtocolWriteListener = (cause?: Error) => void
 type RunnerProtocolWriteTarget = {
   readonly write: (payload: Uint8Array) => boolean
   readonly once: (
-    event: "drain" | "error",
+    event: "drain" | "error" | "close",
     listener: RunnerProtocolWriteListener,
   ) => void
   readonly off: (
-    event: "drain" | "error",
+    event: "drain" | "error" | "close",
     listener: RunnerProtocolWriteListener,
   ) => void
 }
@@ -364,6 +364,7 @@ function writeEncodedEnvelope(
     const cleanup = () => {
       output.off("drain", onDrain)
       output.off("error", onError)
+      output.off("close", onClose)
     }
     const onDrain = () => {
       cleanup()
@@ -373,8 +374,13 @@ function writeEncodedEnvelope(
       cleanup()
       reject(cause ?? new Error("Runner protocol write failed."))
     }
+    const onClose = () => {
+      cleanup()
+      reject(new Error("Runner protocol output closed."))
+    }
     output.once("drain", onDrain)
     output.once("error", onError)
+    output.once("close", onClose)
     if (
       output.write(
         encodeFrame(
@@ -555,8 +561,10 @@ export async function withRunnerToolProgramHostResolutionBarrier(
 export async function drainRunnerToolProgramHostResolutionBarrier(
   barrier: RunnerToolProgramHostResolutionBarrier,
 ): Promise<void> {
-  while (barrier.pending.size > 0) await Promise.all(barrier.pending)
-  if (barrier.failure !== null) throw barrier.failure
+  while (barrier.pending.size > 0) await Promise.allSettled(barrier.pending)
+  const failure = barrier.failure
+  barrier.failure = null
+  if (failure !== null) throw failure
 }
 
 const idleSignal = new AbortController().signal
@@ -1927,7 +1935,16 @@ export class RunnerTransportService extends EffectContext.Service<
                 pending.reject(new Error("Runner channel is shutting down."))
               }
               pendingRequests.clear()
-              for (const binding of turns.values()) binding.dispatcher.close()
+              for (const pending of pendingPacks.values()) {
+                pending.reject(new Error("Runner channel is shutting down."))
+              }
+              pendingPacks.clear()
+              for (const binding of turns.values()) {
+                binding.dispatcher.close()
+                await Effect.runPromise(binding.workspaceFiles.release).catch(
+                  () => undefined,
+                )
+              }
               for (const entry of await Effect.runPromise(
                 Queue.clear(resolutionQueue),
               ))

@@ -41,6 +41,7 @@ import {
 } from "#outer/network-options/served-ports"
 import { RuntimeSecretStoreService } from "@outer/services/secret-store"
 import {
+  Cause,
   Clock,
   Config,
   Context,
@@ -468,10 +469,12 @@ const announce = Effect.gen(function* () {
   )
 }).pipe(
   Effect.catchCause((cause) =>
-    Effect.logWarning(
-      "A network option changed but the change was not announced; the Computers page shows it on its next read.",
-      cause,
-    ),
+    Cause.hasInterruptsOnly(cause)
+      ? Effect.interrupt
+      : Effect.logWarning(
+          "A network option changed but the change was not announced; the Computers page shows it on its next read.",
+          cause,
+        ),
   ),
 )
 
@@ -530,10 +533,12 @@ const writeAnswer = (runtime: OptionRuntime, live: Live | null) =>
     yield* fs.rename(`${file}.partial`, file)
   }).pipe(
     Effect.catchCause((cause) =>
-      Effect.logWarning(
-        "A network option's state could not be written for the hosted computer's setup channel.",
-        cause,
-      ),
+      Cause.hasInterruptsOnly(cause)
+        ? Effect.interrupt
+        : Effect.logWarning(
+            "A network option's state could not be written for the hosted computer's setup channel.",
+            cause,
+          ),
     ),
   )
 
@@ -559,10 +564,12 @@ const takeCredential = (runtime: OptionRuntime) =>
     return held === null ? null : Redacted.value(held)
   }).pipe(
     Effect.catchCause((cause) =>
-      Effect.logWarning(
-        "A network option's first-start credential could not be read or removed, so the option starts without it.",
-        cause,
-      ).pipe(Effect.as(null)),
+      Cause.hasInterruptsOnly(cause)
+        ? Effect.interrupt
+        : Effect.logWarning(
+            "A network option's first-start credential could not be read or removed, so the option starts without it.",
+            cause,
+          ).pipe(Effect.as(null)),
     ),
   )
 
@@ -960,13 +967,15 @@ const superviseOption = (
         Effect.map(Option.some),
         Effect.raceFirst(woken.pipe(Effect.as(Option.none<SessionEnd>()))),
         Effect.catchCause((cause) =>
-          Effect.succeed(
-            Option.some<SessionEnd>({
-              reason: messageFromUnknown(cause),
-              opened: false,
-              reachedReady: false,
-            }),
-          ),
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.interrupt
+            : Effect.succeed(
+                Option.some<SessionEnd>({
+                  reason: messageFromUnknown(cause),
+                  opened: false,
+                  reachedReady: false,
+                }),
+              ),
         ),
       )
       if (Option.isNone(ended)) {
@@ -1073,10 +1082,12 @@ const refreshAccountWants = (input: {
     if (changed) yield* announce
   }).pipe(
     Effect.catchCause((cause) =>
-      Effect.logWarning(
-        "Whether the person wants this computer's network options on every computer was not read; it is read again on the next change to their account.",
-        cause,
-      ),
+      Cause.hasInterruptsOnly(cause)
+        ? Effect.interrupt
+        : Effect.logWarning(
+            "Whether the person wants this computer's network options on every computer was not read; it is read again on the next change to their account.",
+            cause,
+          ),
     ),
   )
 
@@ -1180,10 +1191,12 @@ export const startNetworkOptions = Effect.gen(function* () {
     )
 }).pipe(
   Effect.catchCause((cause) =>
-    Effect.logError(
-      "This computer's network options could not start; it is reached only on this computer until the Gateway starts again.",
-      cause,
-    ),
+    Cause.hasInterruptsOnly(cause)
+      ? Effect.interrupt
+      : Effect.logError(
+          "This computer's network options could not start; it is reached only on this computer until the Gateway starts again.",
+          cause,
+        ),
   ),
 )
 

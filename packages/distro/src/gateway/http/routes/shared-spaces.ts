@@ -58,7 +58,6 @@ import { eq } from "drizzle-orm"
 import {
   Deferred,
   Effect,
-  Fiber,
   Option,
   Predicate,
   Result,
@@ -538,7 +537,7 @@ function roomSocketHandler(context: GatewayRouteInput) {
       },
     })
 
-    const connection = yield* Effect.raceAll([
+    yield* Effect.raceAll([
       runSocketRaw(upgraded.socket, (raw) => {
         const text = Predicate.isString(raw)
           ? raw
@@ -594,12 +593,7 @@ function roomSocketHandler(context: GatewayRouteInput) {
           Deferred.await(ended),
         ])
       }),
-    ]).pipe(
-      Effect.ensuring(Effect.sync(() => bridge.unregister())),
-      Effect.forkDetach,
-    )
-
-    yield* Fiber.join(connection)
+    ]).pipe(Effect.ensuring(Effect.sync(() => bridge.unregister())))
     return HttpServerResponse.empty(
       socketUpgradeResponse({
         acceptedSubprotocol: presented.acceptedSubprotocol,

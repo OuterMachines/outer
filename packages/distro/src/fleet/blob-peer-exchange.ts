@@ -93,12 +93,16 @@ const makeFleetBlobPeerExchange = Effect.gen(function* () {
     current: {
       readonly target: { readonly computerId: string }
       readonly peerComputerId: string
+      readonly person: { readonly contextIdentityId: string }
     },
   ) =>
     Effect.gen(function* () {
       if (
         entry.kind !== personCommandRequestedKind.kind ||
-        entry.writtenBy.computer.computerId !== current.target.computerId
+        entry.writtenBy.computer.computerId !== current.target.computerId ||
+        entry.writtenBy.owner.kind !== "context_identity" ||
+        entry.writtenBy.owner.contextIdentityId !==
+          current.person.contextIdentityId
       )
         return Option.none<ReadonlySet<string>>()
       const command = yield* loadOutboxCommand(database, entry.subject)
@@ -111,10 +115,14 @@ const makeFleetBlobPeerExchange = Effect.gen(function* () {
       const payload = yield* Schema.decodeUnknownEffect(
         MemberTurnPayloadSchema,
       )(command.payload)
+      if (payload.person.contextIdentityId !== current.person.contextIdentityId)
+        return Option.none<ReadonlySet<string>>()
       const holder = yield* memberTurnHolder(payload).pipe(
         Effect.provide(memberTurns),
+        Effect.option,
       )
-      return holder.computerId === current.peerComputerId
+      return Option.isSome(holder) &&
+        holder.value.computerId === current.peerComputerId
         ? Option.some<ReadonlySet<string>>(
             new Set(
               payload.turn.submission.parts.flatMap((part) =>
@@ -131,12 +139,16 @@ const makeFleetBlobPeerExchange = Effect.gen(function* () {
     current: {
       readonly target: { readonly computerId: string }
       readonly peerComputerId: string
+      readonly person: { readonly contextIdentityId: string }
     },
   ) =>
     Effect.gen(function* () {
       if (
         entry.kind !== commandRequestedKind.kind ||
-        entry.writtenBy.computer.computerId !== current.target.computerId
+        entry.writtenBy.computer.computerId !== current.target.computerId ||
+        entry.writtenBy.owner.kind !== "context_identity" ||
+        entry.writtenBy.owner.contextIdentityId !==
+          current.person.contextIdentityId
       )
         return Option.none<ReadonlySet<string>>()
       const requested = yield* Schema.decodeUnknownEffect(

@@ -294,6 +294,16 @@ const ownedConnectionPoolLayer = Layer.effect(
             ? { connect: unixSocketConnector(authority.unixSocketPath) }
             : {}),
         })
+        if (retiredBindings.has(binding)) {
+          retiring.add(dispatcher)
+          queueMicrotask(() => {
+            void dispatcher
+              .close()
+              .catch(() => undefined)
+              .finally(() => retiring.delete(dispatcher))
+          })
+          return dispatcher
+        }
         agents.set(partitionKey, { binding, dispatcher })
         return dispatcher
       }

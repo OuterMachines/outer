@@ -806,10 +806,12 @@ export function makeFolderRuntimeTrees(scope: FolderRuntimeRecoveryScope) {
           Effect.map((tree) => tree.root),
           Effect.onExit((exit) => Deferred.done(built, exit)),
           Effect.catchCause((cause) =>
-            Effect.logWarning(
-              "A Space folder's current tree could not be built; its next read tries again",
-              { folderId, cause: Cause.pretty(cause) },
-            ),
+            Cause.hasInterruptsOnly(cause)
+              ? Effect.interrupt
+              : Effect.logWarning(
+                  "A Space folder's current tree could not be built; its next read tries again",
+                  { folderId, cause: Cause.pretty(cause) },
+                ),
           ),
           Effect.ensuring(
             Effect.sync(() => {
@@ -861,10 +863,12 @@ export function makeFolderRuntimeTrees(scope: FolderRuntimeRecoveryScope) {
           currentTreesCatchingUp.add(folderId)
           yield* Effect.scoped(currentTree(actor, folderId)).pipe(
             Effect.catchCause((cause) =>
-              Effect.logWarning(
-                "A Space folder's current tree did not catch up with its head; its next read does",
-                { folderId, cause: Cause.pretty(cause) },
-              ),
+              Cause.hasInterruptsOnly(cause)
+                ? Effect.interrupt
+                : Effect.logWarning(
+                    "A Space folder's current tree did not catch up with its head; its next read does",
+                    { folderId, cause: Cause.pretty(cause) },
+                  ),
             ),
             Effect.ensuring(
               Effect.sync(() => currentTreesCatchingUp.delete(folderId)),

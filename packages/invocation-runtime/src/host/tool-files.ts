@@ -325,6 +325,52 @@ export function keepOwnFiles(
   })
 }
 
+function matchesImageMagic(mimeType: string, bytes: Uint8Array): boolean {
+  switch (mimeType) {
+    case "image/png":
+      return (
+        bytes.length >= 8 &&
+        bytes[0] === 0x89 &&
+        bytes[1] === 0x50 &&
+        bytes[2] === 0x4e &&
+        bytes[3] === 0x47 &&
+        bytes[4] === 0x0d &&
+        bytes[5] === 0x0a &&
+        bytes[6] === 0x1a &&
+        bytes[7] === 0x0a
+      )
+    case "image/jpeg":
+      return (
+        bytes.length >= 3 &&
+        bytes[0] === 0xff &&
+        bytes[1] === 0xd8 &&
+        bytes[2] === 0xff
+      )
+    case "image/gif":
+      return (
+        bytes.length >= 6 &&
+        bytes[0] === 0x47 &&
+        bytes[1] === 0x49 &&
+        bytes[2] === 0x46 &&
+        bytes[3] === 0x38
+      )
+    case "image/webp":
+      return (
+        bytes.length >= 12 &&
+        bytes[0] === 0x52 &&
+        bytes[1] === 0x49 &&
+        bytes[2] === 0x46 &&
+        bytes[3] === 0x46 &&
+        bytes[8] === 0x57 &&
+        bytes[9] === 0x45 &&
+        bytes[10] === 0x42 &&
+        bytes[11] === 0x50
+      )
+    default:
+      return false
+  }
+}
+
 export function makeToolFileStore(input: {
   readonly processorDirectory: string
   readonly taskFolder: string | undefined
@@ -370,26 +416,45 @@ export function makeToolFileStore(input: {
       )
       return Option.getOrUndefined(found)
     })
+  const containedRegularFile = (candidate: string) =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path
+      const fileSystem = yield* FileSystem.FileSystem
+      const link = yield* fileSystem.readLink(candidate).pipe(Effect.option)
+      if (Option.isSome(link)) return undefined
+      const realFile = yield* fileSystem.realPath(candidate).pipe(Effect.option)
+      if (Option.isNone(realFile)) return undefined
+      const realParent = path.dirname(realFile.value)
+      const allowedParents = (yield* Effect.forEach(foldersOf(path), (folder) =>
+        fileSystem.realPath(folder).pipe(Effect.option),
+      )).flatMap((resolved) =>
+        Option.isSome(resolved) ? [resolved.value] : [],
+      )
+      if (!allowedParents.includes(realParent)) return undefined
+      const info = yield* fileSystem.stat(realFile.value).pipe(Effect.option)
+      if (Option.isNone(info) || info.value.type !== "File") return undefined
+      return { stored: candidate, real: realFile.value, info: info.value }
+    })
   const storedFile = (told: string) =>
     Effect.gen(function* () {
       const path = yield* Path.Path
       const stored = yield* heldAt(told)
       if (stored === undefined || !STORED_FILE_NAME.test(path.basename(stored)))
         return undefined
+      const verified = yield* containedRegularFile(stored)
+      if (verified === undefined) return undefined
       const extension = path.extname(stored).slice(1)
       const mimeType =
         [...EXTENSION_OF_MEDIA_TYPE].find(
           ([, candidate]) => candidate === extension,
         )?.[0] ?? "application/octet-stream"
-      const info = yield* (yield* FileSystem.FileSystem).stat(stored)
-      if (info.type !== "File") return undefined
       const file: ToolFile = {
         type: "file",
         path: yield* toldOf(stored),
         mimeType,
-        bytes: Number(info.size),
+        bytes: Number(verified.info.size),
       }
-      return { file, held: stored }
+      return { file, held: verified.real }
     })
   const preparedImage = (
     bytes: Uint8Array,
@@ -410,12 +475,19 @@ export function makeToolFileStore(input: {
       let prepared = Option.isSome(existing) ? named(existing.value) : undefined
       if (prepared === undefined) {
         const encoded = yield* encodedForPrompt(bytes, plan)
-        prepared = named(encoded.format)
-        const written = `${prepared}.${process.pid}.writing`
+        const target = named(encoded.format)
+        prepared = target
+        const written = `${target}.${crypto.randomUUID()}.writing`
         yield* fileSystem.makeDirectory(directory, { recursive: true })
-        yield* fileSystem.writeFile(written, encoded.bytes)
-        yield* fileSystem.rename(written, prepared)
-        yield* keepNewest(directory, prepared).pipe(Effect.ignore)
+        yield* Effect.gen(function* () {
+          yield* fileSystem.writeFile(written, encoded.bytes)
+          yield* fileSystem.rename(written, target)
+        }).pipe(
+          Effect.onError(() =>
+            fileSystem.remove(written, { force: true }).pipe(Effect.ignore),
+          ),
+        )
+        yield* keepNewest(directory, target).pipe(Effect.ignore)
       }
       const stored = yield* storedFile(prepared)
       return stored === undefined
@@ -443,7 +515,15 @@ export function makeToolFileStore(input: {
           `${Hex.encode(digest)}.${extension}`,
         )
         yield* fileSystem.makeDirectory(directory, { recursive: true })
-        yield* fileSystem.writeFile(stored, bytes)
+        const written = `${stored}.${crypto.randomUUID()}.writing`
+        yield* Effect.gen(function* () {
+          yield* fileSystem.writeFile(written, bytes)
+          yield* fileSystem.rename(written, stored)
+        }).pipe(
+          Effect.onError(() =>
+            fileSystem.remove(written, { force: true }).pipe(Effect.ignore),
+          ),
+        )
         yield* keepNewest(directory, stored).pipe(Effect.ignore)
         return {
           type: "file" as const,
@@ -467,12 +547,12 @@ export function makeToolFileStore(input: {
     prepareImage: (file) =>
       Effect.gen(function* () {
         const path = yield* Path.Path
-        const held = yield* heldAt(file.path)
-        if (held === undefined) return undefined
-        const bytes = yield* (yield* FileSystem.FileSystem).readFile(held)
+        const found = yield* storedFile(file.path)
+        if (found === undefined) return undefined
+        const bytes = yield* (yield* FileSystem.FileSystem).readFile(found.held)
         return yield* preparedImage(
           bytes,
-          path.basename(held).split(".")[0] ?? "",
+          path.basename(found.held).split(".")[0] ?? "",
         )
       }).pipe(
         Effect.orElseSucceed(() => undefined),
@@ -502,9 +582,9 @@ export function makeToolFileStore(input: {
         const found = yield* storedFile(stored)
         if (found === undefined || !IMAGE_MEDIA_TYPES.has(found.file.mimeType))
           return undefined
-        return Base64.encode(
-          yield* (yield* FileSystem.FileSystem).readFile(found.held),
-        )
+        const bytes = yield* (yield* FileSystem.FileSystem).readFile(found.held)
+        if (!matchesImageMagic(found.file.mimeType, bytes)) return undefined
+        return Base64.encode(bytes)
       }).pipe(
         Effect.orElseSucceed(() => undefined),
         Effect.provide(BunServices.layer),

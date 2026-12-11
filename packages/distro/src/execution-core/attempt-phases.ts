@@ -8,7 +8,7 @@ import type {
   TaskLandingNote,
   TaskView,
 } from "@outer/gate/contracts/task"
-import { Effect } from "effect"
+import { Cause, Effect } from "effect"
 import { createRuntimeEvent } from "#outer/runtime/events"
 
 export type AttemptPhases = {
@@ -78,10 +78,12 @@ export function makeAttemptPhases(
           }),
         ).pipe(
           Effect.catchCause((cause) =>
-            Effect.logWarning(
-              "An Attempt's phase could not be published; its Task view still shows it.",
-              { attemptId: attempt.attemptId, cause },
-            ),
+            Cause.hasInterruptsOnly(cause)
+              ? Effect.interrupt
+              : Effect.logWarning(
+                  "An Attempt's phase could not be published; its Task view still shows it.",
+                  { attemptId: attempt.attemptId, cause },
+                ),
           ),
         )
       }),

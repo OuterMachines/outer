@@ -86,6 +86,7 @@ export { TaskActivitySheet } from "#components/task-activity-sheet/task-activity
 export { TaskBrief } from "#components/task-brief/task-brief"
 export * from "#components/preview-viewport/preview-viewport"
 export * from "#components/transcript/transcript"
+export * from "#components/find-bar/find-bar"
 export * from "#components/message/message"
 export * from "#components/reply-preview/reply-preview"
 export * from "#components/quote-chip/quote-chip"

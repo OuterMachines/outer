@@ -13,7 +13,10 @@ import {
 import { SpaceFolderRuntimeService } from "#outer/folders/service"
 import { untilNoTaskStarting } from "#outer/execution-core/task-starts"
 import { UNPLACED_PLACE } from "#outer/execution-core/plan"
-import { gatewayIsStopping } from "#outer/runtime/gateway-started"
+import {
+  afterGatewayStarted,
+  gatewayIsStopping,
+} from "#outer/runtime/gateway-started"
 import { folderWorkspaceExecutionDirectory } from "#outer/task/invocation/runtime/sandbox-run-input"
 import { spaceDefaultExecution } from "@outer/services/effort/execution-selection"
 import { spaceRulesIdentityOf } from "#outer/spaces/space-rules-read"
@@ -1611,6 +1614,7 @@ export const taskPlacePreparationLayer = Layer.effect(
             ),
           ),
       ),
+      afterGatewayStarted,
       Effect.ignore,
       Effect.forkScoped,
     )

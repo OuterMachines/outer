@@ -4,6 +4,7 @@ import {
 } from "#components/document-preview/document-preview-motion"
 import type { DocumentPreviewThread } from "#components/document-preview/document-preview"
 import { styles as docStyles } from "#components/document-preview/document-preview.stylex"
+import { PreviewThreadBody } from "#components/document-preview/preview-thread-body"
 import { styles as s } from "#components/document-preview/browser-preview.stylex"
 import { Icon } from "#components/icon/icon"
 import { IconButton } from "#components/icon-button/icon-button"
@@ -197,12 +198,6 @@ export function BrowserPreview({
     },
     [origin],
   )
-  const scrollThreadToBottom = useCallback((element: HTMLDivElement | null) => {
-    if (element === null) return
-    requestAnimationFrame(() => {
-      element.scrollTop = element.scrollHeight
-    })
-  }, [])
   const focusCommentInput = useCallback((element: HTMLInputElement | null) => {
     if (element === null) return
     requestAnimationFrame(() => element.focus())
@@ -795,12 +790,9 @@ export function BrowserPreview({
                     />
                   </div>
                 </header>
-                <div
-                  ref={scrollThreadToBottom}
-                  {...stylex.props(docStyles.threadBody)}
-                >
+                <PreviewThreadBody title={thread.title}>
                   {thread.content}
-                </div>
+                </PreviewThreadBody>
                 {thread.composer !== undefined ? (
                   <div {...stylex.props(docStyles.threadComposer)}>
                     {thread.composer}

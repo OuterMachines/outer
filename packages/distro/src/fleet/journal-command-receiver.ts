@@ -25,7 +25,7 @@ import { receiveCopyMerge } from "#outer/folders/copy-merge-relay"
 import { receivePlaceProvision } from "#outer/execution-host/place-provision-command"
 import { receiveSpaceWarm } from "#outer/execution-host/space-warm-command"
 import { receiveSourceEvent } from "#outer/task/triggers/source-event-receive"
-import { Clock, Effect, Layer, Option, Predicate, Schema } from "effect"
+import { Clock, Effect, Layer, Option, Schema } from "effect"
 import { refusedResultOf } from "#outer/task/core/addressed-command-kinds"
 import { recordRefusedAnswer } from "#outer/journal/person-answer-refused"
 import { recordRefusedTurn } from "#outer/journal/person-turn-outbound"
@@ -68,14 +68,7 @@ type Input = Parameters<typeof JournalCommandReceiver.Service.receive>[0]
 type Answered = Schema.Schema.Type<typeof Schema.JsonObject>
 
 function unreadable(error: Error): boolean {
-  let current: unknown = error
-  for (let depth = 0; depth < 6; depth += 1) {
-    if (Schema.isSchemaError(current)) return true
-    current = Predicate.hasProperty(current, "cause")
-      ? current.cause
-      : undefined
-  }
-  return false
+  return Schema.isSchemaError(error)
 }
 
 const RETURNS_HEARD_KEPT = 4_096
@@ -328,15 +321,15 @@ export const journalCommandReceiverLayer = Layer.effect(
         }).pipe(
           Effect.provide(context),
           Effect.mapError((cause) =>
-            unreadable(cause)
-              ? new JournalCommandRelayError({
-                  code: "refused",
-                  message:
-                    "This computer cannot read what was asked; it may come from a newer Outer than this computer runs.",
-                  cause,
-                })
-              : cause instanceof JournalCommandRelayError
-                ? cause
+            cause instanceof JournalCommandRelayError
+              ? cause
+              : unreadable(cause)
+                ? new JournalCommandRelayError({
+                    code: "refused",
+                    message:
+                      "This computer cannot read what was asked; it may come from a newer Outer than this computer runs.",
+                    cause,
+                  })
                 : new JournalCommandRelayError({
                     message:
                       "The command addressed to the Task could not be applied yet.",

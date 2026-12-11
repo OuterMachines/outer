@@ -69,6 +69,7 @@ const behindOthers = (owner: LeadOwner) =>
   )
 
 export const installFreeClaimRule = Effect.gen(function* () {
+  const scope = yield* Effect.scope
   const holders = yield* TaskHolders
   const scheduler = yield* AttemptSchedulerService
   const context =
@@ -228,7 +229,7 @@ export const installFreeClaimRule = Effect.gen(function* () {
       Effect.andThen(holders.startTookHere(taskId)),
       Effect.catchCause((cause) =>
         Cause.hasInterruptsOnly(cause)
-          ? Effect.void
+          ? Effect.interrupt
           : Effect.logWarning(
               "A Task this computer took up could not be started here, so this computer lets it go for a computer ranked after it.",
               {
@@ -247,7 +248,7 @@ export const installFreeClaimRule = Effect.gen(function* () {
       .cutOffLeftBehind(taskId)
       .pipe(
         Effect.andThen(scheduler.resumeAfterAway([taskId])),
-        Effect.andThen(Effect.forkDetach(stranded(taskId))),
+        Effect.andThen(Effect.forkIn(stranded(taskId), scope)),
         Effect.asVoid,
       ),
   )

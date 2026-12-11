@@ -109,8 +109,13 @@ function presentedCredential(request: HttpServerRequest.HttpServerRequest) {
     request,
     SOCKET_APP_TICKET_SUBPROTOCOL_PREFIX,
   )
-  if (appTicket.token)
-    return { ...appTicket, token: decodeURIComponent(appTicket.token) }
+  if (appTicket.token) {
+    try {
+      return { ...appTicket, token: decodeURIComponent(appTicket.token) }
+    } catch {
+      return { ...appTicket, token: "" }
+    }
+  }
   return extractSocketBearer(request)
 }
 
@@ -170,6 +175,33 @@ function resolveRuntimeCredential(presented: ExtractedSocketBearer, url: URL) {
         ? yield* (yield* UsersAuthService).resolveBearerToken(presented.token)
         : null)
     const networkLease = runtimeNetworkLeaseBinding(networkLeaseId)
+    if (
+      networkLeaseId &&
+      (clientKind === "runtime" ||
+        networkLease?.clientKind === "runtime" ||
+        (networkLease !== null &&
+          clientKind !== null &&
+          clientKind !== networkLease.clientKind))
+    )
+      return null
+    if (
+      !networkLeaseId &&
+      clientKind === "runtime" &&
+      resolvedAuth?.authPrincipal === "runtime"
+    ) {
+      const tokenRecord =
+        resolvedAuth.tokenId === null
+          ? null
+          : yield* (yield* OuterUsersRepository).getRuntimeAuthToken(
+              resolvedAuth.tokenId,
+            )
+      if (
+        tokenRecord === null ||
+        tokenRecord.leasedByTokenId !== null ||
+        tokenRecord.name === "Web Runtime Lease"
+      )
+        return null
+    }
     const binding: RuntimeSocketAuthBinding | null =
       fleetBinding ??
       (networkLeaseId

@@ -101,6 +101,7 @@
     "openai",
     "browser",
     "terminals",
+    "swarm",
     "network",
     "tailscale"
   ],

@@ -253,7 +253,7 @@ export const makePlaceDriverHostBrokerDriver = (
     const heldPorts = new Map<string, Set<number>>()
     const live = yield* SubscriptionRef.make(0)
     const retired = yield* Ref.make(false)
-    const heldPlaces = new Set<string>()
+    const heldPlaces = new Map<string, number>()
     const unclaimedSpares = new Set<{ readonly drop: Effect.Effect<void> }>()
     const holding = Effect.acquireRelease(
       SubscriptionRef.update(live, (count) => count + 1),
@@ -441,115 +441,133 @@ export const makePlaceDriverHostBrokerDriver = (
         heldPorts.set(portsKey, held)
         return held
       })
+    const closePrepared = (recoveryHandle: Schema.Json) =>
+      unlessStoppingSilently(
+        retriedOnce("the close of this Task's VM", (client) =>
+          client.call("close", { recoveryHandle, reason: CLOSED }),
+        ).pipe(Effect.asVoid, Effect.ensuring(forgetFolderVm(recoveryHandle))),
+      ).pipe(
+        Effect.catch((cause) =>
+          Effect.flatMap(gatewayIsStopping, (stopping) =>
+            stopping
+              ? Effect.logDebug(
+                  "A place driver closed for the Gateway's stop before this Task's place closed; the driver's own close ended the VM.",
+                  {
+                    providerId: declaration.providerId,
+                    cause: cause.message,
+                  },
+                )
+              : Effect.logWarning(
+                  "A place driver did not close its place cleanly.",
+                  {
+                    providerId: declaration.providerId,
+                    cause: cause.message,
+                  },
+                ),
+          ),
+        ),
+      )
     const placeOf = (
       input: PlaceHostPreparation,
       prepared: PlaceDriverPrepared,
     ) =>
-      Effect.gen(function* () {
-        yield* holding
-        const slot = input.place.taskId
-        yield* Effect.acquireRelease(
-          Effect.sync(() => heldPlaces.add(slot)),
-          () => Effect.sync(() => heldPlaces.delete(slot)),
-        )
-        const firstCopied = yield* awaitingFirstVmCopy
-        const recoveryHandle = prepared.recoveryHandle
-        const held = yield* egressPortsHeldOf(prepared)
-        const keep =
-          prepared.instanceId === undefined
-            ? undefined
-            : keptByHub(prepared.instanceId)
-        const place = yield* makeEndpointTaskPlace({
-          preparation: input.preparation,
-          place: input.place,
-          artifact: input.artifact,
-          runtimeAdmission: input.runtimeAdmission,
-          workspace: input.workspace,
-          content: input.content,
-          preparationEgress: input.preparationEgress,
-          prepared,
-          reask: reaskFor({ kind: "prepared", recoveryHandle }),
-          gone,
-          close: unlessStoppingSilently(
-            retriedOnce("the close of this Task's VM", (client) =>
-              client.call("close", { recoveryHandle, reason: CLOSED }),
-            ).pipe(
-              Effect.asVoid,
-              Effect.ensuring(forgetFolderVm(recoveryHandle)),
-            ),
-          ).pipe(
-            Effect.catch((cause) =>
-              Effect.flatMap(gatewayIsStopping, (stopping) =>
-                stopping
-                  ? Effect.logDebug(
-                      "A place driver closed for the Gateway's stop before this Task's place closed; the driver's own close ended the VM.",
-                      {
-                        providerId: declaration.providerId,
-                        cause: cause.message,
-                      },
-                    )
-                  : Effect.logWarning(
-                      "A place driver did not close its place cleanly.",
+      Effect.uninterruptibleMask((restore) =>
+        Effect.gen(function* () {
+          const recoveryHandle = prepared.recoveryHandle
+          const close = closePrepared(recoveryHandle)
+          let handedOff = false
+          yield* Effect.addFinalizer(() => (handedOff ? Effect.void : close))
+          yield* holding
+          const slot = input.place.taskId
+          yield* Effect.acquireRelease(
+            Effect.sync(() => {
+              heldPlaces.set(slot, (heldPlaces.get(slot) ?? 0) + 1)
+            }),
+            () =>
+              Effect.sync(() => {
+                const count = (heldPlaces.get(slot) ?? 1) - 1
+                if (count <= 0) heldPlaces.delete(slot)
+                else heldPlaces.set(slot, count)
+              }),
+          )
+          const firstCopied = yield* restore(awaitingFirstVmCopy)
+          const held = yield* restore(egressPortsHeldOf(prepared))
+          const keep =
+            prepared.instanceId === undefined
+              ? undefined
+              : keptByHub(prepared.instanceId)
+          const place = yield* restore(
+            makeEndpointTaskPlace({
+              preparation: input.preparation,
+              place: input.place,
+              artifact: input.artifact,
+              runtimeAdmission: input.runtimeAdmission,
+              workspace: input.workspace,
+              content: input.content,
+              preparationEgress: input.preparationEgress,
+              prepared,
+              reask: reaskFor({ kind: "prepared", recoveryHandle }),
+              gone,
+              close,
+              folderDisks: folderDisksOf(recoveryHandle),
+              share: (joining) =>
+                Effect.sync(() =>
+                  sharedVms.add(canonicalJson(recoveryHandle)),
+                ).pipe(
+                  Effect.andThen(
+                    call("share", {
+                      recoveryHandle,
+                      taskId: joining.taskId,
+                      workspace: joining.workspace,
+                      ...(joining.guestPackCopies === undefined
+                        ? {}
+                        : { guestPackCopies: joining.guestPackCopies }),
+                    }),
+                  ),
+                ),
+              unshare: (shareId) =>
+                call("unshare", { shareId }).pipe(
+                  Effect.catch((cause) =>
+                    Effect.logWarning(
+                      "A place driver did not release a Task's shares cleanly.",
                       {
                         providerId: declaration.providerId,
                         cause: cause.message,
                       },
                     ),
-              ),
-            ),
-          ),
-          folderDisks: folderDisksOf(recoveryHandle),
-          share: (joining) =>
-            Effect.sync(() =>
-              sharedVms.add(canonicalJson(recoveryHandle)),
-            ).pipe(
-              Effect.andThen(
-                call("share", {
-                  recoveryHandle,
-                  taskId: joining.taskId,
-                  workspace: joining.workspace,
-                  ...(joining.guestPackCopies === undefined
-                    ? {}
-                    : { guestPackCopies: joining.guestPackCopies }),
-                }),
-              ),
-            ),
-          unshare: (shareId) =>
-            call("unshare", { shareId }).pipe(
-              Effect.catch((cause) =>
-                Effect.logWarning(
-                  "A place driver did not release a Task's shares cleanly.",
-                  { providerId: declaration.providerId, cause: cause.message },
+                  ),
                 ),
-              ),
-            ),
-          sample:
-            declaration.samples === true
-              ? call("sample", { recoveryHandle })
-              : undefined,
-          copying: (copy) => copying(copy).pipe(Effect.ensuring(firstCopied)),
-          leaving: connection.leaving(recoveryHandle),
-          egressPortsHeld: held,
-          runtimeUpload: true,
-          reopensTaskFolders: true,
-          keep,
-          keptToolServer:
-            prepared.instanceId === undefined
-              ? undefined
-              : keptToolServerByHub(prepared.instanceId),
-        })
-        const instanceId = prepared.instanceId
-        const carded =
-          prepared.networkCard === undefined
-            ? place
-            : { ...place, networkCard: prepared.networkCard }
-        return instanceId === undefined
-          ? carded
-          : {
-              ...carded,
-              keptLaunch: keptLaunchByHub(instanceId),
-            }
-      })
+              sample:
+                declaration.samples === true
+                  ? call("sample", { recoveryHandle })
+                  : undefined,
+              copying: (copy) =>
+                copying(copy).pipe(Effect.ensuring(firstCopied)),
+              leaving: connection.leaving(recoveryHandle),
+              egressPortsHeld: held,
+              runtimeUpload: true,
+              reopensTaskFolders: true,
+              keep,
+              keptToolServer:
+                prepared.instanceId === undefined
+                  ? undefined
+                  : keptToolServerByHub(prepared.instanceId),
+            }),
+          )
+          handedOff = true
+          const instanceId = prepared.instanceId
+          const carded =
+            prepared.networkCard === undefined
+              ? place
+              : { ...place, networkCard: prepared.networkCard }
+          return instanceId === undefined
+            ? carded
+            : {
+                ...carded,
+                keptLaunch: keptLaunchByHub(instanceId),
+              }
+        }),
+      )
     const reportReady = (
       setup: PlaceVmSetup,
       snapshot: PlaceDriverReply<"vmSetup.commit">,
@@ -600,108 +618,137 @@ export const makePlaceDriverHostBrokerDriver = (
         })
         return yield* setup.joinBuild(
           key,
-          Effect.gen(function* () {
-            const [booted, begun] = yield* Effect.timed(
-              call("vmSetup.begin", {
-                binding: input.binding,
-                key,
-                artifact,
-                ...fit,
-              }),
-            )
-            if (begun.kind === "ready") {
-              yield* reportReady(setup, begun.snapshot, true, {
-                log: "",
-                logTruncated: false,
-              })
-              return true
-            }
-            const abort = call("vmSetup.abort", { key }).pipe(Effect.ignore)
-            yield* setup.report({
-              _tag: "building",
-              planDigest: setup.plan.planDigest,
-              snapshotRef: null,
-            })
-            const [sectionsRan, ran] = yield* Effect.timed(
-              runPlaceDriverSetupSections({
-                target: begun.target,
-                reask: reaskFor({ kind: "build", key }),
-                setup,
-                packageCacheOnly,
-                processIdPrefix: `setup:${key}`,
-                deadlineEpochMs: begun.deadlineEpochMs,
-              }).pipe(
-                Effect.tapError((error) =>
-                  abort.pipe(
-                    Effect.andThen(
-                      setup.report({
-                        _tag: "aborted",
-                        planDigest: setup.plan.planDigest,
-                        message: error.message,
-                      }),
-                    ),
-                  ),
+          Effect.uninterruptibleMask((restore) =>
+            Effect.gen(function* () {
+              const [booted, begun] = yield* restore(
+                Effect.timed(
+                  call("vmSetup.begin", {
+                    binding: input.binding,
+                    key,
+                    artifact,
+                    ...fit,
+                  }),
                 ),
-              ),
-            )
-            const outcome = ran.outcome
-            const timings = {
-              key,
-              bootMs: Duration.toMillis(booted),
-              sectionsMs: Duration.toMillis(sectionsRan),
-            }
-            if (outcome._tag !== "completed") {
-              yield* setupTimed({
-                ...timings,
-                commitMs: null,
-                outcome: outcome._tag,
-              })
-              yield* abort
-              const log = ran.log.finish()
-              if (outcome._tag === "deadline") {
-                yield* setup.report({
-                  _tag: "aborted",
-                  planDigest: setup.plan.planDigest,
-                  message: placeDriverSetupDeadline(outcome.section),
-                  ...log,
-                })
-                return yield* Effect.fail(
-                  placeError({
-                    code: "launch_failed",
-                    message: placeDriverSetupDeadline(outcome.section),
-                    retryable: true,
+              )
+              if (begun.kind === "ready") {
+                yield* restore(
+                  reportReady(setup, begun.snapshot, true, {
+                    log: "",
+                    logTruncated: false,
                   }),
                 )
+                return true
               }
-              yield* setup.report({
-                _tag: "failed",
-                planDigest: setup.plan.planDigest,
-                section: outcome.section,
-                ...log,
-              })
-              return yield* Effect.fail(
-                placeError({
-                  code: "launch_failed",
-                  message: placeDriverSetupFailed(outcome.section),
+              const abort = call("vmSetup.abort", { key }).pipe(Effect.ignore)
+              let finished = false
+              let reported = false
+              return yield* restore(
+                Effect.gen(function* () {
+                  yield* setup.report({
+                    _tag: "building",
+                    planDigest: setup.plan.planDigest,
+                    snapshotRef: null,
+                  })
+                  const [sectionsRan, ran] = yield* Effect.timed(
+                    runPlaceDriverSetupSections({
+                      target: begun.target,
+                      reask: reaskFor({ kind: "build", key }),
+                      setup,
+                      packageCacheOnly,
+                      processIdPrefix: `setup:${key}`,
+                      deadlineEpochMs: begun.deadlineEpochMs,
+                    }),
+                  )
+                  const outcome = ran.outcome
+                  const timings = {
+                    key,
+                    bootMs: Duration.toMillis(booted),
+                    sectionsMs: Duration.toMillis(sectionsRan),
+                  }
+                  if (outcome._tag !== "completed") {
+                    yield* setupTimed({
+                      ...timings,
+                      commitMs: null,
+                      outcome: outcome._tag,
+                    })
+                    finished = true
+                    yield* abort
+                    const log = ran.log.finish()
+                    if (outcome._tag === "deadline") {
+                      reported = true
+                      yield* setup.report({
+                        _tag: "aborted",
+                        planDigest: setup.plan.planDigest,
+                        message: placeDriverSetupDeadline(outcome.section),
+                        ...log,
+                      })
+                      return yield* Effect.fail(
+                        placeError({
+                          code: "launch_failed",
+                          message: placeDriverSetupDeadline(outcome.section),
+                          retryable: true,
+                        }),
+                      )
+                    }
+                    reported = true
+                    yield* setup.report({
+                      _tag: "failed",
+                      planDigest: setup.plan.planDigest,
+                      section: outcome.section,
+                      ...log,
+                    })
+                    return yield* Effect.fail(
+                      placeError({
+                        code: "launch_failed",
+                        message: placeDriverSetupFailed(outcome.section),
+                      }),
+                    )
+                  }
+                  const [committed, snapshot] = yield* Effect.timed(
+                    call("vmSetup.commit", {
+                      key,
+                      harnessInstalls: outcome.harnessInstalls,
+                    }),
+                  )
+                  finished = true
+                  yield* setupTimed({
+                    ...timings,
+                    commitMs: Duration.toMillis(committed),
+                    outcome:
+                      snapshot.incomplete === true ? "incomplete" : "completed",
+                  })
+                  if (snapshot.incomplete === true) return false
+                  reported = true
+                  yield* reportReady(setup, snapshot, false, ran.log.finish())
+                  return true
                 }),
+              ).pipe(
+                Effect.onError((cause) =>
+                  finished
+                    ? Effect.void
+                    : Effect.gen(function* () {
+                        finished = true
+                        yield* abort
+                        if (!reported) {
+                          reported = true
+                          const squashed = Cause.squash(cause)
+                          yield* setup
+                            .report({
+                              _tag: "aborted",
+                              planDigest: setup.plan.planDigest,
+                              message: Cause.hasInterruptsOnly(cause)
+                                ? "VM setup was interrupted."
+                                : squashed instanceof Error
+                                  ? squashed.message
+                                  : String(squashed),
+                            })
+                            .pipe(Effect.ignore)
+                        }
+                      }),
+                ),
               )
-            }
-            const [committed, snapshot] = yield* Effect.timed(
-              call("vmSetup.commit", {
-                key,
-                harnessInstalls: outcome.harnessInstalls,
-              }).pipe(Effect.tapError(() => abort)),
-            )
-            yield* setupTimed({
-              ...timings,
-              commitMs: Duration.toMillis(committed),
-              outcome:
-                snapshot.incomplete === true ? "incomplete" : "completed",
-            })
-            if (snapshot.incomplete === true) return false
-            yield* reportReady(setup, snapshot, false, ran.log.finish())
-            return true
-          }).pipe(
+            }),
+          ).pipe(
             Effect.repeat({
               until: (finished) => finished,
               times: SETUP_ROUNDS,
@@ -725,20 +772,19 @@ export const makePlaceDriverHostBrokerDriver = (
     ) =>
       Effect.gen(function* () {
         const request = driverPreparation(input)
-        const [bootedIn, booted] = yield* Effect.timed(
-          client.call("prepare.boot", request),
-        )
         const taken = yield* Ref.make(false)
-        yield* Effect.addFinalizer(() =>
-          Ref.get(taken).pipe(
-            Effect.flatMap((done) =>
-              done
-                ? Effect.void
-                : client
-                    .call("prepare.abort", { bootId: booted.bootId })
-                    .pipe(Effect.ignore),
+        const [bootedIn, booted] = yield* Effect.acquireRelease(
+          Effect.timed(client.call("prepare.boot", request)),
+          ([, acquired]) =>
+            Ref.get(taken).pipe(
+              Effect.flatMap((done) =>
+                done
+                  ? Effect.void
+                  : client
+                      .call("prepare.abort", { bootId: acquired.bootId })
+                      .pipe(Effect.ignore),
+              ),
             ),
-          ),
         )
         if (booted.setup === "needed" && input.setup !== undefined) {
           const [sectionsRan, ran] = yield* Effect.timed(
@@ -785,10 +831,13 @@ export const makePlaceDriverHostBrokerDriver = (
             outcome: "completed",
           })
         }
-        const prepared = yield* client.call("prepare.take", {
-          bootId: booted.bootId,
-        })
-        yield* Ref.set(taken, true)
+        const prepared = yield* Effect.uninterruptibleMask((restore) =>
+          restore(
+            client.call("prepare.take", {
+              bootId: booted.bootId,
+            }),
+          ).pipe(Effect.tap(() => Ref.set(taken, true))),
+        )
         return prepared
       }).pipe(Effect.mapError(failedAs))
     const spareOf = (
@@ -849,6 +898,9 @@ export const makePlaceDriverHostBrokerDriver = (
             const running = yield* use.withPermits(1)(
               Effect.gen(function* () {
                 if (yield* Ref.get(claimed)) return undefined
+                const previous = yield* Ref.getAndSet(prewarming, undefined)
+                if (previous !== undefined) yield* Fiber.interrupt(previous)
+                if (yield* Ref.get(claimed)) return undefined
                 const fiber = yield* prewarmSpare({
                   target: held.target,
                   reask: reaskFor({ kind: "spare", spareId: held.spareId }),
@@ -860,9 +912,13 @@ export const makePlaceDriverHostBrokerDriver = (
               }),
             )
             if (running === undefined) return null
-            const ended = yield* Fiber.await(running)
-            yield* Ref.update(prewarming, (current) =>
-              current === running ? undefined : current,
+            const ended = yield* Fiber.await(running).pipe(
+              Effect.onInterrupt(() => Fiber.interrupt(running)),
+              Effect.ensuring(
+                Ref.update(prewarming, (current) =>
+                  current === running ? undefined : current,
+                ),
+              ),
             )
             if (Exit.isSuccess(ended)) return ended.value
             if (Cause.hasInterruptsOnly(ended.cause)) return null
@@ -870,29 +926,38 @@ export const makePlaceDriverHostBrokerDriver = (
           })
         const spare: PlaceHostSpare = {
           claim: (task) =>
-            Effect.gen(function* () {
-              const sending = yield* use.withPermits(1)(
-                Ref.getAndSet(claimed, true).pipe(
-                  Effect.flatMap((before) =>
-                    Ref.getAndSet(prewarming, undefined).pipe(
-                      Effect.map((fiber) => ({ before, fiber })),
+            Effect.uninterruptibleMask((restore) =>
+              Effect.gen(function* () {
+                const sending = yield* use.withPermits(1)(
+                  Ref.getAndSet(claimed, true).pipe(
+                    Effect.flatMap((before) =>
+                      Ref.getAndSet(prewarming, undefined).pipe(
+                        Effect.map((fiber) => ({ before, fiber })),
+                      ),
                     ),
                   ),
-                ),
-              )
-              if (sending.fiber !== undefined)
-                yield* Fiber.interrupt(sending.fiber)
-              if (sending.before) return null
-              unclaimedSpares.delete(unclaimed)
-              const prepared = yield* retriedOnce("this Task's VM", (client) =>
-                client.call("spare.claim", {
+                )
+                if (sending.before) return null
+                unclaimedSpares.delete(unclaimed)
+                const dropOnAbort = call("spare.drop", {
                   spareId: held.spareId,
-                  preparation: driverPreparation(task),
-                }),
-              )
-              if (prepared === null) return null
-              return yield* placeOf(task, prepared)
-            }).pipe(Effect.provide(services)),
+                }).pipe(Effect.ignore)
+                if (sending.fiber !== undefined)
+                  yield* restore(Fiber.interrupt(sending.fiber)).pipe(
+                    Effect.onError(() => dropOnAbort),
+                  )
+                const prepared = yield* restore(
+                  retriedOnce("this Task's VM", (client) =>
+                    client.call("spare.claim", {
+                      spareId: held.spareId,
+                      preparation: driverPreparation(task),
+                    }),
+                  ),
+                ).pipe(Effect.onInterrupt(() => dropOnAbort))
+                if (prepared === null) return null
+                return yield* placeOf(task, prepared)
+              }),
+            ).pipe(Effect.provide(services)),
           prewarm,
         }
         return spare
@@ -920,10 +985,16 @@ export const makePlaceDriverHostBrokerDriver = (
               }),
             )
           }
-          const prepared = yield* retriedOnce("this Task's VM", (client) =>
-            bootAndTake(client, input),
+          return yield* Effect.uninterruptibleMask((restore) =>
+            Effect.gen(function* () {
+              const prepared = yield* restore(
+                retriedOnce("this Task's VM", (client) =>
+                  bootAndTake(client, input),
+                ),
+              )
+              return yield* placeOf(input, prepared)
+            }),
           )
-          return yield* placeOf(input, prepared)
         }).pipe(Effect.provide(services)),
       release: (input) =>
         retriedOnce("the release of this Task's VM", (client) =>
@@ -938,13 +1009,13 @@ export const makePlaceDriverHostBrokerDriver = (
     }
     if (declaration.spares === true)
       place.spare = (input) =>
-        Effect.gen(function* () {
-          if (yield* Ref.get(retired)) return null
-          const asking = yield* Effect.forkDetach(
-            call("spare", driverSpare(input)),
-          )
-          const spare = yield* Effect.uninterruptibleMask((restore) =>
-            restore(Fiber.join(asking)).pipe(
+        Effect.uninterruptibleMask((restore) =>
+          Effect.gen(function* () {
+            if (yield* Ref.get(retired)) return null
+            const asking = yield* Effect.forkDetach(
+              call("spare", driverSpare(input)),
+            )
+            const held = yield* restore(Fiber.join(asking)).pipe(
               Effect.onInterrupt(() =>
                 Fiber.await(asking).pipe(
                   Effect.flatMap((asked) =>
@@ -955,14 +1026,17 @@ export const makePlaceDriverHostBrokerDriver = (
                   Effect.ignore,
                 ),
               ),
-              Effect.flatMap((held) =>
-                held === null ? Effect.succeed(null) : spareOf(input, held),
-              ),
-            ),
-          )
-          if (spare === null) return null
-          return (yield* Ref.get(retired)) ? null : spare
-        })
+            )
+            if (held === null) return null
+            if (yield* Ref.get(retired)) {
+              yield* call("spare.drop", { spareId: held.spareId }).pipe(
+                Effect.ignore,
+              )
+              return null
+            }
+            return yield* spareOf(input, held)
+          }),
+        )
     const standing = declaration.standing
     const lastKeep = yield* Ref.make<
       PlaceDriverRequest<"standing.keep"> | undefined
@@ -1089,7 +1163,9 @@ export const makePlaceDriverHostBrokerDriver = (
         Effect.andThen(dropSpares),
         Effect.andThen(SubscriptionRef.get(live)),
       ),
-      heldPlaces: Effect.sync((): ReadonlySet<string> => new Set(heldPlaces)),
+      heldPlaces: Effect.sync(
+        (): ReadonlySet<string> => new Set(heldPlaces.keys()),
+      ),
       idle: SubscriptionRef.changes(live).pipe(
         Stream.filter((count) => count === 0),
         Stream.runHead,

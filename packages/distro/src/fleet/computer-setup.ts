@@ -12,6 +12,7 @@ import {
   compareCanonicalText,
 } from "@outer/utils/canonical-json"
 import {
+  Cause,
   Clock,
   Context,
   Data,
@@ -587,13 +588,22 @@ export const startComputerSetup = Effect.gen(function* () {
       appliedDigest: digest,
     })
 
+  const safeSetupScriptName = (pluginId: string) =>
+    /^[a-z0-9][a-z0-9._-]*$/iu.test(pluginId) && !pluginId.includes("..")
+      ? Effect.succeed(pluginId)
+      : Effect.fail(
+          new ComputerSetupError({
+            message: `Plugin id "${pluginId}" is not safe for a setup script filename.`,
+          }),
+        )
+
   const rootWithSudo = (input: {
     readonly target: Target
     readonly script: string
     readonly appliedDigest: string | undefined
   }) =>
     Effect.gen(function* () {
-      const pluginId = input.target.plugin.pluginId
+      const pluginId = yield* safeSetupScriptName(input.target.plugin.pluginId)
       const folderPath = path.join(
         outerRuntimeRoots(path).root,
         "computer-setup",
@@ -702,15 +712,13 @@ export const startComputerSetup = Effect.gen(function* () {
     readonly script: string
   }) =>
     Effect.gen(function* () {
+      const pluginId = yield* safeSetupScriptName(input.target.plugin.pluginId)
       const folderPath = path.join(
         outerRuntimeRoots(path).root,
         "computer-setup",
       )
       yield* fs.makeDirectory(folderPath, { recursive: true, mode: 0o700 })
-      const file = path.join(
-        folderPath,
-        `${input.target.plugin.pluginId}.own.sh`,
-      )
+      const file = path.join(folderPath, `${pluginId}.own.sh`)
       yield* fs.writeFileString(file, input.script)
       const ran = yield* runAccountStep(file)
       const outcome: AccountStepOutcome =
@@ -1038,15 +1046,18 @@ export const startComputerSetup = Effect.gen(function* () {
       })
     }).pipe(
       Effect.catchCause((cause) =>
-        failed(
-          target,
-          cause.reasons.flatMap((reason) =>
-            reason._tag === "Fail" && reason.error instanceof ComputerSetupError
-              ? [reason.error.message]
-              : [],
-          )[0] ??
-            `${nameOf(target.plugin)} could not be set up on this computer.`,
-        ),
+        Cause.hasInterruptsOnly(cause)
+          ? Effect.interrupt
+          : failed(
+              target,
+              cause.reasons.flatMap((reason) =>
+                reason._tag === "Fail" &&
+                reason.error instanceof ComputerSetupError
+                  ? [reason.error.message]
+                  : [],
+              )[0] ??
+                `${nameOf(target.plugin)} could not be set up on this computer.`,
+            ),
       ),
     )
 
@@ -1058,12 +1069,13 @@ export const startComputerSetup = Effect.gen(function* () {
         yield* pluginStep(target, "remove").pipe(Effect.ignore)
       const removeScript = platformOf(target.setup)?.userRemoveScript
       if (removeScript !== undefined && target.plugin.product) {
+        const safePluginId = yield* safeSetupScriptName(pluginId)
         const folderPath = path.join(
           outerRuntimeRoots(path).root,
           "computer-setup",
         )
         yield* fs.makeDirectory(folderPath, { recursive: true, mode: 0o700 })
-        const file = path.join(folderPath, `${pluginId}.own-remove.sh`)
+        const file = path.join(folderPath, `${safePluginId}.own-remove.sh`)
         yield* fs.writeFileString(file, removeScript)
         const ran = yield* runAccountStep(file)
         if (ran.exitCode !== 0)
@@ -1195,12 +1207,43 @@ export const startComputerSetup = Effect.gen(function* () {
         (candidate) => candidate.plugin.pluginId === pluginId,
       )
       if (target === undefined) return yield* Effect.void
+      const refusal =
+        setupRefusalHere({
+          setup: target.setup,
+          displayName: nameOf(target.plugin),
+        }) ?? (yield* provisionerRefusalHere(pluginId))
+      if (refusal !== undefined)
+        return yield* setEntry({
+          pluginId,
+          state: "not_supported",
+          message: refusal,
+        })
       const provisioner = yield* provisionerFor(target)
-      if (provisioner !== undefined)
+      if (provisioner !== undefined) {
+        const denied = yield* attachments.managedDenial({
+          placeId: provisioner.place.placeId,
+        })
+        if (denied !== undefined)
+          return yield* setEntry({
+            pluginId,
+            state: "not_supported",
+            message: denied,
+          })
         return yield* attachments.provisioning.restart(
           provisioner.place.placeId,
         )
+      }
       if (providesPlaces(target.plugin)) return yield* Effect.void
+      if (runsScripts(target.setup) && !target.plugin.product)
+        return yield* setEntry({
+          pluginId,
+          state: "not_supported",
+          message:
+            platformOf(target.setup)?.rootScript === undefined
+              ? `${nameOf(target.plugin)} did not come with Outer or its marketplace, so it does not run its setup on this computer.`
+              : `${nameOf(target.plugin)} did not come with Outer or its marketplace, so it does not run as root on this computer.`,
+        })
+      if (!target.wanted) return yield* Effect.void
       const ranByHand =
         (yield* Ref.get(state.held)).get(pluginId)?.state === "needs_you"
       yield* forgetFailures(pluginId)
@@ -1213,7 +1256,9 @@ export const startComputerSetup = Effect.gen(function* () {
       return yield* Effect.void
     }).pipe(
       Effect.catchCause((cause) =>
-        Effect.logWarning("A plugin's setup was not started again.", cause),
+        Cause.hasInterruptsOnly(cause)
+          ? Effect.interrupt
+          : Effect.logWarning("A plugin's setup was not started again.", cause),
       ),
       Effect.asVoid,
     )

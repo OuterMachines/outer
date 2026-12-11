@@ -9,7 +9,7 @@ import {
 } from "@outer/gate/substrate"
 import { SqliteGatewayDatabase } from "@outer/gate-adapters/sqlite"
 import { BunFileSystem, BunPath } from "@effect/platform-bun"
-import { Effect, Layer, Option, Schema, Result } from "effect"
+import { Cause, Effect, Layer, Option, Schema, Result } from "effect"
 import {
   answerPeerProtocol,
   askedPeerProtocol,
@@ -204,10 +204,12 @@ function holdAddressesAcrossProtocols(
     yield* holdRefusedComputerAddresses({ pair, publish })
   }).pipe(
     Effect.catchCause((cause) =>
-      Effect.logInfo(
-        `${pair.peer.displayName} speaks another peer protocol and the addresses it sent could not be kept.`,
-        cause,
-      ),
+      Cause.hasInterruptsOnly(cause)
+        ? Effect.interrupt
+        : Effect.logInfo(
+            `${pair.peer.displayName} speaks another peer protocol and the addresses it sent could not be kept.`,
+            cause,
+          ),
     ),
   )
 }

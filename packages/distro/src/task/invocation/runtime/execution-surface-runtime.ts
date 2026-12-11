@@ -89,7 +89,12 @@ function containedArtifactPath(input: {
   }
   const resolved = input.path.resolve(input.rootPath, input.relativePath)
   const relative = input.path.relative(input.rootPath, resolved)
-  if (relative.startsWith("..") || input.path.isAbsolute(relative)) {
+  if (
+    relative === ".." ||
+    relative.startsWith(`..${input.path.sep}`) ||
+    relative.startsWith("../") ||
+    input.path.isAbsolute(relative)
+  ) {
     return Effect.fail(
       new Error(
         `Plugin artifact ${input.label} escapes artifact root: ${input.relativePath}`,
@@ -278,10 +283,7 @@ function prepareArtifactExecutionSurfaceService(input: {
           PreparedExecutionSurfaceSchema,
         )(recordField(preparedResponse.result) ?? {})
       }))
-    const packageRootHostPath =
-      metadataString(input.record.provide.managedPackageRoot) ??
-      metadataString(input.record.service.managedPackageRoot) ??
-      input.source.artifactRoot
+    const packageRootHostPath = input.source.artifactRoot
     if (!packageRootHostPath) {
       return yield* Effect.fail(
         new Error(

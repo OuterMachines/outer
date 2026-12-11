@@ -27,7 +27,10 @@ import { SqliteGatewayDatabase } from "@outer/gate-adapters/sqlite"
 import { Clock, Data, Duration, Effect, Option, Schema, Stream } from "effect"
 import { PeerCallMoved } from "#outer/fleet/peer-call-watch"
 import { ConversationReader } from "#outer/conversation/conversation-reader"
-import { MessageFileStore } from "#outer/conversation/message-file-store"
+import {
+  MAX_MESSAGE_FILE_BYTES as MAX_TASK_MESSAGE_FILE_BYTES,
+  MessageFileStore,
+} from "#outer/conversation/message-file-store"
 import { mediaTypeOfTracks } from "#outer/conversation/media-tracks"
 import { FleetBlobPeerClient } from "#outer/fleet/blob-peer-client"
 import { LocalComputerIdentity } from "#outer/computers/local-computer-identity"
@@ -944,6 +947,11 @@ export function stageTaskFile(input: {
     } = yield* taskFilePages(input)
     const { found, notice } = read
     if ("unfound" in found) return found
+    if (found.first.sizeBytes > MAX_TASK_MESSAGE_FILE_BYTES) {
+      return yield* new TaskFileUnsent({
+        message: `File ${input.path} is ${found.first.sizeBytes} bytes, above the ${MAX_TASK_MESSAGE_FILE_BYTES}-byte message file limit.`,
+      })
+    }
     const { holder } = yield* taskFoldersOf(input.taskId).pipe(
       Effect.orElseSucceed(() => ({ holder: input.taskId })),
     )

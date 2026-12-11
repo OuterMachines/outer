@@ -13,10 +13,11 @@ import type {
   ObjectStoreError,
   ObjectStoreServiceApi,
 } from "@outer/services/object-store"
-import { and, eq, inArray, like, notExists } from "drizzle-orm"
+import { and, eq, inArray, isNotNull, like, notExists } from "drizzle-orm"
 import type { EffectDrizzleQueryError } from "drizzle-orm/effect-core/errors"
 import type { SqlError } from "effect/sql/SqlError"
 import {
+  Cause,
   Clock,
   Context,
   Duration,
@@ -257,6 +258,7 @@ export function makeContentCollection(deps: {
   const markedSoFar = () => ({
     folded: new Set<string>(),
     walked: new Set<string>(),
+    missing: new Set<string>(),
     reachable: new Set<string>(),
   })
   type Marked = ReturnType<typeof markedSoFar>
@@ -275,6 +277,22 @@ export function makeContentCollection(deps: {
         .from(outerSpaceFolderVersions)
         .all())
         fold(row.json)
+      for (const row of yield* db
+        .select({ json: outerSpaceFolderVersions.leadBundleJson })
+        .from(outerSpaceFolderVersions)
+        .where(isNotNull(outerSpaceFolderVersions.leadBundleJson))
+        .all()) {
+        if (row.json === null || marked.folded.has(row.json)) continue
+        marked.folded.add(row.json)
+        const parsed = decodeJson(row.json)
+        if (
+          parsed._tag === "Some" &&
+          Predicate.isObject(parsed.value) &&
+          typeof parsed.value["address"] === "string" &&
+          parsed.value["address"].length > 0
+        )
+          marked.reachable.add(parsed.value["address"])
+      }
       for (const row of yield* db
         .select({ json: outerFolderCommitOperations.operationJson })
         .from(outerFolderCommitOperations)
@@ -298,7 +316,11 @@ export function makeContentCollection(deps: {
             namespace: MANAGED_FILE_TREE_OBJECT_NAMESPACE,
             contentAddress: address,
           })
-          if (!held) return
+          if (!held) {
+            marked.missing.add(address)
+            return
+          }
+          marked.missing.delete(address)
           marked.walked.add(address)
           for (const entry of (yield* deps.trees.read(address)).entries) {
             if (entry.kind === "file") marked.reachable.add(entry.blobAddress)
@@ -333,6 +355,8 @@ export function makeContentCollection(deps: {
               holds: yield* held,
             }
           yield* markFrom(marked, fresh)
+          if (marked.missing.size > 0)
+            yield* markFrom(marked, new Set(marked.missing))
           for (const digest of yield* deps.held.all)
             marked.reachable.add(digest)
           const report = yield* deps.removing(
@@ -537,10 +561,12 @@ export function makeContentCollection(deps: {
         ),
       ),
       Effect.catchCause((cause) =>
-        Effect.logWarning(
-          "Folder content was not collected; the next collection tries again.",
-          { reason, cause },
-        ),
+        Cause.hasInterruptsOnly(cause)
+          ? Effect.interrupt
+          : Effect.logWarning(
+              "Folder content was not collected; the next collection tries again.",
+              { reason, cause },
+            ),
       ),
       Effect.asVoid,
     )

@@ -120,8 +120,16 @@ export const receiveTaskWebhook = (input: {
           .where(
             and(
               eq(
+                outerIngressArrivals.ownerPrincipalRef,
+                `principal:person:${row.personId}`,
+              ),
+              eq(
                 outerIngressArrivals.bindingScopeRef,
-                `connection:${row.endpointId}`,
+                `source:task-webhook:${row.id}`,
+              ),
+              eq(
+                outerIngressArrivals.identityNamespace,
+                `task-webhook:${row.id}`,
               ),
               eq(outerIngressArrivals.externalEventId, event.eventId),
             ),

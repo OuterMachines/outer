@@ -183,6 +183,15 @@ export function makeRepositoryRegistrations(scope: RepositoryHeadsScope) {
   const attach: SpaceFolderRepositoryApi["attach"] = (actor, input) =>
     Effect.gen(function* () {
       const waited = yield* folderSharingOf(input.folderId)
+      yield* assertSpaceAuthority(actor, input.spaceId)
+      if (!waited.owns(actor))
+        return yield* Effect.fail(
+          failure(
+            "folder_authorization_denied",
+            "Only the Folder's owner and its members attach it, each to their own Spaces.",
+            { folderId: input.folderId },
+          ),
+        )
       yield* refuseInactive(waited)
       yield* untilCustodyReady({
         folderId: input.folderId,
@@ -241,6 +250,8 @@ export function makeRepositoryRegistrations(scope: RepositoryHeadsScope) {
   const detach: SpaceFolderRepositoryApi["detach"] = (actor, input) =>
     Effect.gen(function* () {
       const current = yield* folderSharingOf(input.folderId)
+      if (!ownerPrincipalRefsEqual(actor, current.owner))
+        yield* assertSpaceAuthority(actor, input.spaceId)
       if (input.spaceId === current.row.spaceId && ownFolder(current.row.role))
         return yield* Effect.fail(
           failure(
@@ -255,8 +266,6 @@ export function makeRepositoryRegistrations(scope: RepositoryHeadsScope) {
         (prior === undefined && input.spaceId !== current.row.spaceId)
       )
         return sharingView(current, actor)
-      if (!ownerPrincipalRefsEqual(actor, current.owner))
-        yield* assertSpaceAuthority(actor, input.spaceId)
       yield* commitSharingEntry({
         actor,
         current,
@@ -701,36 +710,42 @@ export function makeRepositoryRegistrations(scope: RepositoryHeadsScope) {
 
   const abandonPreparedRegistration: SpaceFolderRepositoryApi["abandonPreparedRegistration"] =
     (actor, input) =>
-      db
-        .update(outerFolderProviderPreparations)
-        .set({ status: "aborted", updatedAt: new Date().toISOString() })
-        .where(
-          eq(
-            outerFolderProviderPreparations.preparationId,
-            input.preparationId,
-          ),
-        )
-        .pipe(
-          Effect.mapError((cause) =>
-            failure(
-              "provider_unavailable",
-              "The unfinished registration could not be set aside.",
-              { folderId: input.folder.folderId, cause },
-            ),
-          ),
-          Effect.andThen(
-            revokeFolder(
-              actor,
-              {
-                folderId: input.folder.folderId,
-                expectedGeneration: input.folder.generation,
-                reason: "Its registration did not finish.",
-              },
-              () => Effect.void,
-            ),
-          ),
-          Effect.asVoid,
-        )
+      withSqliteTransaction(
+        Effect.gen(function* () {
+          yield* requireAuthorizedFolder(actor, input.folder.folderId)
+          yield* db
+            .update(outerFolderProviderPreparations)
+            .set({ status: "aborted", updatedAt: new Date().toISOString() })
+            .where(
+              eq(
+                outerFolderProviderPreparations.preparationId,
+                input.preparationId,
+              ),
+            )
+            .pipe(
+              Effect.mapError((cause) =>
+                failure(
+                  "provider_unavailable",
+                  "The unfinished registration could not be set aside.",
+                  { folderId: input.folder.folderId, cause },
+                ),
+              ),
+            )
+          yield* revokeFolder(
+            actor,
+            {
+              folderId: input.folder.folderId,
+              expectedGeneration: input.folder.generation,
+              reason: "Its registration did not finish.",
+            },
+            () => Effect.void,
+          )
+        }),
+        database,
+      ).pipe(
+        Effect.provideService(SqliteGatewayDatabase, database),
+        Effect.asVoid,
+      )
 
   const retireOwnerFolder: SpaceFolderRepositoryApi["retireOwnerFolder"] = (
     actor,
@@ -779,6 +794,7 @@ export function makeRepositoryRegistrations(scope: RepositoryHeadsScope) {
             { folderId: input.folderId },
           )
         const now = new Date().toISOString()
+        const renameId = yield* digestCrypto.randomUUIDv4.pipe(Effect.orDie)
         const next = decodeSpaceFolder({
           ...current,
           displayName,
@@ -792,7 +808,7 @@ export function makeRepositoryRegistrations(scope: RepositoryHeadsScope) {
           author: folderStreamAuthor(actor),
           handle: next.mentionHandle,
           displayName: next.displayName,
-          idempotencyKey: `folder-rename:${current.folderId}:${now}`,
+          idempotencyKey: `folder-rename:${current.folderId}:${renameId}`,
           precondition: assertHandleFree({
             spaceId: current.spaceId,
             handle: next.mentionHandle,

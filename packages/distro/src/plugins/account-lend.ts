@@ -4,6 +4,7 @@ import { leadOwnerId } from "@outer/gate/contracts/lead"
 import { SqliteGatewayDatabase } from "@outer/gate-adapters/sqlite"
 import { and, eq, gte, inArray } from "drizzle-orm"
 import {
+  Cause,
   Clock,
   Effect,
   Option,
@@ -183,18 +184,20 @@ const answerLend = (input: LendAskedHere) =>
     if (answered.length > 0) return yield* Effect.void
     const answer = yield* answerFor(input).pipe(
       Effect.catchCause((cause) =>
-        Effect.logWarning(
-          "This computer could not read a sign-in it keeps to lend it, so it tells the borrower it cannot lend it now.",
-          { askId: input.asked.askId, cause },
-        ).pipe(
-          Effect.as({
-            kind: "refused",
-            code: "unavailable",
-            version: input.asked.version,
-            message:
-              "The computer that keeps this sign-in could not read it just now.",
-          } satisfies LendAnswer),
-        ),
+        Cause.hasInterruptsOnly(cause)
+          ? Effect.interrupt
+          : Effect.logWarning(
+              "This computer could not read a sign-in it keeps to lend it, so it tells the borrower it cannot lend it now.",
+              { askId: input.asked.askId, cause },
+            ).pipe(
+              Effect.as({
+                kind: "refused",
+                code: "unavailable",
+                version: input.asked.version,
+                message:
+                  "The computer that keeps this sign-in could not read it just now.",
+              } satisfies LendAnswer),
+            ),
       ),
     )
     yield* commitLendRecord({
@@ -221,10 +224,12 @@ const answerLend = (input: LendAskedHere) =>
     )
   }).pipe(
     Effect.catchCause((cause) =>
-      Effect.logWarning(
-        "This computer could not answer a request to borrow a sign-in it keeps; the borrower is told it did not answer.",
-        { askId: input.asked.askId, cause },
-      ),
+      Cause.hasInterruptsOnly(cause)
+        ? Effect.interrupt
+        : Effect.logWarning(
+            "This computer could not answer a request to borrow a sign-in it keeps; the borrower is told it did not answer.",
+            { askId: input.asked.askId, cause },
+          ),
     ),
   )
 
@@ -295,10 +300,12 @@ export const answerLendAsks = Effect.scoped(
     const arriving = yield* PubSub.subscribe(asks)
     const held = yield* asksHeldHere.pipe(
       Effect.catchCause((cause) =>
-        Effect.logWarning(
-          "This computer could not read the requests to borrow a sign-in it keeps that arrived before it started; it answers those that arrive from now on.",
-          { cause },
-        ).pipe(Effect.as([])),
+        Cause.hasInterruptsOnly(cause)
+          ? Effect.interrupt
+          : Effect.logWarning(
+              "This computer could not read the requests to borrow a sign-in it keeps that arrived before it started; it answers those that arrive from now on.",
+              { cause },
+            ).pipe(Effect.as([])),
       ),
     )
     yield* Effect.forEach(held, answerLend, { discard: true })

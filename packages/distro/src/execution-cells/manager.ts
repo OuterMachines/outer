@@ -13,6 +13,7 @@ import {
   Context as EffectContext,
   Exit,
   Layer,
+  Option,
   Queue,
   Ref,
   Scope,
@@ -530,9 +531,11 @@ function makeExecutionCellManager() {
         reason: input.reason,
       }).pipe(Effect.map((removed) => removed.length > 0))
 
-    const invalidateIdleKey: ExecutionCellManagerApi["invalidateIdleKey"] = (
-      input,
-    ) =>
+    const invalidateIdleCell = (input: {
+      readonly principalFingerprint: string
+      readonly reason: Error
+      readonly expectedCell?: ManagedExecutionCell
+    }) =>
       Effect.gen(function* () {
         const removed = yield* Ref.modify(state, (current) => {
           if ((current.leaseCounts.get(input.principalFingerprint) ?? 0) > 0) {
@@ -540,6 +543,9 @@ function makeExecutionCellManager() {
           }
           const cell = current.cells.get(input.principalFingerprint)
           if (!cell) return [null, current] as const
+          if (input.expectedCell !== undefined && cell !== input.expectedCell) {
+            return [null, current] as const
+          }
           const cells = new Map(current.cells)
           cells.delete(input.principalFingerprint)
           return [cell, { ...current, cells }] as const
@@ -548,6 +554,10 @@ function makeExecutionCellManager() {
         yield* stopCells([removed], input.reason)
         return true
       })
+
+    const invalidateIdleKey: ExecutionCellManagerApi["invalidateIdleKey"] = (
+      input,
+    ) => invalidateIdleCell(input)
 
     const shutdownCells = Effect.gen(function* () {
       const closing = yield* Ref.modify(state, (current) => [
@@ -571,7 +581,12 @@ function makeExecutionCellManager() {
       yield* Effect.forEach(
         closing.starting,
         (starting) =>
-          Deferred.fail(starting.deferred, reason).pipe(Effect.ignore),
+          Deferred.fail(starting.cancellation, reason).pipe(
+            Effect.ignore,
+            Effect.andThen(
+              Deferred.fail(starting.deferred, reason).pipe(Effect.ignore),
+            ),
+          ),
         { concurrency: "unbounded", discard: true },
       )
     })
@@ -742,9 +757,73 @@ function makeExecutionCellManager() {
             return yield* makeLease(acquisition.cell, claimLease)
           }
           if (acquisition.kind === "starting") {
+            const releaseStartingClaim = claimLease
+              ? Effect.gen(function* () {
+                  const decrementedStarting = yield* Ref.modify(
+                    state,
+                    (current) => {
+                      const entry = current.starting.get(
+                        input.descriptor.replacementGroupFingerprint,
+                      )
+                      if (entry?.deferred !== acquisition.deferred) {
+                        return [false, current] as const
+                      }
+                      const nextStarting = new Map(current.starting)
+                      nextStarting.set(
+                        input.descriptor.replacementGroupFingerprint,
+                        {
+                          ...entry,
+                          leaseClaimants: Math.max(0, entry.leaseClaimants - 1),
+                        },
+                      )
+                      return [
+                        true,
+                        { ...current, starting: nextStarting },
+                      ] as const
+                    },
+                  )
+                  if (decrementedStarting) return
+                  const settled = yield* Deferred.poll(acquisition.deferred)
+                  if (Option.isNone(settled)) return
+                  const settledExit = yield* Effect.exit(settled.value)
+                  if (Exit.isFailure(settledExit)) return
+                  const activatedCell = settledExit.value
+                  const releasedActive = yield* Ref.modify(state, (current) => {
+                    if (
+                      current.cells.get(
+                        input.descriptor.principalFingerprint,
+                      ) !== activatedCell
+                    ) {
+                      return [false, current] as const
+                    }
+                    const leaseCounts = new Map(current.leaseCounts)
+                    const next = Math.max(
+                      0,
+                      (leaseCounts.get(input.descriptor.principalFingerprint) ??
+                        0) - 1,
+                    )
+                    if (next === 0) {
+                      leaseCounts.delete(input.descriptor.principalFingerprint)
+                    } else {
+                      leaseCounts.set(
+                        input.descriptor.principalFingerprint,
+                        next,
+                      )
+                    }
+                    return [true, { ...current, leaseCounts }] as const
+                  })
+                  if (releasedActive) {
+                    yield* stopDrained(input.descriptor.principalFingerprint)
+                    yield* wakeSweep
+                  }
+                })
+              : Effect.void
             const cell = yield* restore(
               Deferred.await(acquisition.deferred),
-            ).pipe(Effect.ensuring(input.releaseCandidate.pipe(Effect.ignore)))
+            ).pipe(
+              Effect.onInterrupt(() => releaseStartingClaim),
+              Effect.ensuring(input.releaseCandidate.pipe(Effect.ignore)),
+            )
             yield* api.touch(input.descriptor.principalFingerprint)
             return yield* makeLease(cell, claimLease)
           }
@@ -865,6 +944,7 @@ function makeExecutionCellManager() {
           )
           if (!acceptance.accepted) {
             yield* cell.shutdown(acceptance.reason).pipe(Effect.ignore)
+            yield* input.releaseCandidate.pipe(Effect.ignore)
             yield* Deferred.fail(acquisition.deferred, acceptance.reason).pipe(
               Effect.ignore,
             )
@@ -893,7 +973,14 @@ function makeExecutionCellManager() {
               ).pipe(
                 Effect.flatMap((shouldRelease) =>
                   shouldRelease
-                    ? Ref.update(state, (current) => {
+                    ? Ref.modify(state, (current) => {
+                        if (
+                          current.cells.get(
+                            cell.descriptor.principalFingerprint,
+                          ) !== cell
+                        ) {
+                          return [false, current] as const
+                        }
                         const leaseCounts = new Map(current.leaseCounts)
                         const next = Math.max(
                           0,
@@ -911,12 +998,15 @@ function makeExecutionCellManager() {
                             next,
                           )
                         }
-                        return { ...current, leaseCounts }
+                        return [true, { ...current, leaseCounts }] as const
                       }).pipe(
-                        Effect.andThen(
-                          stopDrained(cell.descriptor.principalFingerprint),
+                        Effect.flatMap((releasedActive) =>
+                          releasedActive
+                            ? stopDrained(
+                                cell.descriptor.principalFingerprint,
+                              ).pipe(Effect.andThen(wakeSweep))
+                            : Effect.void,
                         ),
-                        Effect.andThen(wakeSweep),
                       )
                     : Effect.void,
                 ),
@@ -970,24 +1060,42 @@ function makeExecutionCellManager() {
       quarantine: (input) =>
         Effect.gen(function* () {
           const now = yield* Clock.currentTimeMillis
-          yield* Ref.update(state, (current) => ({
-            ...current,
-            quarantines: [
-              ...current.quarantines.filter(
-                (entry) =>
-                  !(
-                    entry.imageFingerprint === input.imageFingerprint &&
-                    entry.scopeKey === (input.scopeKey ?? null)
-                  ),
-              ),
-              {
-                imageFingerprint: input.imageFingerprint,
-                scopeKey: input.scopeKey ?? null,
-                reason: input.reason.message,
-                quarantinedAt: now,
-              },
-            ],
-          }))
+          const entry: ExecutionCellQuarantine = {
+            imageFingerprint: input.imageFingerprint,
+            scopeKey: input.scopeKey ?? null,
+            reason: input.reason.message,
+            quarantinedAt: now,
+          }
+          const matchingStarting = yield* Ref.modify(state, (current) => [
+            [...current.starting.values()].filter((starting) =>
+              quarantineMatches(entry, starting.descriptor),
+            ),
+            {
+              ...current,
+              quarantines: [
+                ...current.quarantines.filter(
+                  (existing) =>
+                    !(
+                      existing.imageFingerprint === entry.imageFingerprint &&
+                      existing.scopeKey === entry.scopeKey
+                    ),
+                ),
+                entry,
+              ],
+            },
+          ])
+          yield* Effect.forEach(
+            matchingStarting,
+            (starting) =>
+              Deferred.fail(
+                starting.cancellation,
+                managerError(
+                  "quarantined",
+                  `Execution image ${starting.descriptor.imageFingerprint} was quarantined during activation: ${entry.reason}`,
+                ),
+              ).pipe(Effect.ignore),
+            { concurrency: "unbounded", discard: true },
+          )
           return yield* invalidate({
             predicate: (descriptor) =>
               descriptor.imageFingerprint === input.imageFingerprint &&
@@ -1123,8 +1231,9 @@ function makeExecutionCellManager() {
             if (now < dueAt) return dueAt
             if (observation.activeRequests > 0 || observation.activeStreams > 0)
               return now + CELL_BUSY_RECHECK_MILLIS
-            yield* api.invalidateIdleKey({
+            yield* invalidateIdleCell({
               principalFingerprint: cell.descriptor.principalFingerprint,
+              expectedCell: cell,
               reason: new Error(
                 `Execution cell ${cell.descriptor.principalFingerprint} exceeded its ${idlePolicy.timeoutMs}ms ${cell.descriptor.resourcePolicy.policyClass} idle policy.`,
               ),
@@ -1133,18 +1242,17 @@ function makeExecutionCellManager() {
           }),
         ),
         Effect.catch((cause) =>
-          api
-            .invalidateIdleKey({
-              principalFingerprint: cell.descriptor.principalFingerprint,
-              reason:
-                cause instanceof Error
-                  ? cause
-                  : new Error(
-                      `Execution-cell observation failed for ${cell.descriptor.principalFingerprint}.`,
-                      { cause },
-                    ),
-            })
-            .pipe(Effect.as(NO_SWEEP_DUE)),
+          invalidateIdleCell({
+            principalFingerprint: cell.descriptor.principalFingerprint,
+            expectedCell: cell,
+            reason:
+              cause instanceof Error
+                ? cause
+                : new Error(
+                    `Execution-cell observation failed for ${cell.descriptor.principalFingerprint}.`,
+                    { cause },
+                  ),
+          }).pipe(Effect.as(NO_SWEEP_DUE)),
         ),
       )
 

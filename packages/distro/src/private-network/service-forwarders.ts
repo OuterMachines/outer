@@ -49,23 +49,44 @@ export const serviceVariables = (
     }),
   )
 
+const PROXY_CONNECT_TIMEOUT_MS = 15_000
+
 const tunnel = (input: {
   readonly client: net.Socket
   readonly proxy: URL
   readonly authority: string
+  readonly activeSockets: Set<net.Socket>
 }) => {
   const upstream = net.connect({
     host: input.proxy.hostname,
     port: Number(input.proxy.port),
     allowHalfOpen: true,
   })
+  input.activeSockets.add(input.client)
+  input.activeSockets.add(upstream)
+  const cleanup = () => {
+    input.activeSockets.delete(input.client)
+    input.activeSockets.delete(upstream)
+    clearTimeout(connectTimer)
+  }
+  const connectTimer = setTimeout(() => {
+    if (!established) {
+      upstream.destroy()
+      input.client.destroy()
+    }
+  }, PROXY_CONNECT_TIMEOUT_MS)
+  connectTimer.unref?.()
   let established = false
   input.client.pause()
   input.client.on("error", () => upstream.destroy())
   upstream.on("error", () => input.client.destroy())
-  input.client.once("close", () => upstream.destroy())
+  input.client.once("close", () => {
+    cleanup()
+    upstream.destroy()
+  })
   upstream.once("close", () => {
-    if (!established) input.client.destroy()
+    cleanup()
+    input.client.destroy()
   })
   upstream.once("connect", () => {
     const credential = Buffer.from(
@@ -85,6 +106,7 @@ const tunnel = (input: {
       return
     }
     upstream.off("data", answered)
+    clearTimeout(connectTimer)
     if (!ESTABLISHED.test(answer.subarray(0, end).toString("latin1"))) {
       upstream.destroy()
       return
@@ -105,20 +127,30 @@ const listen = (input: {
   readonly proxy: URL
 }) =>
   Effect.acquireRelease(
-    Effect.callback<net.Server, Error>((resume) => {
+    Effect.callback<
+      { readonly server: net.Server; readonly activeSockets: Set<net.Socket> },
+      Error
+    >((resume) => {
+      const activeSockets = new Set<net.Socket>()
       const server = net.createServer({ allowHalfOpen: true }, (client) =>
         tunnel({
           client,
           proxy: input.proxy,
           authority: `${input.service.name}.outer:${input.service.port}`,
+          activeSockets,
         }),
       )
       server.once("error", (cause) => resume(Effect.fail(cause)))
       server.listen({ host: FORWARD_ADDRESS, port: input.port }, () =>
-        resume(Effect.succeed(server)),
+        resume(Effect.succeed({ server, activeSockets })),
       )
     }),
-    (server) => Effect.sync(() => server.close()),
+    ({ server, activeSockets }) =>
+      Effect.sync(() => {
+        server.close()
+        for (const socket of activeSockets) socket.destroy()
+        activeSockets.clear()
+      }),
   )
 
 export const listenServiceForwarders = (input: {
@@ -143,7 +175,7 @@ export const listenServiceForwarders = (input: {
           }),
         ),
       )
-      const address = listened.address()
+      const address = listened.server.address()
       if (address === null || typeof address === "string")
         return yield* placeError({
           code: "launch_failed",

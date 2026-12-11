@@ -143,20 +143,25 @@ export function runtimePackLifecycleServiceLayer() {
                   ),
                 ),
         collectGarbage: (input) =>
-          managedStore
-            .retireOtherTargets({ hostTarget: input.hostTarget })
+          repository
+            .withSupplyMutation(
+              managedStore
+                .retireOtherTargets({ hostTarget: input.hostTarget })
+                .pipe(
+                  Effect.andThen(
+                    repository
+                      .managedGcRoots(input.selectedComputerId)
+                      .pipe(Effect.mapError(repositoryFailure)),
+                  ),
+                  Effect.flatMap((protectedContentAddresses) =>
+                    managedStore.collectGarbage({
+                      retainPrevious: input.retainPrevious,
+                      protectedContentAddresses,
+                    }),
+                  ),
+                ),
+            )
             .pipe(
-              Effect.andThen(
-                repository
-                  .managedGcRoots(input.selectedComputerId)
-                  .pipe(Effect.mapError(repositoryFailure)),
-              ),
-              Effect.flatMap((protectedContentAddresses) =>
-                managedStore.collectGarbage({
-                  retainPrevious: input.retainPrevious,
-                  protectedContentAddresses,
-                }),
-              ),
               Effect.mapError((cause) =>
                 cause instanceof RuntimePackLifecycleError
                   ? cause

@@ -462,6 +462,16 @@
       "development": "./src/contracts/place-server.ts",
       "default": "./dist/contracts/place-server.js"
     },
+    "./contracts/handles": {
+      "types": "./src/contracts/handles.ts",
+      "development": "./src/contracts/handles.ts",
+      "default": "./dist/contracts/handles.js"
+    },
+    "./contracts/classifier": {
+      "types": "./src/contracts/classifier.ts",
+      "development": "./src/contracts/classifier.ts",
+      "default": "./dist/contracts/classifier.js"
+    },
     "./contracts/folder-commits": {
       "types": "./src/contracts/folder-commits.ts",
       "development": "./src/contracts/folder-commits.ts",
@@ -1336,6 +1346,14 @@
       "./contracts/place-server": {
         "types": "./dist/contracts/place-server.d.ts",
         "default": "./dist/contracts/place-server.js"
+      },
+      "./contracts/handles": {
+        "types": "./dist/contracts/handles.d.ts",
+        "default": "./dist/contracts/handles.js"
+      },
+      "./contracts/classifier": {
+        "types": "./dist/contracts/classifier.d.ts",
+        "default": "./dist/contracts/classifier.js"
       },
       "./contracts/folder-commits": {
         "types": "./dist/contracts/folder-commits.d.ts",

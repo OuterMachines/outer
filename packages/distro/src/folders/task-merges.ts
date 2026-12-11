@@ -26,6 +26,9 @@ import {
   SpaceFolderRuntimeService,
 } from "#outer/folders/service"
 import { arrivalsUnmerged } from "#outer/folders/branches/unmerged"
+import { dropArrivalsOfFolder } from "#outer/folders/branches/arrivals"
+import { dropLandingsOfFolder } from "#outer/folders/branches/landings"
+import { processCopyOnEditLocks } from "#outer/folders/copy-on-edit/first-edit"
 import type {
   DroppedBranch,
   MergedFolder,
@@ -1122,53 +1125,60 @@ export const makeTaskMerges = (asking: {
         const waiting = yield* waitingOf(input.taskId)
         const dropped: Array<DroppedBranch> = []
         for (const folderId of folderIds) {
-          const sealed = yield* runtime
-            .versionOfBranch({
-              taskId: input.taskId,
-              folderId: decodeFolderId(folderId),
-              title: redactCredentialTextForModel(
-                task.title ?? `Dropped for ${input.taskId}`,
-              ),
-            })
-            .pipe(Effect.orElseSucceed(() => null))
-          const changed =
-            sealed === null || sealed.sealedVersionId === null
-              ? []
-              : yield* changedBetween(
-                  folderId,
-                  sealed.baseVersionId,
-                  sealed.sealedVersionId,
-                ).pipe(
-                  Effect.map((paths) => [...(paths ?? [])].toSorted()),
-                  Effect.orElseSucceed((): ReadonlyArray<string> => []),
-                )
-          const at = yield* now
-          yield* stored(
-            retireCopies({
-              where: {
-                kind: "copies",
-                copyIds: uses
-                  .filter((use) => use.folderId === folderId)
-                  .map((use) => use.copyId),
-              },
-              at,
+          yield* processCopyOnEditLocks.oneAtATime(
+            [input.taskId, folderId].join("\u0000"),
+            Effect.gen(function* () {
+              const sealed = yield* runtime
+                .versionOfBranch({
+                  taskId: input.taskId,
+                  folderId: decodeFolderId(folderId),
+                  title: redactCredentialTextForModel(
+                    task.title ?? `Dropped for ${input.taskId}`,
+                  ),
+                })
+                .pipe(Effect.orElseSucceed(() => null))
+              const changed =
+                sealed === null || sealed.sealedVersionId === null
+                  ? []
+                  : yield* changedBetween(
+                      folderId,
+                      sealed.baseVersionId,
+                      sealed.sealedVersionId,
+                    ).pipe(
+                      Effect.map((paths) => [...(paths ?? [])].toSorted()),
+                      Effect.orElseSucceed((): ReadonlyArray<string> => []),
+                    )
+              const at = yield* now
+              yield* stored(
+                retireCopies({
+                  where: {
+                    kind: "copies",
+                    copyIds: uses
+                      .filter((use) => use.folderId === folderId)
+                      .map((use) => use.copyId),
+                  },
+                  at,
+                }),
+              )
+              for (const each of waiting)
+                if (each.folderId === folderId)
+                  yield* stored(dropWaitingMerge(each))
+              yield* stored(dropArrivalsOfFolder(input.taskId, folderId))
+              yield* stored(dropLandingsOfFolder(input.taskId, folderId))
+              const released = yield* versions.released({
+                taskId: input.taskId,
+                folderIds: [folderId],
+              })
+              dropped.push({
+                folderId,
+                paths: leavesOf(changed),
+                versions: released
+                  .map((row) => row.number)
+                  .toSorted((left, right) => right - left)
+                  .map(branchVersionName),
+              })
             }),
           )
-          for (const each of waiting)
-            if (each.folderId === folderId)
-              yield* stored(dropWaitingMerge(each))
-          const released = yield* versions.released({
-            taskId: input.taskId,
-            folderIds: [folderId],
-          })
-          dropped.push({
-            folderId,
-            paths: leavesOf(changed),
-            versions: released
-              .map((row) => row.number)
-              .toSorted((left, right) => right - left)
-              .map(branchVersionName),
-          })
         }
         yield* runtime.sweepRetiredCopies
         return dropped

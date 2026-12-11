@@ -12,7 +12,7 @@ import {
   type SpaceFolderVersion,
 } from "@outer/gate/contracts/space-folders"
 import { FOLDER_VERSION_BUNDLE_FILE } from "@outer/services/folder-kind"
-import { Effect, Option, Schema, type Types } from "effect"
+import { Cause, Effect, Option, Schema, type Types } from "effect"
 import { ChildProcessSpawner } from "effect/process"
 import { FileSystem } from "effect/FileSystem"
 import { outerFolderLocalMirrors } from "#outer/database/space-folder-schema"
@@ -234,9 +234,14 @@ export function makeFolderRuntimeKinds(scope: FolderRuntimeContentScope) {
                   ? requestedAuthority
                   : options?.role === "space_folder"
                     ? { kind: "lead" }
-                    : hasRemoteDescriptor
-                      ? { kind: "remote" }
-                      : { kind: "lead" }
+                    : options?.role === "owner_folder"
+                      ? {
+                          kind: "computer",
+                          computerId: localComputer.computerId,
+                        }
+                      : hasRemoteDescriptor
+                        ? { kind: "remote" }
+                        : { kind: "lead" }
               const persistedSource =
                 effectiveAuthority.kind === "computer" ? source : undefined
               const initialMirrorPath =
@@ -658,10 +663,12 @@ export function makeFolderRuntimeKinds(scope: FolderRuntimeContentScope) {
                 })
                 .pipe(
                   Effect.catchCause((cause) =>
-                    Effect.logWarning(
-                      "A registration that did not finish could not be revoked.",
-                      { folderId: folder.folderId, cause },
-                    ),
+                    Cause.hasInterruptsOnly(cause)
+                      ? Effect.interrupt
+                      : Effect.logWarning(
+                          "A registration that did not finish could not be revoked.",
+                          { folderId: folder.folderId, cause },
+                        ),
                   ),
                 ),
             ),

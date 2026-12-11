@@ -694,14 +694,6 @@ export function makeFolderRuntimeCopyChanges(
               actor,
               decodeVersion(input.baseVersionId),
             )).ref
-            yield* recordPulled({
-              copyId: copy.copyId,
-              base: {
-                version: base,
-                provider: base.providerRef,
-                ...(leftOut.length === 0 ? {} : { leftOut }),
-              },
-            }).pipe(Effect.provideService(SqliteGatewayDatabase, database))
             yield* callProvider({
               kindId: folder.kindId,
               spaceId: folder.spaceId,
@@ -717,6 +709,14 @@ export function makeFolderRuntimeCopyChanges(
             }).pipe(
               lacking(folder, "resetEditCopy", "restore a Task's changes"),
             )
+            yield* recordPulled({
+              copyId: copy.copyId,
+              base: {
+                version: base,
+                provider: base.providerRef,
+                ...(leftOut.length === 0 ? {} : { leftOut }),
+              },
+            }).pipe(Effect.provideService(SqliteGatewayDatabase, database))
           }
           for (const { path: relative, entry } of putting)
             yield* putEntry(copy.path, relative, entry)

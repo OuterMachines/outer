@@ -388,6 +388,7 @@ function command(input: GitCommandInput) {
     }),
   ).pipe(
     Effect.catchCause((cause) => {
+      if (Cause.hasInterruptsOnly(cause)) return Effect.interrupt
       const existing = Cause.findErrorOption(cause)
       if (Option.isSome(existing)) {
         const decoded = Schema.decodeUnknownOption(
@@ -1950,6 +1951,7 @@ function applyContextRemotes(
           "--git-dir",
           gitDir,
           "config",
+          "--",
           `remote.${remote.name}.url`,
           remote.url,
         ],
@@ -1960,6 +1962,7 @@ function applyContextRemotes(
               "--git-dir",
               gitDir,
               "config",
+              "--",
               `remote.${remote.name}.fetch`,
               `+refs/heads/*:refs/remotes/${remote.name}/*`,
             ],
@@ -4693,10 +4696,12 @@ function makeGitFolderProvider(options: {
         if (branch === undefined || branch === pinned)
           return { outcome: "not_onto" as const }
         const folderPath = input.folder.mountPath
-        const named = yield* textCommand({
-          cwd: folderPath,
-          args: ["check-ref-format", "--branch", branch],
-        }).pipe(Effect.as(true), Effect.catch(unlessGitDidNotRun(false)))
+        const named =
+          isGitBranch(branch) &&
+          (yield* textCommand({
+            cwd: folderPath,
+            args: ["check-ref-format", "--branch", branch],
+          }).pipe(Effect.as(true), Effect.catch(unlessGitDidNotRun(false))))
         if (!named)
           return {
             outcome: "unsupported" as const,
@@ -5448,25 +5453,30 @@ function makeGitFolderProvider(options: {
           yield* applyContextRemotes(mirror, input.context.remotes)
           return yield* holdRefs
         }
-        if (input.bundle === null) return { outcome: "missing" as const }
+        const bundle = input.bundle
+        if (bundle === null) return { outcome: "missing" as const }
         if (!exists) {
           yield* withHolo(initBareCustody(mirror))
         }
         yield* applyContextRemotes(mirror, input.context.remotes)
         const incoming = incomingVersionRefs(input.version.versionId)
         yield* clearRefs(mirror, incoming)
-        yield* withHolo(
-          importBundle({
-            custody: mirror,
-            bundleFile: `${input.bundle.mountPath}/${FOLDER_VERSION_BUNDLE_FILE}`,
-            refspec: `+${VERSION_REFS}:${incoming}*`,
-          }),
+        const carried = yield* Effect.gen(function* () {
+          yield* withHolo(
+            importBundle({
+              custody: mirror,
+              bundleFile: `${bundle.mountPath}/${FOLDER_VERSION_BUNDLE_FILE}`,
+              refspec: `+${VERSION_REFS}:${incoming}*`,
+            }),
+          )
+          const found = yield* holdsCommit(mirror, target)
+          const head = copyHeadOf(input.version)
+          if (head !== undefined && (yield* holdsCommit(mirror, head)))
+            yield* writeLooseRef(mirror, sealedRef(head), head)
+          return found
+        }).pipe(
+          Effect.ensuring(clearRefs(mirror, incoming).pipe(Effect.ignore)),
         )
-        const carried = yield* holdsCommit(mirror, target)
-        const head = copyHeadOf(input.version)
-        if (head !== undefined && (yield* holdsCommit(mirror, head)))
-          yield* writeLooseRef(mirror, sealedRef(head), head)
-        yield* clearRefs(mirror, incoming)
         if (!carried)
           return yield* Effect.fail(
             providerFailure(

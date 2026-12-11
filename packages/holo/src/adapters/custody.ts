@@ -348,6 +348,10 @@ export const importBundle = (input: {
   custodyGit(input.custody, {
     timeoutMs: null,
     args: [
+      "-c",
+      "fetch.fsckObjects=true",
+      "-c",
+      "transfer.fsckObjects=true",
       "fetch",
       "--no-tags",
       "--no-write-fetch-head",

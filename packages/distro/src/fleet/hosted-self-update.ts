@@ -4,10 +4,12 @@ import {
 } from "@outer/gate/contracts/computer-pairing"
 import { createHash } from "node:crypto"
 import {
+  Cause,
   Config,
   Context,
   Duration,
   Effect,
+  Exit,
   FileSystem,
   Layer,
   Option,
@@ -91,7 +93,12 @@ const newestFeedRelease = (input: {
 }) => {
   let newest: { readonly tag: string; readonly version: string } | undefined
   for (const match of input.feed.matchAll(FEED_TAG)) {
-    const tag = decodeURIComponent(match[1] ?? "")
+    let tag: string
+    try {
+      tag = decodeURIComponent(match[1] ?? "")
+    } catch {
+      continue
+    }
     if (!tag.startsWith(RELEASE_TAG_PREFIX)) continue
     const version = tag.slice(RELEASE_TAG_PREFIX.length)
     if (!onChannel(version, input.channel)) continue
@@ -264,16 +271,19 @@ const makeHostedSelfUpdate = Effect.gen(function* () {
   const checkLogged = (first: boolean) =>
     check.pipe(
       Effect.as(true),
-      Effect.catch((cause) =>
-        (first
-          ? log.info(
-              "This computer's release server could not be checked yet after start; it tries again in a minute",
-              { errorMessage: cause.message },
-            )
-          : log.warn("This computer's release server could not be checked", {
-              errorMessage: cause.message,
-            })
-        ).pipe(Effect.as(false)),
+      Effect.catchCause((cause) =>
+        Cause.hasInterruptsOnly(cause)
+          ? Effect.failCause(cause)
+          : (first
+              ? log.info(
+                  "This computer's release server could not be checked yet after start; it tries again in a minute",
+                  { errorMessage: Cause.pretty(cause) },
+                )
+              : log.warn(
+                  "This computer's release server could not be checked",
+                  { errorMessage: Cause.pretty(cause) },
+                )
+            ).pipe(Effect.as(false)),
       ),
     )
 
@@ -285,19 +295,37 @@ const makeHostedSelfUpdate = Effect.gen(function* () {
   }) =>
     Effect.gen(function* () {
       const proxy = peerDial.proxyTo(input.url)
-      const init: RequestInit & { proxy?: PeerProxy } = {
-        credentials: "omit",
-        redirect: "follow",
+      const fetchWith = (withProxy: PeerProxy | undefined) => {
+        const init: RequestInit & { proxy?: PeerProxy } = {
+          credentials: "omit",
+          redirect: "follow",
+        }
+        if (withProxy !== undefined) init.proxy = withProxy
+        return Effect.tryPromise({
+          try: (signal) => fetch(input.url, { ...init, signal }),
+          catch: (cause) =>
+            refused(
+              `The Gateway could not be downloaded from ${input.url}.`,
+              cause,
+            ),
+        }).pipe(
+          Effect.timeoutOrElse({
+            duration: "30 seconds",
+            orElse: () =>
+              Effect.fail(
+                refused(
+                  `The release server at ${input.url} did not answer in time.`,
+                ),
+              ),
+          }),
+        )
       }
-      if (proxy !== undefined) init.proxy = proxy
-      const response = yield* Effect.tryPromise({
-        try: (signal) => fetch(input.url, { ...init, signal }),
-        catch: (cause) =>
-          refused(
-            `The Gateway could not be downloaded from ${input.url}.`,
-            cause,
-          ),
-      })
+      const response =
+        proxy === undefined
+          ? yield* fetchWith(undefined)
+          : yield* fetchWith(proxy).pipe(
+              Effect.catch(() => fetchWith(undefined)),
+            )
       if (!response.ok || response.body === null)
         return yield* refused(
           `The release server answered HTTP ${response.status} for ${input.url}.`,
@@ -328,6 +356,15 @@ const makeHostedSelfUpdate = Effect.gen(function* () {
           }),
         ),
         Stream.run(fs.sink(input.into)),
+        Effect.timeoutOrElse({
+          duration: "10 minutes",
+          orElse: () =>
+            Effect.fail(
+              refused(
+                `The download from ${input.url} timed out before finishing.`,
+              ),
+            ),
+        }),
         Effect.mapError((cause) =>
           cause instanceof HostedReleaseRefused
             ? cause
@@ -340,33 +377,55 @@ const makeHostedSelfUpdate = Effect.gen(function* () {
   const awaitApply = (folder: string, target: string) =>
     Effect.gen(function* () {
       const failed = path.join(folder, "apply.failed")
-      for (let poll = 0; poll < APPLY_WAIT_POLLS; poll += 1) {
+      const applyRequest = path.join(folder, "apply.request")
+      const applyRunning = path.join(folder, "apply.running")
+      const maxPolls = 3_700
+      for (let poll = 0; poll < maxPolls; poll += 1) {
         yield* Effect.sleep("1 second")
         const recorded = yield* fs
           .readFileString(failed)
           .pipe(Effect.orElseSucceed((): string | null => null))
-        if (recorded === null) continue
-        const [code, ...reason] = recorded.split("\n")
-        yield* fs.remove(failed).pipe(Effect.ignore)
-        yield* log.warn(
-          "This computer's root step refused to install the update",
-          { exitCode: code?.trim() ?? "", reason: reason.join(" ").trim() },
-        )
-        yield* Ref.update(state, (current) => ({
-          ...current,
-          busy: false,
-          update: {
-            status: "failed",
-            availableVersion: target,
-          } satisfies OuterReleaseUpdate,
-        }))
-        return
+        if (recorded !== null) {
+          const [code, ...reason] = recorded.split("\n")
+          yield* fs.remove(failed).pipe(Effect.ignore)
+          yield* log.warn(
+            "This computer's root step refused to install the update",
+            { exitCode: code?.trim() ?? "", reason: reason.join(" ").trim() },
+          )
+          yield* Ref.update(state, (current) => ({
+            ...current,
+            busy: false,
+            update: {
+              status: "failed",
+              availableVersion: target,
+            } satisfies OuterReleaseUpdate,
+          }))
+          return
+        }
+        if (poll >= APPLY_WAIT_POLLS) {
+          const stillQueuedOrRunning =
+            (yield* fs
+              .exists(applyRunning)
+              .pipe(Effect.orElseSucceed(() => false))) ||
+            (yield* fs
+              .exists(applyRequest)
+              .pipe(Effect.orElseSucceed(() => false)))
+          if (!stillQueuedOrRunning) break
+        }
       }
       yield* Ref.update(state, (current) => ({ ...current, busy: false }))
     })
 
   const install = (checked: Checked, folder: string) =>
     Effect.gen(function* () {
+      if (
+        yield* fs
+          .exists(path.join(folder, "apply.running"))
+          .pipe(Effect.orElseSucceed(() => false))
+      )
+        return yield* refused(
+          "An update is already being applied by this computer's root step.",
+        )
       const entry = yield* hostedArchiveFor({
         note: checked.note,
         target: hostedTargetOfThisComputer(),
@@ -448,21 +507,26 @@ const makeHostedSelfUpdate = Effect.gen(function* () {
     )
     if (!claimed) return yield* Effect.void
     return yield* install(checked, spool.value).pipe(
-      Effect.catch((cause) =>
-        Effect.gen(function* () {
-          yield* log.warn("This computer's update did not finish", {
-            errorMessage: cause.message,
-          })
-          yield* Ref.update(state, (now) => ({
-            ...now,
-            busy: false,
-            update: {
-              status: "failed",
-              availableVersion: checked.note.version,
-            } satisfies OuterReleaseUpdate,
-          }))
-        }),
+      Effect.catchCause((cause) =>
+        Cause.hasInterruptsOnly(cause)
+          ? Ref.update(state, (now) => ({ ...now, busy: false })).pipe(
+              Effect.andThen(Effect.failCause(cause)),
+            )
+          : Effect.gen(function* () {
+              yield* log.warn("This computer's update did not finish", {
+                errorMessage: Cause.pretty(cause),
+              })
+              yield* Ref.update(state, (now) => ({
+                ...now,
+                busy: false,
+                update: {
+                  status: "failed",
+                  availableVersion: checked.note.version,
+                } satisfies OuterReleaseUpdate,
+              }))
+            }),
       ),
+      Effect.ensuring(Ref.update(state, (now) => ({ ...now, busy: false }))),
       Effect.forkIn(scope),
       Effect.asVoid,
     )
@@ -557,8 +621,8 @@ const makeHostedSelfUpdate = Effect.gen(function* () {
     )
     if (before === undefined) return yield* Effect.void
     return yield* checkLogged(false).pipe(
-      Effect.flatMap((worked) =>
-        worked
+      Effect.onExit((exit) =>
+        Exit.isSuccess(exit) && exit.value
           ? Effect.void
           : Ref.update(state, (now) =>
               now.update.status === "checking"

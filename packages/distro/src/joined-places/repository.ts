@@ -1,5 +1,5 @@
 import type { SqliteGatewayDatabaseService } from "@outer/gate-adapters/sqlite"
-import { and, desc, eq, inArray, isNull, or } from "drizzle-orm"
+import { and, desc, eq, inArray, isNull, lt, or } from "drizzle-orm"
 import { Effect } from "effect"
 import {
   outerJoinedPlaceSessions,
@@ -68,6 +68,10 @@ export const spendJoinTokenUse = (
       and(
         eq(outerPlaceJoinTokens.tokenId, token.tokenId),
         eq(outerPlaceJoinTokens.usesSpent, token.usesSpent),
+        isNull(outerPlaceJoinTokens.revokedAtMillis),
+        ...(token.usesAllowed === null
+          ? []
+          : [lt(outerPlaceJoinTokens.usesSpent, token.usesAllowed)]),
       ),
     )
     .returning()

@@ -237,6 +237,19 @@ export function makeTaskBranchRuntime(
     contentGate
       .writing(
         Effect.gen(function* () {
+          const task = yield* repository.getTaskRecord(input.taskId)
+          const binding = task.folderBindings.bindings.find(
+            (candidate) =>
+              candidate.kind === "workspace" &&
+              candidate.status === "active" &&
+              candidate.folderId === input.folderId,
+          )
+          if (binding === undefined || binding.access !== "read_write")
+            return yield* runtimeError(
+              "folder_authorization_denied",
+              `Task ${input.taskId} does not hold read_write access to delete a branch on Folder ${input.folderId}.`,
+              input.folderId,
+            )
           const folder = yield* repository.getTaskRegisteredFolder(
             actor,
             input.taskId,
@@ -331,6 +344,19 @@ export function makeTaskBranchRuntime(
     contentGate
       .writing(
         Effect.gen(function* () {
+          const task = yield* repository.getTaskRecord(input.taskId)
+          const binding = task.folderBindings.bindings.find(
+            (candidate) =>
+              candidate.kind === "workspace" &&
+              candidate.status === "active" &&
+              candidate.folderId === input.folderId,
+          )
+          if (binding === undefined || binding.access !== "read_write")
+            return yield* runtimeError(
+              "folder_authorization_denied",
+              `Task ${input.taskId} does not hold read_write access to delete a branch on Folder ${input.folderId}.`,
+              input.folderId,
+            )
           const folder = yield* repository.getTaskRegisteredFolder(
             actor,
             input.taskId,
@@ -736,6 +762,7 @@ export function makeTaskBranchRuntime(
   const waitingOnBranch = (taskId: string) =>
     Effect.gen(function* () {
       const arrivals = yield* stored(arrivalsOf({ parentTaskId: taskId }))
+      const heldBranches = yield* stored(heldBranchesOf(taskId))
       const folderIds = [
         ...new Set(arrivals.map((arrival) => arrival.folderId)),
       ]
@@ -744,12 +771,15 @@ export function makeTaskBranchRuntime(
           const copy = yield* stored(
             liveCopy({ taskId, folderId, attemptId: null }),
           )
+          const hasHeld = heldBranches.some(
+            (branch) => branch.folderId === folderId,
+          )
           return {
             folderId,
             arrivals: arrivals.filter(
               (arrival) => arrival.folderId === folderId,
             ),
-            pullFirst: copy !== null,
+            pullFirst: copy !== null || hasHeld,
           }
         }),
       )

@@ -178,6 +178,11 @@
       "development": "./src/image/index.ts",
       "default": "./dist/image/index.js"
     },
+    "./classifier": {
+      "types": "./src/classifier/index.ts",
+      "development": "./src/classifier/index.ts",
+      "default": "./dist/classifier/index.js"
+    },
     "./password-source": {
       "types": "./src/password-source/index.ts",
       "development": "./src/password-source/index.ts",
@@ -402,6 +407,10 @@
       "./image": {
         "types": "./dist/image/index.d.ts",
         "default": "./dist/image/index.js"
+      },
+      "./classifier": {
+        "types": "./dist/classifier/index.d.ts",
+        "default": "./dist/classifier/index.js"
       },
       "./password-source": {
         "types": "./dist/password-source/index.d.ts",

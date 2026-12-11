@@ -327,12 +327,26 @@ function absolutePathFromUnknown(value: unknown): string | undefined {
   return Option.isSome(decoded) ? decoded.value : undefined
 }
 
+function hasUnsafePathSegments(value: string): boolean {
+  return (
+    value.includes("\0") ||
+    value.includes("\\") ||
+    value.split("/").some((segment) => segment === "..")
+  )
+}
+
 function filePathFromFileUrl(value: string): string | undefined {
   const decoded = decodeFileUrlOption(value)
   if (Option.isNone(decoded)) return undefined
 
   try {
-    return decodeURIComponent(new URL(decoded.value).pathname)
+    const withoutScheme = decoded.value.slice("file://".length)
+    const rawPath = withoutScheme.split(/[?#]/, 1)[0] ?? ""
+    if (hasUnsafePathSegments(decodeURIComponent(rawPath))) return undefined
+    const parsed = new URL(decoded.value)
+    if (parsed.hostname && parsed.hostname !== "localhost") return undefined
+    const pathname = decodeURIComponent(parsed.pathname)
+    return hasUnsafePathSegments(pathname) ? undefined : pathname
   } catch {
     return undefined
   }
@@ -398,7 +412,7 @@ function hostPathForMountedTargetPath(input: {
   readonly mounts: ReadonlyArray<PromptPayloadMount>
 }): string | undefined {
   const targetPath = absolutePathFromUnknown(input.targetPath)
-  if (!targetPath) return undefined
+  if (!targetPath || hasUnsafePathSegments(targetPath)) return undefined
 
   const matchingMounts = input.mounts
     .flatMap((mount) => {
@@ -432,7 +446,10 @@ function hostPathForMountedTargetPath(input: {
   const suffix = targetPath
     .slice(trimTrailingPathSeparators(mount.targetPath).length)
     .replace(/^\/+/g, "")
-  return joinPathSegments(mount.hostPath, suffix)
+  const hostPath = joinPathSegments(mount.hostPath, suffix)
+  return mountPathContains({ root: mount.hostPath, path: hostPath })
+    ? hostPath
+    : undefined
 }
 
 function hostUrlForMountedFileUrl(input: {
@@ -458,6 +475,11 @@ function promptAttachmentPartFromRecord(
   if (imagePart) {
     const imageUrl = imagePart.imageUrl || imagePart.url
     if (!imageUrl) return undefined
+    if (
+      imageUrl.startsWith("file://") &&
+      filePathFromFileUrl(imageUrl) === undefined
+    )
+      return undefined
     return {
       type: "attachment",
       attachmentId: attachmentIdFromRecord({
@@ -476,6 +498,11 @@ function promptAttachmentPartFromRecord(
 
   const filePart = promptFilePartFromRecord(part)
   if (!filePart || isInlineFilePromptPart(filePart)) return undefined
+  if (
+    filePart.url.startsWith("file://") &&
+    filePathFromFileUrl(filePart.url) === undefined
+  )
+    return undefined
 
   const hostUrl = hostUrlForMountedFileUrl({
     url: filePart.url,

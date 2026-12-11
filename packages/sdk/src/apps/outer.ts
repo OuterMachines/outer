@@ -305,6 +305,10 @@ export class OuterApp {
   readonly #store: OuterAppCredentialStore
   readonly #credentialGate = Effect.runSync(Semaphore.make(1))
   readonly #sessionLifetime = Effect.runSync(makeAppSessionLifetime)
+  #sharedRpcSocket: OuterAppSocket | undefined
+  #sharedRpcSocketOpening: Promise<OuterAppSocket> | undefined
+  #sharedRpcSocketIdleTimer: ReturnType<typeof setTimeout> | undefined
+  #sharedRpcSocketInFlight = 0
   #runtimeClient: OuterRuntimeSocketClient
   readonly #managedSessions: Effect.Success<
     ReturnType<typeof makeManagedAppSessionExchange>
@@ -461,6 +465,7 @@ export class OuterApp {
               )
               await this.#store.delete()
             } finally {
+              this.#closeSharedRpcSocket("session reset")
               await Effect.runPromise(this.#sessionLifetime.reset)
               await Effect.runPromise(this.#computerSessions.clear)
               await Effect.runPromise(this.#managedSessions.clear)
@@ -1217,14 +1222,10 @@ export class OuterApp {
 
   readonly taskViews = {
     opened: async (taskId: string): Promise<void> => {
-      const socket = await this.connect({
-        signal: await Effect.runPromise(this.#sessionLifetime.signal),
-      })
-      try {
-        await socket.taskViews.opened(taskId)
-      } finally {
-        socket.close(1000, "thread opened told")
-      }
+      await this.#withSharedRpcSocket(
+        (socket) => socket.taskViews.opened(taskId),
+        { retryOnClosed: true },
+      )
     },
     subscribe: async (
       rootId: string,
@@ -1278,35 +1279,128 @@ export class OuterApp {
   }
 
   readonly interactions = {
-    list: async (): Promise<OuterInteractionListResult> => {
-      return Effect.runPromise(
-        Effect.acquireUseRelease(
-          Effect.tryPromise(() => this.connect()),
-          (socket) =>
-            Effect.tryPromise(async () => {
-              const result = await socket.interactions.list()
-              return Schema.decodeUnknownSync(AppInteractionListResultSchema)(
-                result,
-              )
-            }),
-          (socket) => Effect.sync(() => socket.close()),
-        ).pipe(
-          Effect.catchTag("UnknownError", ({ cause }) => Effect.fail(cause)),
-        ),
-      )
-    },
+    list: async (): Promise<OuterInteractionListResult> =>
+      await this.#withSharedRpcSocket(
+        async (socket) => {
+          const result = await socket.interactions.list()
+          return Schema.decodeUnknownSync(AppInteractionListResultSchema)(
+            result,
+          )
+        },
+        { retryOnClosed: true },
+      ),
     reply: async (
       input: RuntimeInteractionReplyInput,
     ): Promise<RuntimeInteractionReplyResult> =>
-      await Effect.runPromise(
-        Effect.acquireUseRelease(
-          Effect.tryPromise(() => this.connect()),
-          (socket) => Effect.tryPromise(() => socket.interactions.reply(input)),
-          (socket) => Effect.sync(() => socket.close()),
-        ).pipe(
-          Effect.catchTag("UnknownError", ({ cause }) => Effect.fail(cause)),
-        ),
+      await this.#withSharedRpcSocket(
+        (socket) => socket.interactions.reply(input),
+        { retryOnClosed: false },
       ),
+  }
+
+  #clearSharedRpcSocketIdleTimer(): void {
+    if (this.#sharedRpcSocketIdleTimer !== undefined) {
+      clearTimeout(this.#sharedRpcSocketIdleTimer)
+      this.#sharedRpcSocketIdleTimer = undefined
+    }
+  }
+
+  #scheduleSharedRpcSocketIdleClose(): void {
+    this.#clearSharedRpcSocketIdleTimer()
+    if (
+      this.#sharedRpcSocket === undefined ||
+      this.#sharedRpcSocketInFlight > 0
+    )
+      return
+    const timer = setTimeout(() => {
+      this.#sharedRpcSocketIdleTimer = undefined
+      if (this.#sharedRpcSocketInFlight === 0) {
+        this.#closeSharedRpcSocket("idle")
+      }
+    }, 60_000)
+    if (
+      typeof timer === "object" &&
+      timer !== null &&
+      "unref" in timer &&
+      typeof timer.unref === "function"
+    ) {
+      timer.unref()
+    }
+    this.#sharedRpcSocketIdleTimer = timer
+  }
+
+  #closeSharedRpcSocket(reason: string): void {
+    this.#clearSharedRpcSocketIdleTimer()
+    const socket = this.#sharedRpcSocket
+    this.#sharedRpcSocket = undefined
+    socket?.close(1000, reason)
+  }
+
+  async #openSharedRpcSocket(): Promise<OuterAppSocket> {
+    if (this.#sharedRpcSocket !== undefined) return this.#sharedRpcSocket
+    if (this.#sharedRpcSocketOpening !== undefined)
+      return await this.#sharedRpcSocketOpening
+    let opened: OuterAppSocket | undefined
+    let closedBeforeAssign = false
+    const opening = this.connect({
+      onClose: () => {
+        if (opened === undefined) {
+          closedBeforeAssign = true
+          return
+        }
+        if (this.#sharedRpcSocket === opened) {
+          this.#sharedRpcSocket = undefined
+          this.#clearSharedRpcSocketIdleTimer()
+        }
+      },
+    }).then((socket) => {
+      opened = socket
+      if (!closedBeforeAssign) {
+        this.#sharedRpcSocket = socket
+      }
+      return socket
+    })
+    this.#sharedRpcSocketOpening = opening
+    try {
+      return await opening
+    } finally {
+      if (this.#sharedRpcSocketOpening === opening) {
+        this.#sharedRpcSocketOpening = undefined
+      }
+    }
+  }
+
+  async #withSharedRpcSocket<T>(
+    run: (socket: OuterAppSocket) => Promise<T>,
+    options: { readonly retryOnClosed: boolean },
+  ): Promise<T> {
+    this.#clearSharedRpcSocketIdleTimer()
+    this.#sharedRpcSocketInFlight += 1
+    try {
+      const reused = this.#sharedRpcSocket !== undefined
+      const socket = await this.#openSharedRpcSocket()
+      try {
+        return await run(socket)
+      } catch (error) {
+        const closedBeforeSend =
+          error instanceof Error &&
+          error.message === "Outer app socket is closed"
+        const shouldRetry =
+          reused &&
+          (closedBeforeSend ||
+            (options.retryOnClosed && this.#sharedRpcSocket !== socket))
+        if (!shouldRetry) throw error
+        if (this.#sharedRpcSocket === socket) {
+          this.#sharedRpcSocket = undefined
+        }
+        socket.close(1000, "reconnecting")
+        const fresh = await this.#openSharedRpcSocket()
+        return await run(fresh)
+      }
+    } finally {
+      this.#sharedRpcSocketInFlight -= 1
+      this.#scheduleSharedRpcSocketIdleClose()
+    }
   }
 
   async connect(options: OuterSocketOptions = {}): Promise<OuterAppSocket> {
@@ -1393,6 +1487,7 @@ export class OuterApp {
   }
 
   async dispose(): Promise<void> {
+    this.#closeSharedRpcSocket("disposed")
     await Effect.runPromise(this.#sessionLifetime.close)
     await Effect.runPromise(this.#managedSessions.clear)
     await Effect.runPromise(this.#computerSessions.clear)

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import { personRef } from "@outer/gate/contracts/context-identity"
 import type {
   FleetFactJsonValue,
@@ -17,6 +18,7 @@ import {
 import type { SqliteGatewayDatabaseService } from "@outer/gate-adapters/sqlite"
 import { and, eq, isNotNull } from "drizzle-orm"
 import { Effect, Option, Schema } from "effect"
+import * as Crypto from "@outer/utils/crypto"
 import { sha256Hex } from "#outer/crypto/hash"
 import {
   outerFolderFetchGrants,
@@ -229,6 +231,7 @@ export function recordVersion(
 
 function readVersionRules(
   database: SqliteGatewayDatabaseService,
+  folderId: string,
   versionId: string,
 ) {
   return database.db
@@ -238,7 +241,12 @@ function readVersionRules(
       text: outerSpaceFolderVersions.rulesText,
     })
     .from(outerSpaceFolderVersions)
-    .where(eq(outerSpaceFolderVersions.versionId, versionId))
+    .where(
+      and(
+        eq(outerSpaceFolderVersions.folderId, folderId),
+        eq(outerSpaceFolderVersions.versionId, versionId),
+      ),
+    )
     .get()
     .pipe(
       Effect.mapError(
@@ -735,7 +743,11 @@ const applyEntry = (input: {
         return yield* refuse(
           `The head advance expected version ${value.expectedVersionId}, but the Folder head is ${input.head ?? "absent"}; a moved base integrates instead of overwriting.`,
         )
-      const parent = yield* readVersionRules(database, value.expectedVersionId)
+      const parent = yield* readVersionRules(
+        database,
+        folderId,
+        value.expectedVersionId,
+      )
       const text =
         value.rules === null
           ? null
@@ -751,6 +763,16 @@ const applyEntry = (input: {
       if (value.rules !== null && text === null)
         return yield* refuse(
           `The head advance names rules ${value.rules} whose text neither it nor this Folder's history carries.`,
+        )
+      if (
+        value.rules !== null &&
+        text !== null &&
+        value.rules.startsWith("sha256:") &&
+        `sha256:${createHash("sha256").update(text, "utf8").digest("hex")}` !==
+          value.rules
+      )
+        return yield* refuse(
+          `The head advance carries rules text whose digest does not match ${value.rules}.`,
         )
       yield* recordVersion(database, value.version, null, {
         digest: value.rules,
@@ -1424,7 +1446,12 @@ const folderVersionRecordedKind = defineJournalKind({
         const parent = yield* database.db
           .select({ id: outerSpaceFolderVersions.versionId })
           .from(outerSpaceFolderVersions)
-          .where(eq(outerSpaceFolderVersions.versionId, parentId))
+          .where(
+            and(
+              eq(outerSpaceFolderVersions.folderId, value.version.ref.folderId),
+              eq(outerSpaceFolderVersions.versionId, parentId),
+            ),
+          )
           .get()
           .pipe(
             Effect.mapError(
@@ -1604,12 +1631,14 @@ export function recordFolderSync(input: {
 }) {
   return Effect.gen(function* () {
     const journal = yield* Journal
+    const crypto = yield* Crypto.Crypto
+    const nonce = yield* crypto.randomUUIDv4.pipe(Effect.orDie)
     return yield* journal.commit({
       owner: input.owner,
       spaceId: input.spaceId,
       kind: folderSyncedKind.kind,
       subject: folderSubject(input.sync.folderId),
-      idempotencyKey: `folder:${yield* sha256Hex([canonicalJson(input.sync)])}`,
+      idempotencyKey: `folder:${yield* sha256Hex([canonicalJson(input.sync)])}:${nonce}`,
       input: input.sync,
       author: input.author,
       decide: Effect.gen(function* () {

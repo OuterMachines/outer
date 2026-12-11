@@ -478,6 +478,7 @@ function keepFolderBase<E, R>(input: {
   readonly taskId: string
   readonly attemptId: string
   readonly heldOn?: string | undefined
+  readonly replaceOthers?: boolean | undefined
   readonly fill: (staging: { readonly tree: string }) => Effect.Effect<
     Option.Option<{
       readonly paths: ReadonlyArray<string>
@@ -539,7 +540,25 @@ function keepFolderBase<E, R>(input: {
     if (yield* fileSystem.exists(final))
       yield* fileSystem.rename(final, replaced)
     yield* fileSystem.rename(staging, final)
-    yield* pruneFolderBases(input.key)
+    if (input.replaceOthers === true) {
+      const keepName = encodeURIComponent(input.versionId)
+      const names = yield* fileSystem
+        .readDirectory(bases)
+        .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []))
+      yield* Effect.forEach(
+        names.filter((name) => name !== TAKEN_DIRECTORY && name !== keepName),
+        (name) => {
+          const target = path.join(bases, name)
+          manifestsRead.delete(path.join(target, MANIFEST_FILE))
+          return fileSystem
+            .remove(target, { recursive: true, force: true })
+            .pipe(Effect.ignore)
+        },
+        { discard: true },
+      )
+    } else {
+      yield* pruneFolderBases(input.key)
+    }
     return Option.some(manifest)
   }).pipe((kept) => inFolderBaseTurn(input.key, kept))
 }
@@ -587,24 +606,21 @@ export function keepFolderImage(input: {
   readonly paths: ReadonlyArray<string>
   readonly image: FolderImageKept
 }) {
-  return removeFolderBases(input.key).pipe(
-    Effect.andThen(
-      keepFolderBase({
-        key: input.key,
-        versionId: input.versionId,
-        shownAs: input.shownAs,
-        taskId: input.taskId,
-        attemptId: input.attemptId,
-        fill: () =>
-          Effect.succeed(
-            Option.some({
-              paths: input.paths,
-              holds: { kind: "image" as const, image: input.image },
-            }),
-          ),
-      }),
-    ),
-  )
+  return keepFolderBase({
+    key: input.key,
+    versionId: input.versionId,
+    shownAs: input.shownAs,
+    taskId: input.taskId,
+    attemptId: input.attemptId,
+    replaceOthers: true,
+    fill: () =>
+      Effect.succeed(
+        Option.some({
+          paths: input.paths,
+          holds: { kind: "image" as const, image: input.image },
+        }),
+      ),
+  })
 }
 
 export function removeFolderBase(key: FolderBaseKey, versionId: string) {
@@ -653,12 +669,52 @@ const isCheckout = (folder: string) =>
     const fileSystem = yield* FileSystem.FileSystem
     const path = yield* Path.Path
     for (const repository of REPOSITORY_FOLDERS)
-      if (yield* fileSystem.exists(path.join(folder, repository))) return true
+      if (
+        yield* fileSystem
+          .exists(path.join(folder, repository))
+          .pipe(Effect.orElseSucceed(() => false))
+      )
+        return true
     return false
   })
 
 const insideRoot = (roots: ReadonlyArray<string>, target: string) =>
   roots.find((root) => target === root || target.startsWith(`${root}/`))
+
+const MAX_BASE_SYMLINK_HOPS = 40
+
+const linkChainEscapes = (
+  relativePath: string,
+  target: string,
+  links: ReadonlyMap<string, string>,
+): boolean => {
+  if (target.startsWith("/")) return true
+  const parent = relativePath.includes("/")
+    ? relativePath.slice(0, relativePath.lastIndexOf("/"))
+    : ""
+  const stack = parent === "" ? [] : parent.split("/")
+  const queue = target.split(/[\\/]+/u)
+  let hops = 0
+  while (queue.length > 0) {
+    const segment = queue.shift()!
+    if (segment === "" || segment === ".") continue
+    if (segment === "..") {
+      if (stack.length === 0) return true
+      stack.pop()
+      continue
+    }
+    stack.push(segment)
+    const candidate = stack.join("/")
+    const chained = links.get(candidate)
+    if (chained !== undefined) {
+      hops += 1
+      if (hops > MAX_BASE_SYMLINK_HOPS || chained.startsWith("/")) return true
+      stack.pop()
+      queue.unshift(...chained.split(/[\\/]+/u))
+    }
+  }
+  return false
+}
 
 const keptLinks = (input: {
   readonly tree: string
@@ -669,6 +725,7 @@ const keptLinks = (input: {
     const path = yield* Path.Path
     const [copy] = input.copyRoots
     if (copy === undefined) return
+    const links = new Map<string, string>()
     const settle = (relative: string): Effect.Effect<void, Error> =>
       Effect.gen(function* () {
         const at = path.join(input.tree, relative)
@@ -677,21 +734,24 @@ const keptLinks = (input: {
         if (path.isAbsolute(target)) {
           const root = insideRoot(input.copyRoots, target)
           yield* fileSystem.remove(at)
-          if (root !== undefined)
-            yield* fileSystem.symlink(
-              path.relative(
-                path.dirname(inCopy),
-                path.join(copy, path.relative(root, target)),
-              ),
-              at,
+          if (root !== undefined) {
+            const rewritten = path.relative(
+              path.dirname(inCopy),
+              path.join(copy, path.relative(root, target)),
             )
+            yield* fileSystem.symlink(rewritten, at)
+            links.set(relative, rewritten)
+          }
           return
         }
         if (
           insideRoot([copy], path.resolve(path.dirname(inCopy), target)) ===
           undefined
-        )
+        ) {
           yield* fileSystem.remove(at)
+          return
+        }
+        links.set(relative, target)
       })
     const walk = (relative: string): Effect.Effect<void, Error> =>
       Effect.gen(function* () {
@@ -710,17 +770,59 @@ const keptLinks = (input: {
           { concurrency: SYMLINK_WALK_CONCURRENCY, discard: true },
         )
       })
-    const top = yield* fileSystem.readDirectory(input.tree)
+    yield* walk("")
+    const linkEscapesOnDisk = (
+      relative: string,
+      target: string,
+    ): Effect.Effect<boolean> =>
+      Effect.gen(function* () {
+        if (linkChainEscapes(relative, target, links)) return true
+        const parent = relative.includes("/")
+          ? relative.slice(0, relative.lastIndexOf("/"))
+          : ""
+        const stack = parent === "" ? [] : parent.split("/")
+        const queue = target.split(/[\\/]+/u)
+        let hops = 0
+        while (queue.length > 0) {
+          const segment = queue.shift()!
+          if (segment === "" || segment === ".") continue
+          if (segment === "..") {
+            if (stack.length === 0) return true
+            stack.pop()
+            continue
+          }
+          stack.push(segment)
+          const candidate = stack.join("/")
+          let chained = links.get(candidate)
+          if (chained === undefined) {
+            const onCopy = yield* fileSystem
+              .readLink(path.join(copy, candidate))
+              .pipe(Effect.option)
+            if (Option.isSome(onCopy)) chained = onCopy.value
+          }
+          if (chained !== undefined) {
+            hops += 1
+            if (hops > MAX_BASE_SYMLINK_HOPS || path.isAbsolute(chained))
+              return true
+            stack.pop()
+            queue.unshift(...chained.split(/[\\/]+/u))
+          }
+        }
+        return false
+      })
     yield* Effect.forEach(
-      top,
-      (name) =>
-        fileSystem.readLink(path.join(input.tree, name)).pipe(
-          Effect.option,
-          Effect.flatMap((link) =>
-            Option.isSome(link) ? settle(name) : walk(name),
+      [...links.entries()],
+      ([relative, target]) =>
+        linkEscapesOnDisk(relative, target).pipe(
+          Effect.flatMap((escapes) =>
+            escapes
+              ? fileSystem
+                  .remove(path.join(input.tree, relative), { force: true })
+                  .pipe(Effect.ignore)
+              : Effect.void,
           ),
         ),
-      { discard: true },
+      { concurrency: SYMLINK_WALK_CONCURRENCY, discard: true },
     )
   })
 
@@ -821,6 +923,24 @@ const folderAt = (at: string) =>
     ),
   )
 
+const realDirectoryPathAt = (root: string, relativeParent: string) =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem
+    const path = yield* Path.Path
+    let current = root
+    for (const segment of relativeParent.split("/")) {
+      if (segment === "" || segment === ".") continue
+      if (segment === "..") return false
+      current = path.join(current, segment)
+      if (
+        Option.isSome(yield* fileSystem.readLink(current).pipe(Effect.option))
+      )
+        return false
+      if (!(yield* folderAt(current))) return false
+    }
+    return true
+  })
+
 export function applyHostFolderBase(input: {
   readonly key: FolderBaseKey
   readonly copy: string
@@ -854,7 +974,7 @@ export function applyHostFolderBase(input: {
           return (
             (yield* absentAt(at)) &&
             (parent === "." ||
-              (yield* folderAt(path.join(input.copy, parent)))) &&
+              (yield* realDirectoryPathAt(input.copy, parent))) &&
             (yield* ignored(relative, !linked && (yield* folderAt(from))))
           )
         }),
@@ -960,6 +1080,9 @@ export function execFolderBaseEntries(input: {
         return REPOSITORY_FOLDERS.has(name) && parent !== "." ? [parent] : []
       }),
     )
+    const allLinks = new Map<string, string>()
+    for (const entry of input.entries)
+      if (entry.kind === "symlink") allLinks.set(entry.path, entry.target)
     const tops = new Set<string>()
     const kept: Array<FolderBaseEntry> = []
     for (const entry of input.entries) {
@@ -974,6 +1097,7 @@ export function execFolderBaseEntries(input: {
           path.join(path.dirname(entry.path), entry.target),
         )
         if (resolved === ".." || resolved.startsWith("../")) continue
+        if (linkChainEscapes(entry.path, entry.target, allLinks)) continue
       }
       const top = yield* topOf(entry)
       if (top === undefined) continue

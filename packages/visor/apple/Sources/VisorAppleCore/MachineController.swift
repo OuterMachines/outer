@@ -1516,6 +1516,7 @@ public final class VisorMachineController:
     virtualMachineConfiguration.socketDevices = [VZVirtioSocketDeviceConfiguration()]
     if let place {
       let consoleURL = placeRoot(for: place).appendingPathComponent("console.log")
+      rotateVisorLogIfOversized(consoleURL)
       if !FileManager.default.fileExists(atPath: consoleURL.path) {
         FileManager.default.createFile(
           atPath: consoleURL.path, contents: nil, attributes: [.posixPermissions: 0o600])

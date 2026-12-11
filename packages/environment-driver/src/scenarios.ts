@@ -1,4 +1,4 @@
-import { Clock, Effect, Schema } from "effect"
+import { Clock, Effect, Schema, type Types } from "effect"
 import {
   AssertionSchema,
   captureValue,
@@ -11,6 +11,8 @@ import {
   DriverError,
   DriverErrorCodeSchema,
   driverError,
+  KnownBugSchema,
+  MaskModeSchema,
   OperationSchemas,
   PointerSchema,
   RefusalSchema,
@@ -21,10 +23,22 @@ import {
   DEFAULT_INVARIANTS,
   ScenarioInvariantsSchema,
 } from "#environment-driver/invariants"
+import { makeMaskTracker, type MaskReport } from "#environment-driver/masks"
 import { selectJson } from "#environment-driver/selection"
 
+const MaskedViolationsPayloadSchema = Schema.Struct({
+  maskedViolations: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        invariant: Schema.String,
+        message: Schema.String,
+      }),
+    ),
+  ),
+})
+
 const Name = Schema.NonEmptyString.check(Schema.isMaxLength(100))
-const SingleStepSchema = Schema.Struct({
+export const SingleStepSchema = Schema.Struct({
   id: Name,
   operation: Schema.NonEmptyString,
   gateway: Schema.optional(Name),
@@ -45,7 +59,7 @@ const SingleStepSchema = Schema.Struct({
     Schema.Array(CaptureSchema).check(Schema.isMaxLength(8)),
   ),
 })
-type SingleStep = typeof SingleStepSchema.Type
+export type SingleStep = typeof SingleStepSchema.Type
 const ParallelStepSchema = Schema.Struct({
   id: Name,
   parallel: Schema.Array(SingleStepSchema).check(
@@ -74,6 +88,9 @@ const ScenarioSchema = Schema.Struct({
   artifacts: Schema.Record(Schema.String, Schema.Json),
   requires: Schema.optional(Schema.Array(Name).check(Schema.isMaxLength(32))),
   invariants: Schema.optional(ScenarioInvariantsSchema),
+  knownBugs: Schema.optional(
+    Schema.Array(KnownBugSchema).check(Schema.isMaxLength(64)),
+  ),
   steps: Schema.Array(StepSchema).check(
     Schema.isMinLength(1),
     Schema.isMaxLength(128),
@@ -85,6 +102,10 @@ export const ScenarioRunSchema = Schema.Struct({
   report: Schema.optional(Schema.NonEmptyString),
   bindings: Schema.optional(Schema.Record(Schema.String, Schema.Json)),
   invariants: Schema.optional(ScenarioInvariantsSchema),
+  knownBugs: Schema.optional(
+    Schema.Array(KnownBugSchema).check(Schema.isMaxLength(64)),
+  ),
+  masks: Schema.optional(MaskModeSchema),
   select: Schema.optional(
     Schema.Array(Name).check(Schema.isMinLength(1), Schema.isMaxLength(32)),
   ),
@@ -108,7 +129,7 @@ const SecondsFromNowSchema = Schema.Struct({
     Schema.isBetween({ minimum: -86_400, maximum: 366 * 86_400 }),
   ),
 })
-function resolveScenarioInput(
+export function resolveScenarioInput(
   value: Schema.Json,
   bindings: ReadonlyMap<string, Schema.Json>,
   depth = 0,
@@ -193,9 +214,10 @@ type UnitProgress = { running: RunningStep | null }
 type UnitReport = {
   readonly id: string
   readonly lane: "L1" | "L2"
-  readonly status: "passed" | "failed" | "skipped" | "not_run"
+  readonly status: "passed" | "failed" | "masked" | "skipped" | "not_run"
   readonly elapsedMs: number
   readonly failure: (Failure & { readonly checkpoint: string }) | null
+  readonly maskedBy?: string | undefined
   readonly steps: ReadonlyArray<StepReport>
 }
 
@@ -326,6 +348,19 @@ export function runScenarios<R>(input: {
       resolveScenarioInput(value, bindings)
     const completed: string[] = []
     const reports: UnitReport[] = []
+    const maskMode = input.specification.masks ?? "mask"
+    const globalKnownBugs = input.specification.knownBugs ?? []
+    const allDeclaredKnownBugs = [
+      ...globalKnownBugs,
+      ...units.flatMap((unit) => unit.knownBugs ?? []),
+    ]
+    const maskTracker =
+      allDeclaredKnownBugs.length > 0
+        ? makeMaskTracker({
+            knownBugs: allDeclaredKnownBugs,
+            mode: maskMode,
+          })
+        : undefined
     let first: {
       readonly scenarioId: string
       readonly checkpoint: string
@@ -398,6 +433,7 @@ export function runScenarios<R>(input: {
       const effectiveInvariants =
         unit.invariants ?? input.specification.invariants
       const invariantChecks = effectiveInvariants?.checks ?? DEFAULT_INVARIANTS
+      const unitKnownBugs = [...globalKnownBugs, ...(unit.knownBugs ?? [])]
       const checkInvariants = (checkpointName: string) =>
         Effect.gen(function* () {
           const startedAt = yield* Clock.currentTimeMillis
@@ -406,10 +442,38 @@ export function runScenarios<R>(input: {
             operation: "env.invariants",
             startedAt,
           }
-          yield* input.invoke({
+          const invariantInput: Types.Mutable<
+            (typeof OperationSchemas)["env.invariants"]["Type"]
+          > = {
+            checks: [...invariantChecks],
+            failOnViolation: true,
+          }
+          if (unitKnownBugs.length > 0) {
+            invariantInput.knownBugs = unitKnownBugs
+            invariantInput.masks = maskMode
+          }
+          const observed = yield* input.invoke({
             operation: "env.invariants",
-            input: { checks: invariantChecks, failOnViolation: true },
+            input: invariantInput,
           })
+          if (maskTracker !== undefined) {
+            const decoded = Schema.decodeUnknownOption(
+              MaskedViolationsPayloadSchema,
+            )(observed)
+            if (
+              decoded._tag === "Some" &&
+              decoded.value.maskedViolations !== undefined
+            ) {
+              for (const entry of decoded.value.maskedViolations) {
+                maskTracker.evaluate({
+                  invariant: entry.invariant,
+                  stepId: checkpointName,
+                  errorCode: "verification_failed",
+                  message: `invariant:${entry.invariant}: ${entry.message}`,
+                })
+              }
+            }
+          }
           progress.running = null
           yield* checkpoint(unit.id, "checkpoint_reached", checkpointName, {
             operation: "env.invariants",
@@ -594,6 +658,16 @@ export function runScenarios<R>(input: {
         const failure = failureOf(outcome.failure)
         const stopped = progress.running
         const active = stopped?.id ?? "prerequisites"
+        const invariantMatch = /^invariant:([a-z0-9-]+):/u.exec(failure.message)
+        const maskDecision =
+          maskTracker === undefined
+            ? { masked: false as const, bugId: null }
+            : maskTracker.evaluate({
+                stepId: active,
+                errorCode: failure.code,
+                invariant: invariantMatch?.[1],
+                message: failure.message,
+              })
         if (stopped !== null)
           steps.push({
             id: stopped.id,
@@ -604,7 +678,20 @@ export function runScenarios<R>(input: {
           })
         yield* checkpoint(unit.id, "checkpoint_failed", active, {
           message: failure.message,
+          ...(maskDecision.masked ? { maskedBy: maskDecision.bugId } : {}),
         })
+        if (maskDecision.masked) {
+          reports.push({
+            id: unit.id,
+            lane: unit.lane,
+            status: "masked",
+            elapsedMs: ended - started,
+            failure: { ...failure, checkpoint: active },
+            maskedBy: maskDecision.bugId,
+            steps: [...steps, ...untouched.slice(steps.length)],
+          })
+          continue
+        }
         reports.push({
           id: unit.id,
           lane: unit.lane,
@@ -633,11 +720,13 @@ export function runScenarios<R>(input: {
         elapsedMs: ended - started,
       })
     }
+    const masks: MaskReport | undefined = maskTracker?.summary()
     return {
       status: first === null ? "passed" : "failed",
       completed,
       failed: first,
       units: reports,
+      ...(masks === undefined ? {} : { masks }),
     }
   })
 }

@@ -10,8 +10,16 @@ import {
 import { Effect, Schema } from "effect"
 import { InvalidCurrentPasswordError } from "#outer/users/services/users-auth-service"
 import { OuterUsersRepository } from "#outer/users/repository"
-import { ok, readJsonBody, unauthorized } from "#outer/gateway/http/responses"
-import { requireActiveAdminOrSelf } from "#outer/gateway/http/routes/authorization"
+import {
+  forbidden,
+  ok,
+  readJsonBody,
+  unauthorized,
+} from "#outer/gateway/http/responses"
+import {
+  isPersonPrincipal,
+  requireActiveAdminOrSelf,
+} from "#outer/gateway/http/routes/authorization"
 import {
   type GatewayOperationHandlers,
   type GatewayRouteContext,
@@ -50,6 +58,13 @@ function setPasswordResponse(
 
 function readOwnPassword(input: GatewayRouteInput) {
   return Effect.gen(function* () {
+    if (!isPersonPrincipal(input.auth)) {
+      return forbidden(
+        input.request,
+        input.options,
+        "Person token required for reading own password status",
+      )
+    }
     const auth = yield* UsersAuthService
     const userId = yield* auth.currentUserId()
     return ok(input.request, input.options, yield* auth.getPassword(userId))
@@ -58,6 +73,13 @@ function readOwnPassword(input: GatewayRouteInput) {
 
 function setOwnPassword(input: GatewayRouteInput) {
   return Effect.gen(function* () {
+    if (!isPersonPrincipal(input.auth)) {
+      return forbidden(
+        input.request,
+        input.options,
+        "Person token required for changing own password",
+      )
+    }
     const auth = yield* UsersAuthService
     const userId = yield* auth.currentUserId()
     const body = yield* decodeRequest(PasswordSetInputSchema)(

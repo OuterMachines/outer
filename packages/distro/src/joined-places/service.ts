@@ -549,21 +549,52 @@ export const startJoinedPlaces = Effect.gen(function* () {
     return waiting
   }
 
-  const admissionOf = (instanceId: string) => {
-    let admission = live.admissions.get(instanceId)
-    if (admission === undefined) {
-      admission = Semaphore.makeUnsafe(1)
-      live.admissions.set(instanceId, admission)
-    }
-    return admission
-  }
+  const admissionHolders = new Map<string, number>()
+
+  const withAdmission = <A, E, R>(
+    instanceId: string,
+    effect: Effect.Effect<A, E, R>,
+  ): Effect.Effect<A, E, R> =>
+    Effect.suspend(() => {
+      let admission = live.admissions.get(instanceId)
+      if (admission === undefined) {
+        admission = Semaphore.makeUnsafe(1)
+        live.admissions.set(instanceId, admission)
+      }
+      admissionHolders.set(
+        instanceId,
+        (admissionHolders.get(instanceId) ?? 0) + 1,
+      )
+      return admission
+        .withPermits(1)(effect)
+        .pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              const left = (admissionHolders.get(instanceId) ?? 1) - 1
+              if (left <= 0) {
+                admissionHolders.delete(instanceId)
+                if (
+                  !live.links.has(instanceId) &&
+                  live.admissions.get(instanceId) === admission
+                ) {
+                  live.admissions.delete(instanceId)
+                }
+              } else {
+                admissionHolders.set(instanceId, left)
+              }
+            }),
+          ),
+        )
+    })
 
   const forgetInstance = (instanceId: string) => {
     live.links.delete(instanceId)
     live.runtimeRoots.delete(instanceId)
     live.runtimes.delete(instanceId)
     live.capabilities.delete(instanceId)
-    live.admissions.delete(instanceId)
+    if ((admissionHolders.get(instanceId) ?? 0) === 0) {
+      live.admissions.delete(instanceId)
+    }
     const waiting = live.gone.get(instanceId)
     if (waiting !== undefined) Deferred.doneUnsafe(waiting, Exit.void)
     live.gone.delete(instanceId)
@@ -586,9 +617,17 @@ export const startJoinedPlaces = Effect.gen(function* () {
 
   const release = (instanceId: string, reason: string) =>
     Effect.gen(function* () {
-      const link = live.links.get(instanceId)
-      if (link !== undefined) yield* link.release(reason)
-      yield* markGone(instanceId, `released: ${reason}`)
+      // Unblock any in-flight installFence holding admission before waiting on the permit.
+      const activeLink = live.links.get(instanceId)
+      if (activeLink !== undefined) yield* activeLink.release(reason)
+      yield* withAdmission(
+        instanceId,
+        Effect.gen(function* () {
+          const link = live.links.get(instanceId)
+          if (link !== undefined) yield* link.release(reason)
+          yield* markGone(instanceId, `released: ${reason}`)
+        }),
+      )
     })
 
   const options = yield* NetworkOptions
@@ -878,8 +917,33 @@ export const startJoinedPlaces = Effect.gen(function* () {
     rest: Uint8Array,
   ) =>
     Effect.gen(function* () {
-      const record = yield* fencedRecord(admitted)
-      const instanceId = record.instanceId
+      const instanceId = admitted.record.instanceId
+      const currentRecord = yield* joinedPlaceByInstance(database, instanceId)
+      const currentToken =
+        currentRecord === undefined
+          ? undefined
+          : yield* joinTokenById(database, currentRecord.tokenId)
+      if (
+        currentRecord === undefined ||
+        currentRecord.state === "gone" ||
+        currentToken === undefined ||
+        currentToken.revokedAtMillis !== null
+      ) {
+        const revoked =
+          currentToken === undefined || currentToken.revokedAtMillis !== null
+        yield* refuseConnection(
+          socket,
+          revoked
+            ? "The token this place joined with was revoked."
+            : `The place ${admitted.record.name} left Outer${currentRecord?.goneReason ? `: ${currentRecord.goneReason}` : ""}.`,
+        )
+        if (currentRecord !== undefined && currentRecord.state !== "gone") {
+          yield* markGone(instanceId, "its token was revoked")
+          yield* permit.withPermits(1)(publish)
+        }
+        return Option.none<PlaceLink>()
+      }
+      const record = yield* fencedRecord({ ...admitted, record: currentRecord })
       generation += 1
       const previous = live.links.get(instanceId)
       if (previous !== undefined) yield* previous.replace
@@ -935,6 +999,28 @@ export const startJoinedPlaces = Effect.gen(function* () {
           return Option.none<PlaceLink>()
         }
       }
+      const afterFence = yield* joinedPlaceByInstance(database, instanceId)
+      const tokenAfterFence =
+        afterFence === undefined
+          ? undefined
+          : yield* joinTokenById(database, afterFence.tokenId)
+      if (
+        quitReason !== null ||
+        live.links.get(instanceId) !== link ||
+        afterFence === undefined ||
+        afterFence.state === "gone" ||
+        tokenAfterFence === undefined ||
+        tokenAfterFence.revokedAtMillis !== null
+      ) {
+        yield* link.refuse("This place was released before its join finished.")
+        if (afterFence !== undefined && afterFence.state !== "gone") {
+          yield* markGone(instanceId, "its token was revoked")
+        } else if (live.links.get(instanceId) === link) {
+          forgetInstance(instanceId)
+        }
+        yield* permit.withPermits(1)(publish)
+        return Option.none<PlaceLink>()
+      }
       const now = yield* Clock.currentTimeMillis
       yield* setJoinedPlaceState(database, {
         instanceId,
@@ -953,9 +1039,8 @@ export const startJoinedPlaces = Effect.gen(function* () {
   const linkEnded = (instanceId: string, link: PlaceLink) =>
     Effect.gen(function* () {
       const why = yield* Deferred.await(link.ended)
-      const admission = live.admissions.get(instanceId)
-      if (admission === undefined) return
-      const current = yield* admission.withPermits(1)(
+      const current = yield* withAdmission(
+        instanceId,
         Effect.gen(function* () {
           if (live.links.get(instanceId) !== link) return false
           live.links.delete(instanceId)
@@ -970,12 +1055,16 @@ export const startJoinedPlaces = Effect.gen(function* () {
               instance: instanceId,
               reason: why.reason,
             })
-          } else if (why.kind === "lost")
-            yield* setJoinedPlaceState(database, {
-              instanceId,
-              state: "away",
-              atMillis: at,
-            })
+          } else if (why.kind === "lost") {
+            const record = yield* joinedPlaceByInstance(database, instanceId)
+            if (record !== undefined && record.state !== "gone") {
+              yield* setJoinedPlaceState(database, {
+                instanceId,
+                state: "away",
+                atMillis: at,
+              })
+            }
+          }
           return true
         }),
       )
@@ -1002,7 +1091,8 @@ export const startJoinedPlaces = Effect.gen(function* () {
         return
       }
       const instanceId = admission.record.instanceId
-      const established = yield* admissionOf(instanceId).withPermits(1)(
+      const established = yield* withAdmission(
+        instanceId,
         Effect.suspend(() =>
           socket.destroyed
             ? Effect.succeed(Option.none<PlaceLink>())
@@ -1262,9 +1352,24 @@ export const startJoinedPlaces = Effect.gen(function* () {
         !live.links.has(place.instanceId) &&
         now - place.seenAtMillis > Duration.toMillis(JOINED_PLACE_RESUME_WINDOW)
       )
-        yield* markGone(
+        yield* withAdmission(
           place.instanceId,
-          `its machine did not come back within ${Duration.format(JOINED_PLACE_RESUME_WINDOW)}`,
+          Effect.gen(function* () {
+            const latest = yield* joinedPlaceByInstance(
+              database,
+              place.instanceId,
+            )
+            if (
+              latest === undefined ||
+              latest.state !== "away" ||
+              live.links.has(place.instanceId)
+            )
+              return
+            yield* markGone(
+              place.instanceId,
+              `its machine did not come back within ${Duration.format(JOINED_PLACE_RESUME_WINDOW)}`,
+            )
+          }),
         )
     yield* reconcile
   })

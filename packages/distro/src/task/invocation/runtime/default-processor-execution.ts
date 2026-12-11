@@ -224,14 +224,61 @@ function preparedPluginPackageRoot(input: {
   })
 }
 
-function entryPath(input: {
+function containedEntryPath(input: {
   readonly path: EffectPath
+  readonly fileSystem: FileSystem
   readonly packageRoot: string
   readonly entry: string
+  readonly pluginId: string
 }) {
-  return input.path.isAbsolute(input.entry)
-    ? input.entry
-    : input.path.resolve(input.packageRoot, input.entry)
+  return Effect.gen(function* () {
+    if (
+      input.path.isAbsolute(input.entry) ||
+      /^[A-Za-z]:[\\/]/.test(input.entry) ||
+      input.entry.includes("\0")
+    ) {
+      return yield* Effect.fail(
+        new Error(
+          `Prepared plugin "${input.pluginId}" Processor entry must be relative: ${input.entry}`,
+        ),
+      )
+    }
+    const resolved = input.path.resolve(input.packageRoot, input.entry)
+    const relative = input.path.relative(input.packageRoot, resolved)
+    if (
+      relative === ".." ||
+      relative.startsWith(`..${input.path.sep}`) ||
+      relative.startsWith("../") ||
+      input.path.isAbsolute(relative)
+    ) {
+      return yield* Effect.fail(
+        new Error(
+          `Prepared plugin "${input.pluginId}" Processor entry escapes package root: ${input.entry}`,
+        ),
+      )
+    }
+    if (!(yield* input.fileSystem.exists(resolved))) {
+      return yield* Effect.fail(
+        new Error(`Prepared Processor artifact does not exist: ${resolved}`),
+      )
+    }
+    const realRoot = yield* input.fileSystem.realPath(input.packageRoot)
+    const realEntry = yield* input.fileSystem.realPath(resolved)
+    const realRelative = input.path.relative(realRoot, realEntry)
+    if (
+      realRelative === ".." ||
+      realRelative.startsWith(`..${input.path.sep}`) ||
+      realRelative.startsWith("../") ||
+      input.path.isAbsolute(realRelative)
+    ) {
+      return yield* Effect.fail(
+        new Error(
+          `Prepared plugin "${input.pluginId}" Processor entry escapes package root via symlink: ${input.entry}`,
+        ),
+      )
+    }
+    return resolved
+  })
 }
 
 function sandboxEntryPath(input: {
@@ -307,16 +354,14 @@ function resolveServiceProcessorExecution(input: {
       plugin,
     })
     const pluginJson = recordField(plugin.pluginJson)
-    const resolvedArtifactSandboxProcessorEntry = entryPath({
-      path: pathApi,
+    const resolvedArtifactSandboxProcessorEntry = pathApi.resolve(
       packageRoot,
-      entry: ARTIFACT_SANDBOX_PROCESSOR_ENTRY,
-    })
-    const resolvedArtifactProcessorEntry = entryPath({
-      path: pathApi,
+      ARTIFACT_SANDBOX_PROCESSOR_ENTRY,
+    )
+    const resolvedArtifactProcessorEntry = pathApi.resolve(
       packageRoot,
-      entry: ARTIFACT_PROCESSOR_ENTRY,
-    })
+      ARTIFACT_PROCESSOR_ENTRY,
+    )
     const processorEntry = isCurrentArtifactPlugin(plugin)
       ? (yield* fileSystem.exists(resolvedArtifactSandboxProcessorEntry))
         ? ARTIFACT_SANDBOX_PROCESSOR_ENTRY
@@ -334,29 +379,20 @@ function resolveServiceProcessorExecution(input: {
         ),
       )
     }
-    const resolvedEntryPath = entryPath({
+    const resolvedEntryPath = yield* containedEntryPath({
       path: pathApi,
+      fileSystem,
       packageRoot,
       entry: processorEntry,
+      pluginId: plugin.pluginId,
     })
-    if (!(yield* fileSystem.exists(resolvedEntryPath))) {
-      return yield* Effect.fail(
-        new Error(
-          `Prepared Processor artifact does not exist: ${resolvedEntryPath}`,
-        ),
-      )
-    }
     const executionEntryPath = isCurrentArtifactPlugin(plugin)
       ? sandboxEntryPath({
           path: pathApi,
           packageRoot,
           hostEntryPath: resolvedEntryPath,
         })
-      : pathApi.isAbsolute(processorEntry)
-        ? resolvedEntryPath
-        : (stringField(plugin.sourceMetadata?.entrypoint) ??
-          stringField(pluginJson?.entrypoint) ??
-          "dist/index.mjs")
+      : pathApi.relative(packageRoot, resolvedEntryPath).replace(/\\/g, "/")
 
     return {
       source: "provider",

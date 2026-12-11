@@ -261,7 +261,7 @@ export function fillOperation(
     )
       return {
         ...operation,
-        place: Object.fromEntries(
+        environment: Object.fromEntries(
           Object.entries(operation.environment).map(([key, item]) => [
             key,
             item.replaceAll(

@@ -332,6 +332,7 @@ export function makeFolderRuntimeCopies(scope: FolderRuntimeKindsScope) {
           availability: scope.availability,
           computerKey: scope.computerKey,
           folderOnThisComputer: ownerFolders.folderOnThisComputer,
+          background,
         },
         folderId,
       )
@@ -1059,10 +1060,12 @@ export function makeFolderRuntimeCopies(scope: FolderRuntimeKindsScope) {
               : Effect.void,
           ),
           Effect.catchCause((cause) =>
-            Effect.logInfo(
-              "The read view of a Folder version that arrived on this computer was not built yet; the next read builds it.",
-              { folderId: request.folderId, cause: Cause.pretty(cause) },
-            ),
+            Cause.hasInterruptsOnly(cause)
+              ? Effect.interrupt
+              : Effect.logInfo(
+                  "The read view of a Folder version that arrived on this computer was not built yet; the next read builds it.",
+                  { folderId: request.folderId, cause: Cause.pretty(cause) },
+                ),
           ),
           Effect.forkIn(background),
           Effect.asVoid,

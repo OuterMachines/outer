@@ -1,9 +1,28 @@
 import { connect, createServer, type Server, type Socket } from "node:net"
 import { networkInterfaces } from "node:os"
 import { Effect } from "effect"
+import {
+  type ChaosFaultEvent,
+  type ChaosSchedule,
+  type LinkChaosConfig,
+} from "#environment-driver/chaos-contracts"
+import { makeChaosScheduler, makeReorderGate } from "#environment-driver/chaos"
 import { driverError } from "#environment-driver/contracts"
 
 export type LinkState = "cut" | "restored" | "refused" | "unauthorized" | "hung"
+
+export type LinkChaosStats = {
+  readonly enabled: boolean
+  readonly seed: number
+  readonly schedule: ChaosSchedule
+  readonly faultsInjected: number
+  readonly dropped: number
+  readonly unauthorized: number
+  readonly frozen: number
+  readonly delayed: number
+  readonly reordered: number
+  readonly events: ReadonlyArray<ChaosFaultEvent>
+}
 
 type LinkRelay = {
   readonly origin: string
@@ -30,6 +49,10 @@ type LinkRelay = {
   ) => Effect.Effect<ReadonlyArray<string>>
   readonly pairsCut: () => ReadonlyArray<string>
   readonly pairRefused: () => number
+  readonly setChaos: (
+    config: LinkChaosConfig | null,
+  ) => Effect.Effect<LinkChaosStats, ReturnType<typeof driverError>>
+  readonly chaosStats: () => LinkChaosStats
 }
 
 type LinkCarried = {
@@ -251,6 +274,45 @@ export function makeLinkRelay(
     let bytesPerSecond = 0
     let freezeAfterBytes = 0
     let frozen = 0
+    let chaosConfig: LinkChaosConfig | null = null
+    let chaosScheduler = makeChaosScheduler({
+      seed: 1,
+      schedule: "random",
+      pctDepth: 2,
+    })
+    let chaosReorderGate = makeReorderGate({
+      windowMs: 0,
+      scheduler: chaosScheduler,
+    })
+    let chaosFaultsInjected = 0
+    let chaosDropped = 0
+    let chaosUnauthorized = 0
+    let chaosFrozen = 0
+    let chaosDelayed = 0
+    let chaosEventSeq = 0
+    const chaosEvents: Array<ChaosFaultEvent> = []
+    const chaosTimers = new Set<ReturnType<typeof setTimeout>>()
+    const recordChaosEvent = (
+      event: Omit<ChaosFaultEvent, "seq" | "seed" | "boundary">,
+    ) => {
+      chaosEventSeq += 1
+      chaosEvents.push({
+        seq: chaosEventSeq,
+        seed: chaosScheduler.rng.seed,
+        boundary: "link",
+        ...event,
+      })
+      if (chaosEvents.length > 256) chaosEvents.shift()
+    }
+    const canInjectChaos = () => {
+      if (chaosConfig === null || !chaosConfig.enabled) return false
+      if (
+        chaosConfig.maxFaults !== undefined &&
+        chaosFaultsInjected >= chaosConfig.maxFaults
+      )
+        return false
+      return true
+    }
     const toTarget: Lane = { lastDue: 0 }
     const fromTarget: Lane = { lastDue: 0 }
     let accepted = 0
@@ -320,85 +382,202 @@ export function makeLinkRelay(
         )
         return
       }
-      if (cutPairIds.size > 0 && scheme === "http") {
-        inbound.on("error", () => inbound.destroy())
-        peekPair(inbound, (pairId) => {
-          if (pairId !== undefined && cutPairIds.has(pairId)) {
-            refusedForPair += 1
+      const dispatchInbound = () => {
+        if (inbound.destroyed) return
+        const activeChaos = chaosConfig
+        if (activeChaos !== null && activeChaos.enabled) {
+          if (
+            canInjectChaos() &&
+            activeChaos.dropRate !== undefined &&
+            chaosScheduler.rng.chance(activeChaos.dropRate)
+          ) {
+            chaosFaultsInjected += 1
+            chaosDropped += 1
+            turnedAway += 1
+            recordChaosEvent({ action: "drop_connection" })
             inbound.destroy()
             return
           }
-          carry(inbound)
-        })
+          if (
+            canInjectChaos() &&
+            scheme === "http" &&
+            activeChaos.unauthorizedRate !== undefined &&
+            chaosScheduler.rng.chance(activeChaos.unauthorizedRate)
+          ) {
+            chaosFaultsInjected += 1
+            chaosUnauthorized += 1
+            turnedAway += 1
+            recordChaosEvent({ action: "unauthorized", status: 401 })
+            answerUnauthorized(inbound, (line) =>
+              answeredUnauthorized.set(
+                line,
+                (answeredUnauthorized.get(line) ?? 0) + 1,
+              ),
+            )
+            return
+          }
+        }
+        if (cutPairIds.size > 0 && scheme === "http") {
+          inbound.on("error", () => inbound.destroy())
+          peekPair(inbound, (pairId) => {
+            if (pairId !== undefined && cutPairIds.has(pairId)) {
+              refusedForPair += 1
+              inbound.destroy()
+              return
+            }
+            carry(inbound)
+          })
+          return
+        }
+        carry(inbound)
+      }
+      if (chaosConfig !== null && chaosConfig.enabled) {
+        inbound.pause()
+        const streamKey = `${inbound.remoteAddress ?? LOOPBACK}:${inbound.remotePort ?? 0}`
+        chaosReorderGate.enqueue(streamKey, dispatchInbound)
         return
       }
-      carry(inbound)
+      dispatchInbound()
     })
     const carry = (inbound: Socket) => {
       accepted += 1
       open.add(inbound)
       inbound.pause()
       inbound.on("error", () => close(inbound))
-      outbound((socket) => {
-        if (socket === null || state !== "restored" || inbound.destroyed) {
-          socket?.destroy()
+      const activeChaos = chaosConfig
+      const connectionJitterMs =
+        activeChaos !== null &&
+        activeChaos.enabled &&
+        activeChaos.jitterMs !== undefined &&
+        activeChaos.jitterMs > 0
+          ? chaosScheduler.rng.nextInt(0, activeChaos.jitterMs)
+          : 0
+      const freezeThisConnection =
+        activeChaos !== null &&
+        activeChaos.enabled &&
+        canInjectChaos() &&
+        activeChaos.freezeRate !== undefined &&
+        chaosScheduler.rng.chance(activeChaos.freezeRate)
+      if (connectionJitterMs > 0) {
+        chaosDelayed += 1
+        recordChaosEvent({
+          action: "jitter_delay",
+          delayMs: connectionJitterMs,
+        })
+      }
+      if (freezeThisConnection) {
+        chaosFaultsInjected += 1
+        chaosFrozen += 1
+        recordChaosEvent({ action: "freeze_connection" })
+      }
+      const openOutbound = () => {
+        if (inbound.destroyed || state !== "restored") {
           close(inbound)
           return
         }
-        open.add(socket)
-        const end = () => {
-          close(inbound)
-          close(socket)
-        }
-        for (const side of [inbound, socket]) {
-          side.on("error", end)
-          side.on("close", end)
-        }
-        let carriedToTarget = 0
-        let isFrozen = false
-        inbound.on("data", (chunk: Buffer) => {
-          bytesToTarget += chunk.byteLength
-          carriedToTarget += chunk.byteLength
-          if (
-            isFrozen ||
-            freezeAfterBytes === 0 ||
-            carriedToTarget < freezeAfterBytes
-          )
+        outbound((socket) => {
+          if (socket === null || state !== "restored" || inbound.destroyed) {
+            socket?.destroy()
+            close(inbound)
             return
-          isFrozen = true
-          frozen += 1
-          for (const side of [inbound, socket]) {
-            side.unpipe()
-            side.removeAllListeners("data")
-            side.removeAllListeners("drain")
-            side.pause()
           }
+          open.add(socket)
+          const end = () => {
+            close(inbound)
+            close(socket)
+          }
+          for (const side of [inbound, socket]) {
+            side.on("error", end)
+            side.on("close", end)
+          }
+          let carriedToTarget = 0
+          let isFrozen = false
+          const effectiveFreezeBytes =
+            freezeThisConnection && freezeAfterBytes === 0
+              ? 1
+              : freezeAfterBytes
+          inbound.on("data", (chunk: Buffer) => {
+            bytesToTarget += chunk.byteLength
+            carriedToTarget += chunk.byteLength
+            if (
+              isFrozen ||
+              effectiveFreezeBytes === 0 ||
+              carriedToTarget < effectiveFreezeBytes
+            )
+              return
+            isFrozen = true
+            frozen += 1
+            for (const side of [inbound, socket]) {
+              side.unpipe()
+              side.removeAllListeners("data")
+              side.removeAllListeners("drain")
+              side.pause()
+            }
+          })
+          socket.on("data", (chunk: Buffer) => {
+            bytesFromTarget += chunk.byteLength
+            const second = Math.floor(Date.now() / 1000)
+            fromTargetBySecond.set(
+              second,
+              (fromTargetBySecond.get(second) ?? 0) + chunk.byteLength,
+            )
+          })
+          const effectiveDelayMs = delayMs + connectionJitterMs
+          if (effectiveDelayMs === 0 && bytesPerSecond === 0) {
+            inbound.pipe(socket)
+            socket.pipe(inbound)
+          } else {
+            forwardLater(
+              inbound,
+              socket,
+              effectiveDelayMs,
+              bytesPerSecond,
+              toTarget,
+            )
+            forwardLater(
+              socket,
+              inbound,
+              effectiveDelayMs,
+              bytesPerSecond,
+              fromTarget,
+            )
+          }
+          inbound.resume()
         })
-        socket.on("data", (chunk: Buffer) => {
-          bytesFromTarget += chunk.byteLength
-          const second = Math.floor(Date.now() / 1000)
-          fromTargetBySecond.set(
-            second,
-            (fromTargetBySecond.get(second) ?? 0) + chunk.byteLength,
-          )
-        })
-        if (delayMs === 0 && bytesPerSecond === 0) {
-          inbound.pipe(socket)
-          socket.pipe(inbound)
-        } else {
-          forwardLater(inbound, socket, delayMs, bytesPerSecond, toTarget)
-          forwardLater(socket, inbound, delayMs, bytesPerSecond, fromTarget)
-        }
-        inbound.resume()
-      })
+      }
+      if (connectionJitterMs > 0) {
+        const timer = setTimeout(() => {
+          chaosTimers.delete(timer)
+          openOutbound()
+        }, connectionJitterMs)
+        timer.unref?.()
+        chaosTimers.add(timer)
+        return
+      }
+      openOutbound()
     }
     const port = yield* listenOn(server, 0)
     yield* Effect.addFinalizer(() =>
       Effect.sync(() => {
+        chaosReorderGate.flush()
+        for (const timer of chaosTimers) clearTimeout(timer)
+        chaosTimers.clear()
         for (const socket of open) close(socket)
         server.close()
       }),
     )
+    const chaosStats = (): LinkChaosStats => ({
+      enabled: chaosConfig?.enabled === true,
+      seed: chaosScheduler.rng.seed,
+      schedule: chaosConfig?.schedule ?? "random",
+      faultsInjected: chaosFaultsInjected,
+      dropped: chaosDropped,
+      unauthorized: chaosUnauthorized,
+      frozen: chaosFrozen,
+      delayed: chaosDelayed,
+      reordered: chaosReorderGate.reordered(),
+      events: [...chaosEvents],
+    })
     return {
       origin:
         options.option === undefined
@@ -465,6 +644,47 @@ export function makeLinkRelay(
           freezeAfterBytes = next
           return freezeAfterBytes
         }),
+      setChaos: (next: LinkChaosConfig | null) =>
+        Effect.gen(function* () {
+          if (
+            next !== null &&
+            next.enabled &&
+            next.unauthorizedRate !== undefined &&
+            next.unauthorizedRate > 0 &&
+            scheme !== "http"
+          )
+            return yield* driverError(
+              "invalid_input",
+              "Only a plain http relay can inject 401 unauthorized chaos; an https relay's requests are encrypted to its Gateway.",
+            )
+          chaosReorderGate.flush()
+          chaosConfig = next
+          if (next !== null && next.enabled) {
+            chaosScheduler = makeChaosScheduler({
+              seed: next.seed ?? 1,
+              schedule: next.schedule ?? "random",
+              pctDepth: next.pctDepth ?? 2,
+            })
+            chaosReorderGate = makeReorderGate({
+              windowMs: next.reorderWindowMs ?? 0,
+              scheduler: chaosScheduler,
+            })
+            chaosFaultsInjected = 0
+            chaosDropped = 0
+            chaosUnauthorized = 0
+            chaosFrozen = 0
+            chaosDelayed = 0
+            chaosEventSeq = 0
+            chaosEvents.length = 0
+          } else {
+            chaosReorderGate = makeReorderGate({
+              windowMs: 0,
+              scheduler: chaosScheduler,
+            })
+          }
+          return chaosStats()
+        }),
+      chaosStats,
     } satisfies LinkRelay
   })
 }

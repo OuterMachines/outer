@@ -271,6 +271,7 @@ const makeJournalCommandRelay = Effect.gen(function* () {
       const followsHolder = followsTaskHolder(command.kind)
       const earlier = entries.find(
         (entry) =>
+          entry.revision !== null &&
           entry.kind === journalCommandOutcomeKind.kind &&
           (followsHolder ||
             entry.writtenBy.computer.computerId === target.computer.computerId),

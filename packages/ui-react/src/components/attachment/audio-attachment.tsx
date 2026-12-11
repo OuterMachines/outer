@@ -3,7 +3,10 @@ import { Effect } from "effect"
 import * as stylex from "@stylexjs/stylex"
 import { styles as s } from "#components/attachment/audio-attachment.stylex"
 import { messageForegroundColor } from "@outer/design-contract"
+import { observeIntersection } from "#internal/observe-intersection"
 import type { AttachmentPresentation } from "#components/attachment/attachment"
+
+const AUDIO_PRELOAD_MARGIN = "300px 0px"
 
 const audioTime = (seconds: number, elapsed = false) => {
   const value = elapsed
@@ -55,6 +58,20 @@ export function AudioAttachment({
     },
     [paintProgress, stopProgress],
   )
+  const [preloadMetadata, setPreloadMetadata] = useState(false)
+  const bindContainer = useCallback(
+    (element: HTMLDivElement | null) => {
+      if (element === null || preloadMetadata) return undefined
+      return observeIntersection(
+        element,
+        (entry) => {
+          if (entry.isIntersecting) setPreloadMetadata(true)
+        },
+        { rootMargin: AUDIO_PRELOAD_MARGIN },
+      )
+    },
+    [preloadMetadata],
+  )
   const bindPlayer = useCallback(
     (element: HTMLAudioElement | null) => {
       player.current = element
@@ -88,7 +105,11 @@ export function AudioAttachment({
     )
   }
   return (
-    <div {...stylex.props(s.container)} aria-label={`Audio message: ${name}`}>
+    <div
+      ref={bindContainer}
+      {...stylex.props(s.container)}
+      aria-label={`Audio message: ${name}`}
+    >
       <div
         {...stylex.props(
           s.bubble,
@@ -100,7 +121,7 @@ export function AudioAttachment({
         <audio
           ref={bindPlayer}
           src={audio.src}
-          preload="metadata"
+          preload={preloadMetadata ? "metadata" : "none"}
           data-message-audio
           onLoadedMetadata={(event) => {
             const next = event.currentTarget.duration

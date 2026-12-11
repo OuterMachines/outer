@@ -126,10 +126,17 @@ export function makeTaskFollowWatch<E, R>(input: {
     }
     const sending = yield* Semaphore.make(1)
     const requests = new Map<TaskId, number>()
+    const inFlightFollows = new Map<TaskId, number>()
     const requested = (rootId: TaskId) => {
       const request = (requests.get(rootId) ?? 0) + 1
       requests.set(rootId, request)
       return request
+    }
+    const pruneRequestCounter = (rootId: TaskId) => {
+      if ((inFlightFollows.get(rootId) ?? 0) === 0) {
+        inFlightFollows.delete(rootId)
+        requests.delete(rootId)
+      }
     }
     const send = (
       connection: GatewaySocketConnection,
@@ -231,6 +238,7 @@ export function makeTaskFollowWatch<E, R>(input: {
       follow: (rootId: TaskId) =>
         Effect.gen(function* () {
           const request = requested(rootId)
+          inFlightFollows.set(rootId, (inFlightFollows.get(rootId) ?? 0) + 1)
           const connection = yield* input.connection
           if (connection !== null) yield* connection.drained
           yield* sending.withPermit(
@@ -250,11 +258,21 @@ export function makeTaskFollowWatch<E, R>(input: {
                 send(connection, { rootId, seq: follow.seq, tree: taskTree })
             }),
           )
-        }),
+        }).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              const remaining = (inFlightFollows.get(rootId) ?? 1) - 1
+              if (remaining <= 0) inFlightFollows.delete(rootId)
+              else inFlightFollows.set(rootId, remaining)
+              pruneRequestCounter(rootId)
+            }),
+          ),
+        ),
       unfollow: (rootId: TaskId) =>
         Effect.sync(() => {
           requested(rootId)
           follows.delete(rootId)
+          pruneRequestCounter(rootId)
         }),
       observe: (event: RuntimeEventEnvelope) =>
         Effect.gen(function* () {

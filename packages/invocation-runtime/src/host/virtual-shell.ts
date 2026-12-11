@@ -142,13 +142,29 @@ function programFolderLayer(root: string, writable = true) {
       throw new Error("The program's folder was read before it was opened.")
     return opened
   }
+  const MAX_RECORDED_CHANGES = 10_000
+  const MAX_RECORDED_CHANGE_BYTES = 64 * 1024 * 1024
   let changes: Array<FolderChange> = []
+  let recordedBytes = 0
+  const contentBytes = (value: FileContent) =>
+    value instanceof Uint8Array ? value.byteLength : value.length
   const changing =
     <A extends ReadonlyArray<unknown>>(
       apply: (target: OverlayFs | ReadWriteFs, ...args: A) => Promise<void>,
+      bytesOf: (...args: A) => number = () => 0,
     ) =>
     async (...args: A) => {
+      const addedBytes = bytesOf(...args)
+      if (
+        changes.length >= MAX_RECORDED_CHANGES ||
+        recordedBytes + addedBytes > MAX_RECORDED_CHANGE_BYTES
+      ) {
+        throw new Error(
+          "The program exceeded the maximum buffered folder changes for one run.",
+        )
+      }
       await apply(current(), ...args)
+      recordedBytes += addedBytes
       changes.push((target) => apply(target, ...args))
     }
   const inLayer = (path: string) => current().exists(path)
@@ -174,11 +190,15 @@ function programFolderLayer(root: string, writable = true) {
         ? current().readFileBuffer(path)
         : new TextEncoder().encode(builtInCommandFile(command))
     },
-    writeFile: changing((target, path, content, options) =>
-      target.writeFile(path, ownedContent(content), options),
+    writeFile: changing(
+      (target, path, content, options) =>
+        target.writeFile(path, ownedContent(content), options),
+      (_path, content) => contentBytes(content),
     ),
-    appendFile: changing((target, path, content, options) =>
-      target.appendFile(path, ownedContent(content), options),
+    appendFile: changing(
+      (target, path, content, options) =>
+        target.appendFile(path, ownedContent(content), options),
+      (_path, content) => contentBytes(content),
     ),
     exists: async (path) => builtInCommand(path) !== null || inLayer(path),
     stat: statOf((path) => current().stat(path)),
@@ -210,6 +230,7 @@ function programFolderLayer(root: string, writable = true) {
     finish: async (beforeWrite: () => Promise<void>) => {
       const kept = changes
       changes = []
+      recordedBytes = 0
       opened = null
       opening = null
       if (kept.length === 0 || !writable) return

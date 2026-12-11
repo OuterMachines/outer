@@ -285,6 +285,7 @@ type OpenSession = {
   woke?: HarnessWake
   wakeArrived?: Deferred.Deferred<void>
   heard?: string
+  readonly disposeGuestApi?: () => Promise<void>
 }
 
 type TurnAdditions = {
@@ -1032,11 +1033,11 @@ export function makeExecutorSessionHost(deps: {
       requestTurn: async (request) => {
         if (session !== current || current.modelLifetime.signal.aborted)
           return false
-        if (
+        const setWake =
           request.woke === true &&
           current.live === undefined &&
           current.woke === undefined
-        ) {
+        if (setWake) {
           current.woke = {
             text: request.text,
             adopted: Deferred.makeUnsafe<boolean>(),
@@ -1045,11 +1046,17 @@ export function makeExecutorSessionHost(deps: {
           current.wakeArrived = undefined
           if (arrived !== undefined) Deferred.doneUnsafe(arrived, Effect.void)
         }
-        const answered = await bridge.requestTurn({
-          key: `${current.open.sessionId}:${crypto.randomUUID()}`,
-          text: request.text,
-        })
-        return answered.told
+        try {
+          const answered = await bridge.requestTurn({
+            key: `${current.open.sessionId}:${crypto.randomUUID()}`,
+            text: request.text,
+          })
+          if (setWake && !answered.told) settleWake(current, false)
+          return answered.told
+        } catch (cause) {
+          if (setWake) settleWake(current, false)
+          throw cause
+        }
       },
     }
     return ports
@@ -1187,7 +1194,13 @@ export function makeExecutorSessionHost(deps: {
     const closing = current.handle
     current.handle = undefined
     await current.executor.close(closing)
-    current.handle = await startHarness(current, resuming, configuration, ports)
+    if (session !== current || current.modelLifetime.signal.aborted) return
+    const handle = await startHarness(current, resuming, configuration, ports)
+    if (session !== current || current.modelLifetime.signal.aborted) {
+      await current.executor.close(handle).catch(() => undefined)
+      return
+    }
+    current.handle = handle
     followHarnessEnd(current)
   }
 
@@ -2709,35 +2722,45 @@ export function makeExecutorSessionHost(deps: {
           message: "The executor session names no harness.",
         })
       const attemptApi = open.configuration.capabilities.attemptApi
-      const guestEnvironment =
+      const guestApi =
         attemptApi === undefined
           ? undefined
           : await Effect.runPromise(adoptGuestAttemptApi(attemptApi))
-      const executor = await deps.loadExecutor(execution)
-      const configured = sandboxRunInputFromSessionConfiguration(
-        open.configuration,
-      )
-      const input: SandboxRunInput =
-        guestEnvironment === undefined
-          ? configured
-          : {
-              ...configured,
-              sessionEnvironment: {
-                ...configured.sessionEnvironment,
-                ...guestEnvironment,
-              },
-            }
-      about = { taskId: input.taskId }
-      const opened: OpenSession = {
-        modelLifetime: new AbortController(),
-        promptedBefore: new Set(),
-        open,
-        attemptApi: await Effect.runPromise(attemptApiOf(input)),
-        execution,
-        input,
-        executor,
-        resume: open.resume === true,
+      let opened: OpenSession
+      try {
+        const executor = await deps.loadExecutor(execution)
+        const configured = sandboxRunInputFromSessionConfiguration(
+          open.configuration,
+        )
+        const input: SandboxRunInput =
+          guestApi === undefined
+            ? configured
+            : {
+                ...configured,
+                sessionEnvironment: {
+                  ...configured.sessionEnvironment,
+                  ...guestApi.environment,
+                },
+              }
+        about = { taskId: input.taskId }
+        opened = {
+          modelLifetime: new AbortController(),
+          promptedBefore: new Set(),
+          open,
+          attemptApi: await Effect.runPromise(attemptApiOf(input)),
+          execution,
+          input,
+          executor,
+          resume: open.resume === true,
+          ...(guestApi === undefined
+            ? {}
+            : { disposeGuestApi: guestApi.dispose }),
+        }
+      } catch (cause) {
+        await guestApi?.dispose().catch(() => undefined)
+        throw cause
       }
+      const { executor } = opened
       session = opened
       await deps.channel.emitOpened({
         sessionId: open.sessionId,
@@ -2980,7 +3003,9 @@ export function makeExecutorSessionHost(deps: {
         await current.started
         await current.warming
         await current.rebuilding
+        await current.compacting?.catch(() => undefined)
         await closeHarness(current)
+        await current.disposeGuestApi?.().catch(() => undefined)
       }
       await deps.channel.emitClosed()
     },

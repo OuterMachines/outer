@@ -189,6 +189,40 @@ const makeFleetSeatMutationService = Effect.gen(function* () {
           "target_forbidden",
           `An active account is required for productPlugins.${mutation.action}`,
         )
+      if (!actor.everySpace) {
+        const spaceSlug = mutation.input.space
+        if (spaceSlug === undefined)
+          return yield* refuse(
+            "target_forbidden",
+            "App connection is not approved for account-wide plugin changes; pair again to ask for it",
+          )
+        const named = yield* database.db
+          .select({ id: outerUserSpaces.id })
+          .from(outerUserSpaces)
+          .where(
+            and(
+              eq(outerUserSpaces.ownerPrincipalKind, "context_identity"),
+              eq(outerUserSpaces.ownerPrincipalId, actor.personId),
+              eq(outerUserSpaces.slug, spaceSlug),
+            ),
+          )
+          .get()
+          .pipe(
+            Effect.mapError(
+              (cause) =>
+                new FleetSeatMutationError({
+                  code: "authority_unavailable",
+                  message: "The app's approved Spaces could not be read.",
+                  cause,
+                }),
+            ),
+          )
+        if (named === undefined || !actor.approvedSpaceIds.has(named.id))
+          return yield* refuse(
+            "target_forbidden",
+            `App connection is not approved for space "${spaceSlug}"; pair again to ask for it`,
+          )
+      }
       const command = {
         pluginId: mutation.pluginId,
         actor: {
@@ -254,6 +288,17 @@ const makeFleetSeatMutationService = Effect.gen(function* () {
           return yield* Effect.gen(function* () {
             const context = operationContext(actor)
             if (mutation.action === "create") {
+              const requestedSlug = mutation.input.slug?.trim()
+              if (
+                !actor.everySpace &&
+                (requestedSlug === undefined ||
+                  requestedSlug.length === 0 ||
+                  !actor.spacesToMake.has(requestedSlug))
+              )
+                return yield* refuse(
+                  "target_forbidden",
+                  "App connection is not approved to create that Space; pair again to ask for it",
+                )
               const parentSpaceId = mutation.input.parentSpaceId
               if (
                 parentSpaceId !== undefined &&
@@ -388,6 +433,34 @@ const makeFleetSeatMutationService = Effect.gen(function* () {
           return yield* mutatePlugin(mutation, actor)
         case "composer":
           return yield* Effect.gen(function* () {
+            if (!actor.everySpace) {
+              const named = yield* database.db
+                .select({ id: outerUserSpaces.id })
+                .from(outerUserSpaces)
+                .where(
+                  and(
+                    eq(outerUserSpaces.ownerPrincipalKind, "context_identity"),
+                    eq(outerUserSpaces.ownerPrincipalId, actor.personId),
+                    eq(outerUserSpaces.slug, mutation.input.spaceSlug),
+                  ),
+                )
+                .get()
+                .pipe(
+                  Effect.mapError(
+                    (cause) =>
+                      new FleetSeatMutationError({
+                        code: "authority_unavailable",
+                        message: "The app's approved Spaces could not be read.",
+                        cause,
+                      }),
+                  ),
+                )
+              if (named === undefined || !actor.approvedSpaceIds.has(named.id))
+                return yield* refuse(
+                  "target_forbidden",
+                  `App connection is not approved for space "${mutation.input.spaceSlug}"; pair again to ask for it`,
+                )
+            }
             const context = operationContext(actor)
             let threadId: string | undefined
             if (mutation.input.rootId) {

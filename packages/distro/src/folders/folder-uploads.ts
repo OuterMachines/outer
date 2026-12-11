@@ -42,6 +42,7 @@ import {
 } from "#outer/folders/folder-pack"
 import { NativeManagedFileTreeKindMetadata } from "#outer/folders/kind-registry"
 import { SpaceFolderRepository } from "#outer/folders/repository"
+import { makeKeyedPermits } from "#outer/fleet/keyed-permits"
 import { OuterSpacesRepository } from "#outer/spaces/repository"
 import { AccountAuthority } from "#outer/users/account-authority"
 import { AccountFolderCreationSchema } from "#outer/users/account-folders"
@@ -241,119 +242,130 @@ function earlierAnswer(earlier: EarlierCreate): FolderUploadAnswer {
   }
 }
 
+const createUploadLocks = makeKeyedPermits()
+
 function createHere(input: {
   readonly personId: string
   readonly uploadId: string
   readonly authority: PairedUploadAuthority
   readonly step: CreateStep
 }) {
-  return Effect.gen(function* () {
-    const owner = personRef(input.personId)
-    const lookup = {
-      personId: input.personId,
-      uploadId: input.uploadId,
-      contentSha256: input.step.contentSha256,
-    }
-    const before = yield* earlierCreate(lookup)
-    if (Option.isSome(before)) return earlierAnswer(before.value)
-    const uploads = yield* PairedUploadService
-    const status = yield* uploads
-      .status(input.authority, input.uploadId)
-      .pipe(Effect.result)
-    if (Result.isFailure(status)) return uploadRefusal(status.failure)
-    const reference = status.success.reference
-    if (status.success.state !== "completed" || reference === undefined)
-      return refusal(
-        "incomplete",
-        "Not every part of the files has arrived yet.",
-      )
-    if (reference.contentSha256 !== input.step.contentSha256)
-      return refusal(
-        "content_changed",
-        "The files that arrived are not the ones this folder names.",
-      )
-    const repository = yield* SpaceFolderRepository
-    const spaces = [
-      ...(input.authority.approvedSpaceIds ?? []),
-      ...input.step.attachTo,
-    ]
-    const listed = yield* Effect.forEach(spaces, (spaceId) =>
-      Schema.decodeUnknownEffect(SpaceFolderSpaceIdSchema)(spaceId).pipe(
-        Effect.flatMap((id) => repository.list(owner, { spaceId: id })),
-        Effect.orElseSucceed(() => []),
-      ),
-    )
-    const taken = [
-      ...(yield* repository.accessible(owner)),
-      ...listed.flat(),
-    ].map((folder) => folder.mentionHandle)
-    const decoded = yield* uploadedDefinition({
-      uploadId: input.uploadId,
-      step: input.step,
-      mentionHandle: folderMentionHandle(input.step.displayName, taken),
-    }).pipe(Effect.result)
-    if (Result.isFailure(decoded))
-      return refusal(
-        "invalid_upload",
-        "The new folder's name could not be used. Choose another name.",
-      )
-    const path = yield* Path.Path
-    const pack = yield* (yield* ContentObjects)
-      .file({
-        contentAddress: reference.contentSha256,
-        byteLength: reference.sizeBytes,
-      })
-      .pipe(Effect.option)
-    if (Option.isNone(pack))
-      return refusal(
-        "not_found",
-        "The files that arrived are no longer on that computer. Send them again.",
-      )
-    const unpacked = yield* unpackFolderPack({
-      pack: pack.value,
-      packBytes: reference.sizeBytes,
-      target: folderUploadFolder(path, input.uploadId),
-    }).pipe(Effect.result)
-    if (Result.isFailure(unpacked)) {
-      yield* uploads.cancel(input.authority, input.uploadId)
-      yield* letPackGo(reference.contentSha256)
-      return refusal("invalid_upload", unpacked.failure.message)
-    }
-    yield* Effect.logInfo("folder_upload.unpacked", {
-      uploadId: input.uploadId,
-      ...unpacked.success,
-    })
-    const performed = yield* AccountAuthority.use((authority) =>
-      authority.performFolders({
-        owner,
-        folders: [
-          {
-            kind: "create",
-            definition: decoded.success,
-            attachTo: input.step.attachTo,
-          },
-        ],
-      }),
-    ).pipe(Effect.result)
-    if (Result.isFailure(performed)) {
-      yield* (yield* FileSystem.FileSystem)
-        .remove(folderUploadFolder(path, input.uploadId), {
-          recursive: true,
-          force: true,
-        })
-        .pipe(Effect.ignore)
-      return refusal("not_created", performed.failure.message)
-    }
-    yield* uploads.release(input.uploadId)
-    yield* letPackGo(reference.contentSha256)
-    const after = yield* earlierCreate(lookup)
-    return Option.isSome(after)
-      ? earlierAnswer(after.value)
-      : refusal(
-          "not_created",
-          `${decoded.success.displayName} was sent, but this computer did not record the new folder.`,
+  return createUploadLocks.withPermit(
+    input.uploadId,
+    Effect.gen(function* () {
+      const owner = personRef(input.personId)
+      const lookup = {
+        personId: input.personId,
+        uploadId: input.uploadId,
+        contentSha256: input.step.contentSha256,
+      }
+      const before = yield* earlierCreate(lookup)
+      if (Option.isSome(before)) return earlierAnswer(before.value)
+      const uploads = yield* PairedUploadService
+      const status = yield* uploads
+        .status(input.authority, input.uploadId)
+        .pipe(Effect.result)
+      if (Result.isFailure(status)) return uploadRefusal(status.failure)
+      const reference = status.success.reference
+      if (status.success.state !== "completed" || reference === undefined)
+        return refusal(
+          "incomplete",
+          "Not every part of the files has arrived yet.",
         )
-  })
+      if (reference.contentSha256 !== input.step.contentSha256)
+        return refusal(
+          "content_changed",
+          "The files that arrived are not the ones this folder names.",
+        )
+      const repository = yield* SpaceFolderRepository
+      const spaces = [
+        ...(input.authority.approvedSpaceIds ?? []),
+        ...input.step.attachTo,
+      ]
+      const listed = yield* Effect.forEach(spaces, (spaceId) =>
+        Schema.decodeUnknownEffect(SpaceFolderSpaceIdSchema)(spaceId).pipe(
+          Effect.flatMap((id) => repository.list(owner, { spaceId: id })),
+          Effect.orElseSucceed(() => []),
+        ),
+      )
+      const taken = [
+        ...(yield* repository.accessible(owner)),
+        ...listed.flat(),
+      ].map((folder) => folder.mentionHandle)
+      const decoded = yield* uploadedDefinition({
+        uploadId: input.uploadId,
+        step: input.step,
+        mentionHandle: folderMentionHandle(input.step.displayName, taken),
+      }).pipe(Effect.result)
+      if (Result.isFailure(decoded))
+        return refusal(
+          "invalid_upload",
+          "The new folder's name could not be used. Choose another name.",
+        )
+      const path = yield* Path.Path
+      const pack = yield* (yield* ContentObjects)
+        .file({
+          contentAddress: reference.contentSha256,
+          byteLength: reference.sizeBytes,
+        })
+        .pipe(Effect.option)
+      if (Option.isNone(pack))
+        return refusal(
+          "not_found",
+          "The files that arrived are no longer on that computer. Send them again.",
+        )
+      const unpacked = yield* unpackFolderPack({
+        pack: pack.value,
+        packBytes: reference.sizeBytes,
+        target: folderUploadFolder(path, input.uploadId),
+      }).pipe(Effect.result)
+      if (Result.isFailure(unpacked)) {
+        yield* (yield* FileSystem.FileSystem)
+          .remove(folderUploadFolder(path, input.uploadId), {
+            recursive: true,
+            force: true,
+          })
+          .pipe(Effect.ignore)
+        yield* uploads.cancel(input.authority, input.uploadId)
+        yield* letPackGo(reference.contentSha256)
+        return refusal("invalid_upload", unpacked.failure.message)
+      }
+      yield* Effect.logInfo("folder_upload.unpacked", {
+        uploadId: input.uploadId,
+        ...unpacked.success,
+      })
+      const performed = yield* AccountAuthority.use((authority) =>
+        authority.performFolders({
+          owner,
+          folders: [
+            {
+              kind: "create",
+              definition: decoded.success,
+              attachTo: input.step.attachTo,
+            },
+          ],
+        }),
+      ).pipe(Effect.result)
+      if (Result.isFailure(performed)) {
+        yield* (yield* FileSystem.FileSystem)
+          .remove(folderUploadFolder(path, input.uploadId), {
+            recursive: true,
+            force: true,
+          })
+          .pipe(Effect.ignore)
+        return refusal("not_created", performed.failure.message)
+      }
+      yield* uploads.release(input.uploadId)
+      yield* letPackGo(reference.contentSha256)
+      const after = yield* earlierCreate(lookup)
+      return Option.isSome(after)
+        ? earlierAnswer(after.value)
+        : refusal(
+            "not_created",
+            `${decoded.success.displayName} was sent, but this computer did not record the new folder.`,
+          )
+    }),
+  )
 }
 
 function folderUploadStepHere(input: {

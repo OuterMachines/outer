@@ -2,13 +2,24 @@ import type { EnvironmentDriverExtensions } from "#environment-driver/extensions
 import { BunFileSystem, BunPath } from "@effect/platform-bun"
 import { runApiCli } from "@outer/api-client/cli"
 import { runInspectorCli } from "@outer/api-client/inspector"
-import { Effect, FileSystem, Layer, Schema, Stream } from "effect"
+import {
+  Effect,
+  FileSystem,
+  Layer,
+  Path,
+  Schema,
+  Stream,
+  type Types,
+} from "effect"
 import { runScenarios, ScenarioRunSchema } from "#environment-driver/scenarios"
-import { FetchHttpClient } from "effect/http"
+import { ExploreSpecSchema, runExploration } from "#environment-driver/explore"
+import { FetchHttpClient, type HttpClient } from "effect/http"
+import type * as Crypto from "@outer/utils/crypto"
 import {
   ControlFailureSchema,
   driverError,
   DriverError,
+  MaskModeSchema,
   OperationSchemas,
   MAX_FRAME_BYTES,
   StartSchema,
@@ -83,7 +94,18 @@ function validateArguments(args: ReadonlyArray<string>) {
         ? ["--input", "--select", "--from", "--timeout-ms", "--correlation-id"]
         : mode === "env" && action === "report"
           ? ["--input", "--read"]
-          : ["--input"]
+          : mode === "scenario" && action === "run"
+            ? ["--input", "--masks"]
+            : mode === "scenario" && action === "explore"
+              ? [
+                  "--input",
+                  "--seed",
+                  "--runs",
+                  "--max-steps",
+                  "--masks",
+                  "--shrink",
+                ]
+              : ["--input"]
     allowed.push("--gateway", "--person", "--app")
     const seen = new Set<string>()
     for (let index = offset; index < args.length; index += 2) {
@@ -115,6 +137,7 @@ const commandInventory = () => ({
   schemaVersion: "outer.environment-driver.commands.v1",
   start: Schema.toJsonSchemaDocument(StartSchema),
   scenario: Schema.toJsonSchemaDocument(ScenarioRunSchema),
+  explore: Schema.toJsonSchemaDocument(ExploreSpecSchema),
   operations: Object.fromEntries(
     Object.entries(OperationSchemas).map(([name, schema]) => [
       name,
@@ -130,7 +153,8 @@ const commandInventory = () => ({
     "outer api list | describe <operation-id> | invoke <operation-id> --input JSON [--select /pointer] [--from N]",
     'outer api get --input \'{"path":"/gateway/v1/..."}\' [--select /pointer]',
     "outer env report --read /absolute/report.jsonl",
-    "outer scenario run --input @/absolute/scenario.json",
+    "outer scenario run --input @/absolute/scenario.json [--masks mask|run]",
+    "outer scenario explore --input @/absolute/explore.json [--seed N] [--runs N] [--max-steps N] [--masks mask|run] [--shrink true|false]",
   ],
   selection:
     "Set OUTER_ENV_HANDLE to the private JSON from env start; keep it in memory. Select a Gateway with --gateway <name>; the default is first. env pair starts and pairs one new named Gateway, with a computer pairing code, which the driver makes unless code is given, or, with vouchedBy, a voucher a paired app signs with its own device key. env add-gateway starts one new named Gateway paired with none of the environment's, another person's own Outer, whose first person --gateway <name> acts as. env add-person adds one named person to the Gateway the way its owner adds one; --person <name> acts as that person in api, inspect, socket and wait commands, and the default is first. env pair-app pairs one named app through the SDK's app client with its own device key and a client pairing code, which the driver makes as the first person unless code is given; --app <name> acts as that app in api, socket and wait commands; env unpair-app forgets its credential and device key. env stop closes the entire environment.",
@@ -331,12 +355,176 @@ function driverCli(
         return yield* runApiCli(args.slice(1))
       yield* validateArguments(args)
       if (mode === "scenario") {
+        if (action === "explore") {
+          const decoded = yield* Schema.decodeUnknownEffect(ExploreSpecSchema, {
+            onExcessProperty: "error",
+          })(yield* inputJson(args)).pipe(
+            Effect.mapError((issue) =>
+              driverError(
+                "invalid_input",
+                `The explore document is invalid: ${issue.message.slice(0, 600)}`,
+              ),
+            ),
+          )
+          const seedArg = argument(args, "--seed")
+          const runsArg = argument(args, "--runs")
+          const maxStepsArg = argument(args, "--max-steps")
+          const masksArg = argument(args, "--masks")
+          const shrinkArg = argument(args, "--shrink")
+          const parseIntegerFlag = (flag: string, raw: string | undefined) => {
+            if (raw === undefined) return Effect.succeed(undefined)
+            const parsed = Number(raw)
+            return Number.isInteger(parsed)
+              ? Effect.succeed(parsed)
+              : Effect.fail(
+                  driverError("invalid_input", `${flag} must be an integer.`),
+                )
+          }
+          const seedOverride = yield* parseIntegerFlag("--seed", seedArg)
+          const runsOverride = yield* parseIntegerFlag("--runs", runsArg)
+          const maxStepsOverride = yield* parseIntegerFlag(
+            "--max-steps",
+            maxStepsArg,
+          )
+          const masksOverride =
+            masksArg === undefined
+              ? undefined
+              : yield* Schema.decodeUnknownEffect(MaskModeSchema)(
+                  masksArg,
+                ).pipe(
+                  Effect.mapError(() =>
+                    driverError(
+                      "invalid_input",
+                      "--masks must be either 'mask' or 'run'.",
+                    ),
+                  ),
+                )
+          const shrinkOverride =
+            shrinkArg === undefined
+              ? undefined
+              : shrinkArg === "true"
+                ? true
+                : shrinkArg === "false"
+                  ? false
+                  : yield* driverError(
+                      "invalid_input",
+                      "--shrink must be either 'true' or 'false'.",
+                    )
+          const merged: Types.Mutable<typeof decoded> = { ...decoded }
+          if (seedOverride !== undefined) merged.seed = seedOverride
+          if (runsOverride !== undefined) merged.runs = runsOverride
+          if (maxStepsOverride !== undefined) merged.maxSteps = maxStepsOverride
+          if (masksOverride !== undefined) merged.masks = masksOverride
+          if (shrinkOverride !== undefined) merged.shrink = shrinkOverride
+          const specification = yield* Schema.decodeUnknownEffect(
+            ExploreSpecSchema,
+            { onExcessProperty: "error" },
+          )(merged).pipe(
+            Effect.mapError((issue) =>
+              driverError(
+                "invalid_input",
+                `The explore options are invalid: ${issue.message.slice(0, 600)}`,
+              ),
+            ),
+          )
+          const result = yield* runExploration<
+            HttpClient.HttpClient | Crypto.Crypto,
+            Error | Schema.SchemaError,
+            | Crypto.Crypto
+            | FileSystem.FileSystem
+            | Path.Path
+            | HttpClient.HttpClient
+          >({
+            specification,
+            withEnvironment: (_label, envConfig, use) =>
+              Effect.scoped(
+                Effect.gen(function* () {
+                  let handle
+                  if (envConfig === undefined) {
+                    handle = yield* parseHandle(
+                      process.env.OUTER_ENV_HANDLE ?? "",
+                    )
+                  } else {
+                    const fs = yield* FileSystem.FileSystem
+                    const path = yield* Path.Path
+                    yield* fs
+                      .makeDirectory(path.dirname(envConfig.root), {
+                        recursive: true,
+                      })
+                      .pipe(
+                        Effect.mapError(() =>
+                          driverError(
+                            "output_failed",
+                            `Could not create explore root directory ${path.dirname(envConfig.root)}.`,
+                          ),
+                        ),
+                      )
+                    handle = yield* startEnvironment(
+                      envConfig,
+                      launch,
+                      extensions,
+                    )
+                  }
+                  const owned = envConfig !== undefined
+                  if (owned) {
+                    yield* Effect.addFinalizer(() =>
+                      invokeDriver(handle, {
+                        operation: "env.stop",
+                        input: {},
+                      }).pipe(Effect.asVoid, Effect.orDie),
+                    )
+                  }
+                  return yield* use({
+                    invoke: (command) => invokeDriver(handle, command),
+                  })
+                }),
+              ),
+          })
+          const jsonReport = yield* asJson(result)
+          if (specification.report !== undefined) {
+            const fs = yield* FileSystem.FileSystem
+            yield* fs
+              .writeFileString(
+                specification.report,
+                `${JSON.stringify(jsonReport, null, 2)}\n`,
+              )
+              .pipe(
+                Effect.mapError(() =>
+                  driverError(
+                    "output_failed",
+                    `The explore report could not be written to ${specification.report}.`,
+                  ),
+                ),
+              )
+          }
+          yield* print(jsonReport)
+          if (result.status === "failed") {
+            const failedRun = result.runs.find((run) => run.status === "failed")
+            return yield* driverError(
+              "verification_failed",
+              failedRun?.failure?.message ?? "Exploration found a failure.",
+            )
+          }
+          return yield* Effect.void
+        }
         if (action !== "run")
           return yield* driverError(
             "invalid_input",
-            "Use scenario run with a scenario definition; env commands describes its schema.",
+            "Use scenario run or scenario explore with a definition; env commands describes their schemas.",
           )
-        const specification = yield* Schema.decodeUnknownEffect(
+        const masksArg = argument(args, "--masks")
+        const masksOverride =
+          masksArg === undefined
+            ? undefined
+            : yield* Schema.decodeUnknownEffect(MaskModeSchema)(masksArg).pipe(
+                Effect.mapError(() =>
+                  driverError(
+                    "invalid_input",
+                    "--masks must be either 'mask' or 'run'.",
+                  ),
+                ),
+              )
+        const decodedSpec = yield* Schema.decodeUnknownEffect(
           ScenarioRunSchema,
           { onExcessProperty: "error" },
         )(yield* inputJson(args)).pipe(
@@ -347,6 +535,10 @@ function driverCli(
             ),
           ),
         )
+        const specification =
+          masksOverride === undefined
+            ? decodedSpec
+            : { ...decodedSpec, masks: masksOverride }
         const handle =
           specification.environment === undefined
             ? yield* parseHandle(process.env.OUTER_ENV_HANDLE ?? "")

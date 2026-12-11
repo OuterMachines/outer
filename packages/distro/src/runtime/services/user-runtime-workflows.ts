@@ -40,6 +40,7 @@ const SPACE_PLUGIN_PREWARM_FACET_TYPES = [
   "evidence_search_provider",
   "transcription_service",
   "image_service",
+  "classifier_service",
   "processor",
 ] as const
 // These provider facets are acquired through user-scoped runtimes. Prewarming
@@ -53,6 +54,7 @@ const USER_SCOPE_PREWARM_FACET_TYPES = new Set<string>([
   "model_graph_provider",
   "transcription_service",
   "image_service",
+  "classifier_service",
 ])
 
 export function clearRuntimeProviderAvailability(input: {

@@ -7,6 +7,7 @@ import { Effect } from "effect"
 import { type ReactNode, use, useCallback, useRef, useState } from "react"
 import { useMessageSendAnimation } from "#components/composer/message-send-animation"
 import { ConversationScrollerContext } from "#components/space-thread-pane/conversation-scroller-context"
+import { observeIntersection } from "#internal/observe-intersection"
 import {
   animateSentArrival,
   prefersReducedMotion,
@@ -110,6 +111,11 @@ export function Message({
   callSummary,
   author,
   inline = false,
+  containsForm = false,
+  containsMedia = false,
+  eagerVisible = false,
+  estimatedHeight,
+  articleRef,
 }: {
   readonly messageId?: string
   readonly target?: string
@@ -166,6 +172,11 @@ export function Message({
    * beside the others instead of a line of the thread.
    */
   readonly inline?: boolean
+  readonly containsForm?: boolean
+  readonly containsMedia?: boolean
+  readonly eagerVisible?: boolean
+  readonly estimatedHeight?: number
+  readonly articleRef?: (element: HTMLElement | null) => (() => void) | void
 }) {
   const sendAnimation = useMessageSendAnimation()
   const sendAnimationHandled = useRef(false)
@@ -236,22 +247,19 @@ export function Message({
   const tasksBesideBubble = tasks.length > 0 && !footerOnly && !inline
   const timeVisible = hovered || pickerOpen
   const [bodyRendered, setBodyRendered] = useState(
-    !deferBody || typeof IntersectionObserver === "undefined",
+    !deferBody || globalThis.IntersectionObserver === undefined,
   )
   const scroller = use(ConversationScrollerContext)
   const watchBody = useCallback(
     (element: HTMLElement | null) => {
       if (element === null || bodyRendered) return undefined
-      const watcher = new IntersectionObserver(
-        (entries) => {
-          if (!entries.some((entry) => entry.isIntersecting)) return
-          watcher.disconnect()
-          setBodyRendered(true)
+      return observeIntersection(
+        element,
+        (entry) => {
+          if (entry.isIntersecting) setBodyRendered(true)
         },
         { root: scroller, rootMargin: NEAR_VIEWPORT_MARGIN },
       )
-      watcher.observe(element)
-      return () => watcher.disconnect()
     },
     [scroller, bodyRendered],
   )
@@ -282,37 +290,20 @@ export function Message({
     },
     [outgoing, deferBody, bodyRendered],
   )
-  const [singleLineBubble, setSingleLineBubble] = useState(true)
-  const attachBubble = useCallback(
-    (bubble: HTMLDivElement | null) => {
-      if (bubble === null) return undefined
-      const stopFocus = focusIncomingField(bubble)
-      const style = getComputedStyle(bubble)
-      const lineHeight = Number.parseFloat(style.lineHeight)
-      const verticalPadding =
-        Number.parseFloat(style.paddingTop) +
-        Number.parseFloat(style.paddingBottom)
-      const measure = () =>
-        setSingleLineBubble(
-          bubble.clientHeight - verticalPadding < lineHeight * 1.5,
-        )
-      measure()
-      const resizes =
-        typeof ResizeObserver === "undefined"
-          ? undefined
-          : new ResizeObserver(measure)
-      resizes?.observe(bubble)
-      return () => {
-        stopFocus?.()
-        resizes?.disconnect()
-      }
-    },
-    [focusIncomingField],
-  )
+  const attachBubble = focusIncomingField
   return (
     <article
+      ref={articleRef}
       {...stylex.props(
         s0.message,
+        estimatedHeight !== undefined && s0.intrinsicHeight(estimatedHeight),
+        (hovered ||
+          pickerOpen ||
+          containsForm ||
+          containsMedia ||
+          eagerVisible ||
+          inline) &&
+          s0.visibleContent,
         spacing !== undefined &&
           s0.spacing(
             spacing + (reactions.length > 0 && reply === undefined ? 12 : 0),
@@ -320,8 +311,6 @@ export function Message({
         outgoing && s0.outgoing,
         outgoing && bubble.surroundings,
         inline && s0.inlineMessage,
-        (hasActions || reactions.length > 0 || showTime) &&
-          s0.interactiveMessage,
         showTime && !hasFooter && s0.timeHoverArea,
       )}
       onPointerEnter={() => setHovered(true)}
@@ -422,7 +411,6 @@ export function Message({
               {...stylex.props(
                 s0.content,
                 unifiedCard && s0.unifiedContent,
-                !unifiedCard && singleLineBubble && s0.singleLineContent,
                 s0.fullBubble,
                 outgoing && s0.outgoingContent,
                 outgoing &&

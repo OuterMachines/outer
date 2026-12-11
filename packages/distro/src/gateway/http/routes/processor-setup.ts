@@ -2,7 +2,11 @@ import {
   ProcessorSetupImportCommandSchema,
   SetupPermissionsGrantCommandSchema,
 } from "@outer/gate/contracts/processor-setup"
+import { SqliteGatewayDatabase } from "@outer/gate-adapters/sqlite"
 import { Effect, Option, Schema } from "effect"
+import { outerServerSettings } from "#outer/database/identity-auth-schema"
+import { personIsActiveAdmin } from "#outer/users/repository"
+import { isPersonPrincipal } from "#outer/gateway/http/routes/authorization"
 import {
   ProcessorSetupImportError,
   processorSetupStatus,
@@ -16,6 +20,7 @@ import {
 import { ProcessorSetupProbes } from "#outer/processor-setup/processor-setup-probes"
 import {
   badRequest,
+  forbidden,
   notFound,
   ok,
   readJsonBody,
@@ -27,30 +32,41 @@ import type {
   GatewayRouteResult,
 } from "#outer/gateway/http/routes/context"
 
-function ownerPersonId(context: GatewayRouteContext) {
-  const auth = context.auth
-  return auth &&
-    (auth.apiGrant !== undefined ||
-      (auth.authPrincipal !== "app_token" &&
-        auth.authPrincipal !== "computer_token"))
-    ? auth.personId
-    : null
-}
-
 function ownerRoute<R>(
   context: GatewayRouteContext,
   run: (personId: string) => GatewayRouteResult<R>,
-): GatewayRouteResult<R> {
-  const personId = ownerPersonId(context)
-  if (!personId)
-    return Effect.succeed(
-      unauthorized(
+) {
+  return Effect.gen(function* () {
+    const auth = context.auth
+    if (!auth)
+      return unauthorized(
         context.request,
         context.options,
         "Processor setup requires an authenticated owner.",
-      ),
-    )
-  return run(personId)
+      )
+    if (!isPersonPrincipal(auth))
+      return forbidden(
+        context.request,
+        context.options,
+        "Processor setup requires this computer's signed-in owner.",
+      )
+    const owner = yield* (yield* SqliteGatewayDatabase).db
+      .select({ personId: outerServerSettings.hostOwnerPersonId })
+      .from(outerServerSettings)
+      .get()
+    const allowed =
+      auth.authPrincipal === "admin_env" ||
+      (owner?.personId != null
+        ? owner.personId === auth.personId
+        : yield* personIsActiveAdmin(auth.personId))
+    if (!allowed)
+      return forbidden(
+        context.request,
+        context.options,
+        "Only this computer's owner may inspect or configure processor setup.",
+      )
+    return yield* run(auth.personId)
+  })
 }
 
 export const processorSetupOperations = {

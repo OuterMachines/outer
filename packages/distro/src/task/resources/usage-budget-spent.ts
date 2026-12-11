@@ -2,7 +2,11 @@ import { Effect, Schema } from "effect"
 import { outerUserBudgetLedger } from "#outer/database/user-budget-ledger-schema"
 import { journalPersistence, journalRefusal } from "#outer/journal/entry"
 import { defineJournalKind } from "#outer/journal/registry"
-import { userBudgetLedgerRowHeld } from "#outer/task/resources/user-budget-day"
+import {
+  readUserBudgetUsed,
+  userBudgetDay,
+  userBudgetLedgerRowHeld,
+} from "#outer/task/resources/user-budget-day"
 
 export const USAGE_BUDGET_SPENT = "usage.budget-spent"
 const USAGE_BUDGET_SPENT_VERSION = 1
@@ -76,6 +80,13 @@ export const usageBudgetSpentKind = defineJournalKind({
     Effect.gen(function* () {
       if (yield* userBudgetLedgerRowHeld(database.db, value.entryId)) return
       const recordedAt = new Date(value.recordedAt).toISOString()
+      const day = userBudgetDay({
+        personId: value.personId,
+        meter: value.meter,
+        at: new Date(recordedAt),
+        timezone: "UTC",
+      })
+      const usedBefore = yield* readUserBudgetUsed(database.db, day)
       const subject: BudgetSpentSubject = {
         personId: value.personId,
         taskId: value.taskId,
@@ -102,12 +113,15 @@ export const usageBudgetSpentKind = defineJournalKind({
           recordJson: JSON.stringify({
             ...subject,
             entryId: value.entryId,
+            localDay: day.localDay,
+            timezone: day.timezone,
             meter: value.meter,
             operation: "spend",
             budgetPolicy: value.limit === null ? "uncapped" : "capped",
             amount: value.amount,
             attemptedAmount: value.amount,
             limit: value.limit,
+            usedAfter: Math.max(0, usedBefore + value.amount),
             occurredAt: value.occurredAt,
             createdAt: recordedAt,
           }),

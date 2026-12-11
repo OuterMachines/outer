@@ -547,6 +547,17 @@ export function makeRepositoryFolders(scope: RepositoryBindingsScope) {
         )
       )
         return null
+      const owner = yield* ownerFolder(spaceId)
+      if (
+        owner !== null &&
+        (allowedFolderIds === undefined ||
+          allowedFolderIds.has(owner.folderId)) &&
+        !bindings.bindings.some(
+          (binding) =>
+            binding.folderId === owner.folderId && binding.status === "active",
+        )
+      )
+        return null
       const unusable = yield* unusableBoundFolders({
         person: personRef(task.identity.personId),
         spaceId,
@@ -1108,7 +1119,8 @@ export function makeRepositoryFolders(scope: RepositoryBindingsScope) {
         Effect.provideService(Crypto.Crypto, digestCrypto),
         Effect.mapError(folderStreamFailure),
       )
-      const idempotencyKey = `folder-authority:${input.folderId}:${digest}`
+      const nonce = yield* digestCrypto.randomUUIDv4.pipe(Effect.orDie)
+      const idempotencyKey = `folder-authority:${input.folderId}:${digest}:${nonce}`
       yield* scope
         .recordFolderStream({
           folder: {
@@ -1150,7 +1162,8 @@ export function makeRepositoryFolders(scope: RepositoryBindingsScope) {
         Effect.provideService(Crypto.Crypto, digestCrypto),
         Effect.mapError(folderStreamFailure),
       )
-      const idempotencyKey = `folder-remotes:${input.folderId}:${digest}`
+      const nonce = yield* digestCrypto.randomUUIDv4.pipe(Effect.orDie)
+      const idempotencyKey = `folder-remotes:${input.folderId}:${digest}:${nonce}`
       yield* scope
         .recordFolderStream({
           folder: {
@@ -1177,6 +1190,7 @@ export function makeRepositoryFolders(scope: RepositoryBindingsScope) {
           row.spaceId,
         )
         const owner = yield* spaceOwner(spaceId)
+        yield* scope.assertSpaceAuthority(actor, spaceId)
         const value = yield* folderVersionBundledKind
           .encode({
             versionId: input.versionId,

@@ -9,7 +9,7 @@ import {
   type ModelEgressTaskCaller,
   llmRefusalMessage,
 } from "@outer/services/model"
-import { Effect, Option, Schema } from "effect"
+import { Deferred, Effect, Option, Schema } from "effect"
 import type { Attempt } from "@outer/gate/contracts/invocation"
 import type { TaskView } from "@outer/gate/contracts/task"
 import { ResourceMeterService } from "@outer/services/resource-accounting"
@@ -69,7 +69,10 @@ const LlmTransportTagSchema = Schema.Struct({
 const decodeLlmTransportTag = Schema.decodeUnknownOption(LlmTransportTagSchema)
 const StreamPayloadSchema = Schema.Struct({ streamId: Schema.NonEmptyString })
 const decodeStreamPayload = Schema.decodeUnknownOption(StreamPayloadSchema)
-const StreamEventSchema = Schema.Struct({ streamId: Schema.NonEmptyString })
+const StreamEventSchema = Schema.Struct({
+  streamId: Schema.NonEmptyString,
+  type: Schema.optional(Schema.String),
+})
 const decodeStreamEvent = Schema.decodeUnknownOption(StreamEventSchema)
 
 function unreachable(message: string) {
@@ -103,6 +106,10 @@ export function makeLlmEgress(input: {
 }) {
   const accounts = new Map<string, SelectedHarnessEgressRoute>()
   const sessions = new Map<string, AuthorizedModelEgressSession>()
+  const inFlightSessions = new Map<
+    string,
+    Deferred.Deferred<AuthorizedModelEgressSession, LlmAdmissionRefused>
+  >()
   const streams = new Map<string, AuthorizedModelEgressSession>()
 
   const account = (
@@ -175,18 +182,63 @@ export function makeLlmEgress(input: {
         )
       const key = sessionKey(call.harness, call.model)
       if (!sessions.has(key)) {
-        const session = input.open({
-          caller,
-          modelId: call.model,
-          selectedRoute: route,
-          ...(frozen === undefined || selected === undefined
-            ? {}
-            : { harness: { frozen, selected } }),
-        })
-        yield* session
-          .prepare()
-          .pipe(Effect.mapError((cause) => unreachable(cause.message)))
-        sessions.set(key, session)
+        const existingFlight = inFlightSessions.get(key)
+        if (existingFlight !== undefined) {
+          yield* Deferred.await(existingFlight)
+        } else {
+          const flight = yield* Deferred.make<
+            AuthorizedModelEgressSession,
+            LlmAdmissionRefused
+          >()
+          inFlightSessions.set(key, flight)
+          const preparedSession = yield* Effect.uninterruptibleMask((restore) =>
+            Effect.gen(function* () {
+              const session = input.open({
+                caller,
+                modelId: call.model,
+                selectedRoute: route,
+                ...(frozen === undefined || selected === undefined
+                  ? {}
+                  : { harness: { frozen, selected } }),
+              })
+              const result = yield* Effect.result(
+                restore(
+                  session
+                    .prepare()
+                    .pipe(
+                      Effect.mapError((cause) => unreachable(cause.message)),
+                    ),
+                ),
+              )
+              if (inFlightSessions.get(key) === flight) {
+                inFlightSessions.delete(key)
+              }
+              if (result._tag === "Failure") {
+                yield* session.closeAll().pipe(Effect.ignore)
+                yield* Deferred.fail(flight, result.failure)
+                return yield* Effect.fail(result.failure)
+              }
+              sessions.set(key, session)
+              yield* Deferred.succeed(flight, session)
+              return session
+            }).pipe(
+              Effect.onInterrupt(() =>
+                Effect.suspend(() => {
+                  if (inFlightSessions.get(key) === flight) {
+                    inFlightSessions.delete(key)
+                  }
+                  return Deferred.fail(
+                    flight,
+                    unreachable(
+                      `${call.model} on ${call.harness} model route preparation was interrupted.`,
+                    ),
+                  ).pipe(Effect.ignore)
+                }),
+              ),
+            ),
+          )
+          void preparedSession
+        }
       }
       return {
         kind: selected === undefined ? "model_graph" : "harness_route",
@@ -232,14 +284,34 @@ export function makeLlmEgress(input: {
             }),
           ),
         onSome: (session) =>
-          session.handle(request, {
-            emit: (event) =>
-              Effect.sync(() => {
-                const opened = decodeStreamEvent(event)
-                if (Option.isSome(opened))
-                  streams.set(opened.value.streamId, session)
-              }).pipe(Effect.andThen(stream.emit(event))),
-          }),
+          session
+            .handle(request, {
+              emit: (event) =>
+                Effect.sync(() => {
+                  const decoded = decodeStreamEvent(event)
+                  if (Option.isSome(decoded)) {
+                    if (
+                      decoded.value.type === "closed" ||
+                      decoded.value.type === "failed"
+                    ) {
+                      streams.delete(decoded.value.streamId)
+                    } else {
+                      streams.set(decoded.value.streamId, session)
+                    }
+                  }
+                }).pipe(Effect.andThen(stream.emit(event))),
+            })
+            .pipe(
+              Effect.ensuring(
+                Effect.sync(() => {
+                  if (request.method !== "host.model_transport.close") return
+                  const decoded = decodeStreamPayload(request.payload)
+                  if (Option.isSome(decoded)) {
+                    streams.delete(decoded.value.streamId)
+                  }
+                }),
+              ),
+            ),
       }),
     settle: Effect.suspend(() =>
       Effect.forEach([...sessions.values()], (session) => session.settle()),
@@ -250,7 +322,14 @@ export function makeLlmEgress(input: {
     ),
     closeAll: Effect.suspend(() =>
       Effect.forEach([...sessions.values()], (session) => session.closeAll()),
-    ).pipe(Effect.asVoid),
+    ).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          streams.clear()
+        }),
+      ),
+      Effect.asVoid,
+    ),
   }
 }
 

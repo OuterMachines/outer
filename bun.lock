@@ -639,6 +639,18 @@
         "@outer/authoring": "workspace:*",
       },
     },
+    "capabilities/plugins/swarm": {
+      "name": "@outer/plugin-swarm",
+      "version": "0.10.0",
+      "dependencies": {
+        "@effect/platform-bun": "catalog:",
+        "@outer/authoring": "workspace:*",
+        "@outer/gate": "workspace:*",
+        "@outer/utils": "workspace:*",
+        "drizzle-orm": "catalog:",
+        "effect": "catalog:",
+      },
+    },
     "capabilities/plugins/tailscale": {
       "name": "@outer/plugin-tailscale",
       "version": "0.10.0",
@@ -1657,6 +1669,7 @@
         "@outer/plugin-reminder": "workspace:*",
         "@outer/plugin-search-ranking": "workspace:*",
         "@outer/plugin-slack": "workspace:*",
+        "@outer/plugin-swarm": "workspace:*",
         "@outer/plugin-tailscale": "workspace:*",
         "@outer/plugin-tailscale-for-agents": "workspace:*",
         "@outer/plugin-telegram": "workspace:*",
@@ -2775,6 +2788,8 @@
     "@outer/plugin-slack": ["@outer/plugin-slack@workspace:capabilities/plugins/slack"],
 
     "@outer/plugin-slides": ["@outer/plugin-slides@workspace:capabilities/plugins/slides"],
+
+    "@outer/plugin-swarm": ["@outer/plugin-swarm@workspace:capabilities/plugins/swarm"],
 
     "@outer/plugin-tailscale": ["@outer/plugin-tailscale@workspace:capabilities/plugins/tailscale"],
 

@@ -10,7 +10,6 @@ export function assertProcessorHostBridgeIsStaged(input: {
   readonly context: ProcessorHostCrossingContext
   readonly route: "direct_tool" | "mcp" | "service_operation"
 }) {
-  if (!input.context.live) return Effect.void
   if (input.context.invokedProcessorCallableRef) return Effect.void
   return Effect.fail(
     new Error(
@@ -23,6 +22,5 @@ export function contextWithInvokedProcessorCallable(input: {
   readonly context: DistributionRunnerRpcHandlerContext
   readonly callableRef: string
 }): DistributionRunnerRpcHandlerContext {
-  if (!input.context.live) return input.context
   return { ...input.context, invokedProcessorCallableRef: input.callableRef }
 }

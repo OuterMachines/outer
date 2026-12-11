@@ -1,8 +1,7 @@
 import { FIRECRACKER_HOST_ENVIRONMENT } from "#visor/firecracker/host-process"
-import { Effect, Option, Ref, Schema, Stream } from "effect"
+import { Effect, Exit, Option, Ref, Schema, Scope, Stream } from "effect"
 import { FileSystem } from "effect/FileSystem"
 import { Path } from "effect/Path"
-import type { Scope } from "effect/Scope"
 import {
   FIRECRACKER_NETWORK_CARD,
   FIRECRACKER_SETUP_UPLINK,
@@ -14,7 +13,8 @@ import {
   type LinuxHostSpawnRequest,
 } from "#visor/firecracker/linux-host-adapter"
 
-const REMEMBERED_CONSOLES = 256
+const REMEMBERED_CONSOLES = 32
+const PROCESS_LOG_MAX_BYTES = 4 * 1024 * 1024
 const ownedPath = Schema.String.check(
   Schema.isPattern(/^\/(?:[A-Za-z0-9_.-]+\/)*[A-Za-z0-9_.-]+$/u),
   Schema.makeFilter((value) =>
@@ -68,7 +68,7 @@ export const makeLinuxHostKernel = (
 ): Effect.Effect<
   LinuxHostKernelApi,
   LinuxHostProcessError,
-  FileSystem | Path | Scope
+  FileSystem | Path | Scope.Scope
 > =>
   Effect.gen(function* () {
     const config = yield* Schema.decodeUnknownEffect(
@@ -86,6 +86,112 @@ export const makeLinuxHostKernel = (
     const scope = yield* Effect.scope
     const counter = yield* Ref.make(0)
     const consoles = yield* Ref.make(new Map<string, string>())
+    const activeLogs = new Set<string>()
+    const retainedLogs: Array<string> = []
+    const removeLogBase = (base: string) =>
+      Effect.forEach(
+        [
+          `${base}.stdout`,
+          `${base}.stdout.1`,
+          `${base}.stderr`,
+          `${base}.stderr.1`,
+        ],
+        (file) => fileSystem.remove(file, { force: true }).pipe(Effect.ignore),
+        { discard: true },
+      )
+    const pruneExitedLogs = Effect.gen(function* () {
+      let index = 0
+      while (
+        retainedLogs.length > REMEMBERED_CONSOLES &&
+        index < retainedLogs.length
+      ) {
+        const candidate = retainedLogs[index]
+        if (candidate === undefined || activeLogs.has(candidate)) {
+          index += 1
+          continue
+        }
+        retainedLogs.splice(index, 1)
+        yield* removeLogBase(candidate)
+      }
+    })
+    const pruneStaleLogsOnStart = Effect.gen(function* () {
+      const names = yield* fileSystem
+        .readDirectory(config.logRoot)
+        .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []))
+      const entries = yield* Effect.forEach(names, (name) => {
+        const full = path.join(config.logRoot, name)
+        return fileSystem.stat(full).pipe(
+          Effect.map((info) => ({
+            full,
+            mtimeMs: Option.match(info.mtime, {
+              onNone: () => 0,
+              onSome: (date) => date.getTime(),
+            }),
+          })),
+          Effect.option,
+        )
+      })
+      const sorted = entries
+        .flatMap((entry) => (Option.isSome(entry) ? [entry.value] : []))
+        .toSorted((left, right) => right.mtimeMs - left.mtimeMs)
+      const keep = REMEMBERED_CONSOLES * 2
+      for (const stale of sorted.slice(keep)) {
+        yield* fileSystem
+          .remove(stale.full, { force: true })
+          .pipe(Effect.ignore)
+      }
+    }).pipe(Effect.ignore)
+    yield* pruneStaleLogsOnStart
+    const writeBoundedProcessLog = (
+      filePath: string,
+      readable: ReadableStream<Uint8Array>,
+    ) =>
+      Effect.gen(function* () {
+        let written = 0
+        let fileScope = yield* Scope.make()
+        let file = yield* fileSystem
+          .open(filePath, { flag: "w", mode: 0o600 })
+          .pipe(Scope.provide(fileScope))
+        const closeFile = () => Scope.close(fileScope, Exit.void)
+        const rotate = Effect.gen(function* () {
+          yield* closeFile()
+          yield* fileSystem
+            .rename(filePath, `${filePath}.1`)
+            .pipe(Effect.ignore)
+          fileScope = yield* Scope.make()
+          file = yield* fileSystem
+            .open(filePath, { flag: "w", mode: 0o600 })
+            .pipe(Scope.provide(fileScope))
+          written = 0
+        })
+        yield* Stream.fromReadableStream({
+          evaluate: () => readable,
+          onError: () =>
+            kernelFailure("process_log", "Process output stream failed."),
+        }).pipe(
+          Stream.runForEach((chunk) =>
+            Effect.gen(function* () {
+              let offset = 0
+              while (offset < chunk.byteLength) {
+                const remaining = PROCESS_LOG_MAX_BYTES - written
+                if (remaining <= 0) {
+                  yield* rotate
+                  continue
+                }
+                const take = Math.min(remaining, chunk.byteLength - offset)
+                const slice =
+                  offset === 0 && take === chunk.byteLength
+                    ? chunk
+                    : chunk.subarray(offset, offset + take)
+                yield* file.writeAll(slice)
+                written += slice.byteLength
+                offset += take
+              }
+            }),
+          ),
+          Effect.ensuring(closeFile()),
+        )
+      }).pipe(Effect.ignore)
     const io = <A, E, R>(operation: string, action: Effect.Effect<A, E, R>) =>
       action.pipe(
         Effect.mapError(() =>
@@ -332,6 +438,9 @@ export const makeLinuxHostKernel = (
         )
         const sequence = yield* Ref.updateAndGet(counter, (value) => value + 1)
         const log = path.join(config.logRoot, `${request.role}-${sequence}`)
+        activeLogs.add(log)
+        retainedLogs.push(log)
+        yield* pruneExitedLogs
         yield* Ref.update(consoles, (current) => {
           const next = new Map(current).set(request.cgroupPath, `${log}.stdout`)
           for (const cgroupPath of next.keys()) {
@@ -363,6 +472,11 @@ export const makeLinuxHostKernel = (
               onFailure: () => Ref.set(launcherExit, -1),
               onSuccess: (code) => Ref.set(launcherExit, code),
             }),
+            Effect.ensuring(
+              Effect.sync(() => {
+                activeLogs.delete(log)
+              }).pipe(Effect.andThen(pruneExitedLogs)),
+            ),
           ),
           scope,
         )
@@ -371,11 +485,7 @@ export const makeLinuxHostKernel = (
           [child.stderr, "stderr"],
         ] as const) {
           yield* Effect.forkIn(
-            Stream.fromReadableStream({
-              evaluate: () => stream,
-              onError: () =>
-                kernelFailure("process_log", "Process output stream failed."),
-            }).pipe(Stream.run(fileSystem.sink(`${log}.${suffix}`))),
+            writeBoundedProcessLog(`${log}.${suffix}`, stream),
             scope,
           )
         }

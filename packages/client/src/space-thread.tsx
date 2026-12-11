@@ -158,7 +158,9 @@ import {
   Stack,
   StatusBadge,
   TitleTrigger,
-  Transcript,
+  type TranscriptRowSpec,
+  WindowedTranscript,
+  revealTranscriptRow,
 } from "@outer/ui-react"
 import {
   computerReadinessSummary,
@@ -451,10 +453,13 @@ const pickAttachmentFiles = (
   input.click()
 }
 
-// Every publication decodes a fresh transcript, so a row's message is a new
-// object even when nothing about it changed. Rows compare by value, and skip
-// rendering (and re-lexing their markdown) unless their own message moved.
-const sameSpaceThreadMessage = Schema.toEquivalence(SpaceThreadMessageSchema)
+const sameSpaceThreadMessageDeep = Schema.toEquivalence(
+  SpaceThreadMessageSchema,
+)
+const sameSpaceThreadMessage = (
+  left: SpaceThreadMessage,
+  right: SpaceThreadMessage,
+) => left === right || sameSpaceThreadMessageDeep(left, right)
 
 const sameTaskTrees = Schema.toEquivalence(
   Schema.UndefinedOr(Schema.Array(SpaceThreadRootSchema)),
@@ -543,6 +548,7 @@ const sameSpaceThreadMessageRow = (
     readonly askedFor?: string
     readonly showAuthor?: boolean
     readonly inline?: boolean
+    readonly eagerVisible?: boolean
   },
   next: {
     readonly space: OuterSpaceThreadSurfaceInput["space"]
@@ -567,10 +573,12 @@ const sameSpaceThreadMessageRow = (
     readonly askedFor?: string
     readonly showAuthor?: boolean
     readonly inline?: boolean
+    readonly eagerVisible?: boolean
   },
 ) =>
   previous.space === next.space &&
   previous.inline === next.inline &&
+  previous.eagerVisible === next.eagerVisible &&
   previous.askedFor === next.askedFor &&
   previous.showAuthor === next.showAuthor &&
   previous.onOpenAttachment === next.onOpenAttachment &&
@@ -590,15 +598,346 @@ const sameSpaceThreadMessageRow = (
     spaceThreadTargetKey(next.message.id, next.target) &&
   sameSpaceThreadMessage(previous.message, next.message)
 
-// Rows past the newest few mount with their bodies deferred until they near
-// the viewport: a page of history, or a Space opening on its tail, then costs
-// a burst of headers rather than of markdown. The newest rows stay eager so
-// the bottom of a Space paints complete.
-const EAGER_ROWS = 20
-
-const DRAWN_ROWS = 60
+const DRAWN_ROWS = 48
 const CAUGHT_UP_ITEMS = 300
 const REVEAL_ITEMS = 500
+const HISTORY_LOADING_HOLD_MS = 350
+
+type ReactionTargetSnapshot = {
+  readonly savedReactions: SpaceThreadMessage["reactions"]
+  readonly error: string | undefined
+  readonly pending: boolean
+}
+
+const EMPTY_REACTION_TARGET_SNAPSHOT: ReactionTargetSnapshot = {
+  savedReactions: undefined,
+  error: undefined,
+  pending: false,
+}
+
+type ReactionExecuteInput = {
+  readonly space: OuterSpaceThreadSurfaceInput["space"]
+  readonly messageId: string
+  readonly target?: SpaceThreadMessageTarget
+  readonly emoji: string
+  readonly task?: string
+}
+
+type ReactionFailureNotice = {
+  readonly key: string
+  readonly label: string
+}
+
+type SpaceReactionStore = {
+  readonly subscribe: (key: string, listener: () => void) => () => void
+  readonly getSnapshot: (key: string) => ReactionTargetSnapshot
+  readonly execute: (input: ReactionExecuteInput) => void
+  readonly sync: (input: {
+    readonly updates: OuterSpaceThreadState["reactionUpdates"]
+    readonly failure: ReactionFailureNotice | undefined
+    readonly hasActive: boolean
+    readonly executeFn: (input: ReactionExecuteInput) => void
+  }) => void
+}
+
+const reactionStoreKey = (
+  space: OuterSpaceThreadSurfaceInput["space"],
+  targetKey: string,
+) => `${space}\u0000${targetKey}`
+
+function createSpaceReactionStore(): SpaceReactionStore {
+  const listeners = new Map<string, Set<() => void>>()
+  const snapshots = new Map<string, ReactionTargetSnapshot>()
+  const pendingKeys = new Set<string>()
+  let executeFn: ((input: ReactionExecuteInput) => void) | undefined
+
+  const notify = (key: string) => {
+    const group = listeners.get(key)
+    if (group === undefined) return
+    for (const listener of group) listener()
+  }
+
+  const sameSnapshot = (
+    left: ReactionTargetSnapshot,
+    right: ReactionTargetSnapshot,
+  ) =>
+    left.pending === right.pending &&
+    left.error === right.error &&
+    sameSavedReactions(left.savedReactions, right.savedReactions)
+
+  const writeSnapshot = (key: string, next: ReactionTargetSnapshot) => {
+    const previous = snapshots.get(key) ?? EMPTY_REACTION_TARGET_SNAPSHOT
+    if (sameSnapshot(previous, next)) return
+    if (
+      next.savedReactions === undefined &&
+      next.error === undefined &&
+      !next.pending
+    )
+      snapshots.delete(key)
+    else snapshots.set(key, next)
+    notify(key)
+  }
+
+  return {
+    subscribe: (key, listener) => {
+      let group = listeners.get(key)
+      if (group === undefined) {
+        group = new Set()
+        listeners.set(key, group)
+      }
+      group.add(listener)
+      return () => {
+        const current = listeners.get(key)
+        if (current === undefined) return
+        current.delete(listener)
+        if (current.size === 0) listeners.delete(key)
+      }
+    },
+    getSnapshot: (key) => snapshots.get(key) ?? EMPTY_REACTION_TARGET_SNAPSHOT,
+    execute: (input) => {
+      const key = reactionStoreKey(
+        input.space,
+        spaceThreadTargetKey(input.messageId, input.target),
+      )
+      pendingKeys.add(key)
+      const current = snapshots.get(key) ?? EMPTY_REACTION_TARGET_SNAPSHOT
+      writeSnapshot(key, { ...current, pending: true, error: undefined })
+      executeFn?.(input)
+    },
+    sync: (input) => {
+      executeFn = input.executeFn
+      if (!input.hasActive) pendingKeys.clear()
+      const nextByKey = new Map<string, SpaceThreadMessage["reactions"]>()
+      for (const update of input.updates ?? []) {
+        const key = reactionStoreKey(
+          update.space,
+          spaceThreadTargetKey(update.messageId, update.target),
+        )
+        nextByKey.set(key, update.reactions)
+      }
+      const touched = new Set<string>([
+        ...snapshots.keys(),
+        ...nextByKey.keys(),
+        ...pendingKeys,
+      ])
+      if (input.failure !== undefined) touched.add(input.failure.key)
+      for (const key of touched) {
+        writeSnapshot(key, {
+          savedReactions: nextByKey.get(key),
+          error:
+            input.failure !== undefined && input.failure.key === key
+              ? input.failure.label
+              : undefined,
+          pending: pendingKeys.has(key),
+        })
+      }
+    },
+  }
+}
+
+const SpaceReactionStoreContext = createContext<SpaceReactionStore | null>(null)
+
+const selectAllReactionUpdates = (snapshot: {
+  readonly value: OuterSpaceThreadState
+}) => snapshot.value.reactionUpdates
+
+const SpaceReactionStoreSync = ({
+  store,
+}: {
+  readonly store: SpaceReactionStore
+}) => {
+  const reaction = useAction(SpaceThreadReactionAction)
+  const updates = useViewState(
+    OuterSpaceThreadViewState,
+    selectAllReactionUpdates,
+  )
+  const hasActive =
+    reaction.state.active.length > 0 || reaction.state.queued.length > 0
+  const executeFn = useCallback(
+    (input: ReactionExecuteInput) => {
+      reaction.execute(
+        input.task === undefined
+          ? {
+              space: input.space,
+              messageId: input.messageId,
+              target: input.target,
+              emoji: input.emoji,
+            }
+          : {
+              space: input.space,
+              messageId: input.messageId,
+              target: input.target,
+              emoji: input.emoji,
+              task: input.task,
+            },
+      )
+    },
+    [reaction],
+  )
+  const latest = reaction.state.latest
+  const failure: ReactionFailureNotice | undefined =
+    latest._tag === "expected-failure"
+      ? {
+          key: reactionStoreKey(
+            latest.failure.space,
+            spaceThreadTargetKey(
+              latest.failure.messageId,
+              latest.failure.target,
+            ),
+          ),
+          label: latest.presentation.label,
+        }
+      : undefined
+  const syncStore = useCallback(
+    (marker: HTMLSpanElement | null) => {
+      if (marker === null) return undefined
+      store.sync({
+        updates: updates.state,
+        failure,
+        hasActive,
+        executeFn,
+      })
+      return undefined
+    },
+    [store, updates.state, failure, hasActive, executeFn],
+  )
+  return <span ref={syncStore} hidden />
+}
+
+const SpaceReactionStoreProvider = ({
+  children,
+}: {
+  readonly children: ReactNode
+}) => {
+  const storeRef = useRef<SpaceReactionStore | null>(null)
+  if (storeRef.current === null) storeRef.current = createSpaceReactionStore()
+  const store = storeRef.current
+  return (
+    <SpaceReactionStoreContext value={store}>
+      <SpaceReactionStoreSync store={store} />
+      {children}
+    </SpaceReactionStoreContext>
+  )
+}
+
+function estimateAttachmentIntrinsicHeight(
+  attachments: ReadonlyArray<SpaceThreadAttachment>,
+): number {
+  if (attachments.length === 0) return 0
+  let height = 0
+  let imageCount = 0
+  let firstImageHeight = 0
+  for (const attachment of attachments) {
+    if (attachment.audio !== undefined) {
+      height += 64
+    } else if (attachment.video !== undefined) {
+      height += 188
+    } else if (attachment.preview !== undefined) {
+      imageCount += 1
+      if (imageCount === 1) {
+        const width = attachment.preview.width
+        const imgHeight = attachment.preview.height
+        firstImageHeight =
+          width !== undefined && imgHeight !== undefined && width > 0
+            ? Math.round(
+                imgHeight * Math.min(1, 300 / width, 220 / imgHeight),
+              ) + 8
+            : 188
+      }
+    } else {
+      height += 88
+    }
+  }
+  if (imageCount === 1) height += firstImageHeight
+  else if (imageCount === 2) height += 178
+  else if (imageCount > 2) height += 352
+  return height
+}
+
+function estimateSpaceThreadTargetHeight(
+  message: SpaceThreadMessage,
+  showTime: boolean,
+  showAuthor: boolean,
+): number {
+  let height = (showTime ? 34 : 18) + (showAuthor ? 24 : 0)
+  if (message.reply !== undefined) height += 36
+  if (message.reactions !== undefined && message.reactions.length > 0)
+    height += 24
+  const body = message.body
+  if (body.length > 0) {
+    let lineBreaks = 0
+    for (let index = 0; index < body.length; index += 1) {
+      if (body.charCodeAt(index) === 10) lineBreaks += 1
+    }
+    const wrappedLines = Math.max(1, Math.ceil(body.length / 64))
+    const codeFences = body.includes("```") ? 56 : 0
+    height += wrappedLines * 21 + lineBreaks * 10 + codeFences
+  }
+  height += estimateAttachmentIntrinsicHeight(message.attachments)
+  for (const link of message.links ?? []) {
+    height += link.kind === "web" && link.image !== undefined ? 268 : 74
+  }
+  if (message.ask !== undefined) height += 140
+  const startedCount = spaceThreadStartedTasks(message).length
+  if (startedCount > 0) height += startedCount * 42 + 12
+  return Math.max(40, height)
+}
+
+const ROW_HEIGHT_ESTIMATES_KEPT = 20_000
+const rowHeightEstimates = new Map<
+  string,
+  { readonly body: string; readonly height: number }
+>()
+
+const spaceThreadAskSearchText = (
+  ask: SpaceThreadMessage["ask"],
+): ReadonlyArray<string> =>
+  ask === undefined
+    ? []
+    : [
+        ask.prompt ?? "",
+        ask.place?.question ?? "",
+        ...ask.choices.flatMap((choice) => [
+          choice.label,
+          choice.description ?? "",
+        ]),
+        ask.answer?.kind === "own_words" ? ask.answer.text : "",
+      ]
+
+const spaceThreadSearchText = (message: SpaceThreadMessage) =>
+  message.attachments.length === 0 &&
+  message.ask === undefined &&
+  message.links === undefined &&
+  message.delegations === undefined
+    ? message.body
+    : [
+        message.body,
+        ...message.attachments.map((attachment) => attachment.name),
+        ...spaceThreadAskSearchText(message.ask),
+        ...(message.links ?? []).map((link) => link.title),
+        ...(message.delegations ?? []).map(
+          (delegation) => delegation.target.title ?? "",
+        ),
+      ]
+        .filter((text) => text !== "")
+        .join("\n")
+
+const estimateSpaceThreadRowHeight = (
+  message: SpaceThreadMessage,
+  spacing: number,
+  showTime: boolean,
+  showAuthor: boolean,
+) => {
+  const held = rowHeightEstimates.get(message.id)
+  let height = held?.body === message.body ? held.height : undefined
+  if (height === undefined) {
+    height = estimateSpaceThreadTargetHeight(message, false, false)
+    if (rowHeightEstimates.size >= ROW_HEIGHT_ESTIMATES_KEPT)
+      rowHeightEstimates.clear()
+    rowHeightEstimates.set(message.id, { body: message.body, height })
+  }
+  return height + spacing + (showTime ? 16 : 0) + (showAuthor ? 24 : 0)
+}
 
 const SpaceMessageRevealContext = createContext<
   ((messageId: string) => void) | undefined
@@ -2435,12 +2774,14 @@ const SpaceThreadTaskLine = ({
   spacing,
   showTime = false,
   showAuthor = false,
+  eagerVisible = false,
   onOpenTasks,
 }: {
   readonly message: SpaceThreadMessage
   readonly spacing?: number
   readonly showTime?: boolean
   readonly showAuthor?: boolean
+  readonly eagerVisible?: boolean
   readonly onOpenTasks?: () => void
 }) => {
   const tasks = useStartedTaskRows(message, onOpenTasks)
@@ -2452,6 +2793,7 @@ const SpaceThreadTaskLine = ({
       timestamp={formatTime(message.sentAt)}
       sentAt={showTime ? message.sentAt : undefined}
       tasks={tasks}
+      eagerVisible={eagerVisible}
     >
       {null}
     </Message>
@@ -2467,6 +2809,7 @@ const revealQuotedMessage =
       `[data-outer-message-id="${CSS.escape(messageId)}"]`,
     )
     if (quoted === null) {
+      revealTranscriptRow(messageId)
       if (frames > 0)
         requestAnimationFrame(revealQuotedMessage(messageId, frames - 1))
       return
@@ -2506,6 +2849,7 @@ const SpaceThreadMessageTargetView = memo(
     askedFor,
     showAuthor = false,
     inline = false,
+    eagerVisible = false,
   }: {
     readonly space: OuterSpaceThreadSurfaceInput["space"]
     readonly message: SpaceThreadMessage
@@ -2532,6 +2876,7 @@ const SpaceThreadMessageTargetView = memo(
     readonly showAuthor?: boolean
     /** One card of a row of the message's files: see MessageCardRow. */
     readonly inline?: boolean
+    readonly eagerVisible?: boolean
   }) {
     const taskTitles = useContext(SpaceTaskTitlesContext)
     const names = useContext(SpaceReferenceNamesContext)
@@ -2641,7 +2986,33 @@ const SpaceThreadMessageTargetView = memo(
                 : () => openTask(firstForward),
           }
     const targetKey = spaceThreadTargetKey(message.id, target)
-    const reaction = useAction(SpaceThreadReactionAction)
+    const reactionStore = useContext(SpaceReactionStoreContext)
+    const reactionKey = reactionStoreKey(space, targetKey)
+    const [reactionSnapshot, setReactionSnapshot] =
+      useState<ReactionTargetSnapshot>(() =>
+        reactionStore === null
+          ? EMPTY_REACTION_TARGET_SNAPSHOT
+          : reactionStore.getSnapshot(reactionKey),
+      )
+    const [reactionBoundKey, setReactionBoundKey] = useState(reactionKey)
+    if (reactionBoundKey !== reactionKey) {
+      setReactionBoundKey(reactionKey)
+      setReactionSnapshot(
+        reactionStore === null
+          ? EMPTY_REACTION_TARGET_SNAPSHOT
+          : reactionStore.getSnapshot(reactionKey),
+      )
+    }
+    const bindReactionSubscription = useCallback(
+      (marker: HTMLElement | null) => {
+        if (marker === null || reactionStore === null) return undefined
+        const sync = () =>
+          setReactionSnapshot(reactionStore.getSnapshot(reactionKey))
+        sync()
+        return reactionStore.subscribe(reactionKey, sync)
+      },
+      [reactionStore, reactionKey],
+    )
     const revealMessage = useContext(SpaceMessageRevealContext)
     const revealReply = (messageId: string) => () => {
       revealMessage?.(messageId)
@@ -2649,31 +3020,23 @@ const SpaceThreadMessageTargetView = memo(
         requestAnimationFrame(revealQuotedMessage(messageId)),
       )
     }
-    const selectReactions = useCallback(
-      (snapshot: { readonly value: OuterSpaceThreadState }) =>
-        snapshot.value.reactionUpdates?.find(
-          (update) =>
-            update.space === space &&
-            update.messageId === message.id &&
-            spaceThreadTargetKey(update.messageId, update.target) === targetKey,
-        )?.reactions,
-      [space, message.id, targetKey],
+    const savedReactions = reactionSnapshot.savedReactions
+    const reactionError = reactionSnapshot.error
+    const reactionPending = reactionSnapshot.pending
+    const estimatedHeight = estimateSpaceThreadTargetHeight(
+      message,
+      showTime,
+      showAuthor,
     )
-    const savedReactions = useViewState(
-      OuterSpaceThreadViewState,
-      selectReactions,
-      sameSavedReactions,
-    )
-    const latestReaction = reaction.state.latest
-    const reactionError =
-      latestReaction._tag === "expected-failure" &&
-      latestReaction.failure.space === space &&
-      spaceThreadTargetKey(
-        latestReaction.failure.messageId,
-        latestReaction.failure.target,
-      ) === targetKey
-        ? latestReaction.presentation.label
-        : undefined
+    const messageHasMedia =
+      hasEmbeddedMedia ||
+      message.attachments.some(
+        (attachment) =>
+          attachment.preview !== undefined || attachment.video !== undefined,
+      ) ||
+      unembeddedLinks.some(
+        (link) => link.kind === "web" && link.image !== undefined,
+      )
     const sendingFile = message.sending
     const lastTarget = spaceThreadMessageTargets(sourceMessage).at(-1)
     const lastOfMessage =
@@ -2824,18 +3187,25 @@ const SpaceThreadMessageTargetView = memo(
         callSummary={message.callSummary}
         pending={message.pending === true}
         deferBody={deferBody}
+        containsForm={liveAsk !== undefined}
+        containsMedia={messageHasMedia}
+        eagerVisible={eagerVisible}
+        estimatedHeight={estimatedHeight}
+        articleRef={
+          reactionsSupported && reactionStore !== null
+            ? bindReactionSubscription
+            : undefined
+        }
         error={failure === undefined ? (error ?? reactionError) : reactionError}
         failure={failure}
-        reactions={savedReactions.state ?? message.reactions}
+        reactions={savedReactions ?? message.reactions}
         reactionColor={reactionColor}
         replyCount={taskReplies}
         hasThread={taskThreads.length > 0}
         onOpenReplies={openTaskThreads}
         forwarded={forwarded}
         tasks={showStartedTasks ? startedTaskRows : undefined}
-        reactionPending={
-          reaction.state.active.length > 0 || reaction.state.queued.length > 0
-        }
+        reactionPending={reactionPending}
         onReply={
           onOpenReply === undefined ||
           error !== undefined ||
@@ -2844,10 +3214,13 @@ const SpaceThreadMessageTargetView = memo(
             : () => onOpenReply(sourceMessage, target)
         }
         onReact={
-          !reactionsSupported || error !== undefined || message.pending === true
+          !reactionsSupported ||
+          reactionStore === null ||
+          error !== undefined ||
+          message.pending === true
             ? undefined
             : (emoji) =>
-                reaction.execute({
+                reactionStore.execute({
                   space,
                   messageId: message.id,
                   target,
@@ -2941,6 +3314,7 @@ const SpaceThreadMessageView = (
         spacing={props.spacing}
         showTime={endsRun}
         showAuthor={group}
+        eagerVisible={props.eagerVisible}
         onOpenTasks={props.onOpenTasks}
       />
     )
@@ -5198,6 +5572,237 @@ const useWaitTriggerRemoval = ({
   }
 }
 
+const SpaceTaskThreadTranscriptList = memo(
+  function SpaceTaskThreadTranscriptList({
+    label,
+    space,
+    rows,
+    askRuns,
+    latestReceipt,
+    taskMessageIds,
+    turnWriters,
+    askedFor,
+    reactableIds,
+    reactionTask,
+    senderColor,
+    onOpenAttachment,
+    onOpenReply,
+  }: {
+    readonly label: string
+    readonly space: OuterSpaceThreadSurfaceInput["space"]
+    readonly rows: ReadonlyArray<{
+      readonly message: SpaceThreadMessage
+      readonly error?: string
+    }>
+    readonly askRuns: ReturnType<typeof spaceThreadAskRuns>
+    readonly latestReceipt:
+      | { readonly index: number; readonly receipt: SpaceThreadMessageReceipt }
+      | undefined
+    readonly taskMessageIds: ReadonlySet<string>
+    readonly turnWriters: ReadonlyMap<string, string | undefined>
+    readonly askedFor: string
+    readonly reactableIds: ReadonlySet<string>
+    readonly reactionTask: string
+    readonly senderColor?: string
+    readonly onOpenAttachment: SpaceAttachmentOpenHandler
+    readonly onOpenReply?: (
+      message: SpaceThreadMessage,
+      target?: SpaceThreadMessageTarget,
+    ) => void
+  }) {
+    const transcriptRows = rows.flatMap(
+      ({ message, error }, index): ReadonlyArray<TranscriptRowSpec> => {
+        const spacing = spaceThreadMessageSpacing(
+          message,
+          rows[index - 1]?.message,
+        )
+        const run = askRunHolding(askRuns, index)
+        if (run !== undefined) {
+          if (index !== run.start) return []
+          const held = rows.slice(run.start, run.end + 1)
+          const members = held.map((row) => row.message)
+          const after = rows[run.end + 1]?.message
+          return [
+            {
+              rowId: spaceThreadMessageKey(message),
+              messageIds: members.map((member) => member.id).join(" "),
+              searchText: members.map(spaceThreadSearchText).join("\n"),
+              estimatedHeight: members.reduce(
+                (height, member) =>
+                  height +
+                  estimateSpaceThreadRowHeight(member, spacing, false, false),
+                0,
+              ),
+              inputs: [
+                ...members,
+                ...held.map((row) => row.error),
+                ...members.map((member) => reactableIds.has(member.id)),
+                spacing,
+                after,
+                space,
+                askedFor,
+                reactionTask,
+                senderColor,
+                onOpenAttachment,
+                onOpenReply,
+              ],
+              render: () => (
+                <SpaceThreadAskRunView
+                  messages={members}
+                  renderMessage={(member, memberOffset) => (
+                    <SpaceThreadMessageView
+                      space={space}
+                      message={member}
+                      spacing={spacing}
+                      endsRun={spaceThreadMessageEndsRun(member, after)}
+                      outgoingColor={senderColor}
+                      reactionColor={senderColor}
+                      onOpenAttachment={onOpenAttachment}
+                      onOpenReply={onOpenReply}
+                      reactionsSupported={reactableIds.has(member.id)}
+                      reactionTask={reactionTask}
+                      askedFor={askedFor}
+                      deferBody={false}
+                      eagerVisible
+                      error={held[memberOffset]?.error}
+                    />
+                  )}
+                />
+              ),
+            },
+          ]
+        }
+        if (taskMessageIds.has(message.id)) {
+          const author = turnWriters.get(message.id) ?? askedFor
+          const openContext = {
+            fromSelf: message.sender.isSelf === true,
+            sentAt: message.sentAt,
+          }
+          return [
+            {
+              rowId: message.id,
+              messageIds: message.id,
+              searchText: spaceThreadSearchText(message),
+              estimatedHeight: estimateSpaceThreadRowHeight(
+                message,
+                spacing,
+                false,
+                false,
+              ),
+              inputs: [message, spacing, author, senderColor, onOpenAttachment],
+              render: () => (
+                <TaskBrief
+                  author={author}
+                  spacing={spacing}
+                  attachments={
+                    message.attachments.length === 0 &&
+                    (message.links ?? []).length === 0 ? undefined : (
+                      <>
+                        {message.attachments.some(
+                          (attachment) => attachment.fileKind !== "artifact",
+                        ) ? (
+                          <MessageAttachments
+                            attachments={message.attachments.filter(
+                              (attachment) =>
+                                attachment.fileKind !== "artifact",
+                            )}
+                            onOpen={(attachment, gallery, thumbnail) =>
+                              onOpenAttachment(
+                                attachment,
+                                gallery,
+                                thumbnail,
+                                openContext,
+                              )
+                            }
+                            accentColor={senderColor}
+                          />
+                        ) : null}
+                        <SpaceThreadArtifactCards
+                          attachments={message.attachments.filter(
+                            (attachment) => attachment.fileKind === "artifact",
+                          )}
+                          onOpen={(attachment, gallery, thumbnail) =>
+                            onOpenAttachment(
+                              attachment,
+                              gallery,
+                              thumbnail,
+                              openContext,
+                            )
+                          }
+                        />
+                        {message.links === undefined ||
+                        message.links.length === 0 ? null : (
+                          <SpaceThreadLinkCards links={message.links} />
+                        )}
+                      </>
+                    )
+                  }
+                >
+                  {message.body}
+                </TaskBrief>
+              ),
+            },
+          ]
+        }
+        const after = rows[index + 1]?.message
+        const endsRun = spaceThreadMessageEndsRun(message, after)
+        const receipt =
+          index === latestReceipt?.index ? latestReceipt.receipt : undefined
+        const reactable = reactableIds.has(message.id)
+        return [
+          {
+            rowId: spaceThreadMessageKey(message),
+            messageIds: message.id,
+            searchText: spaceThreadSearchText(message),
+            estimatedHeight: estimateSpaceThreadRowHeight(
+              message,
+              spacing,
+              endsRun,
+              false,
+            ),
+            inputs: [
+              message,
+              error,
+              spacing,
+              endsRun,
+              after,
+              receipt,
+              reactable,
+              space,
+              askedFor,
+              reactionTask,
+              senderColor,
+              onOpenAttachment,
+              onOpenReply,
+            ],
+            render: () => (
+              <SpaceThreadMessageView
+                space={space}
+                message={message}
+                spacing={spacing}
+                endsRun={endsRun}
+                forwardContinues={spaceThreadForwardContinues(message, after)}
+                receipt={receipt}
+                outgoingColor={senderColor}
+                reactionColor={senderColor}
+                onOpenAttachment={onOpenAttachment}
+                onOpenReply={onOpenReply}
+                reactionsSupported={reactable}
+                reactionTask={reactionTask}
+                askedFor={askedFor}
+                deferBody={false}
+                eagerVisible
+                error={error}
+              />
+            ),
+          },
+        ]
+      },
+    )
+    return <WindowedTranscript label={label} rows={transcriptRows} />
+  },
+)
+
 const SpaceTaskThreadPanel = ({
   space,
   spaceName,
@@ -5390,17 +5995,6 @@ const SpaceTaskThreadPanel = ({
       threadTaskSet,
       view.state.failedSends,
     ],
-  )
-  const [olderTaskDrawn, setOlderTaskDrawn] = useState({
-    taskId: root.id,
-    count: 0,
-  })
-  const taskOlderCount =
-    olderTaskDrawn.taskId === root.id ? olderTaskDrawn.count : 0
-  const taskDrawnFrom = Math.max(0, rows.length - DRAWN_ROWS - taskOlderCount)
-  const taskDrawn = useMemo(
-    () => (taskDrawnFrom === 0 ? rows : rows.slice(taskDrawnFrom)),
-    [rows, taskDrawnFrom],
   )
   const latestReceipt = useMemo(
     () =>
@@ -5597,17 +6191,6 @@ const SpaceTaskThreadPanel = ({
           />
         }
         followSignal={followSignal}
-        onReachStart={
-          taskDrawnFrom > 0
-            ? () =>
-                setOlderTaskDrawn((current) => ({
-                  taskId: root.id,
-                  count:
-                    (current.taskId === root.id ? current.count : 0) +
-                    DRAWN_ROWS,
-                }))
-            : undefined
-        }
         composerAccessory={
           onOpenChild === undefined && details === undefined ? undefined : (
             <SpaceComposerPills>
@@ -5764,132 +6347,21 @@ const SpaceTaskThreadPanel = ({
         {rows.length === 0 && emptyState !== undefined ? (
           emptyState
         ) : (
-          <Transcript label={`${title} thread`} gap={0}>
-            {taskDrawn.map(({ message, error }, offset) => {
-              const index = taskDrawnFrom + offset
-              const run = askRunHolding(askRuns, index)
-              if (run !== undefined)
-                return index !== Math.max(run.start, taskDrawnFrom) ? null : (
-                  <SpaceThreadAskRunView
-                    key={spaceThreadMessageKey(message)}
-                    messages={rows
-                      .slice(run.start, run.end + 1)
-                      .map((row) => row.message)}
-                    renderMessage={(member, memberOffset) => (
-                      <SpaceThreadMessageView
-                        space={space}
-                        message={member}
-                        spacing={spaceThreadMessageSpacing(
-                          message,
-                          rows[run.start - 1]?.message,
-                        )}
-                        endsRun={spaceThreadMessageEndsRun(
-                          member,
-                          rows[run.end + 1]?.message,
-                        )}
-                        outgoingColor={senderColor}
-                        reactionColor={senderColor}
-                        onOpenAttachment={openTaskAttachment}
-                        onOpenReply={openReply}
-                        reactionsSupported={reactableIds.has(member.id)}
-                        reactionTask={root.id}
-                        askedFor={spaceSpeaker.name}
-                        deferBody={run.end < rows.length - EAGER_ROWS}
-                        error={rows[run.start + memberOffset]?.error}
-                      />
-                    )}
-                  />
-                )
-              return taskMessageIds.has(message.id) ? (
-                <TaskBrief
-                  key={message.id}
-                  author={turnWriters.get(message.id) ?? spaceSpeaker.name}
-                  spacing={spaceThreadMessageSpacing(
-                    message,
-                    rows[index - 1]?.message,
-                  )}
-                  attachments={
-                    message.attachments.length === 0 &&
-                    (message.links ?? []).length === 0 ? undefined : (
-                      <>
-                        {message.attachments.some(
-                          (attachment) => attachment.fileKind !== "artifact",
-                        ) ? (
-                          <MessageAttachments
-                            attachments={message.attachments.filter(
-                              (attachment) =>
-                                attachment.fileKind !== "artifact",
-                            )}
-                            onOpen={(attachment, gallery, thumbnail) =>
-                              openTaskAttachment(
-                                attachment,
-                                gallery,
-                                thumbnail,
-                                {
-                                  fromSelf: message.sender.isSelf === true,
-                                  sentAt: message.sentAt,
-                                },
-                              )
-                            }
-                            accentColor={senderColor}
-                          />
-                        ) : null}
-                        <SpaceThreadArtifactCards
-                          attachments={message.attachments.filter(
-                            (attachment) => attachment.fileKind === "artifact",
-                          )}
-                          onOpen={(attachment, gallery, thumbnail) =>
-                            openTaskAttachment(attachment, gallery, thumbnail, {
-                              fromSelf: message.sender.isSelf === true,
-                              sentAt: message.sentAt,
-                            })
-                          }
-                        />
-                        {message.links === undefined ||
-                        message.links.length === 0 ? null : (
-                          <SpaceThreadLinkCards links={message.links} />
-                        )}
-                      </>
-                    )
-                  }
-                >
-                  {message.body}
-                </TaskBrief>
-              ) : (
-                <SpaceThreadMessageView
-                  key={spaceThreadMessageKey(message)}
-                  space={space}
-                  message={message}
-                  spacing={spaceThreadMessageSpacing(
-                    message,
-                    rows[index - 1]?.message,
-                  )}
-                  endsRun={spaceThreadMessageEndsRun(
-                    message,
-                    rows[index + 1]?.message,
-                  )}
-                  forwardContinues={spaceThreadForwardContinues(
-                    message,
-                    rows[index + 1]?.message,
-                  )}
-                  receipt={
-                    index === latestReceipt?.index
-                      ? latestReceipt.receipt
-                      : undefined
-                  }
-                  outgoingColor={senderColor}
-                  reactionColor={senderColor}
-                  onOpenAttachment={openTaskAttachment}
-                  onOpenReply={openReply}
-                  reactionsSupported={reactableIds.has(message.id)}
-                  reactionTask={root.id}
-                  askedFor={spaceSpeaker.name}
-                  deferBody={index < rows.length - EAGER_ROWS}
-                  error={error}
-                />
-              )
-            })}
-          </Transcript>
+          <SpaceTaskThreadTranscriptList
+            label={`${title} thread`}
+            space={space}
+            rows={rows}
+            askRuns={askRuns}
+            latestReceipt={latestReceipt}
+            taskMessageIds={taskMessageIds}
+            turnWriters={turnWriters}
+            askedFor={spaceSpeaker.name}
+            reactableIds={reactableIds}
+            reactionTask={root.id}
+            senderColor={senderColor}
+            onOpenAttachment={openTaskAttachment}
+            onOpenReply={openReply}
+          />
         )}
       </SpaceThreadPane>
     </SettingsPanelSurface>
@@ -6013,121 +6485,20 @@ const DocumentPreviewTaskOverlay = ({
   const thread: DocumentPreviewThread = {
     title,
     content: (
-      <Transcript label={`${title} thread`} gap={0}>
-        {rows.map(({ message, error }, index) => {
-          const run = askRunHolding(askRuns, index)
-          if (run !== undefined)
-            return index !== run.start ? null : (
-              <SpaceThreadAskRunView
-                key={spaceThreadMessageKey(message)}
-                messages={rows
-                  .slice(run.start, run.end + 1)
-                  .map((row) => row.message)}
-                renderMessage={(member, offset) => (
-                  <SpaceThreadMessageView
-                    space={space}
-                    message={member}
-                    spacing={spaceThreadMessageSpacing(
-                      message,
-                      rows[run.start - 1]?.message,
-                    )}
-                    endsRun={spaceThreadMessageEndsRun(
-                      member,
-                      rows[run.end + 1]?.message,
-                    )}
-                    outgoingColor={senderColor}
-                    reactionColor={senderColor}
-                    onOpenAttachment={openTaskAttachment}
-                    reactionsSupported={reactableIds.has(member.id)}
-                    reactionTask={root.id}
-                    askedFor={spaceSpeaker.name}
-                    error={rows[run.start + offset]?.error}
-                  />
-                )}
-              />
-            )
-          return taskMessageIds.has(message.id) ? (
-            <TaskBrief
-              key={message.id}
-              author={turnWriters.get(message.id) ?? spaceSpeaker.name}
-              spacing={spaceThreadMessageSpacing(
-                message,
-                rows[index - 1]?.message,
-              )}
-              attachments={
-                message.attachments.length === 0 &&
-                (message.links ?? []).length === 0 ? undefined : (
-                  <>
-                    {message.attachments.some(
-                      (item) => item.fileKind !== "artifact",
-                    ) ? (
-                      <MessageAttachments
-                        attachments={message.attachments.filter(
-                          (item) => item.fileKind !== "artifact",
-                        )}
-                        onOpen={(item, itemGallery, itemThumbnail) =>
-                          openTaskAttachment(item, itemGallery, itemThumbnail, {
-                            fromSelf: message.sender.isSelf === true,
-                            sentAt: message.sentAt,
-                          })
-                        }
-                        accentColor={senderColor}
-                      />
-                    ) : null}
-                    <SpaceThreadArtifactCards
-                      attachments={message.attachments.filter(
-                        (item) => item.fileKind === "artifact",
-                      )}
-                      onOpen={(item, itemGallery, itemThumbnail) =>
-                        openTaskAttachment(item, itemGallery, itemThumbnail, {
-                          fromSelf: message.sender.isSelf === true,
-                          sentAt: message.sentAt,
-                        })
-                      }
-                    />
-                    {message.links === undefined ||
-                    message.links.length === 0 ? null : (
-                      <SpaceThreadLinkCards links={message.links} />
-                    )}
-                  </>
-                )
-              }
-            >
-              {message.body}
-            </TaskBrief>
-          ) : (
-            <SpaceThreadMessageView
-              key={spaceThreadMessageKey(message)}
-              space={space}
-              message={message}
-              spacing={spaceThreadMessageSpacing(
-                message,
-                rows[index - 1]?.message,
-              )}
-              endsRun={spaceThreadMessageEndsRun(
-                message,
-                rows[index + 1]?.message,
-              )}
-              forwardContinues={spaceThreadForwardContinues(
-                message,
-                rows[index + 1]?.message,
-              )}
-              receipt={
-                index === latestReceipt?.index
-                  ? latestReceipt.receipt
-                  : undefined
-              }
-              outgoingColor={senderColor}
-              reactionColor={senderColor}
-              onOpenAttachment={openTaskAttachment}
-              reactionsSupported={reactableIds.has(message.id)}
-              reactionTask={root.id}
-              askedFor={spaceSpeaker.name}
-              error={error}
-            />
-          )
-        })}
-      </Transcript>
+      <SpaceTaskThreadTranscriptList
+        label={`${title} thread`}
+        space={space}
+        rows={rows}
+        askRuns={askRuns}
+        latestReceipt={latestReceipt}
+        taskMessageIds={taskMessageIds}
+        turnWriters={turnWriters}
+        askedFor={spaceSpeaker.name}
+        reactableIds={reactableIds}
+        reactionTask={root.id}
+        senderColor={senderColor}
+        onOpenAttachment={openTaskAttachment}
+      />
     ),
     composer: (
       <SpaceTaskComposer
@@ -6528,6 +6899,169 @@ const SpaceTaskComposer = (composer: SpaceThreadComposerProps) => {
     <DictatingComposer {...composer} draft={draft} onDraftChange={setDraft} />
   )
 }
+
+const SpaceThreadTranscriptList = memo(function SpaceThreadTranscriptList({
+  label,
+  space,
+  rows,
+  askRuns,
+  latestReceipt,
+  group,
+  reactionsSupported,
+  senderColor,
+  onOpenAttachment,
+  onOpenReply,
+  onOpenTasks,
+}: {
+  readonly label: string
+  readonly space: OuterSpaceThreadSurfaceInput["space"]
+  readonly rows: ReadonlyArray<{
+    readonly message: SpaceThreadMessage
+    readonly error?: string
+  }>
+  readonly askRuns: ReturnType<typeof spaceThreadAskRuns>
+  readonly latestReceipt:
+    | { readonly index: number; readonly receipt: SpaceThreadMessageReceipt }
+    | undefined
+  readonly group: boolean
+  readonly reactionsSupported?: boolean
+  readonly senderColor?: string
+  readonly onOpenAttachment: SpaceAttachmentOpenHandler
+  readonly onOpenReply?: (
+    message: SpaceThreadMessage,
+    target?: SpaceThreadMessageTarget,
+  ) => void
+  readonly onOpenTasks?: () => void
+}) {
+  const transcriptRows = rows.flatMap(
+    ({ message, error }, index): ReadonlyArray<TranscriptRowSpec> => {
+      const run = askRunHolding(askRuns, index)
+      if (run !== undefined) {
+        if (index !== run.start) return []
+        const members = rows
+          .slice(run.start, run.end + 1)
+          .map((row) => row.message)
+        const runSpacing = spaceThreadMessageSpacing(
+          message,
+          rows[index - 1]?.message,
+        )
+        return [
+          {
+            rowId: spaceThreadMessageKey(message),
+            messageIds: members.map((member) => member.id).join(" "),
+            searchText: members.map(spaceThreadSearchText).join("\n"),
+            estimatedHeight: members.reduce(
+              (height, member) =>
+                height +
+                estimateSpaceThreadRowHeight(member, runSpacing, false, false),
+              0,
+            ),
+            inputs: [
+              ...members,
+              ...rows.slice(run.start, run.end + 1).map((row) => row.error),
+              runSpacing,
+              rows[run.end + 1]?.message,
+              space,
+              reactionsSupported,
+              senderColor,
+              onOpenAttachment,
+              onOpenReply,
+              onOpenTasks,
+            ],
+            render: () => (
+              <SpaceThreadAskRunView
+                messages={members}
+                renderMessage={(member, memberOffset) => (
+                  <SpaceThreadMessageView
+                    space={space}
+                    message={member}
+                    spacing={runSpacing}
+                    endsRun={spaceThreadMessageEndsRun(
+                      member,
+                      rows[run.end + 1]?.message,
+                    )}
+                    onOpenAttachment={onOpenAttachment}
+                    onOpenReply={onOpenReply}
+                    onOpenTasks={onOpenTasks}
+                    reactionsSupported={reactionsSupported}
+                    reactionColor={senderColor}
+                    outgoingColor={senderColor}
+                    deferBody={false}
+                    eagerVisible
+                    error={rows[run.start + memberOffset]?.error}
+                  />
+                )}
+              />
+            ),
+          },
+        ]
+      }
+      const spacing = spaceThreadMessageSpacing(
+        message,
+        rows[index - 1]?.message,
+        group,
+      )
+      const endsRun = spaceThreadMessageEndsRun(
+        message,
+        rows[index + 1]?.message,
+      )
+      const receipt =
+        index === latestReceipt?.index ? latestReceipt.receipt : undefined
+      return [
+        {
+          rowId: spaceThreadMessageKey(message),
+          messageIds: message.id,
+          searchText: spaceThreadSearchText(message),
+          estimatedHeight: estimateSpaceThreadRowHeight(
+            message,
+            spacing,
+            endsRun,
+            group,
+          ),
+          inputs: [
+            message,
+            error,
+            spacing,
+            endsRun,
+            rows[index + 1]?.message,
+            receipt,
+            space,
+            group,
+            reactionsSupported,
+            senderColor,
+            onOpenAttachment,
+            onOpenReply,
+            onOpenTasks,
+          ],
+          render: () => (
+            <SpaceThreadMessageView
+              space={space}
+              message={message}
+              group={group}
+              spacing={spacing}
+              endsRun={endsRun}
+              forwardContinues={spaceThreadForwardContinues(
+                message,
+                rows[index + 1]?.message,
+              )}
+              receipt={receipt}
+              onOpenAttachment={onOpenAttachment}
+              onOpenReply={onOpenReply}
+              onOpenTasks={onOpenTasks}
+              reactionsSupported={reactionsSupported}
+              reactionColor={senderColor}
+              outgoingColor={senderColor}
+              deferBody={false}
+              eagerVisible
+              error={error}
+            />
+          ),
+        },
+      ]
+    },
+  )
+  return <WindowedTranscript label={label} rows={transcriptRows} />
+})
 
 const SpaceThreadTranscriptView = ({
   transcript,
@@ -6958,75 +7492,65 @@ const SpaceThreadTranscriptView = ({
   // Before any page: whatever precedes the oldest held row; the record says
   // through the page's own cursor when it is exhausted.
   const earlier = history === undefined ? transcript.earlier : history.earlier
-  const revealEarlier = () => {
-    if (earlier === undefined || loadHistory.state.active.length > 0) return
-    loadHistory.execute({ version: 1, space, before: earlier })
-  }
   const dropHistory = () => {
     if (history !== undefined) {
       view.dispatch({ version: 1, _tag: "history-cleared" })
     }
   }
   const loadingHistory = loadHistory.state.active.length > 0
-  const [olderDrawn, setOlderDrawn] = useState(0)
   const [waitingAtStart, setWaitingAtStart] = useState(false)
+  const [heldHistoryLoading, setHeldHistoryLoading] = useState(false)
+  const [exhaustedHistoryCursor, setExhaustedHistoryCursor] = useState<string>()
+  const requestedHistoryCursor = useRef<string>(undefined)
+  const [historyScopeSpace, setHistoryScopeSpace] = useState(space)
+  if (historyScopeSpace !== space) {
+    setHistoryScopeSpace(space)
+    setWaitingAtStart(false)
+    setHeldHistoryLoading(false)
+    setExhaustedHistoryCursor(undefined)
+  }
+  if (
+    exhaustedHistoryCursor !== undefined &&
+    earlier !== exhaustedHistoryCursor
+  ) {
+    setExhaustedHistoryCursor(undefined)
+  }
   const historyCount = history?.messages.length ?? 0
   const [drawnHistory, setDrawnHistory] = useState(historyCount)
   if (historyCount !== drawnHistory) {
     setDrawnHistory(historyCount)
-    if (historyCount > drawnHistory && waitingAtStart) {
-      setOlderDrawn((older) => older + historyCount - drawnHistory)
-      setWaitingAtStart(false)
-    }
+    if (historyCount > drawnHistory && waitingAtStart) setWaitingAtStart(false)
   }
   const [wasLoadingHistory, setWasLoadingHistory] = useState(loadingHistory)
   if (loadingHistory !== wasLoadingHistory) {
     setWasLoadingHistory(loadingHistory)
     if (!loadingHistory && waitingAtStart) {
+      if (
+        historyCount === drawnHistory &&
+        earlier !== undefined &&
+        earlier === requestedHistoryCursor.current
+      ) {
+        setExhaustedHistoryCursor(earlier)
+      }
       setWaitingAtStart(false)
     }
   }
-  const [scrolling, setScrolling] = useState(false)
-  const [drawnPast, setDrawnPast] = useState({ history, olderDrawn })
-  if (
-    !scrolling &&
-    (drawnPast.history !== history || drawnPast.olderDrawn !== olderDrawn)
-  )
-    setDrawnPast({ history, olderDrawn })
-  const drawnHistoryPage =
-    drawnPast.history?.space === space ? drawnPast.history : undefined
-  const [revealedMessage, setRevealedMessage] = useState<string>()
-  const settleAtBottom = (nowAtBottom: boolean) => {
-    setAtBottom(nowAtBottom)
-    if (!nowAtBottom) {
-      if (drawnFrom <= DRAWN_ROWS) revealEarlier()
-      return
-    }
-    if (historyCount > 400) dropHistory()
-    setOlderDrawn(0)
-    setWaitingAtStart(false)
-    setRevealedMessage(undefined)
-  }
-  // Each send starts the pane following the bottom, so the turn and the
-  // reply that answers it both arrive in view.
   const [followSignal, setFollowSignal] = useState(0)
   const shown = useMemo(() => {
     const merged =
-      drawnHistoryPage === undefined
+      history === undefined
         ? held
         : (() => {
             const heldIds = new Set(held.map((message) => message.id))
             return [
-              ...drawnHistoryPage.messages.filter(
-                (message) => !heldIds.has(message.id),
-              ),
+              ...history.messages.filter((message) => !heldIds.has(message.id)),
               ...held,
             ]
           })()
     return [...dedupeSpaceThreadAskedCopies(merged)].sort(
       compareSpaceThreadMessages,
     )
-  }, [drawnHistoryPage, held])
+  }, [history, held])
   const spaceOptimisticSends = useMemo(
     () =>
       (view.state.optimisticSends ?? []).filter(
@@ -7071,37 +7595,44 @@ const SpaceThreadTranscriptView = ({
       }),
     [replyIndicatorVisible, rows, transcript.conversationRunning],
   )
-  const revealedIndex =
-    revealedMessage === undefined
-      ? -1
-      : rows.findIndex(({ message }) => message.id === revealedMessage)
-  const drawnFrom = Math.max(
-    0,
-    Math.min(
-      rows.length - DRAWN_ROWS - drawnPast.olderDrawn,
-      revealedIndex < 0 ? rows.length : revealedIndex - EAGER_ROWS,
-    ),
-  )
-  const drawn = useMemo(
-    () => (drawnFrom === 0 ? rows : rows.slice(drawnFrom)),
-    [drawnFrom, rows],
-  )
   const askRuns = useMemo(
     () => spaceThreadAskRuns(rows.map((row) => row.message)),
     [rows],
   )
+  const lastRow = rows.at(-1)?.message
+  const compactTypingSpacing =
+    lastRow !== undefined &&
+    transcript.groupConversation !== true &&
+    ((lastRow.taskThreads?.length ?? 0) > 0 ||
+      (lastRow.forwardedTo?.length ?? 0) > 0 ||
+      spaceThreadStartedTasks(lastRow).length > 0)
+  const settleAtBottom = (nowAtBottom: boolean) => {
+    setAtBottom(nowAtBottom)
+    if (!nowAtBottom) return
+    requestedHistoryCursor.current = undefined
+    setHeldHistoryLoading(false)
+    setExhaustedHistoryCursor(undefined)
+    if (historyCount > 400) dropHistory()
+    setWaitingAtStart(false)
+  }
+  const syncHistoryScope = useCallback(
+    (marker: HTMLSpanElement | null) => {
+      if (marker === null) return undefined
+      requestedHistoryCursor.current = undefined
+      return () => {
+        requestedHistoryCursor.current = undefined
+      }
+    },
+    [space],
+  )
   const reachStart = () => {
-    if (drawnFrom > 0) setOlderDrawn((older) => older + DRAWN_ROWS)
     if (
-      drawnFrom > 2 * DRAWN_ROWS ||
       earlier === undefined ||
+      earlier === exhaustedHistoryCursor ||
       loadHistory.state.active.length > 0
     )
       return
-    if (drawnFrom > DRAWN_ROWS) {
-      revealEarlier()
-      return
-    }
+    requestedHistoryCursor.current = earlier
     setWaitingAtStart(true)
     loadHistory.execute({
       version: 1,
@@ -7111,11 +7642,26 @@ const SpaceThreadTranscriptView = ({
       limit: CAUGHT_UP_ITEMS,
     })
   }
-  const revealAtRef = useRef((messageId: string) => {
-    setRevealedMessage(messageId)
-  })
+  const historyLoadingActive = !atBottom && (loadingHistory || waitingAtStart)
+  if (historyLoadingActive && !heldHistoryLoading) {
+    setHeldHistoryLoading(true)
+  } else if (atBottom && heldHistoryLoading) {
+    setHeldHistoryLoading(false)
+  }
+  const showingHistoryLoading =
+    !atBottom && (historyLoadingActive || heldHistoryLoading)
+  const releaseHistoryLoading = useCallback(
+    (marker: HTMLSpanElement | null) => {
+      if (marker === null) return undefined
+      const timer = setTimeout(() => {
+        setHeldHistoryLoading(false)
+      }, HISTORY_LOADING_HOLD_MS)
+      return () => clearTimeout(timer)
+    },
+    [],
+  )
+  const revealAtRef = useRef((_messageId: string) => {})
   revealAtRef.current = (messageId: string) => {
-    setRevealedMessage(messageId)
     if (
       earlier === undefined ||
       loadHistory.state.active.length > 0 ||
@@ -7521,11 +8067,19 @@ const SpaceThreadTranscriptView = ({
             }
       }
       label={transcript.space.name}
-      loadingHistory={loadingHistory && !atBottom}
+      loadingHistory={loadingHistory}
+      hasMoreHistory={
+        earlier !== undefined && earlier !== exhaustedHistoryCursor
+      }
+      leadingItemId={
+        rows[0] === undefined
+          ? undefined
+          : spaceThreadMessageKey(rows[0].message)
+      }
+      compactTypingSpacing={compactTypingSpacing}
       onReachStart={reachStart}
       onJumpToLatest={dropHistory}
       onAtBottomChange={settleAtBottom}
-      onScrollingChange={setScrolling}
       onFilesDrop={
         transcript.attachmentsSupported === false ? undefined : addAttachments
       }
@@ -7538,7 +8092,7 @@ const SpaceThreadTranscriptView = ({
             avatar={transcript.space.avatar}
             color={senderColor}
             status={
-              loadingHistory && !atBottom
+              showingHistoryLoading
                 ? "Loading older messages..."
                 : transcript.space.sharedRoom?.remote === true
                   ? transcript.space.sharedRoom.status === "offline"
@@ -7558,12 +8112,12 @@ const SpaceThreadTranscriptView = ({
                       : activityLabel
             }
             statusLoading={
-              !(loadingHistory && !atBottom) &&
+              !showingHistoryLoading &&
               transcript.runningTasksLoading === true &&
               (activityLabel === "Active" || activityLabel === runningLabel)
             }
             statusBusy={
-              (loadingHistory && !atBottom) ||
+              showingHistoryLoading ||
               (transcript.conversationAway !== undefined &&
                 activityLabel === transcript.conversationAway &&
                 computerReadinessTransitional(
@@ -7897,80 +8451,19 @@ const SpaceThreadTranscriptView = ({
             const sideThread: DocumentPreviewThread = {
               title: transcript.space.name,
               content: (
-                <Transcript
+                <SpaceThreadTranscriptList
                   label={`${transcript.space.name} conversation`}
-                  gap={0}
-                >
-                  {drawn.map(({ message, error }, offset) => {
-                    const index = drawnFrom + offset
-                    const run = askRunHolding(askRuns, index)
-                    if (run !== undefined)
-                      return index !== Math.max(run.start, drawnFrom) ? null : (
-                        <SpaceThreadAskRunView
-                          key={spaceThreadMessageKey(message)}
-                          messages={rows
-                            .slice(run.start, run.end + 1)
-                            .map((row) => row.message)}
-                          renderMessage={(member, memberOffset) => (
-                            <SpaceThreadMessageView
-                              space={space}
-                              message={member}
-                              spacing={spaceThreadMessageSpacing(
-                                message,
-                                rows[index - 1]?.message,
-                              )}
-                              endsRun={spaceThreadMessageEndsRun(
-                                member,
-                                rows[run.end + 1]?.message,
-                              )}
-                              onOpenAttachment={openAttachment}
-                              onOpenReply={replyTo}
-                              onOpenTasks={openTasks}
-                              reactionsSupported={transcript.reactionsSupported}
-                              reactionColor={senderColor}
-                              outgoingColor={senderColor}
-                              deferBody={run.end < rows.length - EAGER_ROWS}
-                              error={rows[run.start + memberOffset]?.error}
-                            />
-                          )}
-                        />
-                      )
-                    return (
-                      <SpaceThreadMessageView
-                        key={spaceThreadMessageKey(message)}
-                        space={space}
-                        message={message}
-                        group={transcript.groupConversation === true}
-                        spacing={spaceThreadMessageSpacing(
-                          message,
-                          rows[index - 1]?.message,
-                          transcript.groupConversation === true,
-                        )}
-                        endsRun={spaceThreadMessageEndsRun(
-                          message,
-                          rows[index + 1]?.message,
-                        )}
-                        forwardContinues={spaceThreadForwardContinues(
-                          message,
-                          rows[index + 1]?.message,
-                        )}
-                        receipt={
-                          index === latestReceipt?.index
-                            ? latestReceipt.receipt
-                            : undefined
-                        }
-                        onOpenAttachment={openAttachment}
-                        onOpenReply={replyTo}
-                        onOpenTasks={openTasks}
-                        reactionsSupported={transcript.reactionsSupported}
-                        reactionColor={senderColor}
-                        outgoingColor={senderColor}
-                        deferBody={index < rows.length - EAGER_ROWS}
-                        error={error}
-                      />
-                    )
-                  })}
-                </Transcript>
+                  space={space}
+                  rows={rows}
+                  askRuns={askRuns}
+                  latestReceipt={latestReceipt}
+                  group={transcript.groupConversation === true}
+                  reactionsSupported={transcript.reactionsSupported}
+                  senderColor={senderColor}
+                  onOpenAttachment={openAttachment}
+                  onOpenReply={replyTo}
+                  onOpenTasks={openTasks}
+                />
               ),
               composer: composerLocked ? (
                 <SharedSpaceComposerNotice
@@ -8188,77 +8681,19 @@ const SpaceThreadTranscriptView = ({
         )
       }
     >
-      <Transcript label={`${transcript.space.name} conversation`} gap={0}>
-        {drawn.map(({ message, error }, offset) => {
-          const index = drawnFrom + offset
-          const run = askRunHolding(askRuns, index)
-          if (run !== undefined)
-            return index !== Math.max(run.start, drawnFrom) ? null : (
-              <SpaceThreadAskRunView
-                key={spaceThreadMessageKey(message)}
-                messages={rows
-                  .slice(run.start, run.end + 1)
-                  .map((row) => row.message)}
-                renderMessage={(member, memberOffset) => (
-                  <SpaceThreadMessageView
-                    space={space}
-                    message={member}
-                    spacing={spaceThreadMessageSpacing(
-                      message,
-                      rows[index - 1]?.message,
-                    )}
-                    endsRun={spaceThreadMessageEndsRun(
-                      member,
-                      rows[run.end + 1]?.message,
-                    )}
-                    onOpenAttachment={openAttachment}
-                    onOpenReply={replyTo}
-                    onOpenTasks={openTasks}
-                    reactionsSupported={transcript.reactionsSupported}
-                    reactionColor={senderColor}
-                    outgoingColor={senderColor}
-                    deferBody={run.end < rows.length - EAGER_ROWS}
-                    error={rows[run.start + memberOffset]?.error}
-                  />
-                )}
-              />
-            )
-          return (
-            <SpaceThreadMessageView
-              key={spaceThreadMessageKey(message)}
-              space={space}
-              message={message}
-              group={transcript.groupConversation === true}
-              spacing={spaceThreadMessageSpacing(
-                message,
-                rows[index - 1]?.message,
-                transcript.groupConversation === true,
-              )}
-              endsRun={spaceThreadMessageEndsRun(
-                message,
-                rows[index + 1]?.message,
-              )}
-              forwardContinues={spaceThreadForwardContinues(
-                message,
-                rows[index + 1]?.message,
-              )}
-              receipt={
-                index === latestReceipt?.index
-                  ? latestReceipt.receipt
-                  : undefined
-              }
-              onOpenAttachment={openAttachment}
-              onOpenReply={replyTo}
-              onOpenTasks={openTasks}
-              reactionsSupported={transcript.reactionsSupported}
-              reactionColor={senderColor}
-              outgoingColor={senderColor}
-              deferBody={index < rows.length - EAGER_ROWS}
-              error={error}
-            />
-          )
-        })}
-      </Transcript>
+      <SpaceThreadTranscriptList
+        label={`${transcript.space.name} conversation`}
+        space={space}
+        rows={rows}
+        askRuns={askRuns}
+        latestReceipt={latestReceipt}
+        group={transcript.groupConversation === true}
+        reactionsSupported={transcript.reactionsSupported}
+        senderColor={senderColor}
+        onOpenAttachment={openAttachment}
+        onOpenReply={replyTo}
+        onOpenTasks={openTasks}
+      />
     </SpaceThreadPane>
   )
   const mentionsContextValue = useMemo(
@@ -8271,31 +8706,38 @@ const SpaceThreadTranscriptView = ({
     [mentions, mentionsLoading, mentionsQuery, onMentionQuery],
   )
   return (
-    <SpaceTaskTreesContext value={taskTrees}>
-      <SpaceMentionsContext value={mentionsContextValue}>
-        <SpaceTaskTitlesContext value={taskTitles}>
-          <SpaceReferenceNamesContext value={referenceNames}>
-            <SpacePlacesContext value={spacePlaces}>
-              <SpaceTaskOpenerContext value={openTask}>
-                <SpaceMessageRevealContext value={revealAt}>
-                  <SpacePortBrowserOpenContext value={openPortBrowser}>
-                    <MarkdownFilePathContext
-                      value={
-                        installedDesktopShellBridge()?.pathReveal === undefined
-                          ? undefined
-                          : localFileLink
-                      }
-                    >
-                      {pane}
-                    </MarkdownFilePathContext>
-                  </SpacePortBrowserOpenContext>
-                </SpaceMessageRevealContext>
-              </SpaceTaskOpenerContext>
-            </SpacePlacesContext>
-          </SpaceReferenceNamesContext>
-        </SpaceTaskTitlesContext>
-      </SpaceMentionsContext>
-    </SpaceTaskTreesContext>
+    <SpaceReactionStoreProvider>
+      <SpaceTaskTreesContext value={taskTrees}>
+        <SpaceMentionsContext value={mentionsContextValue}>
+          <SpaceTaskTitlesContext value={taskTitles}>
+            <SpaceReferenceNamesContext value={referenceNames}>
+              <SpacePlacesContext value={spacePlaces}>
+                <SpaceTaskOpenerContext value={openTask}>
+                  <SpaceMessageRevealContext value={revealAt}>
+                    <SpacePortBrowserOpenContext value={openPortBrowser}>
+                      <MarkdownFilePathContext
+                        value={
+                          installedDesktopShellBridge()?.pathReveal ===
+                          undefined
+                            ? undefined
+                            : localFileLink
+                        }
+                      >
+                        {pane}
+                        <span ref={syncHistoryScope} hidden />
+                        {!historyLoadingActive && heldHistoryLoading ? (
+                          <span ref={releaseHistoryLoading} hidden />
+                        ) : null}
+                      </MarkdownFilePathContext>
+                    </SpacePortBrowserOpenContext>
+                  </SpaceMessageRevealContext>
+                </SpaceTaskOpenerContext>
+              </SpacePlacesContext>
+            </SpaceReferenceNamesContext>
+          </SpaceTaskTitlesContext>
+        </SpaceMentionsContext>
+      </SpaceTaskTreesContext>
+    </SpaceReactionStoreProvider>
   )
 }
 

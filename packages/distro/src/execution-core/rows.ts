@@ -1121,9 +1121,38 @@ export function dropSetAsideAttempts(input: {
         )
         .run()
       yield* db
+        .update(executionInstances)
+        .set({ liveAttemptId: null })
+        .where(inArray(executionInstances.liveAttemptId, gone))
+        .run()
+      yield* db
         .delete(executionGrants)
         .where(inArray(executionGrants.attemptId, gone))
         .run()
+      const held = heldGrantsOf(input.database)
+      const activeTx = yield* SqliteTransactionContext
+      const txGrants =
+        Option.isSome(activeTx) && activeTx.value.database === input.database.db
+          ? grantsInTransaction.get(activeTx.value)
+          : undefined
+      for (const attemptId of gone) {
+        held.delete(attemptId)
+        txGrants?.delete(attemptId)
+      }
+      if (
+        Option.isSome(activeTx) &&
+        activeTx.value.database === input.database.db
+      ) {
+        const dropped = [...gone]
+        yield* afterSqliteTransactionCommit(
+          Effect.sync(() => {
+            const current = heldGrantsOf(input.database)
+            for (const attemptId of dropped) current.delete(attemptId)
+          }),
+          input.database,
+          `execution-grants-dropped:${input.taskId}:${dropped.join(",")}`,
+        )
+      }
       yield* db
         .delete(executionAttempts)
         .where(inArray(executionAttempts.attemptId, gone))

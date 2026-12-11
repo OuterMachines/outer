@@ -103,10 +103,12 @@ export function makeFolderRuntimeVersions(scope: FolderRuntimeMergesScope) {
         }),
       ),
       Effect.catchCause((cause) =>
-        Effect.logInfo(
-          "A Folder version that arrived on this computer's head was not copied here, or its read view not built, yet; the next round or read does it.",
-          { folderId: request.folderId, cause: Cause.pretty(cause) },
-        ),
+        Cause.hasInterruptsOnly(cause)
+          ? Effect.interrupt
+          : Effect.logInfo(
+              "A Folder version that arrived on this computer's head was not copied here, or its read view not built, yet; the next round or read does it.",
+              { folderId: request.folderId, cause: Cause.pretty(cause) },
+            ),
       ),
       Effect.forkIn(background),
       Effect.asVoid,

@@ -81,9 +81,12 @@ const servedCertificate = (origin: string, route: PeerRoute) =>
         rejectUnauthorized: false,
       })
       secure = upgraded
-      upgraded.once("secureConnect", () =>
-        settle({ kind: "served", der: upgraded.getPeerCertificate().raw }),
-      )
+      upgraded.once("secureConnect", () => {
+        const der = upgraded.getPeerCertificate().raw
+        if (!Buffer.isBuffer(der) || der.length === 0)
+          settle({ kind: "unfinished" })
+        else settle({ kind: "served", der })
+      })
       upgraded.once("error", () => settle({ kind: "unfinished" }))
     }
     raw.once("error", () =>

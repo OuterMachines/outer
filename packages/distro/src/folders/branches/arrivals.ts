@@ -95,6 +95,28 @@ export function dropArrivalsOf(parentTaskId: string) {
   })
 }
 
+export function dropArrivalsOfFolder(parentTaskId: string, folderId: string) {
+  return Effect.gen(function* () {
+    const database = yield* SqliteGatewayDatabase
+    yield* database.db
+      .delete(taskBranchArrivals)
+      .where(
+        and(
+          eq(taskBranchArrivals.parentTaskId, parentTaskId),
+          eq(taskBranchArrivals.folderId, folderId),
+        ),
+      )
+      .run()
+      .pipe(
+        Effect.mapError(
+          failed(
+            "The work that arrived on the dropped branch could not be removed.",
+          ),
+        ),
+      )
+  })
+}
+
 export function carryArrivals(input: {
   readonly from: string
   readonly to: string

@@ -181,7 +181,7 @@ export const openPlaceToolServer = (input: {
         const answer = yield* Deferred.make<Schema.Json, Error>()
         pending.set(id, answer)
         yield* send({ id, method, params }).pipe(
-          Effect.tapError(() => Effect.sync(() => pending.delete(id))),
+          Effect.onError(() => Effect.sync(() => pending.delete(id))),
         )
         return yield* Deferred.await(answer).pipe(
           Effect.onInterrupt(() =>
@@ -196,12 +196,17 @@ export const openPlaceToolServer = (input: {
           ),
         )
       })
-    const close = Effect.gen(function* () {
-      ended ??= "it was stopped"
-      yield* settleAll(`${input.name} was stopped.`)
-      yield* input.process.stop
-      yield* Fiber.interrupt(reader)
-    })
+    let closed = false
+    const close = Effect.uninterruptible(
+      Effect.gen(function* () {
+        if (closed) return
+        closed = true
+        ended ??= "it was stopped"
+        yield* settleAll(`${input.name} was stopped.`)
+        yield* input.process.stop
+        yield* Fiber.interrupt(reader)
+      }),
+    )
     if (input.taken !== true) {
       yield* request("initialize", {
         protocolVersion: PROTOCOL_VERSION,
@@ -215,9 +220,9 @@ export const openPlaceToolServer = (input: {
               new Error(`${input.name} did not answer its handshake.`),
             ),
         }),
-        Effect.tapError(() => close),
+        Effect.andThen(send({ method: "notifications/initialized" })),
+        Effect.onError(() => close),
       )
-      yield* send({ method: "notifications/initialized" })
     }
     const notify = (
       method: string,

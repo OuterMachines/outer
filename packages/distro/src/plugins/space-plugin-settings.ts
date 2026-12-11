@@ -75,16 +75,18 @@ function spacePlacesOffered(spaceId: string) {
     }
   }).pipe(
     Effect.catchCause((cause) =>
-      Effect.logWarning(
-        "A Space's places could not be read for its plugin settings.",
-        { spaceId, cause: Cause.pretty(cause) },
-      ).pipe(
-        Effect.as({
-          places: [],
-          placesUnread:
-            "Outer could not read which places are attached to this Space.",
-        }),
-      ),
+      Cause.hasInterruptsOnly(cause)
+        ? Effect.interrupt
+        : Effect.logWarning(
+            "A Space's places could not be read for its plugin settings.",
+            { spaceId, cause: Cause.pretty(cause) },
+          ).pipe(
+            Effect.as({
+              places: [],
+              placesUnread:
+                "Outer could not read which places are attached to this Space.",
+            }),
+          ),
     ),
   )
 }

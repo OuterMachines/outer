@@ -105,6 +105,8 @@ import { MessageFileStore } from "#outer/conversation/message-file-store"
 import { deliveredFilesOf } from "#outer/task/triggers/delivered-files"
 import { TaskPlaceRepository } from "#outer/place/repository"
 import { TaskPlaceRuntime } from "#outer/place/runtime"
+import { HandleService, type HandleServiceApi } from "#outer/handles/service"
+import { OUTER_JOB_HANDLE_SERVER_ID } from "@outer/gate/contracts/handles"
 import { FleetBlobPeerClient } from "#outer/fleet/blob-peer-client"
 import {
   fetchMissingMessageFiles,
@@ -210,6 +212,7 @@ import {
   forwardedMessageIdsByKey,
   removedCreateTaskFieldRefusal,
   taskCreateOfNodes,
+  taskHandlesByKey,
   taskPortsByKey,
 } from "#outer/task/composition/create-task-nodes"
 import {
@@ -626,6 +629,7 @@ type TaskVerbDependencies = {
         | "spareVmLines"
       >
     | undefined
+  readonly handles?: HandleServiceApi | undefined
   readonly gatewayPorts?: Effect.Effect<ReadonlyArray<number>> | undefined
   readonly harnesses?:
     | ((
@@ -3167,7 +3171,18 @@ function processesStillRunning(
     const running =
       deps.places === undefined ? [] : yield* deps.places.runningOf(taskId)
     const commands = yield* runningCommandChildren(deps, task)
-    if (running.length === 0 && commands.length === 0) return
+    const blockingHandles =
+      deps.handles === undefined
+        ? []
+        : (yield* deps.handles.blockingHandles(taskId)).filter(
+            (row) => row.handle.serverId !== OUTER_JOB_HANDLE_SERVER_ID,
+          )
+    if (
+      running.length === 0 &&
+      commands.length === 0 &&
+      blockingHandles.length === 0
+    )
+      return
     const now = yield* Clock.currentTimeMillis
     const listed = [
       ...running.map(
@@ -3177,6 +3192,10 @@ function processesStillRunning(
       ...commands.map(
         (child) =>
           `- Task ${child.shortId} ${child.title ?? "command"} (a command child, running)`,
+      ),
+      ...blockingHandles.map(
+        (row) =>
+          `- ${row.handle.kind} handle ${row.handle.handleId}${row.handle.label === null ? "" : ` (${row.handle.label})`} from ${row.handle.serverId}`,
       ),
     ].join("\n")
     const counted = [
@@ -3193,6 +3212,13 @@ function processesStillRunning(
             commands.length === 1
               ? "a command child"
               : `${String(commands.length)} command children`,
+          ]),
+      ...(blockingHandles.length === 0
+        ? []
+        : [
+            blockingHandles.length === 1
+              ? "an active handle that blocks settlement"
+              : `${String(blockingHandles.length)} active handles that block settlement`,
           ]),
     ].join(" and ")
     const asChild =
@@ -3262,6 +3288,8 @@ function settleDoneTask(
         summary: `Settled by Task ${invocation.task.taskId}.`,
       })
       .pipe(Effect.mapError(errorFromUnknown))
+    if (deps.handles !== undefined)
+      yield* deps.handles.onTaskEnded(target.taskId, "settled")
     return {
       summary: [
         discarded
@@ -3856,12 +3884,13 @@ function waitForPlaces(
       })
       .pipe(
         Effect.catchCause((cause) =>
-          Effect.logWarning(
-            "A places wait could not queue the turn that ends it, so the Task does not wait for the place.",
-            { taskId, places: names, cause: Cause.pretty(cause) },
-          ),
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.interrupt
+            : Effect.logWarning(
+                "A places wait could not queue the turn that ends it, so the Task does not wait for the place.",
+                { taskId, places: names, cause: Cause.pretty(cause) },
+              ),
         ),
-        Effect.forkDetach,
       )
     return {
       summary: `Waiting for ${names.join(" or ")}: end your turn now. A new turn starts when ${names.length === 1 ? "it is" : "one of them is"} up, or when a message comes first. task_files still reads and writes meanwhile.`,
@@ -5383,6 +5412,28 @@ function createTask(
     })
     told.push(...notices)
     const portsByKey = taskPortsByKey(asked)
+    const handlesByKey = taskHandlesByKey(asked)
+    if (delegated && handlesByKey.size > 0)
+      return yield* refusal(
+        "handles_elsewhere: handles attach or inherit only on Tasks you create under you in your own root Task; a new root or a Task in another Space attaches its own. Nothing was created.",
+      )
+    if (deps.handles !== undefined) {
+      for (const node of continuing.asked.nodes ?? []) {
+        const override = handlesByKey.get(node.key)
+        if (override === undefined) continue
+        const refused = yield* deps.handles.validateCreateNodeHandles({
+          creator,
+          nodeKey: node.key,
+          override,
+          restricted:
+            node.tools !== undefined ||
+            node.replyOnly === true ||
+            creator.tools !== undefined ||
+            creator.replyOnly === true,
+        })
+        if (refused !== undefined) return yield* refusal(refused)
+      }
+    }
     const vmsByKey = new Map<string, ReadonlyArray<string>>(
       (continuing.asked.nodes ?? []).flatMap((node) =>
         node.place === undefined || taskCreateVmNames(node.place).length === 0
@@ -5625,6 +5676,19 @@ function createTask(
                 reason: `Task ${creator.taskId} waits on the Task it created under ${parent.taskId}.`,
               })
               .pipe(Effect.mapError(errorFromUnknown))
+          if (admittedNow && deps.handles !== undefined) {
+            for (const entry of created) {
+              const childTask = yield* deps.taskQueries
+                .getTask(entry.taskId)
+                .pipe(Effect.orElseSucceed(() => Option.none()))
+              if (Option.isNone(childTask)) continue
+              yield* deps.handles.inheritHandlesForTask({
+                parentTaskId: entry.parentTaskId ?? parent.taskId,
+                childTask: childTask.value,
+                override: handlesByKey.get(entry.key),
+              })
+            }
+          }
           openedPorts.length = 0
           for (const entry of created)
             for (const port of portsByKey.get(entry.key) ?? [])
@@ -7016,6 +7080,7 @@ export const taskVerbRegistrationLayer = Layer.effectDiscard(
       TaskEmissionKernelAdmissionService,
     )
     const places = yield* Effect.serviceOption(TaskPlaces)
+    const handles = yield* Effect.serviceOption(HandleService)
     const placesLink = yield* Effect.serviceOption(PlacesPeerLink)
     const taskSelection = yield* Effect.serviceOption(TaskSelection)
     const taskFilesLocation = (file: {
@@ -7512,6 +7577,7 @@ export const taskVerbRegistrationLayer = Layer.effectDiscard(
       interactions: Option.getOrUndefined(interactions),
       conversations: Option.getOrUndefined(conversations),
       places: Option.getOrUndefined(places),
+      handles: Option.getOrUndefined(handles),
       placeReaches: Option.isNone(placesLink)
         ? undefined
         : placesLink.value.reaches,

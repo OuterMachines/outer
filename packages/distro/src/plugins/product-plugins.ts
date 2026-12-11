@@ -1057,10 +1057,12 @@ export const productPluginLifecycleServiceLayer = Layer.effect(
       retirePluginServers({ places, pluginId, from }).pipe(
         Effect.provide(services),
         Effect.catchCause((cause) =>
-          Effect.logWarning(
-            "A plugin's place servers could not all be told it was retired.",
-            { pluginId, cause: Cause.pretty(cause) },
-          ),
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.interrupt
+            : Effect.logWarning(
+                "A plugin's place servers could not all be told it was retired.",
+                { pluginId, cause: Cause.pretty(cause) },
+              ),
         ),
       )
 
@@ -1302,7 +1304,8 @@ export const productPluginLifecycleServiceLayer = Layer.effect(
           const target = yield* targetOf(row.personId, row.spaceSlug).pipe(
             Effect.option,
           )
-          if (Option.isNone(target)) return true
+          if (Option.isNone(target) || target.value.space?.id !== row.spaceId)
+            return true
           const lines = yield* pinsOf(row.spaceId)
           if (lines.has(row.pluginId) === row.wanted)
             return (
@@ -1549,7 +1552,15 @@ export const productPluginLifecycleServiceLayer = Layer.effect(
               ),
             ),
           )
-          if (pinned) yield* noteLineChange({ command, target, wanted: false })
+          if (pinned)
+            yield* noteLineChange({
+              command: {
+                ...command,
+                actor: { ...command.actor, personId },
+              },
+              target,
+              wanted: false,
+            })
         }
         for (const person of yield* gatewayPeople)
           yield* forgetPersonPluginChoices({
@@ -1961,6 +1972,13 @@ export const productPluginLifecycleServiceLayer = Layer.effect(
     ) =>
       Effect.gen(function* () {
         yield* refuseManagedPlugin(command.pluginId, target, adding)
+        if (adding) {
+          for (const dep of yield* closureOf([command.pluginId])) {
+            if (dep.pluginJson.id !== command.pluginId) {
+              yield* refuseManagedPlugin(dep.pluginJson.id, target, true)
+            }
+          }
+        }
         if (command.actor.role === "admin") return yield* Effect.void
         const refused = (message: string) =>
           Effect.fail(
@@ -2579,6 +2597,11 @@ export const productPluginLifecycleServiceLayer = Layer.effect(
         }),
       updatePlugins: (input) =>
         Effect.gen(function* () {
+          if (input.actor.role !== "admin")
+            return yield* new ProductPluginLifecycleServiceError({
+              code: "admin_required",
+              message: "Only an admin updates plugins on this Outer.",
+            })
           const account = yield* targetOf(input.actor.personId, undefined)
           const wanted =
             input.pluginIds === undefined ? undefined : new Set(input.pluginIds)
@@ -2649,6 +2672,11 @@ export const productPluginLifecycleServiceLayer = Layer.effect(
       ),
       rollbackPlugin: (input) =>
         Effect.gen(function* () {
+          if (input.actor.role !== "admin")
+            return yield* new ProductPluginLifecycleServiceError({
+              code: "admin_required",
+              message: "Only an admin rolls back plugins on this Outer.",
+            })
           const account = yield* targetOf(input.actor.personId, undefined)
           const row = (yield* store.rows).get(input.pluginId)
           const plugin = store.listed(input.pluginId)

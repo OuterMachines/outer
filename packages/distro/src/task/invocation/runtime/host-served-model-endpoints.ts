@@ -41,7 +41,7 @@ type HookRelay = {
   readonly bodies: Map<string, Uint8Array>
   readonly streams: Map<string, ReadableStreamDefaultController<Uint8Array>>
   readonly withdrawn: Array<string>
-  arrival: Deferred.Deferred<void>
+  readonly arrivals: Set<Deferred.Deferred<void>>
   open: boolean
 }
 
@@ -64,9 +64,14 @@ function clientGone(request: Request) {
   })
 }
 
+function wakeArrivals(relay: HookRelay) {
+  for (const arrival of relay.arrivals) Deferred.doneUnsafe(arrival, Exit.void)
+  relay.arrivals.clear()
+}
+
 function askRunnerToWithdraw(relay: HookRelay, requestId: string) {
   relay.withdrawn.push(requestId)
-  Deferred.doneUnsafe(relay.arrival, Exit.void)
+  wakeArrivals(relay)
 }
 
 function streamedAnswerBody(
@@ -74,15 +79,39 @@ function streamedAnswerBody(
   requestId: string,
   first: Uint8Array,
 ) {
-  return new ReadableStream<Uint8Array>({
+  let controllerRef: ReadableStreamDefaultController<Uint8Array> | undefined
+  const stream = new ReadableStream<Uint8Array>({
     start(controller) {
+      controllerRef = controller
       relay.streams.set(requestId, controller)
       if (first.byteLength > 0) controller.enqueue(new Uint8Array(first))
     },
     cancel() {
-      if (relay.streams.delete(requestId)) askRunnerToWithdraw(relay, requestId)
+      if (
+        controllerRef !== undefined &&
+        relay.streams.get(requestId) === controllerRef
+      ) {
+        relay.streams.delete(requestId)
+        askRunnerToWithdraw(relay, requestId)
+      }
     },
   })
+  return {
+    stream,
+    discard: () => {
+      if (
+        controllerRef !== undefined &&
+        relay.streams.get(requestId) === controllerRef
+      ) {
+        relay.streams.delete(requestId)
+      }
+      try {
+        controllerRef?.close()
+      } catch {
+        // Ignore if already closed or errored.
+      }
+    },
+  }
 }
 
 function tooLargeResponse(message: string) {
@@ -148,7 +177,7 @@ export function hostServedModelEndpoints(input: {
         bodies: new Map(),
         streams: new Map(),
         withdrawn: [],
-        arrival: Deferred.makeUnsafe<void>(),
+        arrivals: new Set(),
         open: true,
       }
       const relayed = (request: Request) =>
@@ -194,14 +223,14 @@ export function hostServedModelEndpoints(input: {
           relay.answers.set(requestId, answered)
           if (!inline) relay.bodies.set(requestId, body)
           relay.waiting.push(relayedRequest)
-          Deferred.doneUnsafe(relay.arrival, Exit.void)
+          wakeArrivals(relay)
           const withdraw = Effect.sync(() => {
             const queued = relay.waiting.findIndex(
               (entry) => entry.requestId === requestId,
             )
             if (queued >= 0) {
               relay.waiting.splice(queued, 1)
-              Deferred.doneUnsafe(relay.arrival, Exit.void)
+              wakeArrivals(relay)
             } else askRunnerToWithdraw(relay, requestId)
             return new Response(null, { status: HOOK_REQUEST_WITHDRAWN })
           })
@@ -230,7 +259,11 @@ export function hostServedModelEndpoints(input: {
         handle: (request) => runHookRequest(relayed(request)),
       }).pipe(
         Scope.provide(endpointScope),
-        Effect.onError(() => Scope.close(endpointScope, Exit.void)),
+        Effect.onExit((exit) =>
+          Exit.isFailure(exit)
+            ? Scope.close(endpointScope, Exit.void)
+            : Effect.void,
+        ),
         Effect.mapError(refused),
       )
       yield* Scope.addFinalizer(
@@ -238,11 +271,16 @@ export function hostServedModelEndpoints(input: {
         Effect.gen(function* () {
           relay.open = false
           relay.bodies.clear()
-          for (const controller of relay.streams.values())
-            controller.error(new Error(HOOK_ENDPOINT_CLOSED_MID_ANSWER))
+          for (const controller of relay.streams.values()) {
+            try {
+              controller.error(new Error(HOOK_ENDPOINT_CLOSED_MID_ANSWER))
+            } catch {
+              // Ignore already closed stream controllers.
+            }
+          }
           relay.streams.clear()
           relays.delete(endpointId)
-          Deferred.doneUnsafe(relay.arrival, Exit.void)
+          wakeArrivals(relay)
           yield* Effect.forEach(
             [...relay.answers.values()],
             (answered) =>
@@ -264,9 +302,15 @@ export function hostServedModelEndpoints(input: {
         if (relay === undefined || !relay.open)
           return { open: false, request: null }
         if (relay.waiting.length === 0 && relay.withdrawn.length === 0) {
-          relay.arrival = Deferred.makeUnsafe<void>()
-          yield* Deferred.await(relay.arrival).pipe(
+          const arrival = Deferred.makeUnsafe<void>()
+          relay.arrivals.add(arrival)
+          yield* Deferred.await(arrival).pipe(
             Effect.timeoutOption(HOOK_TAKE_REARM),
+            Effect.ensuring(
+              Effect.sync(() => {
+                relay.arrivals.delete(arrival)
+              }),
+            ),
           )
         }
         const withdrawn = relay.withdrawn.splice(0)
@@ -300,7 +344,9 @@ export function hostServedModelEndpoints(input: {
         const answered = relays
           .get(answer.endpointId)
           ?.answers.get(answer.requestId)
-        if (answered === undefined) return { answered: false }
+        if (answered === undefined || Deferred.isDoneUnsafe(answered))
+          return { answered: false }
+        let discardStream: (() => void) | undefined
         const response = yield* Effect.gen(function* () {
           const body = yield* Effect.fromResult(
             Base64.decode(answer.bodyBase64),
@@ -314,10 +360,15 @@ export function hostServedModelEndpoints(input: {
             )
           const relay = relays.get(answer.endpointId)
           return yield* Effect.try({
-            try: () =>
-              new Response(
+            try: () => {
+              const streamed =
                 answer.bodyFollows && relay !== undefined
                   ? streamedAnswerBody(relay, answer.requestId, body)
+                  : undefined
+              discardStream = streamed?.discard
+              return new Response(
+                streamed !== undefined
+                  ? streamed.stream
                   : body.byteLength === 0
                     ? null
                     : new Uint8Array(body),
@@ -325,20 +376,38 @@ export function hostServedModelEndpoints(input: {
                   status: answer.status,
                   headers: answer.headers.map(([name, value]) => [name, value]),
                 },
-              ),
-            catch: refused,
+              )
+            },
+            catch: (cause) => {
+              discardStream?.()
+              discardStream = undefined
+              return refused(cause)
+            },
           })
         }).pipe(
-          Effect.tapError((cause) =>
-            Deferred.succeed(
-              answered,
-              new Response(cause.message, { status: 502 }),
-            ),
+          Effect.onExit((exit) =>
+            Exit.isFailure(exit)
+              ? Effect.sync(() => {
+                  discardStream?.()
+                  discardStream = undefined
+                }).pipe(
+                  Effect.andThen(
+                    Deferred.succeed(
+                      answered,
+                      new Response(messageFromUnknown(exit.cause), {
+                        status: 502,
+                      }),
+                    ),
+                  ),
+                )
+              : Effect.void,
           ),
         )
-        return {
-          answered: yield* Deferred.succeed(answered, response),
+        const didAnswer = yield* Deferred.succeed(answered, response)
+        if (!didAnswer) {
+          discardStream?.()
         }
+        return { answered: didAnswer }
       })
     const answerBodyPiece = (
       piece: RunnerRpcRequestPayloadByMethod["host.hook_endpoint.answer_body"],
@@ -355,12 +424,17 @@ export function hostServedModelEndpoints(input: {
           try: () => {
             if (bytes.byteLength > 0) controller.enqueue(new Uint8Array(bytes))
             if (piece.end === undefined) return { taken: true }
-            relay.streams.delete(piece.requestId)
+            if (relay.streams.get(piece.requestId) === controller)
+              relay.streams.delete(piece.requestId)
             if (piece.end === "complete") controller.close()
             else controller.error(new Error(HOOK_ANSWER_BROKE_OFF))
             return { taken: true }
           },
-          catch: refused,
+          catch: (cause) => {
+            if (relay.streams.get(piece.requestId) === controller)
+              relay.streams.delete(piece.requestId)
+            return refused(cause)
+          },
         })
       })
     const decoded = <Method extends ModelEndpointMethod>(

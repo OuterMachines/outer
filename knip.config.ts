@@ -198,6 +198,9 @@ const config: KnipConfig = {
     "capabilities/plugins/slack": {
       entry: ["src/index.ts", "src/server.ts"],
     },
+    "capabilities/plugins/swarm": {
+      entry: ["src/mcp-server.ts"],
+    },
     "capabilities/plugins/telegram": {
       entry: ["src/index.ts", "src/server.ts"],
     },
@@ -321,6 +324,7 @@ const config: KnipConfig = {
         "@outer/plugin-reminder",
         "@outer/plugin-search-ranking",
         "@outer/plugin-slack",
+        "@outer/plugin-swarm",
         "@outer/plugin-tailscale",
         "@outer/plugin-tailscale-for-agents",
         "@outer/plugin-telegram",

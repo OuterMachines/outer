@@ -37,6 +37,7 @@ export type ModelEgressTransport = Schema.Schema.Type<
 
 export const ModelEgressOperationSchema = Schema.Literals([
   "completion",
+  "classification",
   "embedding",
   "transcription",
   "image",

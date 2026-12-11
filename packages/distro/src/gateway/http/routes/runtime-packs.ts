@@ -24,6 +24,7 @@ import {
   readJsonBody,
   unauthorized,
 } from "#outer/gateway/http/responses"
+import { requireActiveAdmin } from "#outer/gateway/http/routes/authorization"
 import type {
   GatewayOperationHandlers,
   GatewayRouteContext,
@@ -229,6 +230,11 @@ export const runtimePacksOperations = {
             )
           }
           if (action === "acquire" || action === "release") {
+            const adminDenied = yield* requireActiveAdmin(
+              input,
+              `runtimePacks.${action}`,
+            )
+            if (adminDenied) return adminDenied
             const descriptor = matches[0]!
             if (action === "release") {
               if (!authority.release) {

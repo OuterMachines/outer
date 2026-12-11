@@ -287,6 +287,8 @@ export const styles = stylex.create({
   threadBody: {
     flex: 1,
     minHeight: 0,
+    display: "flex",
+    flexDirection: "column-reverse",
     overflowY: "auto",
     overflowX: "hidden",
     overscrollBehavior: "contain",
@@ -294,6 +296,11 @@ export const styles = stylex.create({
     maskImage:
       "linear-gradient(transparent 0px, black 20px, black calc(100% - 16px), transparent 100%)",
     ...overlayScrollbar,
+  },
+  threadReading: {
+    flexShrink: 0,
+    minWidth: 0,
+    marginBottom: "auto",
   },
   threadComposer: {
     flexShrink: 0,

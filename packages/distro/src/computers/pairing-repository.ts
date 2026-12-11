@@ -11,6 +11,7 @@ import {
 import { and, asc, eq, lt } from "drizzle-orm"
 import { Effect, Context as EffectContext, Layer, Option, Schema } from "effect"
 import { tableReadFamily } from "#outer/database/table-read-cache"
+import { withSqliteTransaction } from "#outer/database/sqlite-transaction"
 import { publishRecordsChanges } from "#outer/journal/records-admitted"
 import { pairedComputerUpdate } from "#outer/fleet/peer-protocol"
 import {
@@ -377,56 +378,78 @@ export const outerComputerPairingRepositoryLayer = Layer.effect(
           )
           .pipe(Effect.orDie),
       updatePairedComputerPointer: (input) =>
-        Effect.gen(function* () {
-          const row = yield* activeForPeer(input)
-          if (!row) return null
-          const prior = toPairedComputer(row)
-          const updated = decodePairedComputer({
-            ...prior,
-            peerPointer: input.pointer,
-            updatedAt: input.updatedAt,
-          })
-          yield* db
-            .update(outerPairedComputers)
-            .set({
-              peerPointerJson: JSON.stringify(input.pointer),
-              updatedAt: updated.updatedAt,
-            })
-            .where(eq(outerPairedComputers.pairId, updated.pairId))
-            .run()
-          yield* publishRecordsChanges(database, [{ scope: "computers" }])
-          return updated
-        }).pipe(Effect.orDie),
-      updatePairedComputerAddresses: (input) =>
-        Effect.gen(function* () {
-          const row = yield* db
-            .select()
-            .from(outerPairedComputers)
-            .where(
-              and(
-                eq(outerPairedComputers.pairId, input.pairId),
-                eq(outerPairedComputers.status, "active"),
-              ),
+        withSqliteTransaction(
+          Effect.gen(function* () {
+            const row = yield* activeForPeer(input)
+            if (!row) return null
+            const prior = toPairedComputer(row)
+            if (
+              prior.peerPointer !== null &&
+              prior.peerPointer !== undefined &&
+              prior.peerPointer.epoch > input.pointer.epoch
             )
-            .limit(1)
-            .get()
-          if (!row) return null
-          const updated = decodePairedComputer({
-            ...toPairedComputer(row),
-            peerAddresses: input.addresses,
-            updatedAt: input.updatedAt,
-          })
-          yield* db
-            .update(outerPairedComputers)
-            .set({
-              peerAddressesJson: JSON.stringify(input.addresses),
-              updatedAt: updated.updatedAt,
+              return prior
+            const updated = decodePairedComputer({
+              ...prior,
+              peerPointer: input.pointer,
+              updatedAt: input.updatedAt,
             })
-            .where(eq(outerPairedComputers.pairId, updated.pairId))
-            .run()
-          yield* publishRecordsChanges(database, [{ scope: "computers" }])
-          return updated
-        }).pipe(Effect.orDie),
+            yield* db
+              .update(outerPairedComputers)
+              .set({
+                peerPointerJson: JSON.stringify(input.pointer),
+                updatedAt: updated.updatedAt,
+              })
+              .where(eq(outerPairedComputers.pairId, updated.pairId))
+              .run()
+            yield* publishRecordsChanges(database, [{ scope: "computers" }])
+            return updated
+          }),
+          database,
+        ).pipe(Effect.orDie),
+      updatePairedComputerAddresses: (input) =>
+        withSqliteTransaction(
+          Effect.gen(function* () {
+            const row = yield* db
+              .select()
+              .from(outerPairedComputers)
+              .where(
+                and(
+                  eq(outerPairedComputers.pairId, input.pairId),
+                  eq(outerPairedComputers.status, "active"),
+                ),
+              )
+              .limit(1)
+              .get()
+            if (!row) return null
+            const prior = toPairedComputer(row)
+            const held = prior.peerAddresses?.payload
+            const incoming = input.addresses.payload
+            if (
+              held !== undefined &&
+              (held.generation > incoming.generation ||
+                (held.generation === incoming.generation &&
+                  held.issuedAt > incoming.issuedAt))
+            )
+              return prior
+            const updated = decodePairedComputer({
+              ...prior,
+              peerAddresses: input.addresses,
+              updatedAt: input.updatedAt,
+            })
+            yield* db
+              .update(outerPairedComputers)
+              .set({
+                peerAddressesJson: JSON.stringify(input.addresses),
+                updatedAt: updated.updatedAt,
+              })
+              .where(eq(outerPairedComputers.pairId, updated.pairId))
+              .run()
+            yield* publishRecordsChanges(database, [{ scope: "computers" }])
+            return updated
+          }),
+          database,
+        ).pipe(Effect.orDie),
     })
   }),
 )

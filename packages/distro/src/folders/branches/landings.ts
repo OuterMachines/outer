@@ -1,5 +1,5 @@
 import { SqliteGatewayDatabase } from "@outer/gate-adapters/sqlite"
-import { eq } from "drizzle-orm"
+import { and, eq } from "drizzle-orm"
 import { Effect } from "effect"
 import { ExecutionCoreStoreError } from "#outer/execution-core/ports"
 import { taskBranchLandings } from "#outer/folders/branches/schema"
@@ -70,6 +70,28 @@ export function dropLandingsOf(taskId: string) {
       .pipe(
         Effect.mapError(
           failed("Where the ended Task's changes landed could not be removed."),
+        ),
+      )
+  })
+}
+
+export function dropLandingsOfFolder(taskId: string, folderId: string) {
+  return Effect.gen(function* () {
+    const database = yield* SqliteGatewayDatabase
+    yield* database.db
+      .delete(taskBranchLandings)
+      .where(
+        and(
+          eq(taskBranchLandings.taskId, taskId),
+          eq(taskBranchLandings.folderId, folderId),
+        ),
+      )
+      .run()
+      .pipe(
+        Effect.mapError(
+          failed(
+            "Where the dropped branch's changes landed could not be removed.",
+          ),
         ),
       )
   })

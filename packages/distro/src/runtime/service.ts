@@ -265,6 +265,7 @@ import { reviewerSessionsLayer } from "#outer/task/core/reviewer-tools"
 import { taskPlacePreparationLayer } from "#outer/place/preparation"
 import { taskPlacesLayer } from "#outer/execution-host/task-places"
 import { appPlacesLayer } from "#outer/app-places/app-places"
+import { handlesLayer } from "#outer/handles/service"
 import { placesChannelsLayer } from "#outer/execution-host/places-channel"
 import { computerAwayLayer } from "#outer/lead/computer-away-layer"
 import { servePlacesChannels } from "#outer/execution-host/places-channel-host"
@@ -2751,6 +2752,9 @@ export function outerRuntimeServices(
             taskPlacesLayer.pipe(Layer.provide(vmSetupRuntimeLayer)),
           ),
           Layer.provideMerge(appPlacesLayer),
+          Layer.provideMerge(handlesLayer),
+        )
+        .pipe(
           Layer.provideMerge(
             Layer.mergeAll(placesPeerLinkLayer, computerServiceCallsLayer).pipe(
               Layer.provideMerge(

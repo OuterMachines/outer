@@ -202,10 +202,17 @@ function makeToolProgramLifecycleMaintenanceService(input: {
         )
         .pipe(
           Effect.flatMap((pending) =>
-            Effect.forEach(pending, deliverAdmittedPublicTrace, {
-              concurrency: 1,
-              discard: true,
-            }),
+            Effect.forEach(
+              pending,
+              (intent) =>
+                deliverAdmittedPublicTrace(intent).pipe(
+                  Effect.catch(observeFailure),
+                ),
+              {
+                concurrency: 1,
+                discard: true,
+              },
+            ),
           ),
         )
 

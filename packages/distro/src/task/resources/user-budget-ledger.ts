@@ -2,7 +2,14 @@ import {
   SqliteGatewayDatabase,
   type SqliteGatewayDatabaseService,
 } from "@outer/gate-adapters/sqlite"
-import { Effect, Context as EffectContext, Layer, Option, Schema } from "effect"
+import {
+  Cause,
+  Effect,
+  Context as EffectContext,
+  Layer,
+  Option,
+  Schema,
+} from "effect"
 import {
   afterSqliteTransactionCommit,
   withSqliteTransaction,
@@ -420,10 +427,12 @@ export const userBudgetLedgerServiceLayer = Layer.effect(
         )
       }).pipe(
         Effect.catchCause((cause) =>
-          Effect.logWarning(
-            "A budget spend could not be recorded for the person's other computers.",
-            { entryId: entry.entryId, cause },
-          ),
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.interrupt
+            : Effect.logWarning(
+                "A budget spend could not be recorded for the person's other computers.",
+                { entryId: entry.entryId, cause },
+              ),
         ),
       )
     return UserBudgetLedgerService.of(

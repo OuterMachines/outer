@@ -1,3 +1,4 @@
+import { isAllowedPluginSettingSecret } from "#outer/plugins/plugin-secret-settings"
 import { personRef } from "@outer/gate/contracts/context-identity"
 import {
   isSecretRef,
@@ -150,9 +151,23 @@ type SignInTarget = {
   readonly kind: PluginAccountKind
   readonly accountId: string | null
   readonly sessionProviderId: string
+  readonly createdAt: number
 }
 
+const SIGN_IN_TTL_MILLIS = 30 * 60_000
+const SIGN_IN_MAX_ENTRIES = 512
 const signIns = new Map<string, SignInTarget>()
+
+const pruneSignIns = (now: number) => {
+  for (const [key, entry] of signIns) {
+    if (now - entry.createdAt >= SIGN_IN_TTL_MILLIS) signIns.delete(key)
+  }
+  while (signIns.size >= SIGN_IN_MAX_ENTRIES) {
+    const oldest = signIns.keys().next().value
+    if (oldest === undefined) break
+    signIns.delete(oldest)
+  }
+}
 
 const refuse = (code: PluginAccountRefused["code"], message: string) =>
   Effect.fail(new PluginAccountRefused({ code, message }))
@@ -366,30 +381,36 @@ const secretsBeingRead = new Map<
 >()
 
 function heldSecret(row: PluginAccountRow) {
-  return Effect.suspend(() => {
-    const reading = secretsBeingRead.get(row.accountId)
-    if (reading !== undefined) return Deferred.await(reading)
-    const shared = Deferred.makeUnsafe<
-      Effect.Success<ReturnType<typeof readHeldSecret>>,
-      Effect.Error<ReturnType<typeof readHeldSecret>>
-    >()
-    secretsBeingRead.set(row.accountId, shared)
-    const read = Effect.flatMap(Clock.currentTimeMillis, (startedAt) =>
-      readHeldSecret(row).pipe(
-        Effect.onExit((exit) =>
-          Effect.flatMap(Clock.currentTimeMillis, (at) =>
-            Effect.logInfo("A plugin account's secret was read.", {
-              code: "plugin_account_secret_read",
-              accountId: row.accountId,
-              custody: row.custody,
-              outcome: exit._tag === "Success" ? "read" : "refused",
-              totalMs: at - startedAt,
+  return Effect.uninterruptibleMask((restore) =>
+    Effect.gen(function* () {
+      const reading = secretsBeingRead.get(row.accountId)
+      if (reading !== undefined) return yield* restore(Deferred.await(reading))
+      const shared = Deferred.makeUnsafe<
+        Effect.Success<ReturnType<typeof readHeldSecret>>,
+        Effect.Error<ReturnType<typeof readHeldSecret>>
+      >()
+      secretsBeingRead.set(row.accountId, shared)
+      const read = Effect.flatMap(Clock.currentTimeMillis, (startedAt) =>
+        readHeldSecret(row).pipe(
+          Effect.onExit((exit) =>
+            Effect.flatMap(Clock.currentTimeMillis, (at) => {
+              const totalMs = at - startedAt
+              const outcome = exit._tag === "Success" ? "read" : "refused"
+              const log =
+                outcome === "read" && totalMs < 1_000
+                  ? Effect.logDebug
+                  : Effect.logInfo
+              return log("A plugin account's secret was read.", {
+                code: "plugin_account_secret_read",
+                accountId: row.accountId,
+                custody: row.custody,
+                outcome,
+                totalMs,
+              })
             }),
           ),
         ),
-      ),
-    )
-    return Effect.gen(function* () {
+      )
       yield* read.pipe(
         Effect.exit,
         Effect.flatMap((exit) =>
@@ -400,9 +421,9 @@ function heldSecret(row: PluginAccountRow) {
         ),
         Effect.forkDetach,
       )
-      return yield* Deferred.await(shared)
-    })
-  })
+      return yield* restore(Deferred.await(shared))
+    }),
+  )
 }
 
 function readHeldSecret(row: PluginAccountRow) {
@@ -454,10 +475,15 @@ function forgetSecret(row: PluginAccountRow) {
 }
 
 const refreshing = new Map<string, Semaphore.Semaphore>()
+const REFRESH_LOCK_MAX_ENTRIES = 1024
 
 const refreshLock = (accountId: string) => {
   const held = refreshing.get(accountId)
   if (held !== undefined) return held
+  if (refreshing.size >= REFRESH_LOCK_MAX_ENTRIES) {
+    const oldest = refreshing.keys().next().value
+    if (oldest !== undefined) refreshing.delete(oldest)
+  }
   const made = Semaphore.makeUnsafe(1)
   refreshing.set(accountId, made)
   return made
@@ -654,7 +680,11 @@ function oauthClientFor(input: {
       `Enter your OAuth client's ID and secret on the ${input.ownerName} plugin's page first: every ${input.ownerName} sign-in uses them.`,
     )
     if (!Predicate.isString(id) || id.trim().length === 0) return yield* missing
-    if (!isSecretRef(secretRef)) return yield* missing
+    if (
+      !isSecretRef(secretRef) ||
+      !isAllowedPluginSettingSecret(input.ownerId, secretRef.secret)
+    )
+      return yield* missing
     const spaceId = yield* accountSpaceId(input.personId)
     const secret = yield* openNamedSecret({
       spaceId,
@@ -816,7 +846,23 @@ const keptCommitIdentity = (row: PluginAccountRow) =>
 
 const ACCOUNT_COMMIT_IDENTITY_WAIT = "15 seconds"
 const ACCOUNT_COMMIT_IDENTITY_ASKED_AGAIN_MILLIS = 60_000
+const COMMIT_IDENTITY_UNREAD_MAX_ENTRIES = 1024
 const commitIdentityUnread = new Map<string, number>()
+
+const recordCommitIdentityUnread = (accountId: string, now: number) => {
+  if (commitIdentityUnread.size >= COMMIT_IDENTITY_UNREAD_MAX_ENTRIES) {
+    for (const [key, at] of commitIdentityUnread) {
+      if (now - at >= ACCOUNT_COMMIT_IDENTITY_ASKED_AGAIN_MILLIS)
+        commitIdentityUnread.delete(key)
+    }
+    while (commitIdentityUnread.size >= COMMIT_IDENTITY_UNREAD_MAX_ENTRIES) {
+      const oldest = commitIdentityUnread.keys().next().value
+      if (oldest === undefined) break
+      commitIdentityUnread.delete(oldest)
+    }
+  }
+  commitIdentityUnread.set(accountId, now)
+}
 
 function askedCommitIdentity(input: {
   readonly row: PluginAccountRow
@@ -883,14 +929,16 @@ export function accountCommitIdentity(input: {
         yield* askedCommitIdentity({ row, plugin, kind }).pipe(
           Effect.timeout(ACCOUNT_COMMIT_IDENTITY_WAIT),
           Effect.catchCause((cause) =>
-            Effect.logWarning(
-              "An account's commit identity could not be read, so no commits are made under it for now.",
-              { accountId: row.accountId, cause: Cause.pretty(cause) },
-            ),
+            Cause.hasInterruptsOnly(cause)
+              ? Effect.interrupt
+              : Effect.logWarning(
+                  "An account's commit identity could not be read, so no commits are made under it for now.",
+                  { accountId: row.accountId, cause: Cause.pretty(cause) },
+                ),
           ),
         )
         const read = yield* heldCommitIdentity(row)
-        if (Option.isNone(read)) commitIdentityUnread.set(row.accountId, now)
+        if (Option.isNone(read)) recordCommitIdentityUnread(row.accountId, now)
         else commitIdentityUnread.delete(row.accountId)
         return read
       }),
@@ -1172,14 +1220,16 @@ function undoAtProvider(input: {
     yield* adapter.value.remove(Redacted.value(secret), input.row.identity)
   }).pipe(
     Effect.catchCause((cause) =>
-      Effect.logWarning(
-        "A removed account's provider did not undo what its check set up",
-        {
-          pluginId: input.plugin.pluginId,
-          accountId: input.row.accountId,
-          cause: Cause.pretty(cause),
-        },
-      ),
+      Cause.hasInterruptsOnly(cause)
+        ? Effect.interrupt
+        : Effect.logWarning(
+            "A removed account's provider did not undo what its check set up",
+            {
+              pluginId: input.plugin.pluginId,
+              accountId: input.row.accountId,
+              cause: Cause.pretty(cause),
+            },
+          ),
     ),
   )
 }
@@ -1484,6 +1534,7 @@ function startSignIn(input: {
           : { returnBaseUrl: input.returnBaseUrl }),
       })
       .pipe(Effect.catch((failed) => refuse("refused", failed.message)))
+    const now = yield* Clock.currentTimeMillis
     const target: SignInTarget = {
       personId: input.personId,
       pluginId: input.plugin.pluginId,
@@ -1491,9 +1542,13 @@ function startSignIn(input: {
       kind: input.kind,
       accountId: input.accountId,
       sessionProviderId,
+      createdAt: now,
     }
     const loginId = "loginId" in result.step ? result.step.loginId : null
-    if (loginId !== null) signIns.set(loginId, target)
+    if (loginId !== null) {
+      pruneSignIns(now)
+      signIns.set(loginId, target)
+    }
     return yield* finishSignIn({
       owner: input.owner,
       kind: input.kind,
@@ -1512,16 +1567,21 @@ function continueSignIn(input: {
   readonly cancel: boolean
 }) {
   return Effect.gen(function* () {
+    const now = yield* Clock.currentTimeMillis
     const target = signIns.get(input.loginId)
     if (
       target === undefined ||
+      now - target.createdAt >= SIGN_IN_TTL_MILLIS ||
       target.personId !== input.personId ||
       target.pluginId !== input.plugin.pluginId
-    )
+    ) {
+      if (target !== undefined && now - target.createdAt >= SIGN_IN_TTL_MILLIS)
+        signIns.delete(input.loginId)
       return yield* refuse(
         "not_found",
         "That sign-in has ended. Start it again.",
       )
+    }
     const kind = target.kind
     const manager = yield* sessions()
     if (input.cancel) {
@@ -2135,11 +2195,13 @@ export function spacePluginAccountBearer(input: {
         }),
     })
   }).pipe(
-    Effect.catchCause(() =>
-      Effect.succeed({
-        kind: "withheld" as const,
-        message: `The ${input.name} account for this Space could not be read.`,
-      }),
+    Effect.catchCause((cause) =>
+      Cause.hasInterruptsOnly(cause)
+        ? Effect.interrupt
+        : Effect.succeed({
+            kind: "withheld" as const,
+            message: `The ${input.name} account for this Space could not be read.`,
+          }),
     ),
   )
 }
@@ -2180,7 +2242,11 @@ export function spacePluginAccountToken(input: {
       use: (token) => Effect.succeed(Option.some(presentedToken(token))),
     })
   }).pipe(
-    Effect.catchCause(() => Effect.succeed(Option.none<Redacted.Redacted>())),
+    Effect.catchCause((cause) =>
+      Cause.hasInterruptsOnly(cause)
+        ? Effect.interrupt
+        : Effect.succeed(Option.none<Redacted.Redacted>()),
+    ),
   )
 }
 
@@ -2350,16 +2416,18 @@ export function carryOverPluginAccount(input: {
     const rows = yield* ownedAccountRows(input.personId, input.pluginId)
     if (rows.some((row) => row.kindId === input.kind.id)) return false
     const accountId = `account_${(yield* (yield* Crypto.Crypto).randomUUIDv4).replaceAll("-", "")}`
-    const secretName = secretNameFor({
-      pluginId: input.pluginId,
-      accountId,
-      egressOnly: input.kind.egressOnly === true,
-    })
+    const custody = custodyOf(input.kind)
     const checked = yield* carriedAccountChecked(input)
-    yield* holdSecret({
+    const secretName = yield* holdAccountSecret({
       personId: input.personId,
+      accountId,
+      custody,
       site: input.kind.site,
-      secretName,
+      secretName: secretNameFor({
+        pluginId: input.pluginId,
+        accountId,
+        egressOnly: input.kind.egressOnly === true,
+      }),
       secret: input.secret,
     })
     const now = new Date().toISOString()
@@ -2380,6 +2448,7 @@ export function carryOverPluginAccount(input: {
             label: checked.identity,
             kindId: input.kind.id,
             secretName,
+            custody,
             scopesJson: JSON.stringify(checked.scopes),
             isDefault: current.some((row) => row.isDefault === 1) ? 0 : 1,
             egressOnly: input.kind.egressOnly === true ? 1 : 0,

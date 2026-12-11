@@ -19,7 +19,7 @@ import {
   placeCannot,
 } from "@outer/gate/contracts/space-places"
 import { desc, eq } from "drizzle-orm"
-import { Effect, Option } from "effect"
+import { Cause, Effect, Option } from "effect"
 import { outerServerSettings } from "#outer/database/identity-auth-schema"
 import { outerRootFolderScopeRevisions } from "#outer/database/space-folder-schema"
 import type { TaskPlaceAuthorityApi } from "#outer/execution-host/task-place"
@@ -471,10 +471,12 @@ export const ownerPrewarmOf = (input: {
     })
   }).pipe(
     Effect.catchCause((cause) =>
-      Effect.logInfo(
-        "The Folders a Space prewarms could not be read, so its spare VM is left as it is until the next look.",
-        { spaceId: input.spaceId, cause: String(cause) },
-      ).pipe(Effect.as(Option.none<OwnerPrewarm>())),
+      Cause.hasInterruptsOnly(cause)
+        ? Effect.interrupt
+        : Effect.logInfo(
+            "The Folders a Space prewarms could not be read, so its spare VM is left as it is until the next look.",
+            { spaceId: input.spaceId, cause: String(cause) },
+          ).pipe(Effect.as(Option.none<OwnerPrewarm>())),
     ),
   )
 
@@ -568,10 +570,12 @@ export const prewarmListedFor = (input: {
     return Option.some<PrewarmListed>({ prewarmed, prewarmPlaces })
   }).pipe(
     Effect.catchCause((cause) =>
-      Effect.logWarning(
-        "A Space's prewarm settings could not be read, so its Folders are listed without them.",
-        { spaceId: input.spaceId, cause: String(cause) },
-      ).pipe(Effect.as(Option.none<PrewarmListed>())),
+      Cause.hasInterruptsOnly(cause)
+        ? Effect.interrupt
+        : Effect.logWarning(
+            "A Space's prewarm settings could not be read, so its Folders are listed without them.",
+            { spaceId: input.spaceId, cause: String(cause) },
+          ).pipe(Effect.as(Option.none<PrewarmListed>())),
     ),
   )
 

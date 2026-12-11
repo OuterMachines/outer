@@ -212,12 +212,16 @@ function localHomeComputer() {
   })
 }
 
-export function provisionLocalContextUser(input: {
+export function provisionLocalContextUser<E = never, R = never>(input: {
   readonly localAuthUserId: string
   readonly displayName?: string
   readonly role: "admin" | "member"
   readonly password: string
   readonly allowExistingUser?: boolean
+  readonly beforeTransactionCommit?: (committed: {
+    readonly personId: string
+    readonly userId: string
+  }) => Effect.Effect<void, E, R>
 }) {
   return Effect.gen(function* () {
     const localAuthUserId = normalizeOuterUserId(input.localAuthUserId)
@@ -304,6 +308,27 @@ export function provisionLocalContextUser(input: {
     }).pipe(Effect.mapError(keyFailure))
     const user = yield* withSqliteTransaction(
       Effect.gen(function* () {
+        const currentExistingUser = yield* users.getUser(localAuthUserId)
+        if (currentExistingUser && !input.allowExistingUser) {
+          return yield* Effect.fail(
+            new LocalContextProvisioningError({
+              code: "local_context_user_exists",
+              message: `Local authentication user "${localAuthUserId}" already exists.`,
+              localAuthUserId,
+            }),
+          )
+        }
+        const currentExistingBinding =
+          yield* identities.getActiveLocalAuthContextBinding(localAuthUserId)
+        if (currentExistingBinding) {
+          return yield* Effect.fail(
+            new LocalContextProvisioningError({
+              code: "local_context_user_exists",
+              message: `Local authentication user "${localAuthUserId}" already has a stable context binding.`,
+              localAuthUserId,
+            }),
+          )
+        }
         const user = yield* users.createUser({
           userId: localAuthUserId,
           role: input.role,
@@ -318,19 +343,28 @@ export function provisionLocalContextUser(input: {
           spaceId: accountSpaceIdOf(identityRef),
           now,
         })
+        if (input.beforeTransactionCommit !== undefined) {
+          yield* input.beforeTransactionCommit({
+            personId: identityRef.contextIdentityId,
+            userId: user.id,
+          })
+        }
         return user
       }),
       database,
     ).pipe(
-      Effect.mapError(
+      Effect.catchIf(
+        (cause) => !(cause instanceof LocalContextProvisioningError),
         (cause) =>
-          new LocalContextProvisioningError({
-            code: "local_context_persistence_failed",
-            message:
-              "Local authentication, stable context identity, location and the account Space were not committed.",
-            localAuthUserId,
-            cause,
-          }),
+          Effect.fail(
+            new LocalContextProvisioningError({
+              code: "local_context_persistence_failed",
+              message:
+                "Local authentication, stable context identity, location and the account Space were not committed.",
+              localAuthUserId,
+              cause,
+            }),
+          ),
       ),
     )
 

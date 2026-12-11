@@ -40,6 +40,7 @@ import { PluginAnswerTextRepaired } from "#outer/runtime/services/plugin-runtime
 import { SpaceRulesStore } from "#outer/spaces/space-rules"
 import { noteAttemptTextRepaired } from "#outer/task/invocation/attempt-text-repairs"
 import { OuterTaskRepository } from "#outer/task/persistence/repository"
+import { HandleService } from "#outer/handles/service"
 import { commitTaskEntry } from "#outer/task/persistence/task-stream"
 import * as Crypto from "@outer/utils/crypto"
 
@@ -317,15 +318,20 @@ function beforeToolCall(input: {
       call = { ...call, input: decided.input }
       changed = true
     }
+    const handles = yield* Effect.serviceOption(HandleService)
+    const handleWork = Option.isSome(handles)
+      ? yield* handles.value.hasHookWork(input.scope.taskId)
+      : false
+    const afterHooks = hooks.afterHooks || handleWork
     return changed
       ? ({
           kind: "changed",
           input: call.input,
-          afterHooks: hooks.afterHooks,
+          afterHooks,
         } satisfies BeforeToolCallOutcome)
       : ({
           kind: "unchanged",
-          afterHooks: hooks.afterHooks,
+          afterHooks,
         } satisfies BeforeToolCallOutcome)
   })
 }
@@ -334,8 +340,16 @@ function afterToolCall(input: {
   readonly scope: ToolCallHookScope
   readonly call: HookedToolCall
   readonly result: GatewayJsonValue
+  readonly acceptTrailers?: boolean | undefined
 }) {
   return Effect.gen(function* () {
+    const handles = yield* Effect.serviceOption(HandleService)
+    if (Option.isSome(handles))
+      yield* handles.value.observeToolActivity({
+        taskId: input.scope.taskId,
+        toolName: input.call.toolName,
+        input: input.call.input,
+      })
     const hooks = yield* hooksFor({ scope: input.scope, phase: "after" })
     let result = input.result
     let changedBy: string | null = null
@@ -381,12 +395,21 @@ function afterToolCall(input: {
       result = decided.result
       changedBy = plugin.pluginId
     }
+    const trailers =
+      Option.isSome(handles) && input.acceptTrailers !== false
+        ? yield* handles.value.drainTrailers(input.scope.taskId)
+        : []
+    const trailerField = trailers.length === 0 ? {} : { trailers }
     return changedBy === null
-      ? ({ kind: "result_unchanged" } satisfies AfterToolCallOutcome)
+      ? ({
+          kind: "result_unchanged",
+          ...trailerField,
+        } satisfies AfterToolCallOutcome)
       : ({
           kind: "result_changed",
           result,
           pluginId: changedBy,
+          ...trailerField,
         } satisfies AfterToolCallOutcome)
   })
 }
@@ -426,6 +449,7 @@ export function answerToolCallHook(input: {
     scope: input.scope,
     call: request.call,
     result: request.result,
+    acceptTrailers: request.acceptTrailers,
   }).pipe(
     Effect.catchCause((cause) =>
       warn("after", cause).pipe(

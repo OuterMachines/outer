@@ -59,9 +59,12 @@ export class FleetRosterCrypto extends Context.Service<
 >()("@outer/distro/FleetRosterCrypto") {}
 
 function decodeMultibaseBase64Url(value: string, prefix: string) {
-  return value.startsWith(prefix)
-    ? Result.getOrUndefined(Base64Url.decode(value.slice(prefix.length)))
-    : undefined
+  if (!value.startsWith(prefix)) return undefined
+  const encoded = value.slice(prefix.length)
+  const decoded = Result.getOrUndefined(Base64Url.decode(encoded))
+  if (decoded === undefined || Base64Url.encode(decoded) !== encoded)
+    return undefined
+  return decoded
 }
 
 const ED25519_PKCS8_PREFIX = Uint8Array.from([
@@ -105,7 +108,13 @@ function verifyEd25519Signature(input: {
   const signatureBytes = input.signature.startsWith("u")
     ? decodeMultibaseBase64Url(input.signature, "u")
     : decodeMultibaseBase64Url(input.signature, "ed25519:")
-  if (publicKeyBytes === undefined || signatureBytes === undefined) {
+  if (
+    publicKeyBytes === undefined ||
+    signatureBytes === undefined ||
+    signatureBytes.length !== 64 ||
+    publicKeyBytes.length !== ED25519_SPKI_PREFIX.length + 32 ||
+    !ED25519_SPKI_PREFIX.every((byte, index) => publicKeyBytes[index] === byte)
+  ) {
     return Effect.succeed(false)
   }
   return Effect.try({

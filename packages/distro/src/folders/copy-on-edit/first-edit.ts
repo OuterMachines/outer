@@ -408,12 +408,6 @@ export const makeCopyOnEdit = Effect.gen(function* () {
         folders: filled,
         leftOut: nextLeftOut,
       })
-      yield* recorded(
-        recordCopyLeftOut({
-          copyId: held.copyId,
-          base: { ...held.base, leftOut: nextLeftOut },
-        }),
-      )
       const heldAside = editCopies.heldAside
       yield* Effect.forEach(
         nextLeftOut.filter((folderPath) => !leftOut.includes(folderPath)),
@@ -440,11 +434,16 @@ export const makeCopyOnEdit = Effect.gen(function* () {
           ),
         { discard: true },
       )
-      if (plan !== null) {
-        yield* laid(plan, held.path)
-        yield* together(plan.letGo)
-        yield* plan.cleared
-      }
+      if (plan !== null) yield* laid(plan, held.path)
+      yield* together(
+        recorded(
+          recordCopyLeftOut({
+            copyId: held.copyId,
+            base: { ...held.base, leftOut: nextLeftOut },
+          }),
+        ).pipe(Effect.andThen(plan?.letGo ?? Effect.void)),
+      )
+      if (plan !== null) yield* plan.cleared
       return { ...same, leftOut: nextLeftOut, broughtIn: filled }
     })
 

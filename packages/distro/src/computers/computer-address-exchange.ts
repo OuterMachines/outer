@@ -14,6 +14,7 @@ import { SqliteGatewayDatabase } from "@outer/gate-adapters/sqlite"
 import { getTableName } from "drizzle-orm"
 import { canonicalJson } from "@outer/utils/canonical-json"
 import {
+  Cause,
   Clock,
   Context,
   Data,
@@ -21,6 +22,7 @@ import {
   Option,
   Queue,
   Schema,
+  Semaphore,
   Stream,
 } from "effect"
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http"
@@ -100,6 +102,7 @@ type ExchangeState = {
   document: HeldDocument | null
   floor: number
   settled: boolean
+  readonly localLock: Semaphore.Semaphore
   readonly delivered: Map<string, number>
   readonly unrecognizedBy: Map<string, UnrecognizedBy>
   readonly retries: PeerRetries
@@ -112,6 +115,7 @@ const ComputerAddressExchangeState = Context.Reference<ExchangeState>(
       document: null,
       floor: 0,
       settled: false,
+      localLock: Semaphore.makeUnsafe(1),
       delivered: new Map(),
       unrecognizedBy: new Map(),
       retries: makePeerRetries(),
@@ -125,73 +129,80 @@ const parsesAsCertificate = Option.liftThrowable(
 
 export const localComputerAddresses = Effect.gen(function* () {
   const state = yield* ComputerAddressExchangeState
-  if (!state.settled) {
-    yield* networkOptionsSettled
-    state.settled = true
-  }
-  if (state.document !== null && (yield* gatewayIsStopping))
-    return state.document.signed
-  const listed = computerAddressEntries(
-    yield* (yield* ComputerAddresses).current,
-  )
-  const tls = yield* heldComputerTls
-  const wantsCertificate = listed.some(
-    (entry) => entry.trust === "pinned-certificate",
-  )
-  const certificate =
-    wantsCertificate && Option.isSome(tls)
-      ? yield* tls.value.certificate.pipe(Effect.option)
-      : Option.none()
-  const entries = Option.isSome(certificate)
-    ? listed
-    : listed.filter((entry) => entry.trust !== "pinned-certificate")
-  const digest = computerAddressListDigest(
-    entries,
-    Option.match(certificate, {
-      onNone: () => null,
-      onSome: ({ sha256 }) => sha256,
+  return yield* Semaphore.withPermit(
+    state.localLock,
+    Effect.gen(function* () {
+      if (!state.settled) {
+        yield* networkOptionsSettled
+        state.settled = true
+      }
+      if (state.document !== null && (yield* gatewayIsStopping))
+        return state.document.signed
+      const listed = computerAddressEntries(
+        yield* (yield* ComputerAddresses).current,
+      )
+      const tls = yield* heldComputerTls
+      const wantsCertificate = listed.some(
+        (entry) => entry.trust === "pinned-certificate",
+      )
+      const certificate =
+        wantsCertificate && Option.isSome(tls)
+          ? yield* tls.value.certificate.pipe(Effect.option)
+          : Option.none()
+      const entries = Option.isSome(certificate)
+        ? listed
+        : listed.filter((entry) => entry.trust !== "pinned-certificate")
+      const digest = computerAddressListDigest(
+        entries,
+        Option.match(certificate, {
+          onNone: () => null,
+          onSome: ({ sha256 }) => sha256,
+        }),
+      )
+      const held = state.document
+      if (held !== null && held.digest === digest && held.floor === state.floor)
+        return held.signed
+      const fallback =
+        Math.max(
+          state.floor,
+          held === null ? 0 : held.signed.payload.generation,
+        ) + 1
+      const generation = Option.isSome(tls)
+        ? yield* tls.value
+            .generationFor({ digest, above: state.floor })
+            .pipe(Effect.orElseSucceed(() => fallback))
+        : fallback
+      const keys = yield* ComputerKeyService
+      const current = yield* keys.current()
+      const payload: ComputerAddressesPayload = {
+        schemaVersion: COMPUTER_ADDRESSES_SCHEMA_VERSION,
+        computer: { computerId: current.computer.computerId },
+        keyId: current.computerKey.keyId,
+        generation,
+        issuedAt: new Date(yield* Clock.currentTimeMillis).toISOString(),
+        certificate: Option.match(certificate, {
+          onNone: () => null,
+          onSome: ({ der, sha256 }) => ({ der, sha256 }),
+        }),
+        addresses: entries,
+      }
+      const signed: SignedComputerAddresses = {
+        payload,
+        signature: yield* keys.sign(payload),
+      }
+      state.document = { digest, floor: state.floor, signed }
+      yield* Effect.logInfo(
+        `This computer's address list is at generation ${generation}: ${entries.length === 0 ? "no addresses" : entries.map((entry) => entry.url).join(", ")}.`,
+      ).pipe(
+        Effect.annotateLogs({
+          event: "computers.addresses_signed",
+          generation,
+          addresses: entries.length,
+        }),
+      )
+      return signed
     }),
   )
-  const held = state.document
-  if (held !== null && held.digest === digest && held.floor === state.floor)
-    return held.signed
-  const fallback =
-    Math.max(state.floor, held === null ? 0 : held.signed.payload.generation) +
-    1
-  const generation = Option.isSome(tls)
-    ? yield* tls.value
-        .generationFor({ digest, above: state.floor })
-        .pipe(Effect.orElseSucceed(() => fallback))
-    : fallback
-  const keys = yield* ComputerKeyService
-  const current = yield* keys.current()
-  const payload: ComputerAddressesPayload = {
-    schemaVersion: COMPUTER_ADDRESSES_SCHEMA_VERSION,
-    computer: { computerId: current.computer.computerId },
-    keyId: current.computerKey.keyId,
-    generation,
-    issuedAt: new Date(yield* Clock.currentTimeMillis).toISOString(),
-    certificate: Option.match(certificate, {
-      onNone: () => null,
-      onSome: ({ der, sha256 }) => ({ der, sha256 }),
-    }),
-    addresses: entries,
-  }
-  const signed: SignedComputerAddresses = {
-    payload,
-    signature: yield* keys.sign(payload),
-  }
-  state.document = { digest, floor: state.floor, signed }
-  yield* Effect.logInfo(
-    `This computer's address list is at generation ${generation}: ${entries.length === 0 ? "no addresses" : entries.map((entry) => entry.url).join(", ")}.`,
-  ).pipe(
-    Effect.annotateLogs({
-      event: "computers.addresses_signed",
-      generation,
-      addresses: entries.length,
-    }),
-  )
-  return signed
 })
 
 export const verifyPeerComputerAddresses = (
@@ -409,14 +420,23 @@ function unchunked(body: Buffer) {
   while (offset < body.length) {
     const end = body.indexOf("\r\n", offset)
     if (end < 0) return Option.none<Buffer>()
-    const size = Number.parseInt(
-      body.subarray(offset, end).toString("latin1").split(";")[0] ?? "",
-      16,
-    )
-    if (!Number.isFinite(size)) return Option.none<Buffer>()
+    const sizeText = (
+      body.subarray(offset, end).toString("latin1").split(";")[0] ?? ""
+    ).trim()
+    if (!/^[0-9a-f]+$/iu.test(sizeText)) return Option.none<Buffer>()
+    const size = Number.parseInt(sizeText, 16)
+    if (!Number.isSafeInteger(size) || size < 0) return Option.none<Buffer>()
     if (size === 0) return Option.some(Buffer.concat(parts))
-    parts.push(body.subarray(end + 2, end + 2 + size))
-    offset = end + 2 + size + 2
+    const dataStart = end + 2
+    const dataEnd = dataStart + size
+    if (
+      dataEnd + 2 > body.length ||
+      body[dataEnd] !== 0x0d ||
+      body[dataEnd + 1] !== 0x0a
+    )
+      return Option.none<Buffer>()
+    parts.push(body.subarray(dataStart, dataEnd))
+    offset = dataEnd + 2
   }
   return Option.none<Buffer>()
 }
@@ -449,9 +469,12 @@ const readUnverifiedComputerAddresses = (input: {
       UNVERIFIED_READ_WITHIN_MS,
     )
     socket.once("secureConnect", () => {
-      const presented = createHash("sha256")
-        .update(socket.getPeerCertificate().raw)
-        .digest("hex")
+      const rawCert = socket.getPeerCertificate().raw
+      if (!Buffer.isBuffer(rawCert) || rawCert.length === 0) {
+        fail(`${input.origin} presented no TLS certificate`)
+        return
+      }
+      const presented = createHash("sha256").update(rawCert).digest("hex")
       if (presented === input.heldSha256) {
         clearTimeout(timer)
         socket.end()
@@ -746,7 +769,9 @@ const exchangeRound = Effect.gen(function* () {
             unrecognizedBackoff(state, pair, refusal),
           ),
           Effect.catchCause((cause) =>
-            notTaken(pair, messageFromUnknown(cause)),
+            Cause.hasInterruptsOnly(cause)
+              ? Effect.interrupt
+              : notTaken(pair, messageFromUnknown(cause)),
           ),
         ),
       { concurrency: EXCHANGE_CONCURRENCY },
@@ -829,10 +854,12 @@ export const startComputerAddressExchange = Effect.gen(function* () {
   const round = exchangeRound.pipe(
     Effect.provide(context),
     Effect.catchCause((cause) =>
-      Effect.logWarning(
-        "This computer's addresses were not exchanged with its other computers; it tries again.",
-        cause,
-      ).pipe(Effect.as({ unsettled: true, dueAt: null })),
+      Cause.hasInterruptsOnly(cause)
+        ? Effect.interrupt
+        : Effect.logWarning(
+            "This computer's addresses were not exchanged with its other computers; it tries again.",
+            cause,
+          ).pipe(Effect.as({ unsettled: true, dueAt: null })),
     ),
     Effect.withSpan("computers.address-exchange"),
   )

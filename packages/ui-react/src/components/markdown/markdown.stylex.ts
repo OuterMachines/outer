@@ -238,10 +238,30 @@ export const styles = stylex.create({
   alignLeft: { textAlign: "left" },
   alignCenter: { textAlign: "center" },
   alignRight: { textAlign: "right" },
-  image: {
+  imageFrame: {
+    position: "relative",
     display: "block",
-    maxWidth: "100%",
-    height: "auto",
+    width: "100%",
+    aspectRatio: "16 / 9",
+    maxHeight: 340,
+    overflow: "hidden",
     borderRadius: 10,
+    backgroundColor: t.borderBase,
+  },
+  image: {
+    position: "absolute",
+    inset: 0,
+    display: "block",
+    width: "100%",
+    height: "100%",
+    objectFit: "contain",
+    transitionProperty: "opacity",
+    transitionDuration: "140ms",
+  },
+  imageLoading: {
+    opacity: 0,
+  },
+  staticBlock: {
+    display: "contents",
   },
 })

@@ -4,7 +4,7 @@ import type {
   NetworkOptionServedPort,
   NetworkOptionServedPortAnswer,
 } from "@outer/services/network-option"
-import { Clock, Effect, Exit, Option, Scope } from "effect"
+import { Clock, Effect, Exit, Option, Scope, Semaphore } from "effect"
 import {
   listenServedPort,
   SERVED_PORT_COOKIE_PREFIX,
@@ -221,6 +221,8 @@ export const makeServedPortExposure = Effect.gen(function* () {
       lan.delete(key)
     })
 
+  const lanMutex = Semaphore.makeUnsafe(1)
+
   const reconcileLan = (key: string) =>
     Effect.gen(function* () {
       const port = exposed.get(key)
@@ -238,6 +240,7 @@ export const makeServedPortExposure = Effect.gen(function* () {
         return
       }
       for (const host of hosts) {
+        if (exposed.get(key) !== port) break
         if (kept.some((listener) => listener.host === host)) continue
         const listenerScope = yield* Scope.fork(scope)
         const entrance = signedInEntrance(port)
@@ -268,7 +271,17 @@ export const makeServedPortExposure = Effect.gen(function* () {
           )
           continue
         }
+        if (exposed.get(key) !== port) {
+          yield* Scope.close(listenerScope, Exit.void)
+          break
+        }
         kept.push({ host, port: listened.success.port, scope: listenerScope })
+      }
+      if (exposed.get(key) !== port) {
+        for (const listener of kept)
+          yield* Scope.close(listener.scope, Exit.void)
+        lan.delete(key)
+        return
       }
       lan.set(key, kept)
     })
@@ -299,21 +312,25 @@ export const makeServedPortExposure = Effect.gen(function* () {
 
   const api: ServedPortExposureApi = {
     open: (port) =>
-      Effect.gen(function* () {
-        exposed.set(port.key, port)
-        generation += 1
-        yield* reconcileLan(port.key)
-      }),
+      lanMutex.withPermits(1)(
+        Effect.gen(function* () {
+          exposed.set(port.key, port)
+          generation += 1
+          yield* reconcileLan(port.key)
+        }),
+      ),
     close: (key) =>
-      Effect.gen(function* () {
-        if (!exposed.delete(key)) return
-        generation += 1
-        yield* closeLan(key)
-        for (const [secret, grant] of signedIn)
-          if (grant.key === key) signedIn.delete(secret)
-        for (const [secret, grant] of tickets)
-          if (grant.key === key) tickets.delete(secret)
-      }),
+      lanMutex.withPermits(1)(
+        Effect.gen(function* () {
+          if (!exposed.delete(key)) return
+          generation += 1
+          yield* closeLan(key)
+          for (const [secret, grant] of signedIn)
+            if (grant.key === key) signedIn.delete(secret)
+          for (const [secret, grant] of tickets)
+            if (grant.key === key) tickets.delete(secret)
+        }),
+      ),
     wanted: Effect.sync(() => ({
       generation,
       ports: [...exposed.values()].map((port) => ({
@@ -336,25 +353,29 @@ export const makeServedPortExposure = Effect.gen(function* () {
     optionApplied: (optionId) =>
       Effect.sync(() => serving.get(optionId)?.applied ?? null),
     optionGone: (optionId) =>
-      Effect.gen(function* () {
-        serving.delete(optionId)
-        if (lanHostsOf.delete(optionId))
-          for (const key of exposed.keys()) yield* reconcileLan(key)
-      }),
+      lanMutex.withPermits(1)(
+        Effect.gen(function* () {
+          serving.delete(optionId)
+          if (lanHostsOf.delete(optionId))
+            for (const key of exposed.keys()) yield* reconcileLan(key)
+        }),
+      ),
     lanHosts: (input) =>
-      Effect.gen(function* () {
-        const hosts = new Set(input.hosts.map(bareHost))
-        const before = lanHostsOf.get(input.optionId)
-        if (
-          before !== undefined &&
-          before.size === hosts.size &&
-          [...hosts].every((host) => before.has(host))
-        )
-          return
-        if (hosts.size === 0) lanHostsOf.delete(input.optionId)
-        else lanHostsOf.set(input.optionId, hosts)
-        for (const key of exposed.keys()) yield* reconcileLan(key)
-      }),
+      lanMutex.withPermits(1)(
+        Effect.gen(function* () {
+          const hosts = new Set(input.hosts.map(bareHost))
+          const before = lanHostsOf.get(input.optionId)
+          if (
+            before !== undefined &&
+            before.size === hosts.size &&
+            [...hosts].every((host) => before.has(host))
+          )
+            return
+          if (hosts.size === 0) lanHostsOf.delete(input.optionId)
+          else lanHostsOf.set(input.optionId, hosts)
+          for (const key of exposed.keys()) yield* reconcileLan(key)
+        }),
+      ),
     reach: (input) =>
       Effect.gen(function* () {
         const port = exposed.get(input.key)

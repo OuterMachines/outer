@@ -45,12 +45,43 @@ function uploadPackTarget(input: {
   return allowed ? `https://${input.host}${path}${url.search}` : null
 }
 
+const MAX_RELAY_REQUEST_BODY_BYTES = 16 * 1024 * 1024
+const RELAY_FETCH_TIMEOUT_MS = 60_000
+
 function requestBody(request: http.IncomingMessage) {
   return new Promise<Uint8Array<ArrayBuffer>>((resolve, reject) => {
     const chunks: Array<Buffer> = []
-    request.on("data", (chunk: Buffer) => chunks.push(chunk))
-    request.once("end", () => resolve(new Uint8Array(Buffer.concat(chunks))))
-    request.once("error", reject)
+    let totalBytes = 0
+    let settled = false
+    const fail = (error: Error) => {
+      if (settled) return
+      settled = true
+      reject(error)
+    }
+    request.on("data", (chunk: Buffer) => {
+      if (settled) return
+      totalBytes += chunk.byteLength
+      if (totalBytes > MAX_RELAY_REQUEST_BODY_BYTES) {
+        request.destroy()
+        fail(new Error("Relay request body exceeded limit"))
+        return
+      }
+      chunks.push(chunk)
+    })
+    request.once("end", () => {
+      if (settled) return
+      settled = true
+      resolve(new Uint8Array(Buffer.concat(chunks)))
+    })
+    request.once("aborted", () => fail(new Error("Relay request aborted")))
+    request.once("close", () => {
+      if (!settled && !request.complete) {
+        fail(new Error("Relay request closed prematurely"))
+      }
+    })
+    request.once("error", (err) =>
+      fail(err instanceof Error ? err : new Error(String(err))),
+    )
   })
 }
 
@@ -88,11 +119,17 @@ function relayRequest(input: {
     if (typeof value === "string") headers[name] = value
   }
   headers.authorization = input.authorization
+  const controller = new AbortController()
+  const timeout = setTimeout(() => controller.abort(), RELAY_FETCH_TIMEOUT_MS)
+  timeout.unref?.()
+  const onClose = () => controller.abort()
+  input.response.once("close", onClose)
   void requestBody(input.request)
     .then((body) =>
       input.fetch(target, {
         method,
         headers,
+        signal: controller.signal,
         ...(method === "GET" ? {} : { body }),
       }),
     )
@@ -113,6 +150,10 @@ function relayRequest(input: {
         input.response.writeHead(502, { "content-type": "text/plain" })
         input.response.end("Outer could not reach the git host.\n")
       }
+    })
+    .finally(() => {
+      clearTimeout(timeout)
+      input.response.off("close", onClose)
     })
 }
 

@@ -5,7 +5,7 @@ import {
   SpaceFolderVersionIdSchema,
 } from "@outer/gate/contracts/space-folders"
 import { SqliteGatewayDatabase } from "@outer/gate-adapters/sqlite"
-import { Clock, Effect, Option, Schema } from "effect"
+import { Clock, Effect, Option, Result, Schema } from "effect"
 import { arrivalCopyId } from "#outer/folders/branches/arrivals"
 import {
   type BranchLanding,
@@ -38,9 +38,9 @@ import {
 import type { SpaceFolderRepositoryApi } from "#outer/folders/repository"
 import type { SpaceFolderRuntimeServiceApi } from "#outer/folders/service"
 import type { WaitingChange } from "#outer/folders/waiting-changes"
-import type {
+import {
   KeptMerges,
-  WaitsForOwnerFolder,
+  type WaitsForOwnerFolder,
 } from "#outer/folders/waits-for-owner-folder"
 
 const MERGE_TO_FOLDER = "folder"
@@ -492,30 +492,58 @@ export function makeBranchLanding(deps: {
       }
       if (folder.length === 0) return merged
       const landed = yield* failing(input.land(folder, routed.options))
-      if (!isMerged(landed)) return landed
       const explicit = namedLine(routed.options)
-      for (const change of folder) {
-        yield* arrivalsLanded(taskId, change)
-        const onLine = landed.onto.find(
-          (onto) => onto.folderId === change.version.ref.folderId,
+      const recordMergedChanges = (
+        changes: ReadonlyArray<WaitingChange>,
+        outcome: Merged,
+      ) =>
+        Effect.forEach(
+          changes,
+          (change) =>
+            Effect.gen(function* () {
+              yield* arrivalsLanded(taskId, change)
+              const onLine = outcome.onto.find(
+                (onto) => onto.folderId === change.version.ref.folderId,
+              )
+              if (onLine !== undefined && explicit !== undefined)
+                yield* landedHere({
+                  taskId,
+                  change,
+                  line: landedOnLine(explicit),
+                  revision: onLine.revision,
+                  whereStarted: false,
+                })
+              else if (change.keepsBase === true)
+                yield* landedHere({
+                  taskId,
+                  change,
+                  line: LANDED_ON_FOLDER,
+                  revision: null,
+                  whereStarted: false,
+                })
+            }),
+          { discard: true },
         )
-        if (onLine !== undefined && explicit !== undefined)
-          yield* landedHere({
-            taskId,
-            change,
-            line: landedOnLine(explicit),
-            revision: onLine.revision,
-            whereStarted: false,
-          })
-        else if (change.keepsBase === true)
-          yield* landedHere({
-            taskId,
-            change,
-            line: LANDED_ON_FOLDER,
-            revision: null,
-            whereStarted: false,
-          })
+      if (landed instanceof KeptMerges) {
+        for (const entry of landed.each) {
+          if (Result.isSuccess(entry.merged) && isMerged(entry.merged.success))
+            yield* recordMergedChanges(entry.changes, entry.merged.success)
+        }
+        const hadEarlier =
+          merged.versions.length > 0 ||
+          merged.onto.length > 0 ||
+          (merged.told?.length ?? 0) > 0
+        return hadEarlier
+          ? new KeptMerges({
+              each: [
+                { changes: [], merged: Result.succeed(merged) },
+                ...landed.each,
+              ],
+            })
+          : landed
       }
+      if (!isMerged(landed)) return landed
+      yield* recordMergedChanges(folder, landed)
       return joined(merged, landed)
     }).pipe(
       Effect.mapError((cause) =>

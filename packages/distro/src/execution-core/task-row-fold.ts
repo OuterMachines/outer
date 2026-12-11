@@ -659,6 +659,14 @@ export function foldAttemptRow(input: {
       folded.view.settlement !== null &&
       folded.view.settlement.sequence > existingView.value.settlement.sequence
     const alreadyEnded = endRecorded && !endsItsWait
+    const stopsExisting =
+      alreadyEnded &&
+      value.outcome === "stopped" &&
+      existing.outcome !== "stopped"
+    const pausesExisting =
+      alreadyEnded &&
+      folded.view?.settlement?.pausedBy !== undefined &&
+      existingView.value.settlement.pausedBy === undefined
     const replacesCutOff =
       alreadyEnded &&
       existing.outcome === "crashed" &&
@@ -667,13 +675,14 @@ export function foldAttemptRow(input: {
       entry.writtenBy.computer.computerId === existing.computerId &&
       (value.outcome !== "crashed" ||
         (folded.view !== null && folded.view.output !== undefined))
-    if (alreadyEnded && !replacesCutOff)
+    if (alreadyEnded && !replacesCutOff && !stopsExisting && !pausesExisting)
       return { kind: "kept" } satisfies FoldedAttempt
     const replaceOutcome =
       value.outcome !== null &&
-      !endsItsWait &&
       (input.replayEnded !== undefined ||
+        endsItsWait ||
         replacesCutOff ||
+        stopsExisting ||
         (existing !== undefined && existing.outcome !== null && !endRecorded))
     const reopenOnReplay =
       input.replayEnded !== undefined && value.outcome === null && !endRecorded

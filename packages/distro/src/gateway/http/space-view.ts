@@ -1173,7 +1173,7 @@ export function makeSpaceViewWatch(input: {
             ? yield* catalogChanged(params.held.catalog)
             : params.reset
         yield* permit.withPermit(
-          Effect.sync(() => {
+          Effect.gen(function* () {
             const known = params.reset
               ? undefined
               : follows.get(params.spaceSlug)
@@ -1263,24 +1263,24 @@ export function makeSpaceViewWatch(input: {
             if (current.rows === undefined && current.scope !== undefined)
               current.owed = true
             follows.set(params.spaceSlug, current)
+            if (remote && !remoteSockets.has(params.spaceSlug)) {
+              const fiber = yield* watchRemoteRoomSocket({
+                personId: input.personId,
+                spaceId,
+                onSignal: (remoteSignal) =>
+                  signal({
+                    spaceId: remoteSignal.spaceId,
+                    ...(remoteSignal.taskId !== undefined
+                      ? { taskId: remoteSignal.taskId }
+                      : {}),
+                    catalog: remoteSignal.catalog,
+                    reach: true,
+                  }),
+              }).pipe(Effect.forkScoped)
+              remoteSockets.set(params.spaceSlug, fiber)
+            }
           }),
         )
-        if (remote && !remoteSockets.has(params.spaceSlug)) {
-          const fiber = yield* watchRemoteRoomSocket({
-            personId: input.personId,
-            spaceId,
-            onSignal: (remoteSignal) =>
-              signal({
-                spaceId: remoteSignal.spaceId,
-                ...(remoteSignal.taskId !== undefined
-                  ? { taskId: remoteSignal.taskId }
-                  : {}),
-                catalog: remoteSignal.catalog,
-                reach: true,
-              }),
-          }).pipe(Effect.forkScoped)
-          remoteSockets.set(params.spaceSlug, fiber)
-        }
         return spaceId
       })
 
@@ -1299,16 +1299,17 @@ export function makeSpaceViewWatch(input: {
 
     const unfollow = (spaceSlug: string) =>
       Effect.gen(function* () {
-        const remoteFiber = remoteSockets.get(spaceSlug)
-        if (remoteFiber !== undefined) {
-          remoteSockets.delete(spaceSlug)
-          yield* Fiber.interrupt(remoteFiber).pipe(Effect.ignore)
-        }
-        yield* permit.withPermit(
+        const remoteFiber = yield* permit.withPermit(
           Effect.sync(() => {
             follows.delete(spaceSlug)
+            const fiber = remoteSockets.get(spaceSlug)
+            if (fiber !== undefined) remoteSockets.delete(spaceSlug)
+            return fiber
           }),
         )
+        if (remoteFiber !== undefined) {
+          yield* Fiber.interrupt(remoteFiber).pipe(Effect.ignore)
+        }
       })
 
     const observe = (event: RuntimeEventEnvelope) =>

@@ -5,6 +5,7 @@ import type { TaskView } from "@outer/gate/contracts/task"
 import { SqliteGatewayDatabase } from "@outer/gate-adapters/sqlite"
 import { eq } from "drizzle-orm"
 import {
+  Cause,
   Clock,
   Deferred,
   Duration,
@@ -105,10 +106,12 @@ const placeReceiverApps = (task: TaskView, here: boolean) =>
       })
       .pipe(
         Effect.catchCause((cause) =>
-          Effect.logWarning(
-            "A channel receiver's apps could not be placed on the computer that holds it.",
-            { taskId: task.taskId, here, cause },
-          ),
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.interrupt
+            : Effect.logWarning(
+                "A channel receiver's apps could not be placed on the computer that holds it.",
+                { taskId: task.taskId, here, cause },
+              ),
         ),
       )
   })
@@ -134,10 +137,12 @@ const receiverAppCurrent = (task: TaskView) =>
                 .pipe(Effect.asVoid),
         ),
         Effect.catchCause((cause) =>
-          Effect.logInfo(
-            "A channel receiver could not start its person's runtime before its next Attempt; the Attempt waits for the app.",
-            { taskId: task.taskId, cause },
-          ),
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.interrupt
+            : Effect.logInfo(
+                "A channel receiver could not start its person's runtime before its next Attempt; the Attempt waits for the app.",
+                { taskId: task.taskId, cause },
+              ),
         ),
       )
     const lifecycle = yield* Effect.serviceOption(PluginRuntimeLifecycleService)
@@ -149,10 +154,12 @@ const receiverAppCurrent = (task: TaskView) =>
       })
       .pipe(
         Effect.catchCause((cause) =>
-          Effect.logInfo(
-            "A channel receiver's app could not be brought up to date before its next Attempt; the Attempt starts with the app as it is.",
-            { taskId: task.taskId, cause },
-          ),
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.interrupt
+            : Effect.logInfo(
+                "A channel receiver's app could not be brought up to date before its next Attempt; the Attempt starts with the app as it is.",
+                { taskId: task.taskId, cause },
+              ),
         ),
       )
   })
@@ -215,10 +222,12 @@ const tellNoComputerCanReceive = (
     })
   }).pipe(
     Effect.catchCause((cause) =>
-      Effect.logWarning(
-        "No computer can receive for this channel, and the person could not be told.",
-        { taskId: task.taskId, cause },
-      ),
+      Cause.hasInterruptsOnly(cause)
+        ? Effect.interrupt
+        : Effect.logWarning(
+            "No computer can receive for this channel, and the person could not be told.",
+            { taskId: task.taskId, cause },
+          ),
     ),
   )
 
@@ -241,10 +250,12 @@ const receiverCanReceiveHere = (
     })
   }).pipe(
     Effect.catchCause((cause) =>
-      Effect.logWarning(
-        "A receiver starts where its app is connected, but its problem saying no computer could receive was not closed.",
-        { taskId: task.taskId, cause },
-      ),
+      Cause.hasInterruptsOnly(cause)
+        ? Effect.interrupt
+        : Effect.logWarning(
+            "A receiver starts where its app is connected, but its problem saying no computer could receive was not closed.",
+            { taskId: task.taskId, cause },
+          ),
     ),
   )
 
@@ -391,10 +402,12 @@ export const startAlwaysOnRunning = Effect.gen(function* () {
       const kept = yield* keepAlwaysOnRunning(taskId).pipe(
         oneAtATime.withPermits(1),
         Effect.catchCause((cause) =>
-          Effect.logWarning(
-            "An always-on Task could not be started on this computer; it tries again after a wait that doubles, or at the next change to it.",
-            { taskId, cause },
-          ).pipe(Effect.as({ kind: "failed" } as const)),
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.interrupt
+            : Effect.logWarning(
+                "An always-on Task could not be started on this computer; it tries again after a wait that doubles, or at the next change to it.",
+                { taskId, cause },
+              ).pipe(Effect.as({ kind: "failed" } as const)),
         ),
       )
       if (kept.kind === "started")
@@ -492,10 +505,12 @@ export const startAlwaysOnRunning = Effect.gen(function* () {
       Effect.forEach(taskIds, (taskId) => keep(taskId), { discard: true }),
     ),
     Effect.catchCause((cause) =>
-      Effect.logWarning(
-        "The always-on Tasks this computer holds could not be read; the next app registration reads them again.",
-        { cause },
-      ),
+      Cause.hasInterruptsOnly(cause)
+        ? Effect.interrupt
+        : Effect.logWarning(
+            "The always-on Tasks this computer holds could not be read; the next app registration reads them again.",
+            { cause },
+          ),
     ),
   )
   yield* sweep.pipe(

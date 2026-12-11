@@ -200,14 +200,16 @@ export const makeHostedFolderFill = (deps: {
       ).map((folder) => folder.folderId)
     }).pipe(
       Effect.catchCause((cause) =>
-        Effect.logWarning(
-          "The Folders of a Space a place here works for could not be read, so only the Folders its checkout names are filled.",
-          {
-            code: "folder_place_fill_unlisted",
-            spaceId,
-            cause: Cause.pretty(cause),
-          },
-        ).pipe(Effect.as<ReadonlyArray<string>>([])),
+        Cause.hasInterruptsOnly(cause)
+          ? Effect.interrupt
+          : Effect.logWarning(
+              "The Folders of a Space a place here works for could not be read, so only the Folders its checkout names are filled.",
+              {
+                code: "folder_place_fill_unlisted",
+                spaceId,
+                cause: Cause.pretty(cause),
+              },
+            ).pipe(Effect.as<ReadonlyArray<string>>([])),
       ),
     )
 

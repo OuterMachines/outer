@@ -7,7 +7,7 @@ import {
   placeErrorFromVisor,
   type PlaceError,
 } from "@outer/services/place"
-import { Data, Deferred, Duration, Effect, Exit, Random } from "effect"
+import { Data, Deferred, Duration, Effect, Exit, Option, Random } from "effect"
 import type * as Net from "node:net"
 import {
   decodeJoinControlFromPlace,
@@ -86,9 +86,13 @@ export const makePlaceLink = (input: {
     let streams = 0
     let open = 0
     const counted = (socket: Net.Socket) => {
+      if (socket.destroyed) return socket
       open += 1
+      let closed = false
       socket.once("close", () => {
-        open -= 1
+        if (closed) return
+        closed = true
+        open = Math.max(0, open - 1)
       })
       return socket
     }
@@ -100,6 +104,7 @@ export const makePlaceLink = (input: {
           Exit.fail(notReached("The place's connection to Outer closed.")),
         )
       pending.clear()
+      superseded.clear()
       for (const waiting of relayAnswers.values())
         Deferred.doneUnsafe(
           waiting,
@@ -252,18 +257,36 @@ export const makePlaceLink = (input: {
         return counted(spare)
       }
       const asked = yield* askForStream("take")
-      return yield* Deferred.await(asked.arrived).pipe(
-        Effect.map(counted),
-        Effect.timeoutOrElse({
-          duration: PLACE_LINK_STREAM_WAIT,
-          orElse: () =>
-            Effect.fail(
-              notReached(
-                `The place did not open a stream to Outer within ${Duration.format(PLACE_LINK_STREAM_WAIT)}.`,
-              ),
-            ),
-        }),
-        Effect.ensuring(Effect.sync(() => pending.delete(asked.streamId))),
+      return yield* Effect.uninterruptibleMask((restore) =>
+        restore(
+          Deferred.await(asked.arrived).pipe(
+            Effect.timeoutOrElse({
+              duration: PLACE_LINK_STREAM_WAIT,
+              orElse: () =>
+                Effect.fail(
+                  notReached(
+                    `The place did not open a stream to Outer within ${Duration.format(PLACE_LINK_STREAM_WAIT)}.`,
+                  ),
+                ),
+            }),
+          ),
+        ).pipe(
+          Effect.map(counted),
+          Effect.onExit((exit) =>
+            Effect.gen(function* () {
+              pending.delete(asked.streamId)
+              if (Exit.isFailure(exit)) {
+                const polled = yield* Deferred.poll(asked.arrived)
+                if (Option.isSome(polled)) {
+                  const arrivedExit = yield* Effect.exit(polled.value)
+                  if (Exit.isSuccess(arrivedExit)) {
+                    arrivedExit.value.destroy()
+                  }
+                }
+              }
+            }),
+          ),
+        ),
       )
     })
     const superseded = new Set<string>()
@@ -287,7 +310,11 @@ export const makePlaceLink = (input: {
         streamId.startsWith("refill:") ||
         superseded.delete(streamId)
       if (spare && handToWaiting(socket)) return true
-      if (spare && spares.length < PLACE_LINK_SPARES_HELD) {
+      if (
+        spare &&
+        !socket.destroyed &&
+        spares.length < PLACE_LINK_SPARES_HELD
+      ) {
         spares.push(socket)
         socket.once("close", () => {
           const index = spares.indexOf(socket)
@@ -327,9 +354,19 @@ export const makePlaceLink = (input: {
       relayListen: (relay) =>
         Effect.gen(function* () {
           const answer = yield* Deferred.make<number, PlaceError>()
+          const previous = relayAnswers.get(relay.relayId)
+          if (previous !== undefined) {
+            Deferred.doneUnsafe(
+              previous,
+              Exit.fail(
+                notReached("Superseded by a newer relay listen request."),
+              ),
+            )
+          }
           relayAnswers.set(relay.relayId, answer)
           if (!send({ kind: "relay_listen", ...relay })) {
-            relayAnswers.delete(relay.relayId)
+            if (relayAnswers.get(relay.relayId) === answer)
+              relayAnswers.delete(relay.relayId)
             return yield* Effect.fail(
               notReached("The place is not connected to Outer."),
             )
@@ -345,7 +382,10 @@ export const makePlaceLink = (input: {
                 ),
             }),
             Effect.ensuring(
-              Effect.sync(() => relayAnswers.delete(relay.relayId)),
+              Effect.sync(() => {
+                if (relayAnswers.get(relay.relayId) === answer)
+                  relayAnswers.delete(relay.relayId)
+              }),
             ),
           )
         }),
@@ -356,9 +396,19 @@ export const makePlaceLink = (input: {
       relayHandover: (handover) =>
         Effect.gen(function* () {
           const answer = yield* Deferred.make<void, PlaceError>()
+          const previous = handoverAnswers.get(handover.nonce)
+          if (previous !== undefined) {
+            Deferred.doneUnsafe(
+              previous,
+              Exit.fail(
+                notReached("Superseded by a newer relay handover request."),
+              ),
+            )
+          }
           handoverAnswers.set(handover.nonce, answer)
           if (!send({ kind: "relay_handover", ...handover })) {
-            handoverAnswers.delete(handover.nonce)
+            if (handoverAnswers.get(handover.nonce) === answer)
+              handoverAnswers.delete(handover.nonce)
             return yield* Effect.fail(
               notReached("The place is not connected to Outer."),
             )
@@ -374,7 +424,10 @@ export const makePlaceLink = (input: {
                 ),
             }),
             Effect.ensuring(
-              Effect.sync(() => handoverAnswers.delete(handover.nonce)),
+              Effect.sync(() => {
+                if (handoverAnswers.get(handover.nonce) === answer)
+                  handoverAnswers.delete(handover.nonce)
+              }),
             ),
           )
         }),
@@ -401,7 +454,18 @@ export const readPlaceOpening = (socket: Net.Socket) =>
     { readonly text: string; readonly rest: Uint8Array },
     PlaceOpeningRefused
   >((resume) => {
+    if (socket.destroyed) {
+      resume(
+        Effect.fail(
+          new PlaceOpeningRefused({
+            message: "The connection closed before its opening.",
+          }),
+        ),
+      )
+      return Effect.void
+    }
     let buffered = new Uint8Array(0)
+    let settled = false
     const timer = setTimeout(
       () =>
         fail(
@@ -410,6 +474,8 @@ export const readPlaceOpening = (socket: Net.Socket) =>
       PLACE_OPENING_WAIT_MS,
     )
     const fail = (message: string) => {
+      if (settled) return
+      settled = true
       cleanup()
       resume(Effect.fail(new PlaceOpeningRefused({ message })))
     }
@@ -420,6 +486,7 @@ export const readPlaceOpening = (socket: Net.Socket) =>
     }
     const onClose = () => fail("The connection closed before its opening.")
     const onData = (chunk: Uint8Array) => {
+      if (settled) return
       const joined = new Uint8Array(buffered.byteLength + chunk.byteLength)
       joined.set(buffered)
       joined.set(chunk, buffered.byteLength)
@@ -428,6 +495,7 @@ export const readPlaceOpening = (socket: Net.Socket) =>
       if (first === "too_large")
         return fail("The place's opening is larger than Outer reads.")
       if (first === undefined) return
+      settled = true
       cleanup()
       socket.pause()
       resume(

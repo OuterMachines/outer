@@ -25,8 +25,8 @@ import {
 } from "effect"
 
 const MCP_CALL_META_KEY = "outer/call"
-const MCP_SERVER_CALL_METHOD = "outer/mcp/call_server"
 const MCP_EGRESS_META_KEY = "outer/egress"
+const MAX_MCP_STDOUT_LINE_BYTES = 16 * 1024 * 1024
 
 const PROTOCOL_VERSION = "2025-06-18"
 const EXEC_MCP_CHANNEL_DESCRIPTOR = 4
@@ -65,14 +65,6 @@ const decodeMessage = Schema.decodeUnknownOption(
   Schema.fromJsonString(MessageSchema),
 )
 const decodeJsonRecord = Schema.decodeUnknownOption(JsonRecordSchema)
-const ServerCallParamsSchema = Schema.Struct({
-  serverId: Schema.NonEmptyString,
-  name: Schema.NonEmptyString,
-  arguments: Schema.optional(JsonRecordSchema),
-})
-const decodeServerCallParams = Schema.decodeUnknownOption(
-  ServerCallParamsSchema,
-)
 
 export type PlaceMcpAnswer =
   | { readonly ok: true; readonly result: McpJsonRecord }
@@ -84,7 +76,6 @@ type PlaceMcpCall = {
     method: string,
     params: McpJsonRecord,
   ) => Promise<PlaceMcpAnswer>
-  readonly sibling: (serverId: string) => SandboxMcpServerExecution | undefined
 }
 
 type TrackedCall = PlaceMcpCall & {
@@ -105,6 +96,7 @@ type RunningServer = {
   ) => Promise<Schema.Json>
   readonly calls: Map<string, TrackedCall>
   readonly alive: () => boolean
+  readonly close: () => Promise<void>
 }
 
 const running = new Map<string, Promise<RunningServer>>()
@@ -247,7 +239,7 @@ function launchOf(
       : {
           command: execution.command.startsWith("/")
             ? [execution.command, ...execution.arguments]
-            : ["/usr/bin/env", execution.command, ...execution.arguments],
+            : ["/usr/bin/env", "--", execution.command, ...execution.arguments],
           cwd: process.cwd(),
           env: environment,
         }
@@ -410,49 +402,6 @@ function startServer(
           code: "method_not_found",
           message: `Method not found: ${method}`,
         })
-      if (method === MCP_SERVER_CALL_METHOD) {
-        const params = Option.getOrUndefined(
-          decodeServerCallParams(message.params),
-        )
-        const sibling =
-          params === undefined ? undefined : call.sibling(params.serverId)
-        if (params === undefined || sibling === undefined)
-          return reply(id, {
-            ok: false,
-            code: "server_unavailable",
-            message: "That MCP server is not offered to this Task here.",
-          })
-        const called = await requestPlaceMcp({
-          execution: sibling,
-          method: "tools/call",
-          params: {
-            name: params.name,
-            arguments: params.arguments ?? {},
-            ...(call.meta === undefined ? {} : { _meta: call.meta }),
-          },
-          call,
-          signal: undefined,
-        }).catch((cause: unknown) =>
-          cause instanceof Error ? cause : new Error(String(cause)),
-        )
-        const result =
-          called instanceof Error
-            ? undefined
-            : Option.getOrUndefined(decodeJsonRecord(called))
-        return reply(
-          id,
-          result === undefined
-            ? {
-                ok: false,
-                code: "server_unavailable",
-                message:
-                  called instanceof Error
-                    ? called.message
-                    : "That MCP server did not answer with a tool result.",
-              }
-            : { ok: true, result },
-        )
-      }
       return reply(
         id,
         await call.answer(method, message.params ?? {}).catch(
@@ -465,6 +414,10 @@ function startServer(
       )
     }
     const onLine = (line: string) => {
+      if (line.length > MAX_MCP_STDOUT_LINE_BYTES) {
+        ended()
+        return
+      }
       const decoded = decodeMessage(line)
       if (Option.isNone(decoded)) return
       const message = decoded.value
@@ -525,27 +478,46 @@ function startServer(
           reject(new Error(`MCP server ${execution.serverId} is not running.`))
           return
         }
+        if (signal?.aborted) {
+          reject(new Error("The MCP call was stopped."))
+          return
+        }
         const id = `outer-${++nextId}`
-        pending.set(id, { resolve, reject })
-        signal?.addEventListener(
-          "abort",
-          () => {
-            if (!pending.has(id)) return
-            pending.delete(id)
-            send({
-              method: "notifications/cancelled",
-              params: { requestId: id, reason: "The call was stopped." },
-            })
-            reject(new Error("The MCP call was stopped."))
+        const onAbort = () => {
+          if (!pending.has(id)) return
+          pending.delete(id)
+          send({
+            method: "notifications/cancelled",
+            params: { requestId: id, reason: "The call was stopped." },
+          })
+          reject(new Error("The MCP call was stopped."))
+        }
+        const cleanup = () => {
+          signal?.removeEventListener("abort", onAbort)
+        }
+        pending.set(id, {
+          resolve: (value) => {
+            cleanup()
+            resolve(value)
           },
-          { once: true },
-        )
+          reject: (error) => {
+            cleanup()
+            reject(error)
+          },
+        })
+        signal?.addEventListener("abort", onAbort, { once: true })
         send({ id, method, params })
       })
     const server: RunningServer = {
       request,
       calls,
       alive: () => alive,
+      close: () =>
+        Effect.runPromise(
+          Effect.sync(ended).pipe(
+            Effect.andThen(Scope.close(scope, Exit.void)),
+          ),
+        ),
     }
     yield* Effect.tryPromise({
       try: () =>
@@ -654,4 +626,12 @@ export async function requestPlaceMcp(input: {
   } finally {
     server.calls.delete(input.call.callId)
   }
+}
+
+export async function disposePlaceMcpServers(): Promise<void> {
+  const active = [...running.values()]
+  running.clear()
+  await Promise.allSettled(
+    active.map((entry) => entry.then((server) => server.close())),
+  )
 }

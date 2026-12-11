@@ -462,10 +462,12 @@ const makeComputerPairingService = Effect.gen(function* () {
     }
   }).pipe(
     Effect.catchCause((cause) =>
-      Effect.logWarning(
-        "This computer stopped taking update requests from outer update.",
-        cause,
-      ),
+      Cause.hasInterruptsOnly(cause)
+        ? Effect.interrupt
+        : Effect.logWarning(
+            "This computer stopped taking update requests from outer update.",
+            cause,
+          ),
     ),
     Effect.provide(Layer.mergeAll(BunFileSystem.layer, BunPath.layer)),
   )
@@ -530,19 +532,44 @@ const makeComputerPairingService = Effect.gen(function* () {
         : yield* refuse("refused", denied)
     })
 
-  const mayJoin = (counterpart: ComputerKey | null) =>
+  const mayJoin = (
+    counterpart: ComputerKey | null,
+    options?: {
+      readonly mode?: "accept" | "join"
+      readonly approvalOwnerPersonId?: string
+    },
+  ) =>
     Effect.gen(function* () {
       yield* refuseManagedPairing(yield* localPersonId)
       const auth = yield* requestAuth
       if (
-        auth?.authPrincipal === "user_access_token" ||
-        auth?.authPrincipal === "admin_env"
-      )
+        (auth?.authPrincipal === "user_access_token" ||
+          auth?.authPrincipal === "admin_env") &&
+        auth.apiGrant === undefined
+      ) {
+        if (
+          options?.mode === "accept" &&
+          options.approvalOwnerPersonId !== undefined &&
+          auth.personId !== options.approvalOwnerPersonId
+        )
+          return yield* refuse(
+            "not_authorized",
+            "An approval may only be accepted for the signed-in person.",
+          )
         return yield* Effect.void
-      if ((yield* localPersonId) !== null)
+      }
+      const alreadySetUp =
+        (yield* users.getServerSettings(null)).setupCompletedAt !== null ||
+        (yield* users.listUsers()).length > 0
+      if (alreadySetUp)
         return yield* refuse(
           "not_authorized",
           "Joining a fleet needs you signed in on this computer, or a computer nobody has set up yet.",
+        )
+      if (options?.mode === "accept" && Option.isNone(namedApprover))
+        return yield* refuse(
+          "not_authorized",
+          "Accepting a pushed approval before setup is only allowed for a computer provisioned with an approver key.",
         )
       if (
         Option.isSome(namedApprover) &&
@@ -743,9 +770,22 @@ const makeComputerPairingService = Effect.gen(function* () {
     readonly request: GatewayComputerPairRequestRecord | null
     readonly recordedBy: "this_computer" | "forwarding_device"
     readonly possession: string | undefined
+    readonly offeredVoucher?: ContextMemberRecord | undefined
   }) =>
     withSqliteTransaction(
       Effect.gen(function* () {
+        if (input.offeredVoucher !== undefined)
+          yield* members.admit(input.owner, [input.offeredVoucher]).pipe(
+            Effect.mapError(
+              (cause) =>
+                new ComputerPairingError({
+                  code: "voucher_refused",
+                  message:
+                    "The voucher was not signed by one of your current computers or phones.",
+                  cause,
+                }),
+            ),
+          )
         const existing = yield* repository.getPairedComputerByPairId(
           input.pairId,
         )
@@ -1302,7 +1342,7 @@ const makeComputerPairingService = Effect.gen(function* () {
   ) =>
     Effect.gen(function* () {
       const account = yield* users.loginOfPerson(pair.personId)
-      if (account === null) return null
+      if (account === null || account.status !== "active") return null
       const identity = yield* identities.getIdentity(personRef(pair.personId))
       if (identity === null) return null
       return {
@@ -1459,8 +1499,8 @@ const makeComputerPairingService = Effect.gen(function* () {
       const self = yield* localPeer
       const announced = canonicalJson([personId, self.computerKey.keyId])
       const held = announcedRemovedHere.get(announced)
-      if (held !== undefined) return held
-      const stopped = yield* Deferred.make<void>()
+      if (held !== undefined && Deferred.isDoneUnsafe(held)) return held
+      const stopped = held ?? (yield* Deferred.make<void>())
       announcedRemovedHere.set(announced, stopped)
       yield* PubSub.publish(removedHere, {
         personId,
@@ -1506,37 +1546,8 @@ const makeComputerPairingService = Effect.gen(function* () {
         ),
       ),
     )
-  const rejoinedHere = (personId: string) =>
-    Effect.gen(function* () {
-      const self = yield* localPeer
-      const view = yield* members.view(personRef(personId)).pipe(Effect.option)
-      if (Option.isNone(view)) return false
-      const mine = view.value.standings.filter(
-        (standing) =>
-          standing.member.kind === "computer" &&
-          standing.member.computerId === self.identity.computerId,
-      )
-      return (
-        mine.some(
-          (standing) =>
-            standing.until === null &&
-            standing.key.keyId === self.computerKey.keyId,
-        ) && mine.some((standing) => standing.until !== null)
-      )
-    })
   const removedHereBy = (pair: GatewayPairedComputer) =>
     Effect.gen(function* () {
-      if (yield* rejoinedHere(pair.personId)) {
-        yield* Effect.logWarning(
-          "Another computer said this computer was removed, but the person's members hold it again under its current key after an earlier removal; that computer's list lags, so this one goes on and signs no removal of itself.",
-          {
-            code: "removed_by_lagging_peer",
-            personId: pair.personId,
-            peer: pair.peer.computerId,
-          },
-        )
-        return { removed: false, computer: null } satisfies ComputerRemoveResult
-      }
       yield* stoppedHere(pair.personId)
       const self = yield* localPeer
       const signedMembers = yield* members
@@ -1985,7 +1996,11 @@ const makeComputerPairingService = Effect.gen(function* () {
           "An approval must be signed by the approving computer's key for this computer, and be recent.",
         )
       const held = yield* heldJoin(approval.pairId)
-      if (held === null) yield* mayJoin(approval.approver.computerKey)
+      if (held === null)
+        yield* mayJoin(approval.approver.computerKey, {
+          mode: "accept",
+          approvalOwnerPersonId: approval.owner.contextIdentityId,
+        })
       else if (
         held.peer.computerId !== approval.approver.identity.computerId ||
         held.peerKey.keyId !== approval.approver.computerKey.keyId
@@ -2093,14 +2108,31 @@ const makeComputerPairingService = Effect.gen(function* () {
   const removeEveryComputer = ({ personId }: { readonly personId: string }) =>
     Effect.gen(function* () {
       const pairs = yield* repository.listActivePairedComputers({ personId })
+      const owner = personRef(personId)
       const removed: Array<PairedComputer> = []
       for (const pair of pairs) {
+        const signedMembers = yield* members
+          .remove(owner, pair.peerKey.keyId)
+          .pipe(
+            Effect.catch((cause) =>
+              cause.code === "not_a_member"
+                ? Effect.succeed<ReadonlyArray<ContextMemberRecord>>([])
+                : Effect.fail(
+                    new ComputerPairingError({
+                      code: "refused",
+                      message:
+                        "This computer could not sign the removal into your member list, so nothing was removed.",
+                      cause,
+                    }),
+                  ),
+            ),
+          )
         const revoked = yield* removeLocally({
           pair,
-          owner: personRef(personId),
+          owner: signedMembers.length > 0 ? owner : null,
           reason: "removed",
           author: "person",
-          signedMembers: [],
+          signedMembers,
         })
         removed.push(pairedComputer(revoked))
       }
@@ -2285,12 +2317,21 @@ const makeComputerPairingService = Effect.gen(function* () {
         const expiresAt = new Date(
           Date.parse(at) + COMPUTER_PAIR_REQUEST_LIFETIME_MS,
         ).toISOString()
-        const matching = (yield* repository.listActivePairedComputers()).filter(
-          (pair) =>
-            pair.peer.computerId === statement.requester.identity.computerId &&
-            pair.peerKey.keyId === statement.requester.computerKey.keyId,
-        )
-        const known = matching.length === 1 ? matching[0] : undefined
+        const activeForTarget = (targetPersonId: string) =>
+          repository
+            .listActivePairedComputers({ personId: targetPersonId })
+            .pipe(
+              Effect.map((pairs) => {
+                const matching = pairs.filter(
+                  (pair) =>
+                    pair.peer.computerId ===
+                      statement.requester.identity.computerId &&
+                    pair.peerKey.keyId ===
+                      statement.requester.computerKey.keyId,
+                )
+                return matching.length === 1 ? matching[0] : undefined
+              }),
+            )
         const created = yield* Schema.decodeUnknownEffect(
           ComputerPairRequestCreatedSchema,
         )({
@@ -2302,9 +2343,12 @@ const makeComputerPairingService = Effect.gen(function* () {
         const vouched = statement.voucher
         if (vouched !== null) {
           const voucher = vouched.voucher
+          const vouchedAccount = yield* users.loginOfPerson(
+            vouched.context.contextIdentityId,
+          )
           if (
-            (yield* users.loginOfPerson(vouched.context.contextIdentityId)) ===
-              null ||
+            vouchedAccount === null ||
+            vouchedAccount.status !== "active" ||
             voucher.member.kind !== "computer" ||
             voucher.member.computerId !==
               statement.requester.identity.computerId ||
@@ -2335,33 +2379,35 @@ const makeComputerPairingService = Effect.gen(function* () {
             )
           if (refusal !== undefined)
             return yield* refuse("voucher_refused", refusal)
-          yield* members.admit(vouched.context, [offered]).pipe(
-            Effect.mapError(
-              (cause) =>
-                new ComputerPairingError({
-                  code: "voucher_refused",
-                  message:
-                    "The voucher was not signed by one of your current computers or phones.",
-                  cause,
-                }),
-            ),
+          yield* refuseManagedPairing(vouched.context.contextIdentityId)
+          const known = yield* activeForTarget(
+            vouched.context.contextIdentityId,
           )
-        }
-        if (known !== undefined) {
-          yield* repository.upsertPairRequest({
-            id,
-            requester: statement.requester,
-            machineIdHash: statement.machineIdHash,
-            status: "approved",
-            approvedPairId: known.pairId,
-            createdAt: at,
-            updatedAt: at,
-            expiresAt,
-            resolvedAt: at,
-          })
-          return created
-        }
-        if (vouched !== null) {
+          if (known !== undefined) {
+            yield* members.admit(vouched.context, [offered]).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new ComputerPairingError({
+                    code: "voucher_refused",
+                    message:
+                      "The voucher was not signed by one of your current computers or phones.",
+                    cause,
+                  }),
+              ),
+            )
+            yield* repository.upsertPairRequest({
+              id,
+              requester: statement.requester,
+              machineIdHash: statement.machineIdHash,
+              status: "approved",
+              approvedPairId: known.pairId,
+              createdAt: at,
+              updatedAt: at,
+              expiresAt,
+              resolvedAt: at,
+            })
+            return created
+          }
           const request = yield* repository.upsertPairRequest({
             id,
             requester: statement.requester,
@@ -2383,6 +2429,7 @@ const makeComputerPairingService = Effect.gen(function* () {
             request,
             recordedBy: "this_computer",
             possession: statement.possession,
+            offeredVoucher: offered,
           })
           return created
         }
@@ -2399,6 +2446,27 @@ const makeComputerPairingService = Effect.gen(function* () {
           Effect.provideService(SqliteGatewayDatabase, database),
           Effect.provideService(FleetEd25519Verifier, verifier),
         )
+        const redeemedAccount = yield* users.loginOfPerson(redeemed.personId)
+        if (redeemedAccount === null || redeemedAccount.status !== "active")
+          return yield* refuse(
+            "not_authorized",
+            "Adding a computer requires an active person with an account on this computer.",
+          )
+        const known = yield* activeForTarget(redeemed.personId)
+        if (known !== undefined) {
+          yield* repository.upsertPairRequest({
+            id,
+            requester: statement.requester,
+            machineIdHash: statement.machineIdHash,
+            status: "approved",
+            approvedPairId: known.pairId,
+            createdAt: at,
+            updatedAt: at,
+            expiresAt,
+            resolvedAt: at,
+          })
+          return created
+        }
         const request = yield* repository.upsertPairRequest({
           id,
           requester: statement.requester,
@@ -2580,12 +2648,14 @@ const makeComputerPairingService = Effect.gen(function* () {
         const pair = yield* repository.getPairedComputerByPairId(
           statement.pairId,
         )
+        const handoverAccount = yield* users.loginOfPerson(statement.personId)
         if (
           pair === null ||
           pair.personId !== statement.personId ||
           pair.peer.computerId !== replaced.computerId ||
           pair.peerKey.keyId !== replaced.keyId ||
-          (yield* users.loginOfPerson(statement.personId)) === null ||
+          handoverAccount === null ||
+          handoverAccount.status !== "active" ||
           !(yield* verifyComputerStatement({
             verifier,
             computerKey: pair.peerKey,
@@ -2697,7 +2767,6 @@ const makeComputerPairingService = Effect.gen(function* () {
             replaced.keyId
         )
           return yield* refused("members")
-        if (!(yield* takeMembers)) return yield* refused("members")
         const addresses =
           delivery.addresses !== null &&
           (yield* verifyPeerComputerAddresses(
@@ -2716,6 +2785,17 @@ const makeComputerPairingService = Effect.gen(function* () {
         )
         const moved = yield* withSqliteTransaction(
           Effect.gen(function* () {
+            const alreadyInTx = (yield* repository.listActivePairedComputers({
+              personId: statement.personId,
+            })).find(
+              (active) =>
+                active.peer.computerId === successor.identity.computerId &&
+                active.peerKey.keyId === successor.computerKey.keyId,
+            )
+            if (alreadyInTx !== undefined) {
+              yield* takeMembers
+              return { kind: "already" as const, pairId: alreadyInTx.pairId }
+            }
             const current = yield* repository.getPairedComputerByPairId(
               pair.pairId,
             )
@@ -2724,7 +2804,8 @@ const makeComputerPairingService = Effect.gen(function* () {
               current.status !== "active" ||
               current.peerKey.keyId !== replaced.keyId
             )
-              return null
+              return { kind: "removed" as const }
+            if (!(yield* takeMembers)) return { kind: "members" as const }
             yield* revokeRow(current, at)
             const taken = yield* repository.upsertPairedComputer({
               pairId: statement.successorPairId,
@@ -2752,11 +2833,15 @@ const makeComputerPairingService = Effect.gen(function* () {
               replaced: [current],
               signedMembers: carried,
             })
-            return taken
+            return { kind: "taken" as const, pair: taken }
           }),
           database,
         )
-        if (moved === null) return yield* refused("removed")
+        if (moved.kind === "already")
+          return yield* answer("already", moved.pairId, null)
+        if (moved.kind === "members") return yield* refused("members")
+        if (moved.kind === "removed") return yield* refused("removed")
+        const movedPair = moved.pair
         yield* tellRemoved(pair).pipe(
           Effect.flatMap((told) =>
             Effect.logInfo(
@@ -2777,13 +2862,13 @@ const makeComputerPairingService = Effect.gen(function* () {
         ).pipe(
           Effect.annotateLogs({
             event: "computers.pair_handover_taken",
-            pairId: moved.pairId,
+            pairId: movedPair.pairId,
             replacedPairId: pair.pairId,
             replaced: replaced.computerId,
             successor: successor.identity.computerId,
           }),
         )
-        return yield* answer("taken", moved.pairId, null)
+        return yield* answer("taken", movedPair.pairId, null)
       }),
     removedByPeer: () =>
       Effect.gen(function* () {
@@ -2965,13 +3050,6 @@ const makeComputerPairingService = Effect.gen(function* () {
   })
   const removedByLead = (lead: GatewayPairedComputer) =>
     Effect.gen(function* () {
-      if (yield* rejoinedHere(lead.personId)) {
-        yield* Effect.logWarning(
-          "This computer's lead said the person's members removed this computer, but they hold it again under its current key after an earlier removal; the lead's list lags, so this computer goes on and asks it again later.",
-          { code: "removed_by_lagging_lead", lead: lead.peer.computerId },
-        )
-        return false
-      }
       yield* stoppedHere(lead.personId)
       if (
         yield* computerRemovedHere(database, {

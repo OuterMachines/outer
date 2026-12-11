@@ -247,7 +247,10 @@ export function activeLeadBundleAddressesForOwner(
   })
 }
 
-const SCP_SSH_REMOTE = /^([A-Za-z0-9._-]+@)?([A-Za-z0-9.-]+):([^\s]+)$/u
+const SAFE_REMOTE_NAME = /^[A-Za-z0-9_][A-Za-z0-9._-]*$/u
+const SCP_SSH_REMOTE =
+  /^([A-Za-z0-9._-]+@)?([A-Za-z0-9][A-Za-z0-9.-]*):([^\s]+)$/u
+const MAX_REMOTE_LIST_STDOUT_BYTES = 1024 * 1024
 
 export function sanitizeFolderRemoteUrl(raw: string): string | null {
   const trimmed = raw.trim()
@@ -267,7 +270,8 @@ export function sanitizeFolderRemoteUrl(raw: string): string | null {
         parsed.protocol === "http:" &&
         parsed.hostname !== "localhost" &&
         parsed.hostname !== "127.0.0.1" &&
-        parsed.hostname !== "::1"
+        parsed.hostname !== "::1" &&
+        parsed.hostname !== "[::1]"
       )
         return null
       parsed.username = ""
@@ -275,6 +279,8 @@ export function sanitizeFolderRemoteUrl(raw: string): string | null {
       return parsed.toString()
     }
     if (parsed.protocol === "ssh:") {
+      if (parsed.hostname.length === 0 || parsed.hostname.startsWith("-"))
+        return null
       parsed.password = ""
       return parsed.toString()
     }
@@ -291,7 +297,14 @@ export function sanitizeFolderRemotes(
   const byName = new Map<string, string>()
   for (const remote of remotes) {
     const name = remote.name.trim()
-    if (name.length === 0 || name === "outer" || name.startsWith("outer-"))
+    if (
+      name.length === 0 ||
+      name === "." ||
+      name === ".." ||
+      !SAFE_REMOTE_NAME.test(name) ||
+      name === "outer" ||
+      name.startsWith("outer-")
+    )
       continue
     const clean = sanitizeFolderRemoteUrl(remote.url)
     if (clean === null) continue
@@ -343,16 +356,25 @@ export function readHostedRemotesFromLocalFolder(folderPath: string) {
               environmentProjection,
               cwd: folderPath,
               stdin: "ignore",
+              stderr: "ignore",
             }),
           )
+          let totalBytes = 0
           const stdout = yield* handle.stdout.pipe(
+            Stream.takeUntil((chunk) => {
+              totalBytes += chunk.byteLength
+              return totalBytes > MAX_REMOTE_LIST_STDOUT_BYTES
+            }),
             Stream.decodeText(),
             Stream.mkString,
           )
+          if (totalBytes > MAX_REMOTE_LIST_STDOUT_BYTES)
+            return yield* Effect.fail("output_limit")
           const code = yield* handle.exitCode
           return Number(code) === 0 ? stdout : yield* Effect.fail("nonzero")
         }),
       ).pipe(
+        Effect.timeout("10 seconds"),
         Effect.provideService(
           ChildProcessSpawner.ChildProcessSpawner,
           spawner.value,

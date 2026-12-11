@@ -21,7 +21,7 @@ import {
   carryRequestEntrance,
   type GatewayHttpServerOptions,
 } from "@outer/gate/http"
-import { Effect, Option, Schema, Stream } from "effect"
+import { ByteSize, Effect, Option, Schema, Stream } from "effect"
 import { HttpBody, HttpServerRequest, HttpServerResponse } from "effect/http"
 import { jsonResponse } from "#outer/gateway/http/responses"
 
@@ -95,13 +95,20 @@ function isJson(contentType: string | undefined) {
   return contentType?.toLowerCase().includes("json") === true
 }
 
+const MAX_CONTRACT_UPGRADE_BODY_BYTES = 16 * 1024 * 1024
+
 function upgradedRequest(
   request: HttpServerRequest.HttpServerRequest,
   chain: ContractChain,
   message: string,
 ) {
   return Effect.gen(function* () {
-    const text = yield* request.text
+    const text = yield* request.text.pipe(
+      Effect.provideService(
+        HttpServerRequest.MaxBodySize,
+        ByteSize.bytes(MAX_CONTRACT_UPGRADE_BODY_BYTES),
+      ),
+    )
     const decoded = decodeJsonText(text)
     const body = Option.isSome(decoded)
       ? JSON.stringify(translateContractValue(chain, decoded.value))

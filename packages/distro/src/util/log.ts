@@ -46,7 +46,8 @@ const levelPriority = {
   ERROR: 3,
 } satisfies Record<Level, number>
 
-let level: Level = process.env.LOG_LEVEL === "debug" ? "DEBUG" : "INFO"
+let level: Level =
+  process.env.LOG_LEVEL?.trim().toLowerCase() === "debug" ? "DEBUG" : "INFO"
 const format = logFormatFromEnv(process.env.OUTER_LOG_FORMAT)
 
 function shouldLog(input: Level): boolean {

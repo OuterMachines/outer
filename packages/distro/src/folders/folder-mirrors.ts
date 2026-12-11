@@ -88,6 +88,7 @@ import {
   outerSpaceFolders,
   outerSpaceFolderVersions,
 } from "#outer/database/space-folder-schema"
+import { outerUserSpaces } from "#outer/database/space-ownership-schema"
 import { SpacePlaceAttachments } from "#outer/execution-host/space-place-attachments"
 import { ComputerServiceCalls } from "#outer/fleet/computer-services"
 import { makeKeyedPermits } from "#outer/fleet/keyed-permits"
@@ -142,6 +143,7 @@ const FORBIDDEN_SYSTEM_PREFIXES = [
   "/bin",
   "/sbin",
   "/etc",
+  "/private/etc",
   "/var",
   "/private/var",
   "/Library",
@@ -265,14 +267,32 @@ const decodeSyncStateOption = Schema.decodeUnknownOption(
 const decodeSyncState = (value: string): FolderLocalMirrorSyncState =>
   Option.getOrElse(decodeSyncStateOption(value), () => "error" as const)
 
+const SAFE_TRACKED_BRANCH = /^[A-Za-z0-9_][A-Za-z0-9._/-]*$/u
+
+function safeTrackedBranch(candidate: string | undefined): string | undefined {
+  if (candidate === undefined) return undefined
+  const trimmed = candidate.trim()
+  if (
+    trimmed.length === 0 ||
+    trimmed.length > 255 ||
+    trimmed.startsWith("-") ||
+    trimmed.includes("..") ||
+    !SAFE_TRACKED_BRANCH.test(trimmed)
+  )
+    return undefined
+  return trimmed
+}
+
 function trackedBranchOf(folder: SpaceFolder): string {
   const decoded = decodeDescriptorBranch(folder.descriptor)
   if (Option.isSome(decoded)) {
     const { folder: folderSpec, defaultBranch, defaultBookmark } = decoded.value
-    if (folderSpec?.branch) return folderSpec.branch
-    if (folderSpec?.parent) return folderSpec.parent
-    if (defaultBranch) return defaultBranch
-    if (defaultBookmark) return defaultBookmark
+    const found =
+      safeTrackedBranch(folderSpec?.branch) ??
+      safeTrackedBranch(folderSpec?.parent) ??
+      safeTrackedBranch(defaultBranch) ??
+      safeTrackedBranch(defaultBookmark)
+    if (found !== undefined) return found
   }
   return "main"
 }
@@ -423,7 +443,11 @@ export const folderMirrorsLayer = Layer.effect(
         },
       })
 
-    const runCmd = (cmd: string, args: ReadonlyArray<string>, cwd?: string) =>
+    const runCmdRaw = (
+      cmd: string,
+      args: ReadonlyArray<string>,
+      cwd?: string,
+    ) =>
       Effect.scoped(
         Effect.gen(function* () {
           const environmentProjection = yield* hostCommandEnv()
@@ -446,11 +470,14 @@ export const folderMirrorsLayer = Layer.effect(
             return yield* Effect.fail(
               new Error(stderr.trim() || `${cmd} exited with code ${code}`),
             )
-          return stdout.trim()
+          return stdout
         }),
       ).pipe(
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       )
+
+    const runCmd = (cmd: string, args: ReadonlyArray<string>, cwd?: string) =>
+      runCmdRaw(cmd, args, cwd).pipe(Effect.map((stdout) => stdout.trim()))
 
     const runCmdExit = (
       cmd: string,
@@ -529,10 +556,30 @@ export const folderMirrorsLayer = Layer.effect(
     const publishMirrorStatusToLead = (owner: LeadOwner) =>
       Effect.gen(function* () {
         if (Option.isNone(leadSigner)) return
+        const ownerPrincipalKind = owner.kind
+        const ownerPrincipalId =
+          owner.kind === "context_identity"
+            ? owner.contextIdentityId
+            : owner.collectiveContextId
         const rows = yield* database.db
-          .select()
+          .select({ mirror: outerFolderLocalMirrors })
           .from(outerFolderLocalMirrors)
+          .innerJoin(
+            outerSpaceFolders,
+            eq(outerFolderLocalMirrors.folderId, outerSpaceFolders.folderId),
+          )
+          .innerJoin(
+            outerUserSpaces,
+            eq(outerSpaceFolders.spaceId, outerUserSpaces.id),
+          )
+          .where(
+            and(
+              eq(outerUserSpaces.ownerPrincipalKind, ownerPrincipalKind),
+              eq(outerUserSpaces.ownerPrincipalId, ownerPrincipalId),
+            ),
+          )
           .all()
+          .pipe(Effect.map((joined) => joined.map((entry) => entry.mirror)))
         const key = leadComputerFolderMirrorsKey(localComputerId)
         const now = new Date(yield* Clock.currentTimeMillis).toISOString()
         const payload = {
@@ -1037,17 +1084,44 @@ export const folderMirrorsLayer = Layer.effect(
           )
         const suppressUntil = Date.now() + 2_000
         echoSuppressUntil.set(input.folderId, suppressUntil)
+        const ensureRealDir = (relDir: string) =>
+          Effect.gen(function* () {
+            let current = input.rootPath
+            for (const segment of relDir.split("/")) {
+              if (segment === "" || segment === ".") continue
+              if (segment === "..") {
+                yield* Effect.fail(
+                  mirrorError(
+                    "descriptor_invalid",
+                    `Refused unsafe mirror path ${relDir}.`,
+                  ),
+                )
+              }
+              current = path.join(current, segment)
+              const lstat = yield* Effect.try({
+                try: () => Fs.lstatSync(current),
+                catch: () => null,
+              }).pipe(Effect.orElseSucceed(() => null))
+              if (lstat !== null && !lstat.isDirectory()) {
+                yield* fileSystem
+                  .remove(current, { force: true })
+                  .pipe(Effect.ignore)
+              }
+              yield* fileSystem
+                .makeDirectory(current, { recursive: true })
+                .pipe(Effect.ignore)
+            }
+          })
         for (const dir of [...expectedDirs].toSorted()) {
-          yield* fileSystem
-            .makeDirectory(path.join(input.rootPath, dir), { recursive: true })
-            .pipe(Effect.ignore)
+          yield* ensureRealDir(dir)
         }
         for (const [rel, file] of expectedFiles) {
+          const relParent = path.dirname(rel)
+          if (relParent !== "." && relParent !== "") {
+            yield* ensureRealDir(relParent)
+          }
           const dest = path.join(input.rootPath, rel)
           const parent = path.dirname(dest)
-          yield* fileSystem
-            .makeDirectory(parent, { recursive: true })
-            .pipe(Effect.ignore)
           const tmp = path.join(
             parent,
             `.outer-sync-tmp-${crypto.randomUUID().slice(0, 8)}`,
@@ -1607,7 +1681,7 @@ export const folderMirrorsLayer = Layer.effect(
             ).pipe(Effect.ignore)
             yield* runCmd(
               "jj",
-              ["bookmark", "track", trackedBranch],
+              ["bookmark", "track", "--", trackedBranch],
               input.row.localPath,
             ).pipe(Effect.ignore)
           }
@@ -2128,10 +2202,11 @@ export const folderMirrorsLayer = Layer.effect(
                   "--ignore-working-copy",
                   "bookmark",
                   "set",
-                  trackedBranch,
                   "-r",
                   targetCommit,
                   "--allow-backwards",
+                  "--",
+                  trackedBranch,
                 ],
                 input.row.localPath,
               ).pipe(Effect.ignore)
@@ -2204,14 +2279,26 @@ export const folderMirrorsLayer = Layer.effect(
             }
 
             // On tracked branch: check overlapping uncommitted edits
-            const dirtyLines = (yield* runCmd(
+            const dirtyRaw = yield* runCmdRaw(
               "git",
-              ["status", "--porcelain"],
+              ["status", "--porcelain", "-z"],
               input.row.localPath,
-            ).pipe(Effect.orElseSucceed(() => "")))
-              .split(/\r?\n/u)
-              .map((line) => line.slice(3).trim())
-              .filter(Boolean)
+            ).pipe(Effect.orElseSucceed(() => ""))
+            const dirtyParts = dirtyRaw.split("\0")
+            const dirtyLines: Array<string> = []
+            for (let i = 0; i < dirtyParts.length; i += 1) {
+              const entry = dirtyParts[i]
+              if (entry === undefined || entry.length < 4) continue
+              const status = entry.slice(0, 2)
+              const filePath = entry.slice(3)
+              if (filePath.length > 0) dirtyLines.push(filePath)
+              if (status.includes("R") || status.includes("C")) {
+                const origPath = dirtyParts[i + 1]
+                if (origPath !== undefined && origPath.length > 0)
+                  dirtyLines.push(origPath)
+                i += 1
+              }
+            }
             const overlapping = dirtyLines.filter((file) =>
               incomingSet.has(file),
             )
@@ -3026,6 +3113,15 @@ export const folderMirrorsLayer = Layer.effect(
           // Safe merge is allowed by default for plain folders unless rejected by preflight
         }
         const now = new Date(yield* Clock.currentTimeMillis).toISOString()
+        const existingMirror = yield* database.db
+          .select({ localPath: outerFolderLocalMirrors.localPath })
+          .from(outerFolderLocalMirrors)
+          .where(eq(outerFolderLocalMirrors.folderId, input.folderId))
+          .get()
+          .pipe(Effect.orElseSucceed(() => undefined))
+        const pathChanged =
+          existingMirror !== undefined &&
+          existingMirror.localPath !== inspected.resolvedPath
         yield* database.db
           .insert(outerFolderLocalMirrors)
           .values({
@@ -3050,6 +3146,13 @@ export const folderMirrorsLayer = Layer.effect(
               localPath: inspected.resolvedPath,
               syncPolicy: "auto",
               vcsDivergencePolicy: input.vcsDivergencePolicy ?? "smart_rebase",
+              ...(pathChanged
+                ? {
+                    lastSyncedVersionId: null,
+                    lastSyncedTreeDigest: null,
+                    lastSyncedAt: null,
+                  }
+                : {}),
               syncState: "syncing",
               stateDetail: null,
               conflictPathsJson: "[]",
@@ -3609,10 +3712,42 @@ export const folderMirrorsLayer = Layer.effect(
                 input.folderId,
               ),
             )
+          let validatedPath: string
+          if (targetComputerId === localComputerId) {
+            const resolved = yield* resolveSafeCandidatePath(boundPath).pipe(
+              Effect.mapError((message) =>
+                mirrorError("descriptor_invalid", message, input.folderId),
+              ),
+            )
+            const safety = yield* checkPathSafety(resolved, input.folderId)
+            if (safety !== null)
+              return yield* Effect.fail(
+                mirrorError("descriptor_invalid", safety, input.folderId),
+              )
+            validatedPath = resolved
+          } else {
+            const normalized = path.normalize(boundPath.trim())
+            if (
+              !normalized.startsWith("/") ||
+              normalized === "/" ||
+              FORBIDDEN_SYSTEM_PREFIXES.some(
+                (prefix) =>
+                  normalized === prefix || normalized.startsWith(`${prefix}/`),
+              )
+            )
+              return yield* Effect.fail(
+                mirrorError(
+                  "descriptor_invalid",
+                  "Cannot switch Direct mode to a root or system directory.",
+                  input.folderId,
+                ),
+              )
+            validatedPath = normalized
+          }
           const updated = yield* repository.setAuthority(actor, {
             folderId: input.folderId,
             authority: input.authority,
-            source: { computerId: targetComputerId, path: boundPath },
+            source: { computerId: targetComputerId, path: validatedPath },
           })
           // Remove local mirror row on this computer (never deletes user disk files)
           yield* unbindLocal(input.folderId).pipe(Effect.ignore)

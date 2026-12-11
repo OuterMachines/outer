@@ -7,7 +7,7 @@ import {
   mergeRowBytes,
   ROW_MERGE_BYTES_MAX,
 } from "@outermachines/holo/row-merge"
-import { Effect } from "effect"
+import { Cause, Effect } from "effect"
 import type { TaskCopyCombine } from "#outer/folders/copy-on-edit/task-copy-places"
 
 const COMBINED_BYTES_MAX = Math.min(LINE_MERGE_BYTES_MAX, ROW_MERGE_BYTES_MAX)
@@ -62,10 +62,12 @@ export function combineByLine(
       }
     }).pipe(
       Effect.catchCause((cause) =>
-        Effect.logInfo(
-          "A file changed both in a place and in the Task's copy could not be combined line by line, so the Task's copy keeps its own.",
-          { path: sides.path, cause },
-        ).pipe(Effect.as(null)),
+        Cause.hasInterruptsOnly(cause)
+          ? Effect.interrupt
+          : Effect.logInfo(
+              "A file changed both in a place and in the Task's copy could not be combined line by line, so the Task's copy keeps its own.",
+              { path: sides.path, cause },
+            ).pipe(Effect.as(null)),
       ),
       Effect.withSpan("copy_on_edit.place.combine"),
     )

@@ -37,19 +37,29 @@ const replyFrame = (body: {
 
 const written = (bytes: Uint8Array) =>
   Effect.callback<void, Error>((resume) => {
-    const onError = (cause?: Error) => {
+    const cleanup = () => {
       process.stdout.off("drain", onDrain)
+      process.stdout.off("error", onError)
+      process.stdout.off("close", onClose)
+    }
+    const onError = (cause?: Error) => {
+      cleanup()
       resume(
         Effect.fail(cause ?? new Error("The place worker's output closed.")),
       )
     }
+    const onClose = () => {
+      cleanup()
+      resume(Effect.fail(new Error("The place worker's output closed.")))
+    }
     const onDrain = () => {
-      process.stdout.off("error", onError)
+      cleanup()
       resume(Effect.void)
     }
     if (process.stdout.write(bytes)) return resume(Effect.void)
     process.stdout.once("drain", onDrain)
     process.stdout.once("error", onError)
+    process.stdout.once("close", onClose)
   })
 
 const answerOf = (envelope: RunnerEnvelope) => {

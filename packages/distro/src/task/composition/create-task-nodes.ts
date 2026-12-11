@@ -1,3 +1,4 @@
+import type { TaskHandlesOverride } from "@outer/gate/contracts/handles"
 import {
   type TaskCreate,
   type TaskCreateDependency,
@@ -161,6 +162,7 @@ export function taskCreateOfNodes(
         dependsOn,
         forward: _forward,
         ports: _ports,
+        handles: _handles,
         continues: _continues,
         model: _model,
         resultsTo: _resultsTo,
@@ -222,6 +224,16 @@ export function taskPortsByKey(
       node.ports === undefined || node.ports.length === 0
         ? []
         : [[node.key, node.ports] as const],
+    ),
+  )
+}
+
+export function taskHandlesByKey(
+  input: CreateTaskInput,
+): ReadonlyMap<string, TaskHandlesOverride> {
+  return new Map(
+    (input.nodes ?? []).flatMap((node) =>
+      node.handles === undefined ? [] : [[node.key, node.handles] as const],
     ),
   )
 }

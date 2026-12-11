@@ -840,12 +840,9 @@ function makePeerDialIgnoringProbation(): Omit<PeerDialApi, "attemptToLead"> {
         const check = HttpClientRequest.get(
           peerTargetUrl(target.origin, PEER_ROUTE_CHECK_PATH),
         )
-        return answeredWithin(
-          Duration.millis(withinMillis),
-          check,
-          over(target, check),
-        ).pipe(
+        return over(target, check).pipe(
           Effect.flatMap((answer) => answer.text),
+          Effect.timeout(Duration.millis(withinMillis)),
           Effect.as(true),
           Effect.orElseSucceed(() => false),
         )
@@ -957,11 +954,15 @@ function makePeerDialIgnoringProbation(): Omit<PeerDialApi, "attemptToLead"> {
           Effect.result,
         )
         if (outcome._tag === "Success") {
-          yield* remember(pair, target)
-          yield* answered(
-            pair,
-            outcome.success.status,
-            answerReadiness(outcome.success),
+          yield* remember(pair, target).pipe(
+            Effect.andThen(
+              answered(
+                pair,
+                outcome.success.status,
+                answerReadiness(outcome.success),
+              ),
+            ),
+            Effect.uninterruptible,
           )
           return outcome.success
         }
@@ -1059,12 +1060,9 @@ function makePeerDialIgnoringProbation(): Omit<PeerDialApi, "attemptToLead"> {
           const check = HttpClientRequest.get(
             peerTargetUrl(target.origin, PEER_ROUTE_CHECK_PATH),
           )
-          return answeredWithin(
-            Duration.millis(withinMillis),
-            check,
-            over(target, check),
-          ).pipe(
+          return over(target, check).pipe(
             Effect.flatMap((answer) => answer.text),
+            Effect.timeout(Duration.millis(withinMillis)),
             Effect.as(true),
             Effect.orElseSucceed(() => false),
           )
@@ -1187,14 +1185,15 @@ function makePeerDialIgnoringProbation(): Omit<PeerDialApi, "attemptToLead"> {
               Effect.result,
             )
             if (outcome._tag === "Success") {
-              yield* remember(current, target)
-              yield* answered(current, 200, "unread")
+              yield* remember(current, target).pipe(
+                Effect.andThen(answered(current, 200, "unread")),
+                Effect.uninterruptible,
+              )
               return outcome.success
             }
             const failure = outcome.failure
             if (!(failure instanceof PeerTransportFailed)) {
-              yield* remember(current, target)
-              yield* answered(current, 200, "unread")
+              yield* remember(current, target).pipe(Effect.uninterruptible)
               return yield* Effect.fail(failure)
             }
             tried.push({
@@ -1262,30 +1261,59 @@ function makePeerDialIgnoringProbation(): Omit<PeerDialApi, "attemptToLead"> {
         if (prior.refusedSince === null && hooks !== null)
           yield* hooks.recognized(pair.pairId)
       }),
-    refusing: (computerId) =>
-      [...pairComputers].some(
-        ([pairId, peerComputerId]) =>
-          peerComputerId === computerId &&
-          standingOf(pairId).refusedSince !== null,
-      ),
-    failedSince: (computerId, at) =>
-      [...pairComputers].some(([pairId, peerComputerId]) => {
-        const standing = standingOf(pairId)
-        return (
-          peerComputerId === computerId &&
-          standing.failedAt !== null &&
-          standing.failedAt >= at &&
-          (standing.answeredAt ?? Number.NEGATIVE_INFINITY) < standing.failedAt
+    refusing: (computerId) => {
+      const latest = [...pairComputers]
+        .filter(([, peerComputerId]) => peerComputerId === computerId)
+        .map(([pairId]) => standingOf(pairId))
+        .reduce<PeerStanding | null>(
+          (best, standing) =>
+            best === null ||
+            Math.max(standing.answeredAt ?? 0, standing.failedAt ?? 0) >
+              Math.max(best.answeredAt ?? 0, best.failedAt ?? 0)
+              ? standing
+              : best,
+          null,
         )
-      }),
-    failing: (computerId) =>
-      [...pairComputers].some(([pairId, peerComputerId]) => {
-        const standing = standingOf(pairId)
-        return (
-          peerComputerId === computerId &&
-          (standing.refusedSince !== null || standing.unreachableSince !== null)
+      return latest !== null && latest.refusedSince !== null
+    },
+    failedSince: (computerId, at) => {
+      const latest = [...pairComputers]
+        .filter(([, peerComputerId]) => peerComputerId === computerId)
+        .map(([pairId]) => standingOf(pairId))
+        .reduce<PeerStanding | null>(
+          (best, standing) =>
+            best === null ||
+            Math.max(standing.answeredAt ?? 0, standing.failedAt ?? 0) >
+              Math.max(best.answeredAt ?? 0, best.failedAt ?? 0)
+              ? standing
+              : best,
+          null,
         )
-      }),
+      return (
+        latest !== null &&
+        latest.failedAt !== null &&
+        latest.failedAt >= at &&
+        (latest.answeredAt ?? Number.NEGATIVE_INFINITY) < latest.failedAt
+      )
+    },
+    failing: (computerId) => {
+      const latest = [...pairComputers]
+        .filter(([, peerComputerId]) => peerComputerId === computerId)
+        .map(([pairId]) => standingOf(pairId))
+        .reduce<PeerStanding | null>(
+          (best, standing) =>
+            best === null ||
+            Math.max(standing.answeredAt ?? 0, standing.failedAt ?? 0) >
+              Math.max(best.answeredAt ?? 0, best.failedAt ?? 0)
+              ? standing
+              : best,
+          null,
+        )
+      return (
+        latest !== null &&
+        (latest.refusedSince !== null || latest.unreachableSince !== null)
+      )
+    },
   }
 }
 

@@ -589,7 +589,11 @@ export function orderConversation<
     const ordered = stream.toSorted(readyOrder)
     for (const [index, entry] of ordered.entries()) {
       const previous = ordered[index - 1]
-      if (previous !== undefined)
+      if (
+        previous !== undefined &&
+        ((previous.revision !== null && entry.revision !== null) ||
+          previous.log.author === entry.log.author)
+      )
         needs.get(entry.entryId)?.add(previous.entryId)
     }
   }
@@ -603,24 +607,40 @@ export function orderConversation<
   const waiting = new Map(
     [...needs].map(([entryId, causes]) => [entryId, causes.size]),
   )
+  const emitted = new Set<string>()
   const ready = [...byId.values()]
     .filter((item) => waiting.get(item.entry.entryId) === 0)
     .map((item) => item.entry)
   const ordered: Array<Item> = []
-  while (ready.length > 0) {
-    ready.sort(readyOrder)
-    const next = ready.shift()
-    if (next === undefined) break
+  const emitEntry = (next: JournalEntry) => {
+    if (emitted.has(next.entryId)) return
     const item = byId.get(next.entryId)
-    if (item === undefined) continue
+    if (item === undefined) return
+    emitted.add(next.entryId)
     ordered.push(item)
     for (const dependent of dependents.get(next.entryId) ?? []) {
+      if (emitted.has(dependent)) continue
       const remaining = (waiting.get(dependent) ?? 1) - 1
       waiting.set(dependent, remaining)
       const candidate = byId.get(dependent)
-      if (remaining === 0 && candidate !== undefined)
-        ready.push(candidate.entry)
+      if (remaining <= 0 && candidate !== undefined) ready.push(candidate.entry)
     }
+  }
+  while (ordered.length < byId.size) {
+    if (ready.length === 0) {
+      let fallback: JournalEntry | undefined
+      for (const { entry } of byId.values()) {
+        if (emitted.has(entry.entryId)) continue
+        if (fallback === undefined || readyOrder(entry, fallback) < 0)
+          fallback = entry
+      }
+      if (fallback === undefined) break
+      ready.push(fallback)
+    }
+    ready.sort(readyOrder)
+    const next = ready.shift()
+    if (next === undefined) break
+    emitEntry(next)
   }
   return ordered
 }
@@ -3081,10 +3101,17 @@ export const conversationReaderLayer = Layer.effect(
       weigh: (kept) => kept.items.length * CONVERSATION_ITEM_HELD_BYTES,
     })
 
+    const keptSent = makeWeighedCache<string, KeptSentInto>({
+      entries: SENT_INTO_KEPT,
+      bytes: SENT_INTO_KEPT_BYTES,
+      weigh: (kept) => kept.value.items.length * CONVERSATION_ITEM_HELD_BYTES,
+    })
+
     onJournalSubjectForgotten((forgotten, subject) => {
       if (forgotten.db !== database.db) return
       keptContent.delete(subject)
       keptTails.deleteWhere((kept) => kept.subject === subject)
+      keptSent.clear()
     })
 
     const streamTail = (input: {
@@ -3199,19 +3226,17 @@ export const conversationReaderLayer = Layer.effect(
         return value
       })
 
-    const keptSent = makeWeighedCache<string, KeptSentInto>({
-      entries: SENT_INTO_KEPT,
-      bytes: SENT_INTO_KEPT_BYTES,
-      weigh: (kept) => kept.value.items.length * CONVERSATION_ITEM_HELD_BYTES,
-    })
-
     const keptSentInto = (input: {
       readonly place: ConversationPlace
       readonly reader: JournalHistoryReader
       readonly tasks: ReadonlyArray<string>
     }) =>
       Effect.gen(function* () {
-        if (input.reader.kind !== "person" || !(yield* keepable))
+        if (
+          input.reader.kind !== "person" ||
+          !(yield* keepable) ||
+          (yield* journalSnapshotBehind(database))
+        )
           return yield* sentInto({ ...input, after: null })
         const key = JSON.stringify([
           input.place.spaceId,

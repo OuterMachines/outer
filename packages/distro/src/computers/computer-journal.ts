@@ -25,7 +25,7 @@ import {
   followContextIdentity,
   readContextIdentity,
 } from "#outer/database/context-identity-repository"
-import { afterSqliteTransactionCommit } from "#outer/database/sqlite-transaction"
+import { tableReadFamily } from "#outer/database/table-read-cache"
 import { publishRecordsChanges } from "#outer/journal/records-admitted"
 import {
   announceFoldedComputerChanges,
@@ -226,40 +226,34 @@ const selfRemovedIn = (computers: FoldedComputers, self: string) =>
     (key) => computers.removedComputers.get(key) === self,
   )
 
-const removedHereByStore = new WeakMap<object, Map<string, boolean>>()
-
-const removedHereKept = (database: SqliteGatewayDatabaseService) => {
-  const kept = removedHereByStore.get(database.db)
-  if (kept !== undefined) return kept
-  const made = new Map<string, boolean>()
-  removedHereByStore.set(database.db, made)
-  return made
-}
+const removedHereReads = tableReadFamily<boolean>()
 
 export const computerRemovedHere = (
   database: SqliteGatewayDatabaseService,
   input: { readonly personId: string; readonly self: string },
 ) =>
-  Effect.gen(function* () {
-    const key = computerKey(input.self, input.personId)
-    const kept = removedHereKept(database).get(key)
-    if (kept !== undefined) return kept
-    const signed = yield* membersOf(database, input.personId)
-    const removed =
-      selfRemovedIn(
-        yield* foldComputers(yield* computerHistory(database, input.personId)),
-        input.self,
-      ) ||
-      (Option.isSome(signed) &&
-        currentComputerMember(signed.value, input.self) === undefined &&
-        signed.value.standings.some(
-          (standing) =>
-            standing.member.kind === "computer" &&
-            standing.member.computerId === input.self,
-        ))
-    removedHereKept(database).set(key, removed)
-    return removed
-  })
+  removedHereReads(database).read(
+    computerKey(input.self, input.personId),
+    "",
+    Effect.gen(function* () {
+      const signed = yield* membersOf(database, input.personId)
+      return (
+        selfRemovedIn(
+          yield* foldComputers(
+            yield* computerHistory(database, input.personId),
+          ),
+          input.self,
+        ) ||
+        (Option.isSome(signed) &&
+          currentComputerMember(signed.value, input.self) === undefined &&
+          signed.value.standings.some(
+            (standing) =>
+              standing.member.kind === "computer" &&
+              standing.member.computerId === input.self,
+          ))
+      )
+    }),
+  )
 
 export const computerRemovedFromPerson = (
   database: SqliteGatewayDatabaseService,
@@ -438,13 +432,6 @@ export const settlePersonAddressBook = (
       .at(-1)
     const selfAddedAt = selfNewest?.addedAt ?? ""
     const selfRemoved = selfRemovedIn(computers, self)
-    yield* afterSqliteTransactionCommit(
-      Effect.sync(() => {
-        removedHereKept(database).delete(computerKey(self, personId))
-      }),
-      database,
-      `computer-removed-here:${personId}`,
-    )
     const rows = yield* database.db
       .select()
       .from(outerPairedComputers)
@@ -452,6 +439,7 @@ export const settlePersonAddressBook = (
     const at = new Date(yield* Clock.currentTimeMillis).toISOString()
     let changed = false
     const told: Array<FoldedComputerChange> = []
+    const revokedPairIds = new Set<string>()
     for (const row of rows) {
       const removedAt = departedFrom(signed, row.peerComputerId, row.peerKeyId)
         ? (removed.get(computerKey(row.peerComputerId, row.peerKeyId)) ?? at)
@@ -466,6 +454,7 @@ export const settlePersonAddressBook = (
         .update(outerPairedComputers)
         .set({ status: "revoked", updatedAt: at, revokedAt: removedAt })
         .where(eq(outerPairedComputers.pairId, row.pairId))
+      revokedPairIds.add(row.pairId)
       changed = true
       told.push({
         type: "fleet.computer_removed",
@@ -493,7 +482,8 @@ export const settlePersonAddressBook = (
         const active = rows.find(
           (row) =>
             row.peerComputerId === peer.identity.computerId &&
-            row.status === "active",
+            row.status === "active" &&
+            !revokedPairIds.has(row.pairId),
         )
         if (
           active !== undefined &&

@@ -85,6 +85,7 @@ export const PluginRuntimeProviderKindSchema = Schema.Union([
   Schema.Literal("place"),
   Schema.Literal("transcription"),
   Schema.Literal("image"),
+  Schema.Literal("classifier"),
   Schema.Literal("passwordSource"),
   Schema.Literal("processor"),
   Schema.Literal("evidenceSearchProvider"),
@@ -211,6 +212,7 @@ const TOOL_UI_RENDERER_CACHE_KEY_PATTERN = /^[a-f0-9]{16,64}$/
 const TOOL_UI_RENDERER_KEY_PATTERN = /^[A-Za-z0-9_.:-]{1,128}$/
 const PLUGIN_PROVIDER_CAPABILITY_TYPE_VALUES = [
   "auth_handler",
+  "classifier_service",
   "command",
   "composer_source",
   "credential_provider_registry",
@@ -544,6 +546,15 @@ export const PluginProviderContributionSchema = Schema.StructWithRest(
     )
     if (invalidImageService) {
       return "Image provider capabilities must declare imageServiceId"
+    }
+    const invalidClassifierService = capabilities.find(
+      (provide) =>
+        provide.type === "classifier_service" &&
+        (typeof provide.classifierServiceId !== "string" ||
+          provide.classifierServiceId.trim().length === 0),
+    )
+    if (invalidClassifierService) {
+      return "Classifier provider capabilities must declare classifierServiceId"
     }
     const invalidPasswordSource = capabilities.find(
       (provide) =>

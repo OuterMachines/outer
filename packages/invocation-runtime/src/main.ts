@@ -18,6 +18,7 @@ import {
   makeExecutorSessionHost,
 } from "#runner-host/executor-session"
 import { makeRuntime } from "#runner-effect-runtime"
+import { disposePlaceMcpServers } from "#runner-host/place-mcp-servers"
 import { RunnerHostSessionBootstrapService } from "#runner-host/session-bootstrap"
 import { SESSION_LET_GO, sessionGoneOutput } from "#runner-host/session-gone"
 import { applyRunnerProcessTitle } from "./process-title.js"
@@ -65,33 +66,39 @@ async function pumpToolProgramHostResolutions(input: {
       )
       continue
     }
-    await withRunnerToolProgramHostResolutionBarrier(
-      session.barrier,
-      async () => {
-        const control = session.host.executionSurfaceHostControl()
-        if (control === undefined)
-          throw new Error(
-            "A Tool Program resolution arrived for a turn with no execution surface.",
-          )
-        const consumption = await Effect.runPromise(
-          control.resolvePause(next.resolution.command).pipe(
-            Effect.catch((diagnostic) =>
-              Effect.succeed({
-                status: "refused" as const,
-                resolutionId: next.resolution.command.resolutionId,
-                diagnostic,
-              }),
+    try {
+      await withRunnerToolProgramHostResolutionBarrier(
+        session.barrier,
+        async () => {
+          const control = session.host.executionSurfaceHostControl()
+          if (control === undefined)
+            throw new Error(
+              "A Tool Program resolution arrived for a turn with no execution surface.",
+            )
+          const consumption = await Effect.runPromise(
+            control.resolvePause(next.resolution.command).pipe(
+              Effect.catch((diagnostic) =>
+                Effect.succeed({
+                  status: "refused" as const,
+                  resolutionId: next.resolution.command.resolutionId,
+                  diagnostic,
+                }),
+              ),
             ),
-          ),
-        )
-        await input.transport
-          .forSession(next.sessionId)
-          .emitToolProgramHostResolutionAck({
-            resolution: next.resolution,
-            consumption,
-          })
-      },
-    )
+          )
+          await input.transport
+            .forSession(next.sessionId)
+            .emitToolProgramHostResolutionAck({
+              resolution: next.resolution,
+              consumption,
+            })
+        },
+      )
+    } catch (cause) {
+      log(
+        `A Tool Program resolution for session ${next.sessionId} failed: ${messageOf(cause)}`,
+      )
+    }
   }
 }
 
@@ -306,6 +313,7 @@ export async function main(): Promise<void> {
       [...sessions.values()].map((session) => session.dispose()),
     )
     await hosts.close()
+    await disposePlaceMcpServers()
     await disposeLocalCoreToolPlaceSessions()
     await transportServices.dispose()
   }

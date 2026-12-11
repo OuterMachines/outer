@@ -11,7 +11,17 @@ import {
   type SpaceFolderError,
   type SpaceFolderId,
 } from "@outer/gate/contracts/space-folders"
-import { Cause, Deferred, Effect, Option, PubSub, Schema, Stream } from "effect"
+import {
+  Cause,
+  Deferred,
+  Duration,
+  Effect,
+  Option,
+  PubSub,
+  Schema,
+  type Scope,
+  Stream,
+} from "effect"
 import { ComputerKeyService } from "#outer/computers/computer-key"
 import { LocalComputerIdentity } from "#outer/computers/local-computer-identity"
 import { OuterComputerPairingRepository } from "#outer/computers/pairing-repository"
@@ -33,6 +43,7 @@ export type PeerFolderCaptureServices = {
   readonly folderOnThisComputer: (
     folderId: string,
   ) => Effect.Effect<string | null, SpaceFolderError>
+  readonly background?: Scope.Scope
 }
 
 const peerCaptureInFlight = new WeakMap<
@@ -192,17 +203,20 @@ const startAskInFlight = (
     if (existing !== undefined) return existing
     const finished = Deferred.makeUnsafe<void>()
     inFlight.set(folderPath.folderId, finished)
-    yield* askComputersToCapture(
+    const ask = askComputersToCapture(
       services,
       folderPath,
       pairings,
       computerKey,
     ).pipe(
+      Effect.timeoutOption(Duration.millis(FOLDER_CAPTURE_WAIT_MILLIS)),
       Effect.catchCause((cause) =>
-        Effect.logWarning(
-          "Asking the other computers to record a folder failed.",
-          { folderId: folderPath.folderId, cause: Cause.pretty(cause) },
-        ),
+        Cause.hasInterruptsOnly(cause)
+          ? Effect.interrupt
+          : Effect.logWarning(
+              "Asking the other computers to record a folder failed.",
+              { folderId: folderPath.folderId, cause: Cause.pretty(cause) },
+            ),
       ),
       Effect.ensuring(
         Effect.suspend(() => {
@@ -210,8 +224,10 @@ const startAskInFlight = (
           return Deferred.succeed(finished, undefined)
         }),
       ),
-      Effect.forkDetach,
     )
+    yield* services.background !== undefined
+      ? Effect.forkIn(ask, services.background)
+      : Effect.forkDetach(ask)
     return finished
   })
 

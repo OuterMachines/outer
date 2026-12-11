@@ -277,6 +277,7 @@ export function WorkspaceLayout({
             surface === "canvas" && s0.canvasContent,
             compact && s0.mobileContent,
           )}
+          data-outer-find-page=""
           ref={(element) => {
             element?.style.setProperty(
               WORKSPACE_CONTENT_INSET_START_PROPERTY,

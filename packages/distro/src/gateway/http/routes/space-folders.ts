@@ -728,6 +728,7 @@ export const spaceFoldersOperations = {
             "cache-control": "private, no-store",
             "content-disposition": `${download ? "attachment" : "inline"}; filename="${safeName}"`,
             "content-length": String(content.bytes.byteLength),
+            "content-security-policy": "sandbox",
             "x-content-type-options": "nosniff",
           },
         })

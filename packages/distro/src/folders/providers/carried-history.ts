@@ -191,6 +191,15 @@ export function carriedHistoryScan<E, R>(input: {
   const kept = keptScans.get(key)
   if (kept !== undefined) return Effect.succeed(withLeftOut(kept))
   return scannedHistory(input).pipe(
+    Effect.tap((scan) =>
+      Effect.sync(() => {
+        keptScans.set(key, scan)
+        for (const [oldest] of keptScans) {
+          if (keptScans.size <= KEPT_SCANS) break
+          keptScans.delete(oldest)
+        }
+      }),
+    ),
     Effect.catch(() =>
       Effect.succeed<ScannedHistory>({
         commitCount: 0,
@@ -199,15 +208,6 @@ export function carriedHistoryScan<E, R>(input: {
         earlierOnly: null,
         touchesLeftOut: false,
         touched: [],
-      }),
-    ),
-    Effect.tap((scan) =>
-      Effect.sync(() => {
-        keptScans.set(key, scan)
-        for (const [oldest] of keptScans) {
-          if (keptScans.size <= KEPT_SCANS) break
-          keptScans.delete(oldest)
-        }
       }),
     ),
     Effect.map(withLeftOut),

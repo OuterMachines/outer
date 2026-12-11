@@ -76,6 +76,7 @@ export const credentialChain = <A extends ChainLink>(input: {
   readonly entries: ReadonlyArray<A>
   readonly generationOf: (entry: A) => number
   readonly follows: (entry: A, previous: A) => boolean
+  readonly eligible?: (entry: A) => boolean
 }): ReadonlyArray<A> => {
   const byFactId = new Map(input.entries.map((entry) => [entry.factId, entry]))
   const previousOf = (entry: A) =>
@@ -114,7 +115,11 @@ export const credentialChain = <A extends ChainLink>(input: {
     compareCanonicalText(left.factId, right.factId)
   let head: A | undefined
   for (const entry of input.entries)
-    if (rootedAt(entry) && (head === undefined || preferred(entry, head) < 0))
+    if (
+      rootedAt(entry) &&
+      (input.eligible === undefined || input.eligible(entry)) &&
+      (head === undefined || preferred(entry, head) < 0)
+    )
       head = entry
   const chain: Array<A> = []
   while (head !== undefined) {
@@ -268,7 +273,12 @@ const makeFleetSpaceCredentialRecipientKey = Effect.gen(function* () {
     live: ReadonlyMap<string, string>,
     at: string,
   ) => {
-    const head = chainOf(held.filter((entry) => ofLiveKey(entry, live))).at(-1)
+    const head = credentialChain({
+      entries: held,
+      generationOf: (key) => key.record.generation,
+      follows: () => true,
+      eligible: (entry) => ofLiveKey(entry, live),
+    }).at(-1)
     return head !== undefined && usable(head, at) ? head : undefined
   }
 
@@ -343,18 +353,20 @@ const makeFleetSpaceCredentialRecipientKey = Effect.gen(function* () {
               credentialStage("recipient_key_material"),
             )
             const prior = yield* current(owner, computer.computerId)
-            if (
-              prior !== null &&
-              usable(prior, at) &&
-              prior.record.fingerprint === material.fingerprint &&
-              at < midpoint(prior.record.issuedAt, prior.record.expiresAt)
-            )
-              return recipientRefOf(prior)
             const signing = yield* credentialSigningKey.pipe(
               Effect.provideService(ComputerKeyService, computerKey),
               Effect.provideService(FleetEd25519Verifier, verifier),
               credentialStage("recipient_signing_key"),
             )
+            if (
+              prior !== null &&
+              usable(prior, at) &&
+              prior.record.fingerprint === material.fingerprint &&
+              prior.record.certificateFingerprint === signing.fingerprint &&
+              prior.record.certificateFrontierId === signing.keyId &&
+              at < midpoint(prior.record.issuedAt, prior.record.expiresAt)
+            )
+              return recipientRefOf(prior)
             const record = yield* Schema.decodeUnknownEffect(
               FleetCredentialRecipientSchema,
             )({

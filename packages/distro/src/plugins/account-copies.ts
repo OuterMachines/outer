@@ -156,24 +156,37 @@ export function removeAccountHere(input: {
 }) {
   return Effect.gen(function* () {
     const database = yield* SqliteGatewayDatabase
-    const held = yield* database.db
-      .select()
-      .from(outerPluginAccounts)
-      .where(
-        and(
-          eq(outerPluginAccounts.personId, input.personId),
-          eq(outerPluginAccounts.accountId, input.accountId),
-        ),
-      )
-      .get()
-      .pipe(Effect.orDie)
-    if (held !== undefined && held.version > input.version)
-      return { removed: false, moved: false }
-    yield* withSqliteTransaction(
+    const outcome = yield* withSqliteTransaction(
       Effect.gen(function* () {
+        const existing = yield* database.db
+          .select()
+          .from(outerPluginAccounts)
+          .where(eq(outerPluginAccounts.accountId, input.accountId))
+          .get()
+          .pipe(Effect.orDie)
+        if (existing !== undefined && existing.personId !== input.personId)
+          return { held: undefined, allowed: false }
+        const existingRemoval = yield* database.db
+          .select()
+          .from(outerPluginAccountRemovals)
+          .where(eq(outerPluginAccountRemovals.accountId, input.accountId))
+          .get()
+          .pipe(Effect.orDie)
+        if (
+          existingRemoval !== undefined &&
+          existingRemoval.personId !== input.personId
+        )
+          return { held: undefined, allowed: false }
+        if (existing !== undefined && existing.version > input.version)
+          return { held: undefined, allowed: false }
         yield* database.db
           .delete(outerPluginAccounts)
-          .where(eq(outerPluginAccounts.accountId, input.accountId))
+          .where(
+            and(
+              eq(outerPluginAccounts.accountId, input.accountId),
+              eq(outerPluginAccounts.personId, input.personId),
+            ),
+          )
           .run()
           .pipe(Effect.orDie)
         yield* database.db
@@ -190,10 +203,14 @@ export function removeAccountHere(input: {
           })
           .run()
           .pipe(Effect.orDie)
+        return { held: existing, allowed: true }
       }),
       database,
     )
-    if (held?.custody === "computer") yield* forgetOnComputer(held.secretName)
+    if (!outcome.allowed) return { removed: false, moved: false }
+    const held = outcome.held
+    if (held?.custody === "computer" || held?.custody === "lent")
+      yield* forgetOnComputer(held.secretName)
     forgetLentAccess(input.accountId)
     if (held !== undefined) yield* noteAccountChanged(database, held.pluginId)
     return {
@@ -274,17 +291,15 @@ export function installAccountHere(input: {
     const account = input.account
     const accountId = account.accountId
     const version = account.version
-    const held = yield* database.db
+    const existingById = yield* database.db
       .select()
       .from(outerPluginAccounts)
-      .where(
-        and(
-          eq(outerPluginAccounts.personId, input.personId),
-          eq(outerPluginAccounts.accountId, accountId),
-        ),
-      )
+      .where(eq(outerPluginAccounts.accountId, accountId))
       .get()
       .pipe(Effect.orDie)
+    if (existingById !== undefined && existingById.personId !== input.personId)
+      return { installed: false, moved: false }
+    const held = existingById
     if (held !== undefined && held.version > version)
       return { installed: false, moved: false }
     const secretMissing =
@@ -393,8 +408,19 @@ export function installAccountHere(input: {
       personId: input.personId,
       replaced: replacedTwin,
     })
-    yield* withSqliteTransaction(
+    const committed = yield* withSqliteTransaction(
       Effect.gen(function* () {
+        const currentById = yield* database.db
+          .select({ personId: outerPluginAccounts.personId })
+          .from(outerPluginAccounts)
+          .where(eq(outerPluginAccounts.accountId, accountId))
+          .get()
+          .pipe(Effect.orDie)
+        if (
+          currentById !== undefined &&
+          currentById.personId !== input.personId
+        )
+          return false
         if (twin !== undefined) yield* dropPluginAccountRow(twin)
         if (isDefault)
           yield* database.db
@@ -420,12 +446,19 @@ export function installAccountHere(input: {
           .pipe(Effect.orDie)
         yield* database.db
           .delete(outerPluginAccountRemovals)
-          .where(eq(outerPluginAccountRemovals.accountId, accountId))
+          .where(
+            and(
+              eq(outerPluginAccountRemovals.accountId, accountId),
+              eq(outerPluginAccountRemovals.personId, input.personId),
+            ),
+          )
           .run()
           .pipe(Effect.orDie)
+        return true
       }),
       database,
     )
+    if (!committed) return { installed: false, moved: false }
     yield* followReplacedAccounts({
       personId: input.personId,
       replaced: replacedTwin,

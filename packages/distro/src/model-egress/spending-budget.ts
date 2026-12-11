@@ -29,29 +29,21 @@ export const modelSpendingBudget = Effect.gen(function* () {
   const database = yield* SqliteGatewayDatabase
   const ledger = yield* UserBudgetLedgerService
   const policies = yield* UserBudgetPolicyService
-  const limits = new Map<string, number | null>()
   const limitOf = (personId: string) =>
-    policies
-      .resolveLimit({
-        personId,
-        meter: USER_DAILY_USD_MICROS_METER,
-      })
-      .pipe(
-        Effect.tap((limit) => Effect.sync(() => limits.set(personId, limit))),
-      )
+    policies.resolveLimit({
+      personId,
+      meter: USER_DAILY_USD_MICROS_METER,
+    })
   const budget: ModelSpendingBudget = {
     usedUp: (personId) =>
       Effect.gen(function* () {
-        const known = limits.get(personId)
-        const limit = known === undefined ? yield* limitOf(personId) : known
+        const limit = yield* limitOf(personId)
         if (limit === null) return null
         const used = yield* ledger.used({
           personId,
           meter: USER_DAILY_USD_MICROS_METER,
         })
-        if (used < limit) return null
-        const current = known === undefined ? limit : yield* limitOf(personId)
-        return current !== null && used >= current ? current : null
+        return used >= limit ? limit : null
       }),
     spend: (input) =>
       Effect.gen(function* () {

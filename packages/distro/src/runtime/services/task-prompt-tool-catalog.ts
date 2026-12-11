@@ -15,6 +15,7 @@ import { heldElsewhereOf } from "#outer/conversation/held-elsewhere"
 import { resolveSpaceOwner } from "#outer/spaces/task-space-access"
 import { runnerReadOnlyCommand } from "#outer/task/invocation/runtime/place-runner-service"
 import { personRef } from "@outer/gate/contracts/context-identity"
+import { OwnerPrincipalRefSchema } from "@outer/gate/contracts/owner-principal"
 import type { TaskView } from "@outer/gate/contracts/task"
 import { SpaceRulesStore, type SpaceRulesApi } from "#outer/spaces/space-rules"
 import type { SpaceRules } from "@outer/gate/contracts/space-rules"
@@ -84,6 +85,7 @@ import { awayHolderOf } from "#outer/fleet/away-holder"
 import { ComputerAvailability } from "#outer/fleet/computer-availability"
 import { OuterComputerPairingRepository } from "#outer/computers/pairing-repository"
 import { TaskPlaceRuntime } from "#outer/place/runtime"
+import { HandleService } from "#outer/handles/service"
 import {
   TaskPromptToolCatalogInputSchema,
   TaskPromptToolCatalogResultSchema,
@@ -134,10 +136,7 @@ function textFromContentItems(
 
 const TaskQueryCallableOwnerBindingSchema = Schema.NullOr(
   Schema.Struct({
-    ownerPrincipal: Schema.Struct({
-      kind: Schema.Literal("context_identity"),
-      contextIdentityId: Schema.String,
-    }),
+    ownerPrincipal: OwnerPrincipalRefSchema,
   }),
 )
 
@@ -450,6 +449,7 @@ export const taskPromptToolCatalogRuntimeLayer = Layer.effect(
     const localComputer = yield* Effect.serviceOption(LocalComputerIdentity)
     const receiveSockets = yield* Effect.serviceOption(ChannelReceiveSockets)
     const placeRuntime = yield* Effect.serviceOption(TaskPlaceRuntime)
+    const handles = yield* Effect.serviceOption(HandleService)
     const reviewerSessions = yield* Effect.serviceOption(ReviewerSessions)
     const mcpCallServices = yield* Effect.context<McpToolCallServices>()
     const awayContext = yield* Effect.context<
@@ -612,6 +612,9 @@ export const taskPromptToolCatalogRuntimeLayer = Layer.effect(
                   Effect.provide(awayContext),
                   Effect.orElseSucceed(() => Option.none()),
                 ),
+              handles: Option.isSome(handles)
+                ? handles.value.listTaskHandles
+                : undefined,
               taskQueries: taskQueryCallablePort(
                 taskQueries.value,
                 sqliteDatabase.value,
@@ -678,68 +681,63 @@ export const taskPromptToolCatalogRuntimeLayer = Layer.effect(
               },
               evidence: taskEvidenceOf(sqliteDatabase.value),
               folders: folderRepository.value,
-              ...(Option.isSome(sqliteDatabase)
-                ? {
-                    privateRootHidden: (input) =>
-                      withContextIdentities(
-                        privateRootHiddenFrom(input).pipe(
-                          Effect.provideService(
-                            SqliteGatewayDatabase,
-                            sqliteDatabase.value,
-                          ),
-                        ),
-                      ).pipe(
-                        Effect.mapError(
-                          (cause) =>
-                            new Error(
-                              "Whether the task is private to another member could not be read.",
-                              { cause },
-                            ),
-                        ),
+              privateRootHidden: (input) =>
+                withContextIdentities(
+                  privateRootHiddenFrom(input).pipe(
+                    Effect.provideService(
+                      SqliteGatewayDatabase,
+                      sqliteDatabase.value,
+                    ),
+                  ),
+                ).pipe(
+                  Effect.mapError(
+                    (cause) =>
+                      new Error(
+                        "Whether the task is private to another member could not be read.",
+                        { cause },
                       ),
-                    results: {
-                      read: ({ task, dependency, value }) =>
-                        readDependencyResult({
-                          task,
-                          dependency,
-                          ...(value === undefined ? {} : { value }),
-                        }).pipe(
-                          Effect.provideService(
-                            SqliteGatewayDatabase,
-                            sqliteDatabase.value,
-                          ),
-                          Effect.mapError(
-                            (cause) =>
-                              new Error(
-                                "The dependency result could not be read.",
-                                { cause },
-                              ),
-                          ),
+                  ),
+                ),
+              results: {
+                read: ({ task, dependency, value }) =>
+                  readDependencyResult(
+                    value === undefined
+                      ? { task, dependency }
+                      : { task, dependency, value },
+                  ).pipe(
+                    Effect.provideService(
+                      SqliteGatewayDatabase,
+                      sqliteDatabase.value,
+                    ),
+                    Effect.mapError(
+                      (cause) =>
+                        new Error("The dependency result could not be read.", {
+                          cause,
+                        }),
+                    ),
+                  ),
+                handedIn: ({ taskId, releaseRef }) =>
+                  Effect.gen(function* () {
+                    const task = yield* taskQueries.value.getTask(taskId)
+                    if (Option.isNone(task)) return Option.none()
+                    return yield* handedInDependency({
+                      task: task.value,
+                      releaseRef,
+                    })
+                  }).pipe(
+                    Effect.provideService(
+                      SqliteGatewayDatabase,
+                      sqliteDatabase.value,
+                    ),
+                    Effect.mapError(
+                      (cause) =>
+                        new Error(
+                          "The dependency result handed to this Attempt could not be found.",
+                          { cause },
                         ),
-                      handedIn: ({ taskId, releaseRef }) =>
-                        Effect.gen(function* () {
-                          const task = yield* taskQueries.value.getTask(taskId)
-                          if (Option.isNone(task)) return Option.none()
-                          return yield* handedInDependency({
-                            task: task.value,
-                            releaseRef,
-                          })
-                        }).pipe(
-                          Effect.provideService(
-                            SqliteGatewayDatabase,
-                            sqliteDatabase.value,
-                          ),
-                          Effect.mapError(
-                            (cause) =>
-                              new Error(
-                                "The dependency result handed to this Attempt could not be found.",
-                                { cause },
-                              ),
-                          ),
-                        ),
-                    },
-                  }
-                : {}),
+                    ),
+                  ),
+              },
             }),
           })
         }

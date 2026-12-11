@@ -17,6 +17,10 @@ import {
 } from "#components/markdown/markdown-embeds"
 import { splitMarkdownBlocks } from "#internal/markdown-blocks"
 import {
+  isMediaImageDecoded,
+  rememberDecodedMediaImage,
+} from "#internal/media-preload-cache"
+import {
   Marked,
   type MarkedToken,
   type Token,
@@ -29,7 +33,9 @@ import {
   isValidElement,
   memo,
   type ReactNode,
+  useCallback,
   useContext,
+  useState,
 } from "react"
 
 export type {
@@ -186,14 +192,46 @@ const MarkdownImage = ({
   const source = resolved ?? href
   const allowed =
     resolved !== undefined ? isSafeMedia(source) : isSafeImage(source)
+  const [loaded, setLoaded] = useState(() => isMediaImageDecoded(source))
+  const bindImage = useCallback(
+    (element: HTMLImageElement | null) => {
+      if (
+        element !== null &&
+        !loaded &&
+        element.complete &&
+        element.naturalWidth > 0
+      ) {
+        rememberDecodedMediaImage(
+          source,
+          element.naturalWidth,
+          element.naturalHeight,
+        )
+        setLoaded(true)
+      }
+    },
+    [loaded, source],
+  )
   return allowed ? (
-    <img
-      {...stylex.props(s0.image)}
-      src={source}
-      alt={text}
-      title={title ?? undefined}
-      loading="lazy"
-    />
+    <span {...stylex.props(s0.imageFrame)}>
+      <img
+        ref={bindImage}
+        {...stylex.props(s0.image, !loaded && s0.imageLoading)}
+        src={source}
+        alt={text}
+        title={title ?? undefined}
+        decoding="async"
+        onLoad={(event) => {
+          const element = event.currentTarget
+          rememberDecodedMediaImage(
+            source,
+            element.naturalWidth,
+            element.naturalHeight,
+          )
+          if (!loaded) setLoaded(true)
+        }}
+        onError={() => setLoaded(true)}
+      />
+    </span>
   ) : (
     text
   )
@@ -257,6 +295,8 @@ const MarkdownCompareBlock = ({
         alt: embed.alt ?? (item.text || parsedLabel.badge),
         badge: embed.badge ?? parsedLabel.badge,
         caption: parsedLabel.caption,
+        width: embed.width,
+        height: embed.height,
         onOpen: embed.onOpen,
       })
       continue
@@ -853,12 +893,291 @@ export const extractMarkdownEmbedHrefs = (
 export const hasMarkdownRichEmbeds = (source: string): boolean =>
   extractMarkdownEmbedHrefs(source).size > 0
 
+const escapeHtmlText = (value: string): string =>
+  value.includes("&") || value.includes("<") || value.includes(">")
+    ? value
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;")
+    : value
+
+const escapeHtmlAttribute = (value: string): string =>
+  value.includes("&") || value.includes('"') || value.includes("<")
+    ? value
+        .replaceAll("&", "&amp;")
+        .replaceAll('"', "&quot;")
+        .replaceAll("<", "&lt;")
+    : value
+
+const classAttribute = (className: string | undefined): string =>
+  className === undefined || className.length === 0
+    ? ""
+    : ` class="${escapeHtmlAttribute(className)}"`
+
+const hasFilePathMatch = (text: string): boolean => {
+  FILE_PATH_IN_TEXT.lastIndex = 0
+  return FILE_PATH_IN_TEXT.test(text)
+}
+
+interface StaticHtmlMode {
+  readonly hasAppLinkResolver: boolean
+  readonly hasFilePathResolver: boolean
+}
+
+const isStaticInlineToken = (token: Token, mode: StaticHtmlMode): boolean => {
+  if (!isMarkedToken(token)) return true
+  switch (token.type) {
+    case "text":
+      if (token.tokens !== undefined)
+        return token.tokens.every((child) => isStaticInlineToken(child, mode))
+      if (token.text.includes(REDACTED_SECRET)) return false
+      if (mode.hasFilePathResolver && hasFilePathMatch(token.text)) return false
+      return true
+    case "escape":
+    case "br":
+    case "html":
+    case "checkbox":
+      return true
+    case "strong":
+    case "em":
+    case "del":
+      return token.tokens.every((child) => isStaticInlineToken(child, mode))
+    case "link":
+      if (mode.hasAppLinkResolver) return false
+      if (mode.hasFilePathResolver && filePathOfHref(token.href) !== undefined)
+        return false
+      return token.tokens.every((child) => isStaticInlineToken(child, mode))
+    case "codespan":
+    case "image":
+      return false
+    default:
+      return true
+  }
+}
+
+const isStaticBlockToken = (token: Token, mode: StaticHtmlMode): boolean => {
+  if (isCompareBlockToken(token)) return false
+  if (!isMarkedToken(token)) return true
+  switch (token.type) {
+    case "space":
+    case "def":
+    case "hr":
+    case "html":
+      return true
+    case "paragraph":
+      if (standaloneImageToken(token.tokens) !== undefined) return false
+      return token.tokens.every((child) => isStaticInlineToken(child, mode))
+    case "text":
+      return isStaticInlineToken(token, mode)
+    case "heading":
+      return token.tokens.every((child) => isStaticInlineToken(child, mode))
+    case "blockquote":
+      return token.tokens.every((child) => isStaticBlockToken(child, mode))
+    case "list":
+      return token.items.every((item) =>
+        item.tokens.every((child) => isStaticBlockToken(child, mode)),
+      )
+    case "list_item":
+      return token.tokens.every((child) => isStaticBlockToken(child, mode))
+    case "table":
+      return (
+        token.header.every((cell) =>
+          cell.tokens.every((child) => isStaticInlineToken(child, mode)),
+        ) &&
+        token.rows.every((row) =>
+          row.every((cell) =>
+            cell.tokens.every((child) => isStaticInlineToken(child, mode)),
+          ),
+        )
+      )
+    case "code":
+      return false
+    default:
+      return isStaticInlineToken(token, mode)
+  }
+}
+
+const serializeInlineTokens = (tokens: ReadonlyArray<Token>): string => {
+  let html = ""
+  for (const token of tokens) html += serializeInlineToken(token)
+  return html
+}
+
+const serializeInlineToken = (token: Token): string => {
+  if (!isMarkedToken(token)) return escapeHtmlText(token.raw)
+  switch (token.type) {
+    case "text":
+      return token.tokens === undefined
+        ? escapeHtmlText(token.text)
+        : serializeInlineTokens(token.tokens)
+    case "escape":
+      return escapeHtmlText(token.text)
+    case "strong":
+      return `<strong${classAttribute(stylex.props(s0.strong).className)}>${serializeInlineTokens(token.tokens)}</strong>`
+    case "em":
+      return `<em${classAttribute(stylex.props(s0.emphasis).className)}>${serializeInlineTokens(token.tokens)}</em>`
+    case "del":
+      return `<del${classAttribute(stylex.props(s0.deleted).className)}>${serializeInlineTokens(token.tokens)}</del>`
+    case "br":
+      return "<br />"
+    case "link": {
+      const inner = serializeInlineTokens(token.tokens)
+      if (!isSafeLink(token.href)) return inner
+      const titleAttr =
+        token.title === null || token.title === undefined
+          ? ""
+          : ` title="${escapeHtmlAttribute(token.title)}"`
+      return `<a${classAttribute(stylex.props(s0.link).className)} href="${escapeHtmlAttribute(token.href)}"${titleAttr} target="_blank" rel="noopener noreferrer">${inner}</a>`
+    }
+    case "html":
+      return escapeHtmlText(token.raw)
+    case "checkbox":
+      return ""
+    default:
+      return escapeHtmlText(token.raw)
+  }
+}
+
+const serializeListItem = (item: Tokens.ListItem): string => {
+  const inlineOnly = item.tokens.every(
+    (token) => token.type === "text" || token.type === "paragraph",
+  )
+  const content = inlineOnly
+    ? serializeInlineTokens(item.tokens.flatMap(inlineTokensOf))
+    : `<div${classAttribute(stylex.props(s0.itemBlocks).className)}>${serializeBlockTokens(item.tokens)}</div>`
+  if (item.task) {
+    const checked = item.checked === true
+    const checkedAttr = checked ? " checked" : ""
+    const ariaLabel = checked ? "Completed" : "Not completed"
+    return `<li${classAttribute(stylex.props(s0.listItem, s0.taskItem).className)}><input${classAttribute(stylex.props(s0.checkbox).className)} type="checkbox"${checkedAttr} disabled readonly aria-label="${ariaLabel}" /><span>${content}</span></li>`
+  }
+  return `<li${classAttribute(stylex.props(s0.listItem).className)}>${content}</li>`
+}
+
+const serializeBlockTokens = (tokens: ReadonlyArray<Token>): string => {
+  let html = ""
+  for (const token of tokens) html += serializeBlockToken(token)
+  return html
+}
+
+const serializeBlockToken = (token: Token): string => {
+  if (!isMarkedToken(token)) return escapeHtmlText(token.raw)
+  switch (token.type) {
+    case "space":
+    case "def":
+      return ""
+    case "paragraph":
+      return `<p${classAttribute(stylex.props(s0.paragraph).className)}>${serializeInlineTokens(token.tokens)}</p>`
+    case "text":
+      return `<p${classAttribute(stylex.props(s0.paragraph).className)}>${
+        token.tokens === undefined
+          ? escapeHtmlText(token.text)
+          : serializeInlineTokens(token.tokens)
+      }</p>`
+    case "heading": {
+      const tag = token.depth <= 1 ? "h1" : token.depth === 2 ? "h2" : "h3"
+      return `<${tag}${classAttribute(stylex.props(s0.heading, headingStyle(token.depth)).className)}>${serializeInlineTokens(token.tokens)}</${tag}>`
+    }
+    case "blockquote":
+      return `<blockquote${classAttribute(stylex.props(s0.blockquote).className)}>${serializeBlockTokens(token.tokens)}</blockquote>`
+    case "list": {
+      const task = token.items.some((item) => item.task)
+      let itemsHtml = ""
+      for (const item of token.items) itemsHtml += serializeListItem(item)
+      if (token.ordered) {
+        const startAttr = Number.isInteger(token.start)
+          ? ` start="${token.start}"`
+          : ""
+        return `<ol${classAttribute(stylex.props(s0.list, s0.orderedList, task && s0.taskList).className)}${startAttr}>${itemsHtml}</ol>`
+      }
+      return `<ul${classAttribute(stylex.props(s0.list, s0.unorderedList, task && s0.taskList).className)}>${itemsHtml}</ul>`
+    }
+    case "list_item":
+      return serializeListItem(token)
+    case "hr":
+      return `<hr${classAttribute(stylex.props(s0.rule).className)} />`
+    case "table": {
+      let headerHtml = ""
+      for (const cell of token.header) {
+        headerHtml += `<th${classAttribute(stylex.props(s0.cell, s0.headerCell, alignment(cell.align)).className)} scope="col">${serializeInlineTokens(cell.tokens)}</th>`
+      }
+      let bodyHtml = ""
+      for (const row of token.rows) {
+        let cellsHtml = ""
+        for (const cell of row) {
+          cellsHtml += `<td${classAttribute(stylex.props(s0.cell, alignment(cell.align)).className)}>${serializeInlineTokens(cell.tokens)}</td>`
+        }
+        bodyHtml += `<tr>${cellsHtml}</tr>`
+      }
+      return `<div${classAttribute(stylex.props(s0.tableWrap).className)}><table${classAttribute(stylex.props(s0.table).className)}><thead><tr>${headerHtml}</tr></thead><tbody>${bodyHtml}</tbody></table></div>`
+    }
+    case "html":
+      return `<p${classAttribute(stylex.props(s0.paragraph).className)}>${escapeHtmlText(token.raw)}</p>`
+    default:
+      return serializeInlineToken(token)
+  }
+}
+
+const MAX_STATIC_HTML_CACHE_CHARS = 500_000
+const STATIC_HTML_ENTRY_OVERHEAD = 160
+const staticBlockHtmlCache = new Map<string, string | null>()
+let staticBlockHtmlCachedChars = 0
+
+const staticBlockHtmlOf = (
+  source: string,
+  tokens: ReadonlyArray<Token>,
+  mode: StaticHtmlMode,
+): string | null => {
+  const modeKey = `${mode.hasAppLinkResolver ? 1 : 0}${mode.hasFilePathResolver ? 1 : 0}`
+  const cacheKey = `${modeKey}\u0000${source}`
+  const cached = staticBlockHtmlCache.get(cacheKey)
+  if (cached !== undefined) {
+    staticBlockHtmlCache.delete(cacheKey)
+    staticBlockHtmlCache.set(cacheKey, cached)
+    return cached
+  }
+  const html = tokens.every((token) => isStaticBlockToken(token, mode))
+    ? serializeBlockTokens(tokens)
+    : null
+  const cost =
+    cacheKey.length + (html?.length ?? 0) + STATIC_HTML_ENTRY_OVERHEAD
+  if (cost <= MAX_STATIC_HTML_CACHE_CHARS / 4) {
+    staticBlockHtmlCache.set(cacheKey, html)
+    staticBlockHtmlCachedChars += cost
+    for (const [oldestKey, oldestValue] of staticBlockHtmlCache) {
+      if (staticBlockHtmlCachedChars <= MAX_STATIC_HTML_CACHE_CHARS) break
+      staticBlockHtmlCache.delete(oldestKey)
+      staticBlockHtmlCachedChars -=
+        oldestKey.length +
+        (oldestValue?.length ?? 0) +
+        STATIC_HTML_ENTRY_OVERHEAD
+    }
+  }
+  return html
+}
+
 const MarkdownBlock = memo(function MarkdownBlock({
   source,
 }: {
   readonly source: string
 }) {
-  return <>{renderBlocks(lexMarkdownCached(source))}</>
+  const hasAppLinkResolver =
+    useContext(MarkdownAppLinkResolverContext) !== undefined
+  const hasFilePathResolver = useContext(MarkdownFilePathContext) !== undefined
+  const tokens = lexMarkdownCached(source)
+  const staticHtml = staticBlockHtmlOf(source, tokens, {
+    hasAppLinkResolver,
+    hasFilePathResolver,
+  })
+  if (staticHtml !== null) {
+    return (
+      <div
+        {...stylex.props(s0.staticBlock)}
+        dangerouslySetInnerHTML={{ __html: staticHtml }}
+      />
+    )
+  }
+  return <>{renderBlocks(tokens)}</>
 })
 
 export const markdownPlainText = (source: string): string =>

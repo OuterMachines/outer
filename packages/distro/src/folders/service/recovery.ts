@@ -93,111 +93,118 @@ export function makeFolderRuntimeRecovery(scope: FolderRuntimeFetchScope) {
     }) =>
       contentGate.writing(
         Effect.gen(function* () {
-          yield* repository.markSettlementItemsFinalizing(
-            pending.operation.operationId,
-          )
-          const finalizedItems = yield* Effect.forEach(
-            pending.items,
-            (item) => {
-              if (item.status === "finalized" || item.preparationId === null) {
-                return Effect.succeed(
-                  decodeFolderCommitOperationItem({
-                    ...item,
-                    status: "finalized",
-                    finalReviewRef:
-                      item.finalReviewRef ?? item.changeSet.reviewRef,
-                    updatedAt: new Date().toISOString(),
-                  }),
-                )
-              }
-              const preparationId = item.preparationId
-              return repository
-                .getTaskRegisteredFolder(
-                  item.settlementReceipt.actor,
-                  pending.operation.taskRef.taskId,
-                  item.folderId,
-                )
-                .pipe(
-                  Effect.flatMap((folder) =>
-                    settlementCheckpoint({
-                      point: "before_provider_finalize",
-                      operationId: pending.operation.operationId,
-                      taskId: pending.operation.taskRef.taskId,
-                      folderId: folder.folderId,
-                    }).pipe(
-                      Effect.andThen(
-                        pending.operation.status === "cas_committed"
-                          ? callProvider({
-                              kindId: folder.kindId,
-                              spaceId: folder.spaceId,
-                              operation: "finalizeSettlement",
-                              payload: {
-                                context: providerContext(folder),
-                                operationId: pending.operation.operationId,
-                                taskRef: pending.operation.taskRef,
-                                preparationId,
-                                versionId: item.preparedVersion.ref.versionId,
-                                providerRef:
-                                  item.preparedVersion.ref.providerRef,
-                                reviewRef: item.changeSet.reviewRef,
-                                custody: mountGrant(
-                                  custodyPath(folder),
-                                  "read_write",
-                                ),
-                              },
-                            })
-                          : callProvider({
-                              kindId: folder.kindId,
-                              spaceId: folder.spaceId,
-                              operation: "recoverSettlement",
-                              payload: {
-                                context: providerContext(folder),
-                                operationId: pending.operation.operationId,
-                                taskRef: pending.operation.taskRef,
-                                preparationId,
-                                versionId: item.preparedVersion.ref.versionId,
-                                reviewRef: item.changeSet.reviewRef,
-                                custody: mountGrant(
-                                  custodyPath(folder),
-                                  "read_write",
-                                ),
-                              },
-                            }),
-                      ),
-                      Effect.filterOrFail(
-                        (response) =>
-                          response.finalized &&
-                          response.reviewRef === item.changeSet.reviewRef,
-                        () =>
-                          runtimeError(
-                            "provider_finalization_required",
-                            "Folder settlement recovery did not attest the exact prepared review ref.",
-                            folder.folderId,
-                          ),
-                      ),
-                      Effect.flatMap((response) =>
-                        withChangesRead(folder, item).pipe(
-                          Effect.map((changeSet) =>
-                            decodeFolderCommitOperationItem({
-                              ...item,
-                              changeSet,
-                              status: "finalized",
-                              finalReviewRef: response.reviewRef,
-                              updatedAt: new Date().toISOString(),
-                            }),
+          let cleanupPending = pending.operation
+          let finalizedItems = pending.items
+          if (pending.operation.status !== "cleanup_pending") {
+            yield* repository.markSettlementItemsFinalizing(
+              pending.operation.operationId,
+            )
+            finalizedItems = yield* Effect.forEach(
+              pending.items,
+              (item) => {
+                if (
+                  item.status === "finalized" ||
+                  item.preparationId === null
+                ) {
+                  return Effect.succeed(
+                    decodeFolderCommitOperationItem({
+                      ...item,
+                      status: "finalized",
+                      finalReviewRef:
+                        item.finalReviewRef ?? item.changeSet.reviewRef,
+                      updatedAt: new Date().toISOString(),
+                    }),
+                  )
+                }
+                const preparationId = item.preparationId
+                return repository
+                  .getTaskRegisteredFolder(
+                    item.settlementReceipt.actor,
+                    pending.operation.taskRef.taskId,
+                    item.folderId,
+                  )
+                  .pipe(
+                    Effect.flatMap((folder) =>
+                      settlementCheckpoint({
+                        point: "before_provider_finalize",
+                        operationId: pending.operation.operationId,
+                        taskId: pending.operation.taskRef.taskId,
+                        folderId: folder.folderId,
+                      }).pipe(
+                        Effect.andThen(
+                          pending.operation.status === "cas_committed"
+                            ? callProvider({
+                                kindId: folder.kindId,
+                                spaceId: folder.spaceId,
+                                operation: "finalizeSettlement",
+                                payload: {
+                                  context: providerContext(folder),
+                                  operationId: pending.operation.operationId,
+                                  taskRef: pending.operation.taskRef,
+                                  preparationId,
+                                  versionId: item.preparedVersion.ref.versionId,
+                                  providerRef:
+                                    item.preparedVersion.ref.providerRef,
+                                  reviewRef: item.changeSet.reviewRef,
+                                  custody: mountGrant(
+                                    custodyPath(folder),
+                                    "read_write",
+                                  ),
+                                },
+                              })
+                            : callProvider({
+                                kindId: folder.kindId,
+                                spaceId: folder.spaceId,
+                                operation: "recoverSettlement",
+                                payload: {
+                                  context: providerContext(folder),
+                                  operationId: pending.operation.operationId,
+                                  taskRef: pending.operation.taskRef,
+                                  preparationId,
+                                  versionId: item.preparedVersion.ref.versionId,
+                                  reviewRef: item.changeSet.reviewRef,
+                                  custody: mountGrant(
+                                    custodyPath(folder),
+                                    "read_write",
+                                  ),
+                                },
+                              }),
+                        ),
+                        Effect.filterOrFail(
+                          (response) =>
+                            response.finalized &&
+                            response.reviewRef === item.changeSet.reviewRef,
+                          () =>
+                            runtimeError(
+                              "provider_finalization_required",
+                              "Folder settlement recovery did not attest the exact prepared review ref.",
+                              folder.folderId,
+                            ),
+                        ),
+                        Effect.flatMap((response) =>
+                          withChangesRead(folder, item).pipe(
+                            Effect.map((changeSet) =>
+                              decodeFolderCommitOperationItem({
+                                ...item,
+                                changeSet,
+                                status: "finalized",
+                                finalReviewRef: response.reviewRef,
+                                updatedAt: new Date().toISOString(),
+                              }),
+                            ),
                           ),
                         ),
                       ),
                     ),
-                  ),
-                )
-            },
-            { concurrency: 1 },
-          )
-          const cleanupPending = yield* repository.finalizePreparedSettlement({
-            operation: pending.operation,
-            items: finalizedItems,
-          })
+                  )
+              },
+              { concurrency: 1 },
+            )
+            cleanupPending = yield* repository.finalizePreparedSettlement({
+              operation: pending.operation,
+              items: finalizedItems,
+            })
+          }
           if (finalizedItems.length > 0) {
             const settledItems = finalizedItems.map((item) => ({
               settlementReceipt: item.settlementReceipt,
@@ -232,13 +239,15 @@ export function makeFolderRuntimeRecovery(scope: FolderRuntimeFetchScope) {
         }).pipe(
           Effect.tapError((cause) =>
             Effect.gen(function* () {
-              yield* repository.putCommitOperation(
-                decodeFolderCommitOperation({
-                  ...pending.operation,
-                  status: "recovery_required",
-                  updatedAt: new Date().toISOString(),
-                }),
-              )
+              if (pending.operation.status !== "cleanup_pending") {
+                yield* repository.putCommitOperation(
+                  decodeFolderCommitOperation({
+                    ...pending.operation,
+                    status: "recovery_required",
+                    updatedAt: new Date().toISOString(),
+                  }),
+                )
+              }
               yield* recordSettlementRecoveryEvidence({
                 operationId: pending.operation.operationId,
                 taskId: pending.operation.taskRef.taskId,

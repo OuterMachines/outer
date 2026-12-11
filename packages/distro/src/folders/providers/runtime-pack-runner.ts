@@ -59,13 +59,15 @@ const refusalMessage = (refusal: unknown, label: string) =>
     ? refusal.message.trim()
     : `The host did not run the ${label} runtime-pack command.`
 
+const DEFAULT_STREAMED_MAX_OUTPUT_BYTES = 64 * 1024 * 1024
+
 function spoolParentOf(request: RuntimePackCommandRequest, path: Path) {
   if (request.sandbox !== undefined) return undefined
   const gitDirIndex = request.args.indexOf("--git-dir")
   const gitDir = gitDirIndex === -1 ? undefined : request.args[gitDirIndex + 1]
-  return gitDir !== undefined && gitDir !== ""
-    ? path.dirname(gitDir)
-    : undefined
+  if (gitDir === undefined || gitDir === "" || path.basename(gitDir) === ".git")
+    return undefined
+  return path.dirname(gitDir)
 }
 
 function sessionCommandOf(request: RuntimePackCommandRequest) {
@@ -133,9 +135,9 @@ function runStreamed(input: {
         stdinPath,
         stdoutPath,
         acceptedExitCodes: "any",
+        maxOutputBytes:
+          request.maxOutputBytes ?? DEFAULT_STREAMED_MAX_OUTPUT_BYTES,
       }
-      if (request.maxOutputBytes !== undefined)
-        Object.assign(streamInput, { maxOutputBytes: request.maxOutputBytes })
       const outcome = yield* streamRuntimePackCommand(streamInput).pipe(
         Effect.result,
       )

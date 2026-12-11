@@ -97,6 +97,10 @@ import {
   makeOffsetClock,
   type OffsetClockController,
 } from "#environment-driver/clock"
+import {
+  makeModelChaosProxy,
+  type ModelChaosProxy,
+} from "#environment-driver/chaos"
 import { makeLinkRelay } from "#environment-driver/link"
 import {
   computerCertificateSecretFiles,
@@ -320,6 +324,7 @@ type SharedEnvironment = {
   readonly environmentId: string
   readonly served: ServedSites | undefined
   readonly model: Effect.Success<ReturnType<typeof serveScriptedModel>>
+  readonly modelChaos: ModelChaosProxy
   readonly modelClock: OffsetClockController
   readonly tailnet: ScriptedTailnet | undefined
   readonly observations: Effect.Success<ReturnType<typeof makeObservations>>
@@ -528,6 +533,9 @@ export function makeEnvironment(
         models: config.models,
         requestLimit: 128,
       }).pipe(Effect.provideService(Clock.Clock, modelClock.clock)))
+    const modelChaos =
+      initialization?.shared.modelChaos ??
+      (yield* makeModelChaosProxy(model.baseUrl))
     const clockToken = yield* crypto.randomUUIDv4
     secrets.push(clockToken)
     nonModelSecrets.push(clockToken)
@@ -783,6 +791,7 @@ export function makeEnvironment(
               everySeconds: config.backups?.everySeconds,
             }),
             ...spans.gatewayEnvironment,
+            LOG_LEVEL: config.logLevel,
             BUN_OPTIONS: profile,
           }),
       )
@@ -883,7 +892,7 @@ export function makeEnvironment(
       child.stderr.on("data", log)
       child.stdin.write(
         `${JSON.stringify({
-          scriptedOrigin: model.baseUrl,
+          scriptedOrigin: modelChaos.baseUrl,
           modelOrigins: config.modelOrigins ?? [],
           modelRequestHeaders: {
             [SCRIPTED_GATEWAY_HEADER]: initialization?.name ?? "first",
@@ -1868,7 +1877,7 @@ export function makeEnvironment(
       gateway: origin,
       secureRoute: secureRoute?.origin ?? null,
       webApp: config.webApp === true ? origin : null,
-      modelTransport: { kind: "scripted", origin: model.baseUrl },
+      modelTransport: { kind: "scripted", origin: modelChaos.baseUrl },
       runtimeLaunch,
       processes: processes(),
     })
@@ -2584,6 +2593,14 @@ export function makeEnvironment(
             yield* answerModel(yield* decode(OperationSchemas["model.release"]))
             return { released: true }
           }
+          case "model.chaos": {
+            const value = yield* decode(OperationSchemas["model.chaos"])
+            const next =
+              value.chaos === undefined
+                ? modelChaos.stats()
+                : yield* modelChaos.configure(value.chaos)
+            return yield* asJson(next)
+          }
           case "process.list": {
             const value = yield* decode(OperationSchemas["process.list"])
             const taskProcesses =
@@ -3028,6 +3045,7 @@ export function makeEnvironment(
             ? undefined
             : { issued, certificateAuthorityFile, sites },
         model,
+        modelChaos,
         modelClock,
         tailnet,
         observations,
@@ -3041,6 +3059,8 @@ export function makeEnvironment(
         stopped,
         exitCode: child.exitCode,
         signalCode: child.signalCode,
+        root: gatewayRoot,
+        recentLogs: recentOutput(16_384),
       }),
       clockBridge,
       vouch: (name: string, input: Parameters<PairedApp["vouch"]>[0]) =>

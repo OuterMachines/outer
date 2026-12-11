@@ -7,7 +7,16 @@ import type {
   RunnerVoiceCallPayload,
   RunnerVoiceCallResult,
 } from "@outer/services/sandbox"
-import { Clock, Data, Deferred, Effect, Option, Queue, Schedule } from "effect"
+import {
+  Cause,
+  Clock,
+  Data,
+  Deferred,
+  Effect,
+  Option,
+  Queue,
+  Schedule,
+} from "effect"
 import { TYPED_BY_PERSON_KEY } from "#outer/conversation/typed-by-person"
 import {
   CALL_END_METADATA_KEY,
@@ -20,6 +29,7 @@ type LiveCallMedia = {
   readonly offers: Queue.Queue<string>
   readonly answers: Queue.Queue<string>
   answered: boolean
+  exchanging: boolean
   renewals: number
 }
 
@@ -39,6 +49,7 @@ export function openLiveCall(attemptId: string) {
       offers: yield* Queue.unbounded<string>(),
       answers: yield* Queue.unbounded<string>(),
       answered: false,
+      exchanging: false,
       renewals: 0,
     })
     const waiting = openings.get(attemptId)
@@ -69,6 +80,10 @@ function untilLiveCallOpens(attemptId: string) {
 
 export function closeLiveCall(attemptId: string) {
   return Effect.gen(function* () {
+    const waiting = openings.get(attemptId)
+    openings.delete(attemptId)
+    for (const opened of waiting ?? [])
+      yield* Deferred.succeed(opened, undefined)
     const media = liveCalls.get(attemptId)
     if (media === undefined) return
     liveCalls.delete(attemptId)
@@ -129,31 +144,44 @@ export function exchangeLiveCallMedia(input: {
 }) {
   return Effect.gen(function* () {
     const media = yield* liveCallOnceOpen(input)
-    if (media.answered)
+    if (media.answered || media.exchanging)
       return yield* Effect.fail(
         new LiveCallMediaError({
           code: "already_offered",
           message: `The call in Attempt ${input.attemptId} already has its media handshake.`,
         }),
       )
-    yield* Queue.clear(media.offers)
-    yield* Queue.clear(media.answers)
-    yield* Queue.offer(media.offers, input.offer)
-    const answer = yield* Queue.take(media.answers).pipe(
-      Effect.timeoutOption(`${CALL_MEDIA_ANSWER_WAIT_SECONDS} seconds`),
-      Effect.catchCause(() => Effect.succeed(Option.none<string>())),
-    )
-    if (Option.isSome(answer)) media.answered = true
-    return yield* Option.match(answer, {
-      onNone: () =>
-        Effect.fail(
-          new LiveCallMediaError({
-            code: "unanswered",
-            message: `The call in Attempt ${input.attemptId} did not answer the offer.`,
-          }),
+    media.exchanging = true
+    return yield* Effect.gen(function* () {
+      yield* Queue.clear(media.offers)
+      yield* Queue.clear(media.answers)
+      yield* Queue.offer(media.offers, input.offer)
+      const answer = yield* Queue.take(media.answers).pipe(
+        Effect.timeoutOption(`${CALL_MEDIA_ANSWER_WAIT_SECONDS} seconds`),
+        Effect.catchCause((cause) =>
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.interrupt
+            : Effect.succeed(Option.none<string>()),
         ),
-      onSome: Effect.succeed,
-    })
+      )
+      if (Option.isSome(answer)) media.answered = true
+      return yield* Option.match(answer, {
+        onNone: () =>
+          Effect.fail(
+            new LiveCallMediaError({
+              code: "unanswered",
+              message: `The call in Attempt ${input.attemptId} did not answer the offer.`,
+            }),
+          ),
+        onSome: Effect.succeed,
+      })
+    }).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          media.exchanging = false
+        }),
+      ),
+    )
   })
 }
 

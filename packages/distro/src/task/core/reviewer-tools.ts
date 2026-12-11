@@ -154,11 +154,13 @@ type Session = {
   readonly changed: Queue.Queue<void>
   readonly process: PlaceReadOnlyProcess
   pending: Array<Uint8Array>
+  pendingBytes: number
   exitCode: number | null | undefined
 }
 
 type Review = {
   readonly sessions: Map<number, Session>
+  reserved: number
   next: number
   ended: boolean
 }
@@ -307,33 +309,50 @@ export const reviewerSessionsLayer = Layer.effect(
     const reviewOf = (reviewTaskId: string) => {
       const known = reviews.get(reviewTaskId)
       if (known !== undefined) return known
-      const review: Review = { sessions: new Map(), next: 1, ended: false }
+      const review: Review = {
+        sessions: new Map(),
+        reserved: 0,
+        next: 1,
+        ended: false,
+      }
       reviews.set(reviewTaskId, review)
       return review
     }
+    const MAX_PENDING_BYTES_PER_SESSION = 16 * 1024 * 1024
     const start: ReviewerSessions["Service"]["start"] = (input) =>
       Effect.gen(function* () {
         if (finished.has(input.reviewTaskId))
           return yield* Effect.fail(new Error("This review has ended."))
         const review = reviewOf(input.reviewTaskId)
-        if (review.sessions.size >= MAX_SESSIONS_PER_REVIEW)
+        if (review.ended)
+          return yield* Effect.fail(new Error("This review has ended."))
+        if (review.sessions.size + review.reserved >= MAX_SESSIONS_PER_REVIEW)
           return yield* Effect.fail(
             new Error(
               `This review already has ${MAX_SESSIONS_PER_REVIEW} running sessions; finish one with write_stdin first.`,
             ),
           )
+        review.reserved += 1
         const sessionScope = yield* Scope.fork(scope)
         const process = yield* input.process.pipe(
           Scope.provide(sessionScope),
           Effect.onError(() => Scope.close(sessionScope, Exit.void)),
+          Effect.ensuring(
+            Effect.sync(() => {
+              review.reserved -= 1
+            }),
+          ),
         )
         const session: Session = {
           scope: sessionScope,
           changed: yield* Queue.sliding<void>(1),
           process,
           pending: [],
+          pendingBytes: 0,
           exitCode: undefined,
         }
+        const sessionId = review.next++
+        review.sessions.set(sessionId, session)
         yield* Effect.gen(function* () {
           while (true) {
             const next = yield* process.output
@@ -342,7 +361,15 @@ export const reviewerSessionsLayer = Layer.effect(
               yield* Queue.offer(session.changed, undefined)
               return
             }
-            session.pending.push(next.payload)
+            if (session.pendingBytes < MAX_PENDING_BYTES_PER_SESSION) {
+              const room = MAX_PENDING_BYTES_PER_SESSION - session.pendingBytes
+              const slice =
+                next.payload.byteLength <= room
+                  ? next.payload
+                  : next.payload.subarray(0, room)
+              session.pending.push(slice)
+              session.pendingBytes += slice.byteLength
+            }
             yield* Queue.offer(session.changed, undefined)
           }
         }).pipe(
@@ -355,11 +382,10 @@ export const reviewerSessionsLayer = Layer.effect(
           Effect.forkIn(sessionScope),
         )
         if (review.ended) {
+          review.sessions.delete(sessionId)
           yield* Scope.close(sessionScope, Exit.void)
           return yield* Effect.fail(new Error("This review has ended."))
         }
-        const sessionId = review.next++
-        review.sessions.set(sessionId, session)
         return sessionId
       })
     const collect: ReviewerSessions["Service"]["collect"] = (input) =>
@@ -380,6 +406,7 @@ export const reviewerSessionsLayer = Layer.effect(
         }).pipe(Effect.timeoutOption(input.yieldMs))
         const output = joined(session.pending)
         session.pending = []
+        session.pendingBytes = 0
         if (session.exitCode !== undefined) {
           review.sessions.delete(input.sessionId)
           yield* Scope.close(session.scope, Exit.void)
@@ -817,12 +844,21 @@ export function reviewerToolHandler(dependencies: ReviewerToolDependencies) {
           yieldMs: EXEC_YIELD.maximum,
         })
         const chunks = [collected.output]
+        let totalBytes = collected.output.byteLength
+        const maxImageReadPolls = 12
+        let polls = 0
         while (collected.exitCode === undefined) {
+          polls += 1
+          if (polls > maxImageReadPolls || totalBytes > MAX_IMAGE_BYTES + 1)
+            return yield* Effect.fail(
+              new Error(`${request.path} took too long to read.`),
+            )
           collected = yield* collectIn({
             ...started,
             input: new Uint8Array(),
             yieldMs: EXEC_YIELD.maximum,
           })
+          totalBytes += collected.output.byteLength
           chunks.push(collected.output)
         }
         const bytes = joined(chunks)

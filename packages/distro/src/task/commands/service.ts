@@ -1285,7 +1285,15 @@ export const taskCommandServiceLayer = Layer.effectContext(
     ) =>
       Effect.flatMap(SqliteTransactionContext, (transaction) =>
         Option.isSome(transaction)
-          ? effect
+          ? canonicalTaskLeaseSet(taskIds).pipe(
+              Effect.orDie,
+              Effect.flatMap((canonicalTaskIds) =>
+                canonicalTaskIds.reduceRight(
+                  (guarded, taskId) => withTaskPermitOnly(taskId, guarded),
+                  effect,
+                ),
+              ),
+            )
           : withTaskLeaseTransaction(taskIds, effect),
       )
 
@@ -2587,9 +2595,23 @@ export const taskCommandServiceLayer = Layer.effectContext(
               operation: "recordAttemptEnded",
             }),
           )
+        const nextStatus = settlementToAttemptStatus(input.settlement)
+        yield* refuseTerminalAttemptReopen({
+          taskId: input.taskId,
+          from: attempt.status,
+          to: nextStatus,
+        })
+        if (input.settlement.sequence < attempt.sequence)
+          return yield* Effect.fail(
+            new TaskCommandPolicyError({
+              taskId: input.taskId,
+              operation: "recordAttemptEnded",
+              reason: `Attempt ${input.attemptId} cannot move backwards from sequence ${attempt.sequence} to ${input.settlement.sequence}.`,
+            }),
+          )
         const ended: TaskAttemptRef = {
           ...attempt,
-          status: settlementToAttemptStatus(input.settlement),
+          status: nextStatus,
           sequence: input.settlement.sequence,
           settlement: input.settlement,
           metrics: {
@@ -3023,6 +3045,8 @@ export const taskCommandServiceLayer = Layer.effectContext(
             )
           if (task.rootRef.taskId !== revision.ref.rootId)
             return yield* refused("A Task's goal belongs to its own root Task.")
+          if (task.settlement?.lifecycle === "terminal")
+            return yield* refused("A terminal Task's goal cannot be revised.")
           const current = yield* readTaskGoal({
             database: sqlite,
             ref: task.goalRef,
@@ -3900,6 +3924,25 @@ export const taskCommandServiceLayer = Layer.effectContext(
         }),
       recordStart: (attempt) =>
         Effect.gen(function* () {
+          const existing = yield* getRequiredStoredTask(attempt.taskId).pipe(
+            Effect.mapError(
+              (cause) =>
+                new TaskCommandPolicyError({
+                  taskId: attempt.taskId,
+                  operation: "recordStart",
+                  reason: String(cause),
+                  cause,
+                }),
+            ),
+          )
+          if (existing.settlement?.lifecycle === "terminal")
+            return yield* Effect.fail(
+              new TaskCommandPolicyError({
+                taskId: attempt.taskId,
+                operation: "recordStart",
+                reason: "A terminal Task cannot start a new Attempt.",
+              }),
+            )
           yield* repository.writePendingTask(attempt.taskId)
           const previous = yield* readAttemptView({
             database: sqlite,

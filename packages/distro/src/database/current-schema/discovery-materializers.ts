@@ -304,14 +304,9 @@ const distroSchemaDiscoverySources: ReadonlyArray<DistroSchemaDiscoverySource> =
       source: "lead/lead-schema",
     },
     {
-      id: "execution.place-vms",
+      id: "execution.handles",
       owner: "execution",
-      source: "database/place-vm-schema",
-    },
-    {
-      id: "execution.place-handles",
-      owner: "execution",
-      source: "database/place-handle-schema",
+      source: "database/handle-schema",
     },
     {
       id: "execution.joined-places",

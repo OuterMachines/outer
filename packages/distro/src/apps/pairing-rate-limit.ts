@@ -188,6 +188,24 @@ export function trackPairRequest(input: {
   )
 }
 
+const MAX_PAIR_POLL_TRACKED_ENTRIES = 4_096
+
+function prunePairPollAttempts(
+  attempts: Map<string, { readonly resetAtMs: number; readonly count: number }>,
+  nowMs: number,
+) {
+  for (const [key, entry] of attempts) {
+    if (entry.resetAtMs <= nowMs) {
+      attempts.delete(key)
+    }
+  }
+  while (attempts.size >= MAX_PAIR_POLL_TRACKED_ENTRIES) {
+    const oldest = attempts.keys().next().value
+    if (oldest === undefined) break
+    attempts.delete(oldest)
+  }
+}
+
 export function pairPollLimitResponse(input: {
   readonly context: Pick<GatewayRouteContext, "options" | "request">
   readonly state: PairingRateLimitState
@@ -195,10 +213,14 @@ export function pairPollLimitResponse(input: {
   readonly pairingId: string
   readonly nowMs: number
 }) {
+  if (input.state.pairPollAttempts.size >= MAX_PAIR_POLL_TRACKED_ENTRIES) {
+    prunePairPollAttempts(input.state.pairPollAttempts, input.nowMs)
+  }
   const current = input.state.pairPollAttempts.get(input.pairingId)
   const windowMs = pairPollWindowMs(input.config)
   const maxAttempts = pairPollMaxAttempts(input.config)
   if (!current || current.resetAtMs <= input.nowMs) {
+    input.state.pairPollAttempts.delete(input.pairingId)
     input.state.pairPollAttempts.set(input.pairingId, {
       resetAtMs: input.nowMs + windowMs,
       count: 1,

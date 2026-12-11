@@ -66,7 +66,26 @@ const scanWorkerStopped: ModuleScanWorkerHistory = { reason: null }
 
 type ModuleScanWorker = {
   readonly worker: Worker
+  readonly scriptUrl: string
   stopped: string | null
+}
+
+const SCANNABLE_MODULE_EXTENSIONS = new Set([
+  ".mjs",
+  ".js",
+  ".cjs",
+  ".mts",
+  ".cts",
+  ".ts",
+])
+
+function isScannableModulePath(relativePath: string, entrypoint: string) {
+  if (relativePath === entrypoint) return true
+  const dot = relativePath.lastIndexOf(".")
+  return (
+    dot !== -1 &&
+    SCANNABLE_MODULE_EXTENSIONS.has(relativePath.slice(dot).toLowerCase())
+  )
 }
 
 const moduleScanWorker = Effect.acquireRelease(
@@ -74,28 +93,36 @@ const moduleScanWorker = Effect.acquireRelease(
     Effect.try(() => {
       if (scanWorkerStopped.reason !== null)
         throw new Error(scanWorkerStopped.reason)
-      const scanner: ModuleScanWorker = {
-        worker: new Worker(
-          URL.createObjectURL(
-            new Blob([moduleScanWorkerSource], {
-              type: "application/javascript",
-            }),
-          ),
-        ),
-        stopped: null,
+      const scriptUrl = URL.createObjectURL(
+        new Blob([moduleScanWorkerSource], {
+          type: "application/javascript",
+        }),
+      )
+      try {
+        const scanner: ModuleScanWorker = {
+          worker: new Worker(scriptUrl),
+          scriptUrl,
+          stopped: null,
+        }
+        scanner.worker.addEventListener("close", () => {
+          scanner.stopped ??= "the worker exited"
+        })
+        scanner.worker.addEventListener("error", (event: ErrorEvent) => {
+          scanner.stopped ??= event.message || "the worker failed"
+        })
+        return scanner
+      } catch (cause) {
+        URL.revokeObjectURL(scriptUrl)
+        throw cause
       }
-      scanner.worker.addEventListener("close", () => {
-        scanner.stopped ??= "the worker exited"
-      })
-      scanner.worker.addEventListener("error", (event: ErrorEvent) => {
-        scanner.stopped ??= event.message || "the worker failed"
-      })
-      return scanner
     }),
   ),
   (scanner) =>
     Effect.sync(() => {
-      if (Option.isSome(scanner)) scanner.value.worker.terminate()
+      if (Option.isSome(scanner)) {
+        scanner.value.worker.terminate()
+        URL.revokeObjectURL(scanner.value.scriptUrl)
+      }
     }),
 )
 
@@ -209,8 +236,13 @@ export function validateSelfContainedArtifactModules(artifact: PluginArtifact) {
       )
     }
     const integrityFiles = new Set(Object.keys(artifact.integrity.files))
+    const scannedFiles = new Set<string>()
     for (const relativePath of integrityFiles) {
-      if (!relativePath.endsWith(".mjs")) continue
+      if (isScannableModulePath(relativePath, artifact.manifest.entrypoint)) {
+        scannedFiles.add(relativePath)
+      }
+    }
+    for (const relativePath of scannedFiles) {
       const absolutePath = path.join(artifact.rootPath, relativePath)
       const working = scanner
       const scanned =
@@ -221,18 +253,10 @@ export function validateSelfContainedArtifactModules(artifact: PluginArtifact) {
                 Effect.gen(function* () {
                   working.worker.terminate()
                   scanner = undefined
-                  scanWorkerStopped.reason = stopped.reason
-                  yield* Effect.logWarning(
-                    "Plugin module imports are scanned on the Gateway's thread because the scan worker stopped.",
-                    {
-                      pluginId: artifact.manifest.id,
-                      reason: stopped.reason,
-                    },
-                  )
-                  return yield* scanOnThread(
-                    transpiler,
-                    relativePath,
-                    absolutePath,
+                  return yield* Effect.fail(
+                    new Error(
+                      `Plugin artifact module ${relativePath} could not be scanned in worker: ${stopped.reason}`,
+                    ),
                   )
                 }),
               ),
@@ -262,7 +286,8 @@ export function validateSelfContainedArtifactModules(artifact: PluginArtifact) {
           if (
             !siblingPath.startsWith("..") &&
             !path.isAbsolute(siblingPath) &&
-            integrityFiles.has(siblingPath)
+            integrityFiles.has(siblingPath) &&
+            (scannedFiles.has(siblingPath) || siblingPath.endsWith(".json"))
           ) {
             continue
           }

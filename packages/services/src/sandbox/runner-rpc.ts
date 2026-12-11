@@ -907,6 +907,7 @@ export const RunnerToolCallHookPayloadSchema = Schema.Union([
     phase: Schema.Literal("after"),
     call: HookedToolCallSchema,
     result: GatewayJsonValueSchema,
+    acceptTrailers: Schema.optional(Schema.Boolean),
   }),
 ])
 export type RunnerToolCallHookPayload = Schema.Schema.Type<
@@ -924,11 +925,15 @@ export const RunnerToolCallHookResultSchema = Schema.Union([
     afterHooks: Schema.Boolean,
   }),
   Schema.Struct({ kind: Schema.Literal("refused"), message: NonEmptyString }),
-  Schema.Struct({ kind: Schema.Literal("result_unchanged") }),
+  Schema.Struct({
+    kind: Schema.Literal("result_unchanged"),
+    trailers: Schema.optional(Schema.Array(Schema.String)),
+  }),
   Schema.Struct({
     kind: Schema.Literal("result_changed"),
     result: GatewayJsonValueSchema,
     pluginId: NonEmptyString,
+    trailers: Schema.optional(Schema.Array(Schema.String)),
   }),
   Schema.Struct({ kind: Schema.Literal("failed"), message: NonEmptyString }),
 ])

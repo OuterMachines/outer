@@ -10,6 +10,7 @@ import {
   AppSidebarToggleCommand,
 } from "#internal/app-sidebar-command"
 import { SettingsOpenCommand } from "#internal/settings-command"
+import { FindOpenCommand } from "#internal/find-command"
 import {
   useOuterClientCommandShortcut,
   useOuterClientCommandShortcuts,
@@ -24,6 +25,7 @@ import { JoinSharedSpaceDialog } from "#space-sharing-settings"
 import {
   AvatarInput,
   CreateSpaceDialog,
+  FindLayer,
   SpaceSwitcher,
   type CommandPaletteItem,
   type SpaceSwitcherItem,
@@ -493,6 +495,11 @@ export function OuterCommandPaletteSurface(props: {
     priority: 0,
   })
   const settingsShortcut = useOuterClientCommandShortcut(SettingsOpenCommand.id)
+  useCommandRegistration(FindOpenCommand, {
+    input: { version: 1 },
+    enabled: true,
+    priority: 0,
+  })
   const paletteShortcut = useOuterClientCommandShortcut(PaletteOpenCommand.id)
   useCommandRegistration(PaletteOpenCommand, {
     input: {
@@ -515,6 +522,7 @@ export function OuterCommandPaletteSurface(props: {
           />
         )
       })}
+      <FindLayer />
       <SpaceSwitcherLayer
         items={items}
         currentItemId={currentSpace}

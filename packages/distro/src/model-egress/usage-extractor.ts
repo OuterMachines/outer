@@ -4,6 +4,7 @@ import type {
 } from "@outer/services/model"
 import { Option, Predicate, Schema, type Types } from "effect"
 const MAX_MODEL_ID_LENGTH = 256
+const MAX_BINARY_USAGE_FRAME_BYTES = 4 * 1024 * 1024
 const STREAMED = { stream: true }
 const isTokenCount = Schema.is(
   Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
@@ -45,7 +46,10 @@ export type UsageState = UsageCounts & {
   terminalResponseObserved: boolean
   failedResponseObserved: boolean
   pending: Array<string>
-  binaryBuffer: Uint8Array
+  binaryHeader: Uint8Array
+  binaryChunks: Array<Uint8Array>
+  binaryChunkBytes: number
+  binaryFrameSize: number | null
   skippedBytes: number
   cacheWriteSeconds: number | undefined
 }
@@ -117,7 +121,10 @@ export function usageState(
     terminalResponseObserved: false,
     failedResponseObserved: false,
     pending: [],
-    binaryBuffer: new Uint8Array(0),
+    binaryHeader: new Uint8Array(0),
+    binaryChunks: [],
+    binaryChunkBytes: 0,
+    binaryFrameSize: null,
     skippedBytes: 0,
     cacheWriteSeconds: undefined,
   }
@@ -357,6 +364,17 @@ function protobufValue(
   return undefined
 }
 
+function concatChunks(chunks: ReadonlyArray<Uint8Array>, totalBytes: number) {
+  if (chunks.length === 1) return chunks[0]!
+  const combined = new Uint8Array(totalBytes)
+  let position = 0
+  for (const chunk of chunks) {
+    combined.set(chunk, position)
+    position += chunk.length
+  }
+  return combined
+}
+
 function observeBinaryUsage(state: UsageState, input: Uint8Array) {
   const declaration = state.extractor
   if (declaration === "none" || declaration.binary === undefined) return
@@ -369,55 +387,64 @@ function observeBinaryUsage(state: UsageState, input: Uint8Array) {
       state.skippedBytes -= skip
       continue
     }
-    const current = state.binaryBuffer
-    const headerComplete = current.length >= framing.headerBytes
-    const frameSize = headerComplete
-      ? new DataView(
-          current.buffer,
-          current.byteOffset,
-          current.byteLength,
-        ).getUint32(framing.lengthOffset)
-      : 0
-    const desired = headerComplete
-      ? framing.headerBytes + frameSize
-      : framing.headerBytes
-    const take = Math.min(desired - current.length, input.length - offset)
-    const buffered = new Uint8Array(current.length + take)
-    buffered.set(current)
-    buffered.set(input.subarray(offset, offset + take), current.length)
-    state.binaryBuffer = buffered
-    offset += take
-    if (!headerComplete) {
-      if (buffered.length < framing.headerBytes) return
-      const length = new DataView(buffered.buffer).getUint32(
-        framing.lengthOffset,
+    if (state.binaryFrameSize === null) {
+      const need = framing.headerBytes - state.binaryHeader.length
+      const take = Math.min(need, input.length - offset)
+      const nextHeader = new Uint8Array(state.binaryHeader.length + take)
+      nextHeader.set(state.binaryHeader)
+      nextHeader.set(
+        input.subarray(offset, offset + take),
+        state.binaryHeader.length,
       )
+      state.binaryHeader = nextHeader
+      offset += take
+      if (nextHeader.length < framing.headerBytes) return
+      const length = new DataView(
+        nextHeader.buffer,
+        nextHeader.byteOffset,
+        nextHeader.byteLength,
+      ).getUint32(framing.lengthOffset)
       const flags =
-        framing.flagsOffset === undefined ? 0 : buffered[framing.flagsOffset]
-      if (
-        flags === undefined ||
-        !(
-          framing.acceptedFlags.includes(flags) ||
-          framing.endFlags?.includes(flags) === true
-        )
-      ) {
+        framing.flagsOffset === undefined ? 0 : nextHeader[framing.flagsOffset]
+      const accepted =
+        flags !== undefined &&
+        (framing.acceptedFlags.includes(flags) ||
+          framing.endFlags?.includes(flags) === true)
+      if (!accepted || length > MAX_BINARY_USAGE_FRAME_BYTES) {
         state.skippedBytes = length
-        state.binaryBuffer = new Uint8Array(0)
+        state.binaryHeader = new Uint8Array(0)
+        state.binaryChunks = []
+        state.binaryChunkBytes = 0
+        state.binaryFrameSize = null
         continue
       }
+      state.binaryFrameSize = length
+      state.binaryChunks = []
+      state.binaryChunkBytes = 0
       if (length !== 0) continue
     }
-    const length = new DataView(buffered.buffer).getUint32(framing.lengthOffset)
-    if (buffered.length < framing.headerBytes + length) return
-    const message = buffered.subarray(framing.headerBytes)
+    const remaining = state.binaryFrameSize - state.binaryChunkBytes
+    if (remaining > 0) {
+      const take = Math.min(remaining, input.length - offset)
+      state.binaryChunks.push(input.slice(offset, offset + take))
+      state.binaryChunkBytes += take
+      offset += take
+      if (state.binaryChunkBytes < state.binaryFrameSize) return
+    }
+    const message = concatChunks(state.binaryChunks, state.binaryChunkBytes)
     const flags =
-      framing.flagsOffset === undefined ? 0 : buffered[framing.flagsOffset]
+      framing.flagsOffset === undefined
+        ? 0
+        : state.binaryHeader[framing.flagsOffset]
     if (flags !== undefined && framing.endFlags?.includes(flags) === true)
       parseUsageCandidate(state, new TextDecoder().decode(message))
     else
       for (const field of declaration.fields)
         for (const path of field.paths)
           updateUsageMaximum(state, field.field, protobufValue(message, path))
-    state.binaryBuffer = new Uint8Array(0)
+    state.binaryHeader = new Uint8Array(0)
+    state.binaryChunks = []
+    state.binaryChunkBytes = 0
+    state.binaryFrameSize = null
   }
 }

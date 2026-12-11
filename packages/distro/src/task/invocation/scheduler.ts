@@ -213,6 +213,7 @@ import {
   CARD_RAISED_SOURCE,
   isTerminalTaskStatus,
   PLACE_JOB_SOURCE,
+  HANDLE_NOTIFY_SOURCE,
   RULES_REFUSED_SOURCE,
   type TaskAttemptRef,
   TaskDependencyInputSchema,
@@ -678,6 +679,7 @@ import { recordTaskArtifact } from "#outer/task/artifacts/record-task-artifact"
 import { taskArtifactEvidenceRef } from "#outer/task/artifacts/task-artifacts"
 import { readTaskReadersOfPolicy } from "#outer/task/queries/callables"
 import { TaskQueryService } from "#outer/task/queries/service"
+import { HandleService } from "#outer/handles/service"
 import { OuterTaskRepository } from "#outer/task/persistence/repository"
 import { cachedTaskRow } from "#outer/task/persistence/task-row-cache"
 import { TaskAttemptRunProfileService } from "#outer/task/invocation/run-profile"
@@ -1216,6 +1218,7 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
           : Effect.void
       })
     const places = yield* Effect.serviceOption(TaskPlaces)
+    const handles = yield* Effect.serviceOption(HandleService)
     const localComputer = yield* LocalComputerIdentity
     const pairings = yield* OuterComputerPairingRepository
     const substrateLease = yield* Effect.serviceOption(SubstrateLeaseService)
@@ -4632,7 +4635,8 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
           backgroundNotice: turns.every(
             ({ turn }) =>
               turn.origin.kind === "system" &&
-              turn.origin.source === PLACE_JOB_SOURCE,
+              (turn.origin.source === PLACE_JOB_SOURCE ||
+                turn.origin.source === HANDLE_NOTIFY_SOURCE),
           ),
           files: turns.flatMap(({ attached }) => attached),
           taken: coreCommit
@@ -5536,6 +5540,7 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
       (cause: unknown): ExecutionCoreTaskError =>
         new ExecutionCoreTaskError({ message, cause })
     const liveTurns = new Map<string, Fiber.Fiber<unknown, unknown>>()
+    const liveAcquisitions = new Map<string, Fiber.Fiber<unknown, unknown>>()
     const lostWorkers = new Map<string, ExecutorWorkerLoss>()
     const startDeadlineMisses = new Map<
       string,
@@ -5610,7 +5615,8 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
     const endedTurnsOver = (taskId: string) =>
       Effect.gen(function* () {
         for (const [attemptId, owner] of Array.from(turnTasks)) {
-          const turn = liveTurns.get(attemptId)
+          const turn =
+            liveTurns.get(attemptId) ?? liveAcquisitions.get(attemptId)
           if (owner !== taskId || turn === undefined) continue
           const row = yield* readAttempt(attemptId).pipe(
             Effect.provideService(SqliteGatewayDatabase, sqlite),
@@ -5632,7 +5638,9 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
       Effect.forEach(
         ended.attempts,
         (attempt) => {
-          const turn = liveTurns.get(attempt.attemptId)
+          const turn =
+            liveTurns.get(attempt.attemptId) ??
+            liveAcquisitions.get(attempt.attemptId)
           return (turn === undefined ? Effect.void : Fiber.await(turn)).pipe(
             Effect.andThen(placeClosed(attempt.taskId)),
             Effect.timeoutOption(coreComputer.interruptBound),
@@ -6004,17 +6012,40 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
               Effect.tap(tellUnmerged),
               Effect.tap((found) =>
                 found.closesPlaces === undefined
-                  ? Effect.void
-                  : Effect.serviceOption(TaskPlaces).pipe(
-                      Effect.flatMap((places) =>
-                        Option.isNone(places)
-                          ? Effect.void
-                          : places.value.closeTaskSessions(
+                  ? Option.isNone(handles)
+                    ? Effect.void
+                    : handles.value.flushTrailersOnAttemptEnd(
+                        runningAttempt.taskId,
+                      )
+                  : Effect.gen(function* () {
+                      const placesOpt = yield* Effect.serviceOption(TaskPlaces)
+                      if (Option.isSome(placesOpt))
+                        yield* placesOpt.value.closeTaskSessions(
+                          runningAttempt.taskId,
+                          found.closesPlaces ?? "",
+                        )
+                      if (Option.isSome(handles)) {
+                        const endedTask = yield* taskQueries
+                          .getTask(runningAttempt.taskId)
+                          .pipe(Effect.orElseSucceed(() => Option.none()))
+                        const terminal =
+                          Option.isNone(endedTask) ||
+                          endedTask.value.settlement?.lifecycle === "terminal"
+                        const canceled =
+                          Option.isSome(endedTask) &&
+                          endedTask.value.settlement?.terminalOutcome?.kind ===
+                            "canceled"
+                        yield* terminal
+                          ? handles.value.onTaskEnded(
+                              runningAttempt.taskId,
+                              canceled ? "canceled" : "settled",
+                            )
+                          : handles.value.onTaskStopped(
                               runningAttempt.taskId,
                               found.closesPlaces ?? "",
-                            ),
-                      ),
-                    ),
+                            )
+                      }
+                    }),
               ),
               Effect.map((found) => ({ changed: found.changed })),
               Effect.mapError((cause) =>
@@ -6424,49 +6455,48 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
           (yield* hasUnreadInputs(input.taskId))
         )
           return idleCompactionSkipped("busy")
-        const latest = yield* latestAttemptOf(input.taskId)
-        const handle = Option.isNone(placeRuntime)
-          ? null
-          : yield* placeRuntime.value.current(input.taskId)
-        if (latest === undefined || handle === null)
-          return idleCompactionSkipped("no_session")
         const stop = yield* Deferred.make<void>()
         const stopped = yield* Deferred.make<void>()
         const running = { stop, stopped }
-        const task = yield* taskQueries.getTask(input.taskId)
-        const endsWithItsPlace =
-          Option.isSome(task) &&
-          (yield* stopsWithItsPlace(task.value, session.processorId))
         compactionStops.set(input.taskId, running)
-        const compacting = yield* Effect.forkChild(
-          Effect.scoped(
-            handle.hold.pipe(
-              Effect.andThen(
-                (rebuilt === undefined
-                  ? session.compact
-                  : session.compactResumed(rebuilt)
-                ).pipe(Effect.timeoutOption(IDLE_COMPACTION_BOUND)),
+        return yield* Effect.gen(function* () {
+          const latest = yield* latestAttemptOf(input.taskId)
+          const handle = Option.isNone(placeRuntime)
+            ? null
+            : yield* placeRuntime.value.current(input.taskId)
+          if (latest === undefined || handle === null)
+            return idleCompactionSkipped("no_session")
+          const task = yield* taskQueries.getTask(input.taskId)
+          const endsWithItsPlace =
+            Option.isSome(task) &&
+            (yield* stopsWithItsPlace(task.value, session.processorId))
+          const abandoned: IdleCompaction = { kind: "abandoned" }
+          if (
+            Deferred.isDoneUnsafe(stop) ||
+            (yield* liveAttemptOf(input.taskId)) !== undefined ||
+            (yield* hasUnreadInputs(input.taskId))
+          )
+            return abandoned
+          const compacting = yield* Effect.forkChild(
+            Effect.scoped(
+              handle.hold.pipe(
+                Effect.andThen(
+                  (rebuilt === undefined
+                    ? session.compact
+                    : session.compactResumed(rebuilt)
+                  ).pipe(Effect.timeoutOption(IDLE_COMPACTION_BOUND)),
+                ),
               ),
+            ).pipe(Effect.result),
+          )
+          const raced = yield* Effect.raceFirst(
+            Fiber.join(compacting).pipe(
+              Effect.map((done) => ({ kind: "done" as const, done })),
             ),
-          ).pipe(Effect.result),
-        )
-        const raced = yield* Effect.raceFirst(
-          Fiber.join(compacting).pipe(
-            Effect.map((done) => ({ kind: "done" as const, done })),
-          ),
-          Deferred.await(stop).pipe(Effect.as({ kind: "stopped" as const })),
-        ).pipe(
-          Effect.ensuring(
-            Effect.sync(() => {
-              if (compactionStops.get(input.taskId) === running)
-                compactionStops.delete(input.taskId)
-            }),
-          ),
-        )
-        const abandoned: IdleCompaction = { kind: "abandoned" }
-        if (raced.kind === "stopped") {
-          yield* (
-            endsWithItsPlace
+            Deferred.await(stop).pipe(Effect.as({ kind: "stopped" as const })),
+          )
+          if (raced.kind === "stopped") {
+            yield* endsWithItsPlace
               ? Fiber.interrupt(compacting).pipe(
                   Effect.andThen(closeHarnessSession(input.taskId)),
                   Effect.andThen(
@@ -6479,65 +6509,77 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
                   Effect.andThen(
                     Fiber.join(compacting).pipe(
                       Effect.timeoutOption(COMPACTION_STOPPED_WITHIN),
+                      Effect.flatMap((joined) =>
+                        Option.isNone(joined)
+                          ? Fiber.interrupt(compacting)
+                          : Effect.void,
+                      ),
                     ),
                   ),
                 )
-          ).pipe(Effect.ensuring(Deferred.succeed(stopped, undefined)))
-          return abandoned
-        }
-        const answered = raced.done
-        const turnTookOver =
-          (yield* liveAttemptOf(input.taskId)) !== undefined ||
-          (yield* hasUnreadInputs(input.taskId))
-        if (answered._tag === "Failure") {
-          if (turnTookOver) return abandoned
-          yield* closeHarnessSession(input.taskId)
-          return idleCompactionFailed(
-            "message" in answered.failure &&
-              typeof answered.failure.message === "string"
-              ? answered.failure.message
-              : "The Task's place or harness session went away.",
+            return abandoned
+          }
+          const answered = raced.done
+          const turnTookOver =
+            (yield* liveAttemptOf(input.taskId)) !== undefined ||
+            (yield* hasUnreadInputs(input.taskId))
+          if (answered._tag === "Failure") {
+            if (turnTookOver) return abandoned
+            yield* closeHarnessSession(input.taskId)
+            return idleCompactionFailed(
+              "message" in answered.failure &&
+                typeof answered.failure.message === "string"
+                ? answered.failure.message
+                : "The Task's place or harness session went away.",
+            )
+          }
+          if (Option.isNone(answered.success)) {
+            yield* closeHarnessSession(input.taskId)
+            return idleCompactionFailed(
+              "The harness did not finish compacting in time, so its session is closed and the next turn opens it again.",
+            )
+          }
+          const answer = answered.success.value
+          if (answer === undefined) return idleCompactionSkipped("no_session")
+          if (answer.outcome !== "compacted") {
+            if (turnTookOver) return abandoned
+            if (answer.outcome !== "failed")
+              return idleCompactionSkipped(answer.outcome)
+            yield* closeHarnessSession(input.taskId)
+            return idleCompactionFailed(answer.reason)
+          }
+          yield* kernel.withTaskTransaction(
+            input.taskId,
+            recordIdleHarnessHead({
+              taskId: input.taskId,
+              attemptId: latest.attemptId,
+              harness: answer.harness,
+              summary: answer.summary,
+              firstKeptEntryId: answer.firstKeptEntryId,
+              retainedContext: answer.retainedContext,
+              ...(answer.checkpoint === undefined
+                ? {}
+                : { checkpoint: answer.checkpoint }),
+            }).pipe(
+              Effect.provideService(ConversationJournal, conversationJournal),
+              Effect.provideService(SqliteGatewayDatabase, sqlite),
+              Effect.provideService(Crypto.Crypto, effectCrypto),
+            ),
           )
-        }
-        if (Option.isNone(answered.success)) {
-          yield* closeHarnessSession(input.taskId)
-          return idleCompactionFailed(
-            "The harness did not finish compacting in time, so its session is closed and the next turn opens it again.",
-          )
-        }
-        const answer = answered.success.value
-        if (answer === undefined) return idleCompactionSkipped("no_session")
-        if (answer.outcome !== "compacted") {
-          if (turnTookOver) return abandoned
-          if (answer.outcome !== "failed")
-            return idleCompactionSkipped(answer.outcome)
-          yield* closeHarnessSession(input.taskId)
-          return idleCompactionFailed(answer.reason)
-        }
-        yield* kernel.withTaskTransaction(
-          input.taskId,
-          recordIdleHarnessHead({
-            taskId: input.taskId,
-            attemptId: latest.attemptId,
+          const compacted: IdleCompaction = {
+            kind: "compacted",
             harness: answer.harness,
-            summary: answer.summary,
-            firstKeptEntryId: answer.firstKeptEntryId,
-            retainedContext: answer.retainedContext,
-            ...(answer.checkpoint === undefined
-              ? {}
-              : { checkpoint: answer.checkpoint }),
-          }).pipe(
-            Effect.provideService(ConversationJournal, conversationJournal),
-            Effect.provideService(SqliteGatewayDatabase, sqlite),
-            Effect.provideService(Crypto.Crypto, effectCrypto),
+            reopened: input.reopened !== undefined,
+          }
+          return compacted
+        }).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              if (compactionStops.get(input.taskId) === running)
+                compactionStops.delete(input.taskId)
+            }).pipe(Effect.andThen(Deferred.succeed(stopped, undefined))),
           ),
         )
-        const compacted: IdleCompaction = {
-          kind: "compacted",
-          harness: answer.harness,
-          reopened: input.reopened !== undefined,
-        }
-        return compacted
       }).pipe(
         Effect.ensuring(
           Effect.suspend(() =>
@@ -6987,11 +7029,19 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
           Effect.provideService(TaskQueryService, taskQueries),
           Effect.provideService(TaskReferenceResolverService, resolver),
         )
+        const handleContext = Option.isNone(handles)
+          ? undefined
+          : yield* handles.value.contextForAttemptStart({
+              taskId: input.task.taskId,
+              attemptId: input.attempt.attemptId,
+              turn: 0,
+            })
         const first = [
           opening ?? "",
           ...(opening !== undefined || committed === undefined
             ? forkedTurnsPrompt(input.task)
             : []),
+          handleContext ?? "",
           committed ?? "",
         ]
         return [...first, fromRows ?? ""]
@@ -7720,7 +7770,15 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
         turnTasks.set(attempt.attemptId, attempt.taskId)
         if (claim !== undefined) turnClaims.set(attempt.attemptId, claim)
         const deadlineAt = harness.planned.prepared.attemptGrant.deadlineAt
-        const joined = Fiber.join(dispatching).pipe(Effect.map(Option.some))
+        let dispatchingSettled = false
+        const joined = Fiber.join(dispatching).pipe(
+          Effect.tap(() =>
+            Effect.sync(() => {
+              dispatchingSettled = true
+            }),
+          ),
+          Effect.map(Option.some),
+        )
         const finished = yield* (
           deadlineAt === null
             ? joined
@@ -7736,8 +7794,17 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
                 Effect.map(Option.flatten),
               )
         ).pipe(
-          Effect.ensuring(
+          Effect.onExit((exit) =>
             Effect.gen(function* () {
+              if (!dispatchingSettled) {
+                if (Exit.isSuccess(exit) && Option.isNone(exit.value)) {
+                  yield* interruptActiveRunner({
+                    attemptId: attempt.attemptId,
+                    reason: "The Attempt ran past its deadline.",
+                  }).pipe(Effect.ignore)
+                }
+                yield* Fiber.interrupt(dispatching)
+              }
               if (steerWakes.get(attempt.attemptId) === wakes)
                 steerWakes.delete(attempt.attemptId)
               yield* Fiber.interrupt(steering)
@@ -8828,227 +8895,278 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
       placement: Placement,
     ) =>
       Effect.gen(function* () {
-        const harness = attempt.executorId
-        if (harness === null)
-          return yield* new ExecutionCorePlaceError({
-            message: `Attempt ${attempt.attemptId} was not accepted on this computer, so it has no harness here.`,
-          })
-        const placingSince = yield* Clock.currentTimeMillis
-        const waited =
-          placement.fromCommit || placement.pinned !== null
-            ? undefined
-            : yield* shownWaitOf(attempt)
-        const openingSession = openingAhead.get(attempt.taskId)
-        if (openingSession !== undefined) yield* Deferred.await(openingSession)
-        if (
-          attempt.resumedAt !== null &&
-          (yield* placeRecovery.loseCopiedInAttempt(attempt))
-        )
-          return yield* new ExecutionCorePlaceError({
-            message:
-              "The copied-in place was lost when its host stopped. Its unmerged edits cannot be resumed; the next Attempt starts from the merged head.",
-          })
-        waitsForARelease.add(attempt.taskId)
-        const recovering = yield* placeRepository.listRecoverable(
-          attempt.taskId,
-        )
-        if (
-          recovering.some(
-            (record) =>
-              record.state === "releasing" ||
-              record.state === "recovery_pending",
+        let succeeded = false
+        const acquiring = yield* Effect.gen(function* () {
+          const harness = attempt.executorId
+          if (harness === null)
+            return yield* new ExecutionCorePlaceError({
+              message: `Attempt ${attempt.attemptId} was not accepted on this computer, so it has no harness here.`,
+            })
+          const placingSince = yield* Clock.currentTimeMillis
+          const waited =
+            placement.fromCommit || placement.pinned !== null
+              ? undefined
+              : yield* shownWaitOf(attempt)
+          const openingSession = openingAhead.get(attempt.taskId)
+          if (openingSession !== undefined)
+            yield* Deferred.await(openingSession)
+          if (
+            attempt.resumedAt !== null &&
+            (yield* placeRecovery.loseCopiedInAttempt(attempt))
           )
-        ) {
-          const waiting: Acquired = { kind: "waiting", reason: "host" }
-          return waiting
-        }
-        waitsForARelease.delete(attempt.taskId)
-        if (attempt.computerId !== coreComputer.computerId) {
-          handedOff.delete(attempt.attemptId)
-          const elsewhere: Acquired = {
-            kind: "elsewhere",
-            computerId: attempt.computerId,
-          }
-          return elsewhere
-        }
-        if (placement.refused.length > 0) {
-          const current = yield* readAttempt(attempt.attemptId)
-          if (Option.isSome(current)) yield* releasePlacedRun(current.value)
-          yield* releaseSurfaceReservation(attempt.attemptId)
-          yield* recordRefusedPlaces(
-            attempt,
-            placement.refused,
-            NEXT_PLACE_IS_DEFAULT,
+            return yield* new ExecutionCorePlaceError({
+              message:
+                "The copied-in place was lost when its host stopped. Its unmerged edits cannot be resumed; the next Attempt starts from the merged head.",
+            })
+          waitsForARelease.add(attempt.taskId)
+          const recovering = yield* placeRepository.listRecoverable(
+            attempt.taskId,
           )
-        }
-        if (yield* stillWithoutRoom(attempt.attemptId)) {
-          const waiting: Acquired = { kind: "waiting", reason: "room" }
-          return waiting
-        }
-        const keptInstance = kept.get(attempt.taskId)
-        const handedIn = yield* plannedFor(
-          attempt,
-          grant,
-          placement.fromCommit &&
-            keptInstance !== undefined &&
-            placement.refused.length === 0 &&
-            placement.pinned === null
-            ? keptInstance
-            : null,
-        ).pipe(
-          Effect.map(
-            (found): HandedIn | { readonly waiting: WaitingReason } => found,
-          ),
-          Effect.catchIf(
-            (failure) => Option.isSome(taskHeldInArchivedSpace(failure)),
-            () =>
-              showWaiting({ attempt, reason: "space", hosts: [] }).pipe(
-                Effect.as({ waiting: "space" as const }),
-              ),
-          ),
-          Effect.catchIf(
-            (failure): failure is TaskPluginCopyUnavailable =>
-              failure instanceof TaskPluginCopyUnavailable,
-            (failure) =>
-              showWaiting({
-                attempt,
-                reason: "model",
-                hosts: [],
-                unplacedPlugins: failure.pluginIds,
-              }).pipe(Effect.as({ waiting: "model" as const })),
-          ),
-          Effect.catchIf(
-            (failure): failure is TaskWaitsForFolder =>
-              failure instanceof TaskWaitsForFolder,
-            (failure) =>
-              showWaiting({
-                attempt,
-                reason: "space",
-                hosts: [],
-                statement: failure.statement,
-              }).pipe(Effect.as({ waiting: "space" as const })),
-          ),
-        )
-        if ("waiting" in handedIn) {
-          const waiting: Acquired = {
-            kind: "waiting",
-            reason: handedIn.waiting,
+          if (
+            recovering.some(
+              (record) =>
+                record.state === "releasing" ||
+                record.state === "recovery_pending",
+            )
+          ) {
+            const waiting: Acquired = { kind: "waiting", reason: "host" }
+            return waiting
           }
-          return waiting
-        }
-        const { start, planned, viewOwed } = handedIn
-        if ("unplaced" in planned)
-          return yield* waitingFor({
-            attempt,
-            task: planned.task,
-            reason: "model",
-            hosts: [],
-            missing: planned.unplaced.missing,
-          })
-        const placed = yield* placeAttempt({
-          start,
-          planned,
-          attemptId: attempt.attemptId,
-          refused: placement.refused.map((each) => each.placeId),
-          pinned:
-            placement.pinned === null
-              ? null
-              : {
-                  placeId: placement.pinned,
-                  host: { computerId: attempt.computerId },
-                  source: "chosen",
-                },
-          kept: keptInstance,
-          waitingShownFor: placement.fromCommit ? null : attempt,
-          digestOf: () => instanceDigestOf(planned),
-        }).pipe(
-          Effect.tapError((cause) =>
-            cause instanceof PlacementRefused && placement.refused.length > 0
-              ? recordRefusedPlaces(
-                  attempt,
-                  placement.refused,
-                  NO_PLACE_LEFT,
-                ).pipe(Effect.ignore)
-              : Effect.void,
-          ),
-        )
-        const deferred = viewOwed && placed.kind === "placed" && placed.reused
-        if (viewOwed && !deferred) {
-          yield* recordPlannedView({ attempt, planned })
-          handedOff.set(attempt.attemptId, {
-            ...handedIn,
-            viewOwed: false,
-          })
-        }
-        if (placed.kind === "refused") {
-          const refused: Acquired = placed
-          return refused
-        }
-        if (placed.kind === "waiting") {
-          const waited = {
-            attempt,
-            task: planned.task,
-            reason: placed.reason,
-            hosts: placed.hosts,
-            ...("statement" in placed ? { statement: placed.statement } : {}),
-          }
-          return yield* waitingFor(waited)
-        }
-        if (placed.passedOver.length > 0)
-          yield* recordRefusedPlaces(
-            attempt,
-            [...placement.refused, ...placed.passedOver],
-            NEXT_PLACE_IS_DEFAULT,
-          )
-        if (waited !== undefined && waited.reason !== "summary")
-          yield* recordAttemptWaited({
-            attemptId: attempt.attemptId,
-            waitedFor: waited.reason,
-            waitedUntil: new Date(placingSince).toISOString(),
-          })
-        yield* recordHarnessPlacement({
-          attempt,
-          placeId: placed.placeId,
-          computerId: placed.computerId,
-          shownWaiting: !placement.fromCommit,
-          owedView: deferred ? planned : null,
-        })
-        const processes = yield* workerProcessesOf(
-          attempt.taskId,
-          placed.reused ? (keptInstance?.processes ?? []) : [],
-        )
-        kept.set(attempt.taskId, {
-          digest: placed.digest,
-          placeId: placed.placeId,
-          planKey: planned.key,
-          processes,
-          since:
-            placed.reused && keptInstance !== undefined
-              ? keptInstance.since
-              : new Date(yield* Clock.currentTimeMillis).toISOString(),
-        })
-        const acquired: Acquired = {
-          kind: "instance",
-          instance: {
-            instanceId: `task-place:${attempt.taskId}`,
-            harness,
-            placeId: placed.placeId,
-            configurationDigest: placed.digest,
-            keptForTaskId: attempt.taskId,
-            pool: null,
-            processes,
-            reused: placed.reused,
-          },
-          computerId: placed.computerId,
-          plan: deferred ? planned.plan : null,
-        }
-        return acquired
-      }).pipe(
-        Effect.onError(() =>
-          Effect.sync(() => {
+          waitsForARelease.delete(attempt.taskId)
+          if (attempt.computerId !== coreComputer.computerId) {
             handedOff.delete(attempt.attemptId)
-          }),
-        ),
+            const elsewhere: Acquired = {
+              kind: "elsewhere",
+              computerId: attempt.computerId,
+            }
+            return elsewhere
+          }
+          if (placement.refused.length > 0) {
+            const current = yield* readAttempt(attempt.attemptId)
+            if (Option.isSome(current)) yield* releasePlacedRun(current.value)
+            yield* releaseSurfaceReservation(attempt.attemptId)
+            yield* recordRefusedPlaces(
+              attempt,
+              placement.refused,
+              NEXT_PLACE_IS_DEFAULT,
+            )
+          }
+          if (yield* stillWithoutRoom(attempt.attemptId)) {
+            const waiting: Acquired = { kind: "waiting", reason: "room" }
+            return waiting
+          }
+          const keptInstance = kept.get(attempt.taskId)
+          const handedIn = yield* plannedFor(
+            attempt,
+            grant,
+            placement.fromCommit &&
+              keptInstance !== undefined &&
+              placement.refused.length === 0 &&
+              placement.pinned === null
+              ? keptInstance
+              : null,
+          ).pipe(
+            Effect.map(
+              (found): HandedIn | { readonly waiting: WaitingReason } => found,
+            ),
+            Effect.catchIf(
+              (failure) => Option.isSome(taskHeldInArchivedSpace(failure)),
+              () =>
+                showWaiting({ attempt, reason: "space", hosts: [] }).pipe(
+                  Effect.as({ waiting: "space" as const }),
+                ),
+            ),
+            Effect.catchIf(
+              (failure): failure is TaskPluginCopyUnavailable =>
+                failure instanceof TaskPluginCopyUnavailable,
+              (failure) =>
+                showWaiting({
+                  attempt,
+                  reason: "model",
+                  hosts: [],
+                  unplacedPlugins: failure.pluginIds,
+                }).pipe(Effect.as({ waiting: "model" as const })),
+            ),
+            Effect.catchIf(
+              (failure): failure is TaskWaitsForFolder =>
+                failure instanceof TaskWaitsForFolder,
+              (failure) =>
+                showWaiting({
+                  attempt,
+                  reason: "space",
+                  hosts: [],
+                  statement: failure.statement,
+                }).pipe(Effect.as({ waiting: "space" as const })),
+            ),
+          )
+          if ("waiting" in handedIn) {
+            const waiting: Acquired = {
+              kind: "waiting",
+              reason: handedIn.waiting,
+            }
+            return waiting
+          }
+          const { start, planned, viewOwed } = handedIn
+          if ("unplaced" in planned)
+            return yield* waitingFor({
+              attempt,
+              task: planned.task,
+              reason: "model",
+              hosts: [],
+              missing: planned.unplaced.missing,
+            })
+          const placed = yield* placeAttempt({
+            start,
+            planned,
+            attemptId: attempt.attemptId,
+            refused: placement.refused.map((each) => each.placeId),
+            pinned:
+              placement.pinned === null
+                ? null
+                : {
+                    placeId: placement.pinned,
+                    host: { computerId: attempt.computerId },
+                    source: "chosen",
+                  },
+            kept: keptInstance,
+            waitingShownFor: placement.fromCommit ? null : attempt,
+            digestOf: () => instanceDigestOf(planned),
+          }).pipe(
+            Effect.tapError((cause) =>
+              cause instanceof PlacementRefused && placement.refused.length > 0
+                ? recordRefusedPlaces(
+                    attempt,
+                    placement.refused,
+                    NO_PLACE_LEFT,
+                  ).pipe(Effect.ignore)
+                : Effect.void,
+            ),
+          )
+          const deferred = viewOwed && placed.kind === "placed" && placed.reused
+          if (viewOwed && !deferred) {
+            yield* recordPlannedView({ attempt, planned })
+            handedOff.set(attempt.attemptId, {
+              ...handedIn,
+              viewOwed: false,
+            })
+          }
+          if (placed.kind === "refused") {
+            const refused: Acquired = placed
+            return refused
+          }
+          if (placed.kind === "waiting") {
+            const waited = {
+              attempt,
+              task: planned.task,
+              reason: placed.reason,
+              hosts: placed.hosts,
+              ...("statement" in placed ? { statement: placed.statement } : {}),
+            }
+            return yield* waitingFor(waited)
+          }
+          if (placed.passedOver.length > 0)
+            yield* recordRefusedPlaces(
+              attempt,
+              [...placement.refused, ...placed.passedOver],
+              NEXT_PLACE_IS_DEFAULT,
+            )
+          if (waited !== undefined && waited.reason !== "summary")
+            yield* recordAttemptWaited({
+              attemptId: attempt.attemptId,
+              waitedFor: waited.reason,
+              waitedUntil: new Date(placingSince).toISOString(),
+            })
+          yield* recordHarnessPlacement({
+            attempt,
+            placeId: placed.placeId,
+            computerId: placed.computerId,
+            shownWaiting: !placement.fromCommit,
+            owedView: deferred ? planned : null,
+          })
+          const processes = yield* workerProcessesOf(
+            attempt.taskId,
+            placed.reused ? (keptInstance?.processes ?? []) : [],
+          )
+          const stillLive = yield* readAttempt(attempt.attemptId).pipe(
+            Effect.provideService(SqliteGatewayDatabase, sqlite),
+            Effect.orElseSucceed(() => Option.none<AttemptRow>()),
+          )
+          if (Option.isSome(stillLive) && stillLive.value.outcome !== null) {
+            return yield* Effect.interrupt
+          }
+          kept.set(attempt.taskId, {
+            digest: placed.digest,
+            placeId: placed.placeId,
+            planKey: planned.key,
+            processes,
+            since:
+              placed.reused && keptInstance !== undefined
+                ? keptInstance.since
+                : new Date(yield* Clock.currentTimeMillis).toISOString(),
+          })
+          const acquired: Acquired = {
+            kind: "instance",
+            instance: {
+              instanceId: `task-place:${attempt.taskId}`,
+              harness,
+              placeId: placed.placeId,
+              configurationDigest: placed.digest,
+              keptForTaskId: attempt.taskId,
+              pool: null,
+              processes,
+              reused: placed.reused,
+            },
+            computerId: placed.computerId,
+            plan: deferred ? planned.plan : null,
+          }
+          succeeded = true
+          return acquired
+        }).pipe(Effect.forkChild({ startImmediately: true }))
+        liveAcquisitions.set(attempt.attemptId, acquiring)
+        turnTasks.set(attempt.attemptId, attempt.taskId)
+        return yield* Fiber.join(acquiring).pipe(
+          Effect.ensuring(
+            Effect.gen(function* () {
+              if (liveAcquisitions.get(attempt.attemptId) === acquiring) {
+                liveAcquisitions.delete(attempt.attemptId)
+                if (!liveTurns.has(attempt.attemptId))
+                  turnTasks.delete(attempt.attemptId)
+              }
+              if (!succeeded) {
+                yield* Fiber.interrupt(acquiring)
+                handedOff.delete(attempt.attemptId)
+                ranIn.delete(attempt.attemptId)
+                placeOpenWhenPlaced.delete(attempt.attemptId)
+                if (
+                  Option.isSome(surfacePlacements) &&
+                  Option.isSome(surfaceSelection) &&
+                  surfaceSelection.value.release !== undefined
+                ) {
+                  const reservation = yield* surfacePlacements.value
+                    .getReservation(
+                      `execution-surface-reservation:${attempt.attemptId}`,
+                    )
+                    .pipe(Effect.orElseSucceed(() => undefined))
+                  if (
+                    reservation &&
+                    reservation.offer.targetComputer.computerId ===
+                      coreComputer.computerId
+                  )
+                    yield* surfaceSelection.value
+                      .release(reservation)
+                      .pipe(Effect.ignore)
+                }
+                const liveNow = yield* liveAttemptOf(attempt.taskId).pipe(
+                  Effect.orElseSucceed(() => undefined),
+                )
+                if (liveNow === undefined) {
+                  yield* letGoOfUnusedRunner(attempt.taskId).pipe(Effect.ignore)
+                }
+              }
+            }),
+          ),
+        )
+      }).pipe(
         Effect.provideService(SqliteGatewayDatabase, sqlite),
         Effect.provideService(ContentObjects, contentObjects),
         Effect.provide(schedulerConstructionContext),
@@ -9212,6 +9330,11 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
           ),
         interrupt: (attempt) =>
           Effect.gen(function* () {
+            const acquiring = liveAcquisitions.get(attempt.attemptId)
+            if (acquiring !== undefined) {
+              yield* Fiber.interrupt(acquiring)
+              return yield* Effect.void
+            }
             const turn = liveTurns.get(attempt.attemptId)
             if (turn === undefined) return yield* Effect.void
             if (
@@ -9226,6 +9349,9 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
           }),
         endTurn: (attempt) =>
           Effect.suspend(() => {
+            const acquiring = liveAcquisitions.get(attempt.attemptId)
+            if (acquiring !== undefined)
+              return Fiber.interrupt(acquiring).pipe(Effect.asVoid)
             const turn = liveTurns.get(attempt.attemptId)
             return turn === undefined
               ? Effect.void
@@ -9393,6 +9519,8 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
             canceledBy: canceledByOf(ended),
           })
           yield* closedByCore(ended)
+          if (Option.isSome(handles))
+            yield* handles.value.onTaskEnded(ended.taskId, "canceled")
           return yield* Effect.void
         }
         if (ended.outcome === "failed") {
@@ -9402,6 +9530,8 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
             summary: ended.reason,
           })
           yield* closedByCore(ended)
+          if (Option.isSome(handles))
+            yield* handles.value.onTaskEnded(ended.taskId, "settled")
           return yield* Effect.void
         }
         if (ended.outcome !== "stopped") return yield* Effect.void
@@ -9509,6 +9639,8 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
               canceledBy: canceledByOf(ended),
             })
             yield* closedByCore(ended)
+            if (Option.isSome(handles))
+              yield* handles.value.onTaskEnded(ended.taskId, "canceled")
           }
         }
         yield* releaseAttemptResources(recorded)
@@ -10211,6 +10343,15 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
     const shutdown = yield* Effect.cached(
       Effect.gen(function* () {
         runtimeState.beginShutdown()
+        yield* runtimeState.bootstrap
+          .fail(
+            Cause.fail(
+              new Error(
+                "This computer's execution core stopped before startup finished.",
+              ),
+            ),
+          )
+          .pipe(Effect.ignore)
         if (yield* gatewayIsStopping) yield* markLocalPlacesStopping("silent")
         yield* runtimeState.clearAttemptProducers
         yield* readInstances({ live: true }).pipe(
@@ -10394,7 +10535,10 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
     computerStartFiber = yield* Effect.scoped(computerStart).pipe(
       Effect.provide(schedulerConstructionContext),
       Effect.catchCause((cause) => {
-        if (Cause.hasInterruptsOnly(cause)) return Effect.interrupt
+        if (Cause.hasInterruptsOnly(cause))
+          return runtimeState.bootstrap
+            .fail(cause)
+            .pipe(Effect.ignore, Effect.andThen(Effect.interrupt))
         return Effect.logError(
           `This computer could not start its execution core: ${Cause.pretty(cause)}`,
           { cause: Cause.pretty(cause) },
@@ -10683,6 +10827,7 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
           const restart = (whenStopped: Effect.Effect<void>) =>
             stopExecutionTask({
               taskId: input.taskId,
+              attemptId: input.attemptId,
               reason: input.guidance,
               key: input.commandKey,
               alone: true,
@@ -11047,6 +11192,38 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
     if (Option.isSome(places))
       yield* places.value.tellJobsWith(
         placeJobNotices(service, schedulerConstructionContext),
+      )
+    if (Option.isSome(handles))
+      yield* handles.value.setTurnDelivery((notice) =>
+        Effect.gen(function* () {
+          const at = new Date(yield* Clock.currentTimeMillis).toISOString()
+          if (notice.mode === "interrupt")
+            yield* service
+              .interruptTask({
+                taskId: notice.taskId,
+                reason: notice.text,
+                requestedAt: at,
+                commandKey: `${HANDLE_NOTIFY_SOURCE}:interrupt:${notice.key}`,
+              })
+              .pipe(Effect.ignore)
+          yield* service.accept({
+            actorTaskId: notice.taskId,
+            taskId: notice.taskId,
+            guidance: notice.text,
+            origin: {
+              kind: "system",
+              source: HANDLE_NOTIFY_SOURCE,
+              occurredAt: at,
+            },
+            commandKey: `${HANDLE_NOTIFY_SOURCE}:${notice.serverId}:${notice.key}`,
+            requestedAt: at,
+            whenBusy: notice.mode === "followUp" ? "followUp" : "steer",
+          })
+          return true
+        }).pipe(
+          Effect.provide(schedulerConstructionContext),
+          Effect.catchCause(() => Effect.succeed(false)),
+        ),
       )
     yield* Deferred.succeed(
       yield* LocalPlacesKeptNotices,

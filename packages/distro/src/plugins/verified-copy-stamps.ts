@@ -33,9 +33,15 @@ export const verifiedCopyStamps = (input: {
   const record = (hex: string, stamp: string) =>
     Effect.gen(function* () {
       yield* fileSystem.makeDirectory(stampRoot, { recursive: true })
-      const partial = `${stampFile(hex)}.${process.pid}`
+      const partial = `${stampFile(hex)}.${process.pid}.${crypto.randomUUID()}`
       yield* fileSystem.writeFileString(partial, stamp)
-      yield* fileSystem.rename(partial, stampFile(hex))
+      yield* fileSystem
+        .rename(partial, stampFile(hex))
+        .pipe(
+          Effect.onError(() =>
+            fileSystem.remove(partial, { force: true }).pipe(Effect.ignore),
+          ),
+        )
     }).pipe(Effect.ignore)
   const recorded = (hex: string) =>
     fileSystem

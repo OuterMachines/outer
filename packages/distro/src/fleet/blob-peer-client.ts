@@ -123,15 +123,19 @@ const makeFleetBlobPeerClient = Effect.gen(function* () {
           headers: response.headers,
           body: response.text,
         })
-        if (response.status === 429)
+        if (response.status === 429) {
+          yield* Stream.runDrain(response.stream).pipe(Effect.ignore)
           return yield* fleetPeerBackpressure(response.headers["retry-after"])
+        }
         if (
           response.status !== 200 ||
           (response.headers["content-encoding"] ?? "identity") !== "identity"
-        )
+        ) {
+          yield* Stream.runDrain(response.stream).pipe(Effect.ignore)
           return yield* refuse(
             "The authenticated peer refused the bounded retained-blob exchange.",
           )
+        }
         const parts: Array<Uint8Array> = []
         let received = 0
         yield* response.stream.pipe(
@@ -245,6 +249,7 @@ const makeFleetBlobPeerClient = Effect.gen(function* () {
                     Option.map(held, (known) => known.byteLength),
                   ),
                 )
+            const MESSAGE_FILE_MAX_BYTES = 1_073_741_824
             const receive = (sha256: string) =>
               Effect.scoped(
                 Effect.gen(function* () {
@@ -272,6 +277,14 @@ const makeFleetBlobPeerClient = Effect.gen(function* () {
                   const hash = yield* streamingHash.makeSha256
                   let offset = (yield* Effect.tryPromise(() => handle.stat()))
                     .size
+                  if (offset > MESSAGE_FILE_MAX_BYTES) {
+                    yield* fileSystem
+                      .remove(partialPath, { force: true })
+                      .pipe(Effect.ignore)
+                    return yield* refuse(
+                      "The local partial file exceeded the maximum allowed size and was cleared.",
+                    )
+                  }
                   let seeded = 0
                   while (seeded < offset) {
                     const piece = new Uint8Array(
@@ -287,11 +300,30 @@ const makeFleetBlobPeerClient = Effect.gen(function* () {
                   offset = seeded
                   let totalBytes: number | null = null
                   while (totalBytes === null || offset < totalBytes) {
-                    const served = yield* range(sha256, offset)
+                    const served = yield* range(sha256, offset).pipe(
+                      Effect.tapError((cause) =>
+                        offset > 0 && cause instanceof FleetBlobPeerClientError
+                          ? fileSystem
+                              .remove(partialPath, { force: true })
+                              .pipe(Effect.ignore)
+                          : Effect.void,
+                      ),
+                    )
                     if (served.kind === "absent")
                       return yield* refuse(
                         "The paired computer no longer holds the file's bytes.",
                       )
+                    if (
+                      served.totalBytes > MESSAGE_FILE_MAX_BYTES ||
+                      served.totalBytes < offset
+                    ) {
+                      yield* fileSystem
+                        .remove(partialPath, { force: true })
+                        .pipe(Effect.ignore)
+                      return yield* refuse(
+                        "The paired computer reported an invalid or oversized file length.",
+                      )
+                    }
                     const decoded = bytesOfBase64(served.bytesBase64)
                     if (Option.isNone(decoded))
                       return yield* refuse(
@@ -301,11 +333,16 @@ const makeFleetBlobPeerClient = Effect.gen(function* () {
                     if (
                       (totalBytes !== null &&
                         served.totalBytes !== totalBytes) ||
+                      offset + bytes.byteLength > served.totalBytes ||
                       (bytes.byteLength === 0 && offset < served.totalBytes)
-                    )
+                    ) {
+                      yield* fileSystem
+                        .remove(partialPath, { force: true })
+                        .pipe(Effect.ignore)
                       return yield* refuse(
                         "The paired computer changed the file during its transfer.",
                       )
+                    }
                     totalBytes = served.totalBytes
                     let written = 0
                     while (written < bytes.byteLength) {
@@ -342,6 +379,14 @@ const makeFleetBlobPeerClient = Effect.gen(function* () {
                     byteLength: offset,
                   })
                   return offset
+                }),
+              ).pipe(
+                Effect.timeoutOrElse({
+                  duration: "10 minutes",
+                  orElse: () =>
+                    refuse(
+                      "The retained-blob transfer timed out before finishing.",
+                    ),
                 }),
               )
             const fetched: Array<{

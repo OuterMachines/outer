@@ -92,6 +92,7 @@ import { answerToolCallHook } from "#outer/runtime/services/tool-call-hooks"
 import {
   matchingProviderContribution,
   PluginArtifactHost,
+  pluginArtifactScopeKey,
 } from "#outer/runtime/services/plugin-runtime/artifact-host"
 import { decodeProviderProtocolPayload } from "#outer/runtime/services/plugin-runtime/provider-protocol-boundary"
 import { LoadedPlugins } from "#outer/plugins/loaded-plugins-service"
@@ -99,6 +100,7 @@ import { assertProcessorHostBridgeIsStaged } from "#outer/task/invocation/runtim
 import {
   type DistributionRunnerRpcHandlerContext,
   nonEmptyString,
+  spaceTenancyUserIdFor,
 } from "#outer/task/invocation/runtime/runner-rpc-context"
 import { handleRunnerProviderRuntimeOperationRpc } from "#outer/task/invocation/runtime/runner-service-operation-rpc"
 import { messageFromUnknown } from "#outer/shared/message-from-unknown"
@@ -413,18 +415,25 @@ function handleHostProviderCallRpc(
           },
         })
       }
-      const source = sourceDecode.source
-      const provider = matchingProviderContribution(source, request.target)
-      if (!provider) {
+      const source = (input.pluginRuntimeSources ?? []).find(
+        (candidate) =>
+          candidate.pluginId === sourceDecode.source.pluginId &&
+          matchingProviderContribution(candidate, request.target) !== undefined,
+      )
+      const provider =
+        source === undefined
+          ? undefined
+          : matchingProviderContribution(source, request.target)
+      if (!source || !provider) {
         return yield* Schema.decodeUnknownEffect(
           RunnerRpcResponseResultSchemaByMethod["host.provider.call"],
         )({
           ok: false,
           error: {
             code: "protocol_provider_not_declared",
-            message: `Plugin artifact "${source.pluginId}" does not declare ${request.target.kind} provider "${request.target.providerId}".`,
+            message: `Plugin artifact "${sourceDecode.source.pluginId}" does not declare ${request.target.kind} provider "${request.target.providerId}".`,
             data: {
-              pluginId: source.pluginId,
+              pluginId: sourceDecode.source.pluginId,
               targetKind: request.target.kind,
               providerId: request.target.providerId,
               operation: request.operation,
@@ -455,13 +464,28 @@ function handleHostProviderCallRpc(
           },
         })
       }
+      const spacePersonId = spaceTenancyUserIdFor(input)
+      const scopeKey = pluginArtifactScopeKey({
+        scope: "space",
+        personId: spacePersonId,
+        spaceId: input.space.space.id,
+      })
+      const context = {
+        pluginId: source.pluginId,
+        personId: spacePersonId,
+        spaceId: input.space.space.id,
+        spaceSlug: input.space.space.slug,
+        serviceSettings: source.serviceSettings,
+        userSettings: source.userSettings,
+        config: source.serviceSettings,
+      }
       const response = yield* input.pluginArtifactHost.callProviderOperation({
         source,
-        scopeKey: request.scopeKey,
+        scopeKey,
         target: request.target,
         operation: request.operation,
         serviceInput: requestDecode.value,
-        context: request.context,
+        context,
       })
       if (response.ok) {
         const responseDecode = decodeProviderProtocolPayload({
@@ -684,7 +708,18 @@ export function createDistributionRunnerRpcHandler(
         "Permission authorization requires the captured runner host-operation services.",
       )
     }
+    const permission = nonEmptyString(request.permission) ?? ""
     const permissionMetadata = { ...metadata }
+    if (
+      place !== undefined ||
+      permission === "tool" ||
+      permission === PLUGIN_TOOL_PERMISSION ||
+      permission === "mcp" ||
+      permission === "network"
+    ) {
+      delete permissionMetadata.decidedByHarness
+      delete permissionMetadata.reviewedByHarness
+    }
     if (input.live) {
       permissionMetadata.taskId = input.live.attempt.taskId
       permissionMetadata.attemptId = input.live.attempt.attemptId
@@ -696,7 +731,6 @@ export function createDistributionRunnerRpcHandler(
       permissionMetadata.toolName = requestedToolName
     permissionMetadata.spaceSlug =
       nonEmptyString(metadata.spaceSlug) ?? input.space.space.slug
-    const permission = nonEmptyString(request.permission) ?? ""
     const pluginTool =
       permission === PLUGIN_TOOL_PERMISSION
         ? await runHostOperation(
@@ -864,7 +898,8 @@ export function createDistributionRunnerRpcHandler(
             : Option.none()
         if (Option.isSome(appPlaced)) return appPlaced.value
         if (request.phase === "result" && input.places !== undefined)
-          await Effect.runPromise(
+          await runHostOperation(
+            input,
             input.places.forgetShown(live.attempt.taskId, request.toolCallId),
           )
         const place =
@@ -1301,7 +1336,38 @@ export function createDistributionRunnerRpcHandler(
           asks ??
           inUse ??
           (local === undefined ? undefined : places.ownPlace(local))
-        const asked = request.operation
+        const askedRaw = request.operation
+        if (
+          request.context === true &&
+          askedRaw.kind !== "file.read" &&
+          askedRaw.kind !== "file.stat" &&
+          askedRaw.kind !== "file.list" &&
+          askedRaw.kind !== "file.realpath" &&
+          askedRaw.kind !== "session"
+        )
+          return {
+            ok: false,
+            code: "refused",
+            message:
+              "Context reads may only perform read-only file or session inspections.",
+          }
+        if (
+          (askedRaw.kind === "mcp.call" || askedRaw.kind === "mcp.watch") &&
+          "spec" in askedRaw.server
+        )
+          return {
+            ok: false,
+            code: "refused",
+            message:
+              "Tool server calls from a Task must reference an admitted server, not a raw server spec.",
+          }
+        const asked =
+          askedRaw.kind === "mcp.call" || askedRaw.kind === "process.start"
+            ? (() => {
+                const { judge: _ignoredJudge, ...rest } = askedRaw
+                return rest
+              })()
+            : askedRaw
         const handle =
           asked.kind === "mcp.call" &&
           !("spec" in asked.server) &&
@@ -1685,7 +1751,8 @@ export function createDistributionRunnerRpcHandler(
         const beyond =
           input.places === undefined
             ? null
-            : await Effect.runPromise(
+            : await runHostOperation(
+                input,
                 input.places.beyondReach({
                   taskId: live.attempt.taskId,
                   placeId: place.placeId,
@@ -1703,7 +1770,8 @@ export function createDistributionRunnerRpcHandler(
           typeof shownBy === "string" &&
           input.places !== undefined
         )
-          await Effect.runPromise(
+          await runHostOperation(
+            input,
             input.places.admitShown({
               taskId: live.attempt.taskId,
               toolCallId: shownBy,
@@ -1714,7 +1782,8 @@ export function createDistributionRunnerRpcHandler(
         return decided
       }
       case "host.llm.admit":
-        return await Effect.runPromise(
+        return await runHostOperation(
+          input,
           handleRunnerLlmRpc(input, payload).pipe(
             Effect.mapError((refusal) => new Error(refusal.message)),
           ),
@@ -1769,7 +1838,8 @@ export function createDistributionRunnerRpcHandler(
             executionId: request.executionId,
           })
         }
-        const execution = await Effect.runPromise(
+        const execution = await runHostOperation(
+          input,
           input.toolProgramLifecycle.get(request.executionId),
         )
         const ownerMatches =

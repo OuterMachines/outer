@@ -4,6 +4,7 @@ import {
   AppSidebarToggleCommand,
 } from "#internal/app-sidebar-command"
 import { SettingsOpenCommand } from "#internal/settings-command"
+import { FindOpenCommand } from "#internal/find-command"
 import {
   PaletteOpenCommand,
   SpaceSwitchCommands,
@@ -48,6 +49,16 @@ export const OuterClientFixtureCommandKeymap: ReactDomCommandKeymapV1 = {
       commandId: PaletteOpenCommand.id,
       chord: {
         code: "KeyK",
+        alt: false,
+        control: false,
+        meta: true,
+        shift: false,
+      },
+    },
+    {
+      commandId: FindOpenCommand.id,
+      chord: {
+        code: "KeyF",
         alt: false,
         control: false,
         meta: true,

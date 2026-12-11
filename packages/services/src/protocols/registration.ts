@@ -391,6 +391,12 @@ export const firstPartyProtocolInventory: ReadonlyArray<ProtocolInventoryClassif
           "Images a service makes become files in the calling Task's folder.",
       },
       {
+        protocolId: "outer.classifier",
+        disposition: "rebind-to-task",
+        reason:
+          "Classifier scores route relevance for a calling Task or live Gateway handle.",
+      },
+      {
         protocolId: "outer.password-source",
         disposition: "preserve",
         reason:

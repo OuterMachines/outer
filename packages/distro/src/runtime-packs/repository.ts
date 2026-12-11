@@ -1626,6 +1626,114 @@ export const runtimePackRepositoryLayer = Layer.effect(
                 ),
               )
             }
+            const revocationFilters = [
+              and(
+                eq(outerRuntimePackRevocations.scopeKind, "resolution-set"),
+                eq(
+                  outerRuntimePackRevocations.scopeRef,
+                  set.resolutionSetFingerprint,
+                ),
+              ),
+              and(
+                eq(outerRuntimePackRevocations.scopeKind, "provision"),
+                eq(
+                  outerRuntimePackRevocations.scopeRef,
+                  member.provisionFingerprint,
+                ),
+              ),
+              and(
+                eq(outerRuntimePackRevocations.scopeKind, "provider"),
+                eq(
+                  outerRuntimePackRevocations.scopeRef,
+                  provisionRow.providerId,
+                ),
+              ),
+            ]
+            if (member.mode === "managed") {
+              const realizationRows = yield* database.db
+                .select({
+                  realizationId: outerRuntimePackRealizations.realizationId,
+                })
+                .from(outerRuntimePackRealizations)
+                .where(
+                  and(
+                    eq(
+                      outerRuntimePackRealizations.selectedComputerId,
+                      set.selectedComputerId,
+                    ),
+                    eq(outerRuntimePackRealizations.packId, member.packId),
+                    eq(
+                      outerRuntimePackRealizations.generationFingerprint,
+                      member.witnessFingerprint,
+                    ),
+                  ),
+                )
+              const realizationIds = [
+                ...new Set([
+                  ...realizationRows.map((row) => row.realizationId),
+                  ...(member.privateRealizationRef
+                    ? [member.privateRealizationRef]
+                    : []),
+                ]),
+              ]
+              if (realizationIds.length > 0) {
+                revocationFilters.push(
+                  and(
+                    eq(outerRuntimePackRevocations.scopeKind, "realization"),
+                    inArray(
+                      outerRuntimePackRevocations.scopeRef,
+                      realizationIds,
+                    ),
+                  ),
+                )
+              }
+            } else if (member.mode === "ambient") {
+              const witnessRows = yield* database.db
+                .select({
+                  witnessId: outerRuntimePackAmbientWitnesses.witnessId,
+                })
+                .from(outerRuntimePackAmbientWitnesses)
+                .where(
+                  and(
+                    eq(
+                      outerRuntimePackAmbientWitnesses.selectedComputerId,
+                      set.selectedComputerId,
+                    ),
+                    eq(outerRuntimePackAmbientWitnesses.packId, member.packId),
+                    eq(
+                      outerRuntimePackAmbientWitnesses.witnessFingerprint,
+                      member.witnessFingerprint,
+                    ),
+                  ),
+                )
+              const witnessIds = [
+                ...new Set([
+                  ...witnessRows.map((row) => row.witnessId),
+                  member.witnessFingerprint,
+                ]),
+              ]
+              revocationFilters.push(
+                and(
+                  eq(outerRuntimePackRevocations.scopeKind, "witness"),
+                  inArray(outerRuntimePackRevocations.scopeRef, witnessIds),
+                ),
+              )
+            }
+            const revocations = yield* database.db
+              .select({
+                scopeKind: outerRuntimePackRevocations.scopeKind,
+              })
+              .from(outerRuntimePackRevocations)
+              .where(or(...revocationFilters))
+              .limit(1)
+            if (revocations[0]) {
+              return yield* Effect.fail(
+                repositoryError(
+                  "revoked",
+                  `Runtime-pack grant authority is revoked (${revocations[0].scopeKind}).`,
+                ),
+              )
+            }
             const provision = yield* Effect.try({
               try: () =>
                 Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Json))(
@@ -1729,14 +1837,16 @@ export const runtimePackRepositoryLayer = Layer.effect(
         )
 
     const holdLaunch: RuntimePackRepositoryApi["holdLaunch"] = (launch) =>
-      Effect.sync(() => {
-        launches.set(launch.launchRef, launch)
-      })
+      withSupplyMutation(
+        Effect.sync(() => {
+          launches.set(launch.launchRef, launch)
+        }),
+      )
 
     const releaseLaunch: RuntimePackRepositoryApi["releaseLaunch"] = (
       launchRef,
     ) =>
-      Effect.sync(() => launches.delete(launchRef)).pipe(
+      withSupplyMutation(Effect.sync(() => launches.delete(launchRef))).pipe(
         Effect.andThen(announceRelease),
       )
 

@@ -21,6 +21,7 @@ import { count, eq, sql } from "drizzle-orm"
 import {
   Clock,
   Effect,
+  Exit,
   FileSystem,
   Option,
   Path,
@@ -197,10 +198,20 @@ export function heldSessionIsNewer(input: {
   ).pipe(Effect.orElseSucceed(() => false))
 }
 
-const insideFolder = (relative: string) =>
-  relative.length > 0 &&
-  !relative.startsWith("/") &&
-  relative.split("/").every((part) => part !== ".." && part !== "")
+const insideFolder = (relative: string) => {
+  if (
+    relative.length === 0 ||
+    relative.startsWith("/") ||
+    relative.includes("\\") ||
+    relative.includes("\0")
+  )
+    return false
+  const parts = relative.split("/")
+  return (
+    parts.every((part) => part !== "" && part !== "." && part !== "..") &&
+    !LEFT_OUT.has(parts[0] ?? "")
+  )
+}
 
 export const sessionsText = (relative: string) =>
   relative.startsWith("sessions/")
@@ -241,101 +252,130 @@ export function adoptCarriedHarnessSession(input: {
   readonly processorDir: string
   readonly computerId: string
 }) {
-  return platform(
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem
-      const path = yield* Path.Path
-      const folderPath = yield* carryFolderOf(input.taskId)
-      const carriedFile = path.join(folderPath, "carried.json")
-      const carried = yield* readJson(carriedFile, CarriedSchema)
-      const held = yield* heldIn(folderPath, input.executorId)
-      if (Option.isNone(carried)) return held
-      const offer = carried.value.session
-      const drop = fileSystem.remove(carriedFile, { force: true }).pipe(
-        Effect.andThen(
-          fileSystem.remove(path.join(folderPath, "blobs"), {
-            recursive: true,
-            force: true,
+  return withCarryLock(
+    input.taskId,
+    platform(
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem
+        const path = yield* Path.Path
+        const folderPath = yield* carryFolderOf(input.taskId)
+        const carriedFile = path.join(folderPath, "carried.json")
+        const carried = yield* readJson(carriedFile, CarriedSchema)
+        const held = yield* heldIn(folderPath, input.executorId)
+        if (Option.isNone(carried)) return held
+        const offer = carried.value.session
+        const drop = fileSystem.remove(carriedFile, { force: true }).pipe(
+          Effect.andThen(
+            fileSystem.remove(path.join(folderPath, "blobs"), {
+              recursive: true,
+              force: true,
+            }),
+          ),
+        )
+        if (offer.executorId !== input.executorId) {
+          yield* drop
+          return held
+        }
+        if (
+          yield* newerHere({
+            taskId: input.taskId,
+            executorId: input.executorId,
+            computerId: input.computerId,
+            session: held,
+            offered: offer.attempts,
+          })
+        ) {
+          yield* drop
+          yield* Effect.logInfo(
+            "A harness session handed to this computer is older than the one it holds for the Task, so it keeps its own.",
+            { taskId: input.taskId, executorId: input.executorId },
+          )
+          return held
+        }
+        const processorRoot = yield* fileSystem
+          .realPath(input.processorDir)
+          .pipe(Effect.orElseSucceed(() => path.resolve(input.processorDir)))
+        const insideRealRoot = (candidate: string) =>
+          candidate === processorRoot ||
+          candidate.startsWith(`${processorRoot}${path.sep}`)
+        for (const file of offer.files) {
+          if (!insideFolder(file.path)) continue
+          const target = path.join(input.processorDir, file.path)
+          const parentDir = path.dirname(target)
+          yield* fileSystem.makeDirectory(parentDir, { recursive: true })
+          const realParent = yield* fileSystem
+            .realPath(parentDir)
+            .pipe(Effect.orElseSucceed(() => ""))
+          if (!insideRealRoot(realParent)) continue
+          const targetLink = yield* fileSystem
+            .readLink(target)
+            .pipe(Effect.option)
+          if (Option.isSome(targetLink)) continue
+          const staged = `${target}.carried-tmp`
+          let moved = false
+          yield* Effect.gen(function* () {
+            yield* Effect.scoped(
+              Effect.gen(function* () {
+                const out = yield* fileSystem.open(staged, { flag: "w" })
+                yield* streamPieces({
+                  file: path.join(folderPath, "blobs", file.contentDigest),
+                  swap: sessionsText(file.path)
+                    ? Option.some({
+                        from: offer.folder,
+                        to: input.processorDir,
+                      })
+                    : Option.none(),
+                  onPiece: (bytes) => out.writeAll(bytes),
+                })
+              }),
+            )
+            yield* fileSystem.rename(staged, target)
+            moved = true
+          }).pipe(
+            Effect.onExit((exit) =>
+              !moved || Exit.isFailure(exit)
+                ? fileSystem.remove(staged, { force: true }).pipe(Effect.ignore)
+                : Effect.void,
+            ),
+          )
+        }
+        const carriedAttempts = new Set(offer.attempts)
+        const attempts = yield* attemptsOfTask(input.taskId)
+        const adopted: HarnessSessionHeld = {
+          attempts: carriedAttempts,
+          excluded: new Set(
+            attempts.flatMap((attempt) =>
+              attempt.executorId === input.executorId &&
+              attempt.computerId === input.computerId &&
+              attempt.attemptId !== input.attemptId &&
+              !carriedAttempts.has(attempt.attemptId)
+                ? [attempt.attemptId]
+                : [],
+            ),
+          ),
+        }
+        yield* writeAtomically(
+          path.join(folderPath, "held.json"),
+          JSON.stringify({
+            executorId: input.executorId,
+            attempts: [...adopted.attempts],
+            excluded: [...adopted.excluded],
           }),
-        ),
-      )
-      if (offer.executorId !== input.executorId) {
-        yield* drop
-        return held
-      }
-      if (
-        yield* newerHere({
-          taskId: input.taskId,
-          executorId: input.executorId,
-          computerId: input.computerId,
-          session: held,
-          offered: offer.attempts,
-        })
-      ) {
+        )
         yield* drop
         yield* Effect.logInfo(
-          "A harness session handed to this computer is older than the one it holds for the Task, so it keeps its own.",
-          { taskId: input.taskId, executorId: input.executorId },
+          "This computer took up the harness session another computer handed it with the Task, so the Task's next turn continues the same conversation.",
+          {
+            taskId: input.taskId,
+            executorId: input.executorId,
+            from: carried.value.fromComputerId,
+            attempts: offer.attempts.length,
+            files: offer.files.length,
+          },
         )
-        return held
-      }
-      for (const file of offer.files) {
-        if (!insideFolder(file.path)) continue
-        const target = path.join(input.processorDir, file.path)
-        const staged = `${target}.carried-tmp`
-        yield* fileSystem.makeDirectory(path.dirname(target), {
-          recursive: true,
-        })
-        yield* Effect.scoped(
-          Effect.gen(function* () {
-            const out = yield* fileSystem.open(staged, { flag: "w" })
-            yield* streamPieces({
-              file: path.join(folderPath, "blobs", file.contentDigest),
-              swap: sessionsText(file.path)
-                ? Option.some({ from: offer.folder, to: input.processorDir })
-                : Option.none(),
-              onPiece: (bytes) => out.writeAll(bytes),
-            })
-          }),
-        )
-        yield* fileSystem.rename(staged, target)
-      }
-      const carriedAttempts = new Set(offer.attempts)
-      const attempts = yield* attemptsOfTask(input.taskId)
-      const adopted: HarnessSessionHeld = {
-        attempts: carriedAttempts,
-        excluded: new Set(
-          attempts.flatMap((attempt) =>
-            attempt.executorId === input.executorId &&
-            attempt.computerId === input.computerId &&
-            attempt.attemptId !== input.attemptId &&
-            !carriedAttempts.has(attempt.attemptId)
-              ? [attempt.attemptId]
-              : [],
-          ),
-        ),
-      }
-      yield* writeAtomically(
-        path.join(folderPath, "held.json"),
-        JSON.stringify({
-          executorId: input.executorId,
-          attempts: [...adopted.attempts],
-          excluded: [...adopted.excluded],
-        }),
-      )
-      yield* drop
-      yield* Effect.logInfo(
-        "This computer took up the harness session another computer handed it with the Task, so the Task's next turn continues the same conversation.",
-        {
-          taskId: input.taskId,
-          executorId: input.executorId,
-          from: carried.value.fromComputerId,
-          attempts: offer.attempts.length,
-          files: offer.files.length,
-        },
-      )
-      return adopted
-    }),
+        return adopted
+      }),
+    ),
   )
 }
 
@@ -467,34 +507,37 @@ export function sessionForCarry(input: {
   readonly taskId: string
   readonly computerId: string
 }) {
-  return platform(
-    Effect.gen(function* () {
-      const path = yield* Path.Path
-      const folderPath = yield* carryFolderOf(input.taskId)
-      const local = yield* sessionToCarry(input)
-      const pending = yield* readJson(
-        path.join(folderPath, "carried.json"),
-        CarriedSchema,
-      )
-      if (Option.isNone(pending)) return local
-      const offer = pending.value.session
-      if (local.kind === "held" && local.executorId === offer.executorId) {
-        const order = new Map(
-          (yield* attemptsOfTask(input.taskId)).map((attempt, index) => [
-            attempt.attemptId,
-            index,
-          ]),
+  return withCarryLock(
+    input.taskId,
+    platform(
+      Effect.gen(function* () {
+        const path = yield* Path.Path
+        const folderPath = yield* carryFolderOf(input.taskId)
+        const local = yield* sessionToCarry(input)
+        const pending = yield* readJson(
+          path.join(folderPath, "carried.json"),
+          CarriedSchema,
         )
-        const newest = (ids: ReadonlyArray<string>) =>
-          Math.max(-1, ...ids.map((id) => order.get(id) ?? -1))
-        if (newest(offer.attempts) < newest(local.attempts)) return local
-      }
-      return {
-        kind: "pending",
-        session: offer,
-        blobs: path.join(folderPath, "blobs"),
-      } satisfies SessionForCarry
-    }),
+        if (Option.isNone(pending)) return local
+        const offer = pending.value.session
+        if (local.kind === "held" && local.executorId === offer.executorId) {
+          const order = new Map(
+            (yield* attemptsOfTask(input.taskId)).map((attempt, index) => [
+              attempt.attemptId,
+              index,
+            ]),
+          )
+          const newest = (ids: ReadonlyArray<string>) =>
+            Math.max(-1, ...ids.map((id) => order.get(id) ?? -1))
+          if (newest(offer.attempts) < newest(local.attempts)) return local
+        }
+        return {
+          kind: "pending",
+          session: offer,
+          blobs: path.join(folderPath, "blobs"),
+        } satisfies SessionForCarry
+      }),
+    ),
   )
 }
 
@@ -557,90 +600,93 @@ export function keepCarriedHere(input: {
   readonly leftBehind: ReadonlyArray<string>
   readonly checkouts: ReadonlyArray<string>
 }) {
-  return platform(
-    Effect.gen(function* () {
-      const path = yield* Path.Path
-      const folderPath = yield* carryFolderOf(input.taskId)
-      const checkoutsFile = path.join(folderPath, "carried-checkouts.json")
-      if (input.checkouts.length > 0)
-        yield* writeAtomically(
-          checkoutsFile,
-          JSON.stringify({
-            checkouts: input.checkouts,
-            fromComputerId: input.fromComputer,
-          }),
-        )
-      else
-        yield* (yield* FileSystem.FileSystem).remove(checkoutsFile, {
-          force: true,
+  return withCarryLock(
+    input.taskId,
+    platform(
+      Effect.gen(function* () {
+        const path = yield* Path.Path
+        const folderPath = yield* carryFolderOf(input.taskId)
+        const checkoutsFile = path.join(folderPath, "carried-checkouts.json")
+        if (input.checkouts.length > 0)
+          yield* writeAtomically(
+            checkoutsFile,
+            JSON.stringify({
+              checkouts: input.checkouts,
+              fromComputerId: input.fromComputer,
+            }),
+          )
+        else
+          yield* (yield* FileSystem.FileSystem).remove(checkoutsFile, {
+            force: true,
+          })
+        if (input.values.length > 0)
+          yield* makeStoredValues(yield* SqliteGatewayDatabase).takeUp({
+            taskId: input.taskId,
+            rows: input.values,
+          })
+        const session = input.session
+        if (session !== undefined)
+          yield* writeAtomically(
+            path.join(folderPath, "carried.json"),
+            JSON.stringify({ session, fromComputerId: input.fromComputer }),
+          )
+        const branches = input.copies.filter(takenHere)
+        const arrived = yield* branchVersionsArrive({
+          copies: branches,
+          pairId: null,
         })
-      if (input.values.length > 0)
-        yield* makeStoredValues(yield* SqliteGatewayDatabase).takeUp({
-          taskId: input.taskId,
-          rows: input.values,
+        const leftBehind = [...input.leftBehind]
+        yield* keepCarriedCopies(input.taskId, {
+          copies: branches,
+          fromComputerId: input.fromComputer,
+          leftBehind,
+          session: session === undefined && !input.sessionNewerHere,
         })
-      const session = input.session
-      if (session !== undefined)
-        yield* writeAtomically(
-          path.join(folderPath, "carried.json"),
-          JSON.stringify({ session, fromComputerId: input.fromComputer }),
-        )
-      const branches = input.copies.filter(takenHere)
-      const arrived = yield* branchVersionsArrive({
-        copies: branches,
-        pairId: null,
-      })
-      const leftBehind = [...input.leftBehind]
-      yield* keepCarriedCopies(input.taskId, {
-        copies: branches,
-        fromComputerId: input.fromComputer,
-        leftBehind,
-        session: session === undefined && !input.sessionNewerHere,
-      })
-      yield* Effect.gen(function* () {
-        const ranThere = (yield* attemptsOfTask(input.taskId)).flatMap(
-          (attempt) =>
-            attempt.computerId === input.fromComputer
-              ? [attempt.attemptId]
-              : [],
-        )
-        const broughtFile = path.join(folderPath, BROUGHT_FROM_FILE)
-        const earlier = Option.match(
-          yield* readJson(broughtFile, BroughtFromSchema),
-          { onNone: () => [], onSome: (value) => value.from },
-        )
-        const before = earlier.find(
-          (entry) => entry.computerId === input.fromComputer,
-        )
-        const covered = new Set(
-          (before?.attempts ?? []).map((attempt) => attempt.attemptId),
-        )
-        const carried = [...arrived]
-        yield* writeAtomically(
-          broughtFile,
-          JSON.stringify({
-            from: [
-              ...earlier.filter(
-                (entry) => entry.computerId !== input.fromComputer,
-              ),
-              {
-                computerId: input.fromComputer,
-                attempts: [
-                  ...(before?.attempts ?? []),
-                  ...[...new Set([...(session?.attempts ?? []), ...ranThere])]
-                    .filter((attemptId) => !covered.has(attemptId))
-                    .map((attemptId) => ({ attemptId, carried })),
-                ],
-                heldBack: [
-                  ...new Set([...(before?.heldBack ?? []), ...leftBehind]),
-                ],
-              },
-            ],
-          }),
-        )
-      }).pipe(Effect.ignore)
-      return { arrived }
-    }),
+        yield* Effect.gen(function* () {
+          const ranThere = (yield* attemptsOfTask(input.taskId)).flatMap(
+            (attempt) =>
+              attempt.computerId === input.fromComputer
+                ? [attempt.attemptId]
+                : [],
+          )
+          const broughtFile = path.join(folderPath, BROUGHT_FROM_FILE)
+          const earlier = Option.match(
+            yield* readJson(broughtFile, BroughtFromSchema),
+            { onNone: () => [], onSome: (value) => value.from },
+          )
+          const before = earlier.find(
+            (entry) => entry.computerId === input.fromComputer,
+          )
+          const covered = new Set(
+            (before?.attempts ?? []).map((attempt) => attempt.attemptId),
+          )
+          const carried = [...arrived]
+          yield* writeAtomically(
+            broughtFile,
+            JSON.stringify({
+              from: [
+                ...earlier.filter(
+                  (entry) => entry.computerId !== input.fromComputer,
+                ),
+                {
+                  computerId: input.fromComputer,
+                  attempts: [
+                    ...(before?.attempts ?? []),
+                    ...[...new Set([...(session?.attempts ?? []), ...ranThere])]
+                      .filter((attemptId) => !covered.has(attemptId))
+                      .map((attemptId) => ({ attemptId, carried })),
+                  ],
+                  heldBack: [
+                    ...new Set([...(before?.heldBack ?? []), ...leftBehind]),
+                  ],
+                },
+              ],
+            }),
+          )
+        }).pipe(Effect.ignore)
+        return { arrived }
+      }),
+    ),
   )
 }
 
@@ -695,15 +741,18 @@ export function keepCheckedOutMarks(
   holderTaskId: string,
   marks: ReadonlyArray<string>,
 ) {
-  return platform(
-    Effect.gen(function* () {
-      const path = yield* Path.Path
-      yield* writeAtomically(
-        path.join(yield* carryFolderOf(holderTaskId), CHECKED_OUT_FILE),
-        JSON.stringify({ taskId: holderTaskId, marks }),
-      )
-      yield* placeStateKept(holderTaskId)
-    }),
+  return withCarryLock(
+    holderTaskId,
+    platform(
+      Effect.gen(function* () {
+        const path = yield* Path.Path
+        yield* writeAtomically(
+          path.join(yield* carryFolderOf(holderTaskId), CHECKED_OUT_FILE),
+          JSON.stringify({ taskId: holderTaskId, marks }),
+        )
+        yield* placeStateKept(holderTaskId)
+      }),
+    ),
   )
 }
 
@@ -793,6 +842,17 @@ const carriedBusyFile = (taskId: string) =>
     return path.join(yield* carryFolderOf(taskId), CARRIED_BUSY_FILE)
   })
 
+const prunePlaceStateIfEmpty = (taskId: string) =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem
+    const path = yield* Path.Path
+    const folder = yield* carryFolderOf(taskId)
+    let left = false
+    for (const name of [CARRIED_BUSY_FILE, CHECKED_OUT_FILE, MOVED_OFF_FILE])
+      left = left || (yield* fileSystem.exists(path.join(folder, name)))
+    if (!left) placeStateTasks.delete(taskId)
+  })
+
 const writeCarriedBusy = (input: {
   readonly file: string
   readonly taskId: string
@@ -802,6 +862,7 @@ const writeCarriedBusy = (input: {
   Effect.gen(function* () {
     if (input.busy.places.length === 0 && input.busy.unknownOn.length === 0) {
       yield* (yield* FileSystem.FileSystem).remove(input.file, { force: true })
+      yield* prunePlaceStateIfEmpty(input.taskId)
       return
     }
     yield* writeAtomically(
@@ -986,35 +1047,25 @@ export function tasksWithCarriedPlaceState() {
   )
 }
 
-const removeCarryFiles = (taskId: string, names: ReadonlyArray<string>) =>
-  withCarryLock(
+export function forgetCarriedPlaceState(taskId: string) {
+  return withCarryLock(
     taskId,
     platform(
       Effect.gen(function* () {
+        arrivals.delete(taskId)
         const fileSystem = yield* FileSystem.FileSystem
         const path = yield* Path.Path
         const folder = yield* carryFolderOf(taskId)
-        for (const name of names)
-          yield* fileSystem.remove(path.join(folder, name), { force: true })
-        let left = false
         for (const name of [
           CARRIED_BUSY_FILE,
           CHECKED_OUT_FILE,
           MOVED_OFF_FILE,
         ])
-          left = left || (yield* fileSystem.exists(path.join(folder, name)))
-        if (!left) placeStateTasks.delete(taskId)
+          yield* fileSystem.remove(path.join(folder, name), { force: true })
+        yield* prunePlaceStateIfEmpty(taskId)
       }),
     ),
   )
-
-export function forgetCarriedPlaceState(taskId: string) {
-  arrivals.delete(taskId)
-  return removeCarryFiles(taskId, [
-    CARRIED_BUSY_FILE,
-    CHECKED_OUT_FILE,
-    MOVED_OFF_FILE,
-  ])
 }
 
 const MOVED_OFF_FILE = "moved-off.json"
@@ -1053,6 +1104,7 @@ function keepMovedOffNow(taskId: string, move: KeptMove | undefined) {
       const file = path.join(yield* carryFolderOf(taskId), MOVED_OFF_FILE)
       if (move === undefined) {
         yield* (yield* FileSystem.FileSystem).remove(file, { force: true })
+        yield* prunePlaceStateIfEmpty(taskId)
         return
       }
       yield* writeAtomically(file, JSON.stringify({ ...move, taskId }))

@@ -2561,13 +2561,20 @@ export const cellEgressBrokerLayer = Layer.effect(
                     (token) =>
                       spaceCredentials.value
                         .revoke(token.tokenId)
-                        .pipe(Effect.orDie),
+                        .pipe(
+                          Effect.catch((cause) =>
+                            Effect.logWarning(
+                              "A Space credential token could not be revoked during launch teardown.",
+                              { tokenId: token.tokenId, cause },
+                            ),
+                          ),
+                        ),
                     { discard: true },
                   )
                 : Effect.void,
             ),
             Effect.asVoid,
-            Effect.tap(() => Effect.sync(() => spaceTokens.clear())),
+            Effect.ensuring(Effect.sync(() => spaceTokens.clear())),
           ),
         )
 

@@ -591,13 +591,25 @@ function channelAttachments(
           "channel-outbound",
           file.sha256.replace(/^sha256:/u, ""),
         )
-        const filePath = path.value.join(
+        const rawBase = path.value.basename(file.name)
+        const safeBase =
+          rawBase === "" || rawBase === "." || rawBase === ".."
+            ? "file"
+            : rawBase
+        const filePath = path.value.join(directory, safeBase)
+        const tempPath = path.value.join(
           directory,
-          path.value.basename(file.name) || "file",
+          `.${safeBase}.${crypto.randomUUID()}.tmp`,
         )
         yield* fileSystem.value.makeDirectory(directory, { recursive: true })
-        yield* fileSystem.value.remove(filePath, { force: true })
-        yield* fileSystem.value.copyFile(source.value, filePath)
+        yield* fileSystem.value.copyFile(source.value, tempPath).pipe(
+          Effect.andThen(fileSystem.value.rename(tempPath, filePath)),
+          Effect.onError(() =>
+            fileSystem.value
+              .remove(tempPath, { force: true })
+              .pipe(Effect.ignore),
+          ),
+        )
         return [
           {
             sha256: file.sha256,
@@ -1072,6 +1084,14 @@ export function requireDestination(input: {
     if (senderSpace === undefined || senderSpace !== targetSpace)
       return yield* refusal(
         `conversation_outside_space: Task ${input.destination.taskId} is a conversation of another Space; a Task sends only to its own Space's conversations and channels.`,
+      )
+    if (
+      target.value.identity.personId !== input.sender.identity.personId ||
+      (target.value.declaration?.member !== undefined &&
+        target.value.declaration.member !== input.sender.identity.personId)
+    )
+      return yield* refusal(
+        `conversation_another_person: Task ${input.destination.taskId} belongs to another person; a Task sends only to its own person's conversations.`,
       )
     return yield* Effect.void
   })
@@ -1724,6 +1744,17 @@ function wakeWithMessage(input: {
   return Effect.gen(function* () {
     const target = yield* input.deps.taskQueries.getTask(input.targetTaskId)
     if (Option.isNone(target)) return false
+    if (
+      target.value.identity.spaceId !== input.sender.identity.spaceId ||
+      target.value.identity.personId !== input.sender.identity.personId ||
+      target.value.settlement?.lifecycle === "terminal" ||
+      (target.value.declaration !== undefined &&
+        !(
+          target.value.declaration.default === true &&
+          target.value.declaration.withoutGoal === true
+        ))
+    )
+      return false
     const at = new Date(yield* Clock.currentTimeMillis).toISOString()
     yield* input.wake({
       actorTaskId: input.sender.taskId,

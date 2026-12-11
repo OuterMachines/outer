@@ -12,13 +12,11 @@ export const styles = stylex.create({
     alignItems: "center",
     gap: 3,
     height: 24,
-    marginTop: {
-      default: 8,
-      [stylex.when.ancestor(
-        ":has(> * > [data-outer-message-footer-time]:last-child)",
-      )]: 8 - FLOATING_TIME_HEIGHT,
-    },
+    marginTop: 8,
     paddingInlineStart: 6,
+  },
+  typingCompactTop: {
+    marginTop: 8 - FLOATING_TIME_HEIGHT,
   },
   typingBar: {
     width: 3,

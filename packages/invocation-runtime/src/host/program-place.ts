@@ -79,16 +79,25 @@ export function programShellEnvironment(input: {
     sandbox === undefined
       ? local
       : {
-          exec: (request, cancellation) =>
-            local.exec(
+          exec: (request, cancellation) => {
+            const confined = workspaceWriteSandboxedCommand(
+              request.command,
+              sandbox,
+            )
+            if (confined === null)
+              return Promise.reject(
+                new Error(
+                  "This command could not be confined to the workspace sandbox.",
+                ),
+              )
+            return local.exec(
               {
                 ...request,
-                command:
-                  workspaceWriteSandboxedCommand(request.command, sandbox) ??
-                  request.command,
+                command: confined,
               },
               cancellation,
-            ),
+            )
+          },
           writeStdin: (request, cancellation) =>
             local.writeStdin(request, cancellation),
         }
@@ -106,6 +115,16 @@ export class ProgramPlaceRefusal extends Data.TaggedError(
 )<{ readonly message: string; readonly decided?: true }> {}
 
 const COMMAND_POLL_MS = 30_000
+const MAX_PROGRAM_READ_BYTES = 16 * 1024 * 1024
+const MAX_PROGRAM_STREAM_CHARS = 16 * 1024 * 1024
+
+function appendBounded(current: string, chunk: string): string {
+  if (current.length >= MAX_PROGRAM_STREAM_CHARS) return current
+  const remaining = MAX_PROGRAM_STREAM_CHARS - current.length
+  return chunk.length <= remaining
+    ? current + chunk
+    : `${current}${chunk.slice(0, remaining)}\n[output truncated]`
+}
 
 export type ProgramOperation = "read" | "run" | "write" | "llm"
 
@@ -188,6 +207,7 @@ export function makeProgramPlaceHost(input: {
         toolCallId: call.callId,
         input: before.input,
         result: ran,
+        acceptTrailers: false,
       })
       if (after.kind === "failed")
         return yield* new ProgramPlaceRefusal({ message: after.message })
@@ -271,6 +291,17 @@ export function makeProgramPlaceHost(input: {
               }),
           })
       }
+      const info = yield* fs
+        .stat(resolved)
+        .pipe(
+          Effect.mapError(
+            (cause) => new ProgramPlaceRefusal({ message: cause.message }),
+          ),
+        )
+      if (Number(info.size) > MAX_PROGRAM_READ_BYTES)
+        return yield* new ProgramPlaceRefusal({
+          message: `The file ${resolved} is larger than the ${String(MAX_PROGRAM_READ_BYTES)}-byte read limit.`,
+        })
       return yield* fs
         .readFileString(resolved)
         .pipe(
@@ -298,16 +329,16 @@ export function makeProgramPlaceHost(input: {
           },
           { signal },
         )
-        let stdout = first.stdout
-        let stderr = first.stderr
+        let stdout = appendBounded("", first.stdout)
+        let stderr = appendBounded("", first.stderr)
         let current = first
         while (current.running === true && current.sessionId !== undefined) {
           current = await place.writeStdin(
             { sessionId: current.sessionId, yieldTimeMs: COMMAND_POLL_MS },
             { signal },
           )
-          stdout += current.stdout
-          stderr += current.stderr
+          stdout = appendBounded(stdout, current.stdout)
+          stderr = appendBounded(stderr, current.stderr)
         }
         const explained =
           current.exitCode === 0

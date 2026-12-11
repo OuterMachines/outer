@@ -217,30 +217,61 @@ function sourceServiceForId(input: {
 
 function containedArtifactPath(input: {
   readonly path: EffectPath
+  readonly fileSystem: FileSystem
   readonly rootPath: string
   readonly relativePath: string
   readonly label: string
 }) {
-  if (
-    input.path.isAbsolute(input.relativePath) ||
-    /^[A-Za-z]:[\\/]/.test(input.relativePath)
-  ) {
-    return Effect.fail(
-      new Error(
-        `Plugin artifact ${input.label} must be relative: ${input.relativePath}`,
-      ),
-    )
-  }
-  const resolved = input.path.resolve(input.rootPath, input.relativePath)
-  const relative = input.path.relative(input.rootPath, resolved)
-  if (relative.startsWith("..") || input.path.isAbsolute(relative)) {
-    return Effect.fail(
-      new Error(
-        `Plugin artifact ${input.label} escapes artifact root: ${input.relativePath}`,
-      ),
-    )
-  }
-  return Effect.succeed(resolved)
+  return Effect.gen(function* () {
+    if (
+      input.path.isAbsolute(input.relativePath) ||
+      /^[A-Za-z]:[\\/]/.test(input.relativePath) ||
+      input.relativePath.includes("\0")
+    ) {
+      return yield* Effect.fail(
+        new Error(
+          `Plugin artifact ${input.label} must be relative: ${input.relativePath}`,
+        ),
+      )
+    }
+    const resolved = input.path.resolve(input.rootPath, input.relativePath)
+    const relative = input.path.relative(input.rootPath, resolved)
+    if (
+      relative === ".." ||
+      relative.startsWith(`..${input.path.sep}`) ||
+      relative.startsWith("../") ||
+      input.path.isAbsolute(relative)
+    ) {
+      return yield* Effect.fail(
+        new Error(
+          `Plugin artifact ${input.label} escapes artifact root: ${input.relativePath}`,
+        ),
+      )
+    }
+    const [realRoot, realResolved] = yield* Effect.all([
+      input.fileSystem.realPath(input.rootPath).pipe(Effect.option),
+      input.fileSystem.realPath(resolved).pipe(Effect.option),
+    ])
+    if (Option.isSome(realRoot) && Option.isSome(realResolved)) {
+      const realRelative = input.path.relative(
+        realRoot.value,
+        realResolved.value,
+      )
+      if (
+        realRelative === ".." ||
+        realRelative.startsWith(`..${input.path.sep}`) ||
+        realRelative.startsWith("../") ||
+        input.path.isAbsolute(realRelative)
+      ) {
+        return yield* Effect.fail(
+          new Error(
+            `Plugin artifact ${input.label} escapes artifact root via symlink: ${input.relativePath}`,
+          ),
+        )
+      }
+    }
+    return resolved
+  })
 }
 
 function containerEntryPath(input: {
@@ -280,6 +311,7 @@ function resolveServiceExecution(input: {
     }
     const executionEntryPath = yield* containedArtifactPath({
       path: input.path,
+      fileSystem: input.fileSystem,
       rootPath: input.source.artifactRoot,
       relativePath: input.source.entrypoint,
       label: "service entry",

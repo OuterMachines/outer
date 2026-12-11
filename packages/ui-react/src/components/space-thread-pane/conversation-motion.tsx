@@ -1,4 +1,7 @@
+import { observeResize } from "#internal/observe-resize"
+
 const SHRINK_HOLD_MS = 200
+const MOUNT_SETTLE_MS = 250
 
 export const PACED_HEIGHT = "data-outer-paced-height"
 
@@ -70,6 +73,7 @@ export const observeConversationGrowth = (
   following: () => boolean,
 ) => {
   let growthAnimation: Animation | undefined
+  let mountSettled = false
   let lastWidth = reading.offsetWidth
   let lastViewportWidth = scroller.clientWidth
   let lastViewportHeight = scroller.clientHeight
@@ -79,6 +83,7 @@ export const observeConversationGrowth = (
   let viewportAnchors: ReadonlyArray<{
     readonly element: HTMLElement
     readonly top: number
+    readonly contentTop: number
   }> = []
   const laidOut = (element: HTMLElement) =>
     element.isConnected && element.getClientRects().length > 0
@@ -159,14 +164,15 @@ export const observeConversationGrowth = (
             rows.slice(0, at).findLast(laidOut),
             rows.slice(at + 1).find(laidOut),
           ]
+    const scrollTop = scroller.scrollTop
     viewportAnchors =
       element === undefined || viewport.height === 0
         ? []
-        : [element, ...neighbours].flatMap((anchor) =>
-            anchor === undefined
-              ? []
-              : [{ element: anchor, top: anchorTop(anchor) }],
-          )
+        : [element, ...neighbours].flatMap((anchor) => {
+            if (anchor === undefined) return []
+            const top = anchorTop(anchor)
+            return [{ element: anchor, top, contentTop: top + scrollTop }]
+          })
   }
   const scheduleRemember = () => {
     if (rememberFrame !== undefined) return
@@ -175,9 +181,26 @@ export const observeConversationGrowth = (
       if (scroller.isConnected) rememberViewport()
     })
   }
+  let settleTimer: ReturnType<typeof setTimeout> | undefined = setTimeout(
+    () => {
+      settleTimer = undefined
+      mountSettled = true
+      if (scroller.isConnected) rememberViewport()
+    },
+    MOUNT_SETTLE_MS,
+  )
   rememberViewport()
   scroller.addEventListener("scroll", scheduleRemember, { passive: true })
   const measure = () => {
+    const shouldFollow = following()
+    if (!shouldFollow && scroller.dataset.outerScrolling !== undefined) {
+      if (growthAnimation !== undefined) {
+        growthAnimation.cancel()
+        growthAnimation = undefined
+      }
+      scheduleRemember()
+      return
+    }
     const resized =
       reading.offsetWidth !== lastWidth ||
       scroller.clientWidth !== lastViewportWidth ||
@@ -188,18 +211,27 @@ export const observeConversationGrowth = (
     const inset = bottomInset()
     const insetShift = lastBottomInset - inset
     lastBottomInset = inset
-    const shouldFollow = following()
-    const activelyScrolling = scroller.dataset.outerScrolling !== undefined
-    if (!shouldFollow && activelyScrolling) {
+    if (!mountSettled) {
+      stopConversationScroll(scroller)
       growthAnimation?.cancel()
       growthAnimation = undefined
-      scheduleRemember()
+      if (shouldFollow) scroller.scrollTop = 0
+      rememberViewport()
       return
     }
     const anchor = viewportAnchors.find(({ element }) => laidOut(element))
-    const displacement =
-      anchor === undefined ? 0 : anchorTop(anchor.element) - anchor.top
-    const growth = shouldFollow ? displacement - insetShift : displacement
+    const currentTop = anchor === undefined ? 0 : anchorTop(anchor.element)
+    const contentShift =
+      anchor === undefined
+        ? 0
+        : currentTop + scroller.scrollTop - anchor.contentTop
+    const displacement = anchor === undefined ? 0 : currentTop - anchor.top
+    const growth =
+      anchor === undefined
+        ? 0
+        : shouldFollow
+          ? displacement - insetShift
+          : contentShift
     if (resized || reading.querySelector(`[${PACED_HEIGHT}]`) !== null) {
       stopConversationScroll(scroller)
       growthAnimation?.cancel()
@@ -243,7 +275,7 @@ export const observeConversationGrowth = (
     rememberViewport()
     if (shouldFollow && !resized) easeConversationToBottom(scroller)
   }
-  const observer = new ResizeObserver(measure)
+  const stopResize = observeResize([reading, scroller], measure)
   const mutations = new MutationObserver(measure)
   mutations.observe(reading, {
     childList: true,
@@ -254,13 +286,12 @@ export const observeConversationGrowth = (
     attributes: true,
     attributeFilter: ["class", "style"],
   })
-  observer.observe(reading)
-  observer.observe(scroller)
   return () => {
-    observer.disconnect()
+    stopResize()
     mutations.disconnect()
     scroller.removeEventListener("scroll", scheduleRemember)
     if (rememberFrame !== undefined) cancelAnimationFrame(rememberFrame)
+    if (settleTimer !== undefined) clearTimeout(settleTimer)
     growthAnimation?.cancel()
   }
 }
@@ -306,6 +337,22 @@ const markTaskRowsShown = (taskRows: ReadonlyArray<HTMLElement>) => {
   }
 }
 
+const addedRelevantNode = (records: ReadonlyArray<MutationRecord>): boolean => {
+  for (const record of records) {
+    for (const node of record.addedNodes) {
+      if (!(node instanceof HTMLElement)) continue
+      if (
+        node.dataset.outerMessageId !== undefined ||
+        node.dataset.outerTaskRow !== undefined ||
+        node.querySelector("[data-outer-message-id], [data-outer-task-row]") !==
+          null
+      )
+        return true
+    }
+  }
+  return false
+}
+
 export const observeReceivedMessages = (
   reading: HTMLElement,
   { repeatArrivals }: { readonly repeatArrivals: boolean },
@@ -325,7 +372,8 @@ export const observeReceivedMessages = (
       animations.delete(animation)
     }
   }
-  const observer = new MutationObserver(() => {
+  const observer = new MutationObserver((records) => {
+    if (!addedRelevantNode(records)) return
     const rows = messages()
     const previous =
       tail === undefined

@@ -213,8 +213,18 @@ const JujutsuRemoteSchema = Schema.NonEmptyString.check(
     }
   }),
 )
+const JujutsuCommitIdSchema = Schema.String.check(
+  Schema.isPattern(/^[a-f0-9]{40,64}$/u),
+)
+const isCommitId = Schema.is(JujutsuCommitIdSchema)
+
 const JujutsuBookmarkSchema = Schema.NonEmptyString.check(
   Schema.isMaxLength(255),
+  Schema.makeFilter((value) =>
+    value.startsWith("-") || /[\u0000-\u001f\u007f]/u.test(value)
+      ? "Jujutsu bookmark name must not start with '-' or contain control characters."
+      : undefined,
+  ),
 )
 
 const JujutsuRemoteDescriptorSchema = Schema.Struct({
@@ -222,7 +232,7 @@ const JujutsuRemoteDescriptorSchema = Schema.Struct({
   defaultBookmark: JujutsuBookmarkSchema,
 })
 const JujutsuFolderDescriptorSchema = Schema.Struct({
-  folder: Schema.Struct({ parent: Schema.optional(Schema.NonEmptyString) }),
+  folder: Schema.Struct({ parent: Schema.optional(JujutsuCommitIdSchema) }),
 })
 const JujutsuDescriptorSchema = Schema.Union([
   JujutsuRemoteDescriptorSchema,
@@ -238,11 +248,6 @@ const JujutsuFolderProviderSettingsSchema = Schema.Struct({
     RuntimePackCredentialBindingRefSchema,
   ),
 })
-
-const JujutsuCommitIdSchema = Schema.String.check(
-  Schema.isPattern(/^[a-f0-9]{40,64}$/u),
-)
-const isCommitId = Schema.is(JujutsuCommitIdSchema)
 
 const JujutsuProviderRefSchema = Schema.Struct({
   kind: Schema.Literal("jj_commit"),
@@ -454,7 +459,7 @@ const KEEP_UNREACHABLE_COMMITS = [
 
 const JujutsuOptionBookmarkSchema = Schema.NonEmptyString.check(
   Schema.isMaxLength(255),
-  Schema.isPattern(/^[A-Za-z0-9._/-]+$/u),
+  Schema.isPattern(/^[A-Za-z0-9_][A-Za-z0-9._/-]*$/u),
 )
 
 const JujutsuMergeOptionsSchema = Schema.Struct({
@@ -637,10 +642,18 @@ function intoPlace<A, E, R>(
 ) {
   return Effect.gen(function* () {
     const fileSystem = yield* FileSystem
-    const incoming = `${target}.incoming`
-    yield* fileSystem.remove(incoming, { recursive: true, force: true })
-    yield* make(incoming)
-    yield* fileSystem.rename(incoming, target)
+    const token = yield* (yield* Crypto.Crypto).randomUUIDv4
+    const incoming = `${target}.incoming-${token}`
+    yield* make(incoming).pipe(
+      Effect.andThen(fileSystem.rename(incoming, target)),
+      Effect.onExit((exit) =>
+        Exit.isSuccess(exit)
+          ? Effect.void
+          : fileSystem
+              .remove(incoming, { recursive: true, force: true })
+              .pipe(Effect.ignore),
+      ),
+    )
   })
 }
 
@@ -777,13 +790,13 @@ function baseAmong(
     if (parents.length === 1 && only !== undefined)
       return { kind: "base" as const, parent: only, others: [] }
     const along =
-      pinned === undefined
+      pinned === undefined || !isCommitId(pinned)
         ? []
         : yield* commitIds(folderPath, `@- & (${pinned}::)`).pipe(
             Effect.catch(unlessCommandDidNotRun<ReadonlyArray<string>>([])),
           )
     const [chosen] = along
-    if (along.length === 1 && chosen !== undefined)
+    if (along.length === 1 && chosen !== undefined && parents.includes(chosen))
       return {
         kind: "base" as const,
         parent: chosen,
@@ -795,12 +808,20 @@ function baseAmong(
 
 const checkedWorkingCopies = new Map<
   string,
-  Effect.Success<ReturnType<typeof baseAmong>>
+  {
+    readonly based: Effect.Success<ReturnType<typeof baseAmong>>
+    readonly marks: string
+    readonly takenAt: number
+  }
 >()
 
 const capturedWorkingCopies = new Map<
   string,
-  Effect.Success<ReturnType<typeof workingCopyChange>>
+  {
+    readonly workingCopy: Effect.Success<ReturnType<typeof workingCopyChange>>
+    readonly marks: string
+    readonly takenAt: number
+  }
 >()
 
 function folderMarks(folderPath: string) {
@@ -1992,6 +2013,7 @@ function applyContextRemotes(
           "--git-dir",
           gitDir,
           "config",
+          "--",
           `remote.${remote.name}.url`,
           remote.url,
         ],
@@ -2002,6 +2024,7 @@ function applyContextRemotes(
               "--git-dir",
               gitDir,
               "config",
+              "--",
               `remote.${remote.name}.fetch`,
               `+refs/heads/*:refs/remotes/${remote.name}/*`,
             ],
@@ -4107,12 +4130,16 @@ function makeJujutsuFolderProvider(options: {
               "taken",
             ).pipe(
               Effect.tap((workingCopy) =>
-                Effect.sync(() =>
-                  capturedWorkingCopies.set(
-                    input.folder.mountPath,
-                    workingCopy,
-                  ),
-                ),
+                Effect.gen(function* () {
+                  const marks = yield* folderMarks(input.folder.mountPath)
+                  if (Option.isSome(marks)) {
+                    capturedWorkingCopies.set(input.folder.mountPath, {
+                      workingCopy,
+                      marks: marks.value,
+                      takenAt: yield* Clock.currentTimeMillis,
+                    })
+                  }
+                }),
               ),
               Effect.map((workingCopy) => workingCopy.based),
             )
@@ -4254,10 +4281,21 @@ function makeJujutsuFolderProvider(options: {
         const checkedKey = `${folderPath}\0${target}`
         const checked = checkedWorkingCopies.get(checkedKey)
         checkedWorkingCopies.delete(checkedKey)
+        const currentMarks =
+          checked === undefined ? Option.none() : yield* folderMarks(folderPath)
+        const nowMillis =
+          checked === undefined ? 0 : yield* Clock.currentTimeMillis
+        const usableChecked =
+          checked !== undefined &&
+          Option.isSome(currentMarks) &&
+          currentMarks.value === checked.marks &&
+          nowMillis - checked.takenAt <= SEALED_SNAPSHOT_FRESH_MS
+            ? checked.based
+            : undefined
         const { based, editing } =
-          checked === undefined
+          usableChecked === undefined
             ? yield* workingCopyChange(folderPath, pinned)
-            : { based: checked, editing: [] }
+            : { based: usableChecked, editing: [] }
         if (based.kind === "unpinned")
           return yield* lostParent(folderPath, based.parents)
         const parent = based.parent
@@ -4458,7 +4496,10 @@ function makeJujutsuFolderProvider(options: {
                 ),
               }
             }),
-          (root) => fs.remove(root, { recursive: true }).pipe(Effect.orDie),
+          (root) =>
+            fs
+              .remove(root, { recursive: true, force: true })
+              .pipe(Effect.ignore),
         )
       }),
     )
@@ -4546,25 +4587,51 @@ function makeJujutsuFolderProvider(options: {
         const folderPath = input.folder.mountPath
         const details = input.after.providerAttestation.details
         const ownChange = isCommitId(details["base"])
+        const cachedCaptured = capturedWorkingCopies.get(folderPath)
+        const currentMarks =
+          cachedCaptured === undefined
+            ? Option.none()
+            : yield* folderMarks(folderPath)
+        const nowMillis = yield* Clock.currentTimeMillis
         const workingCopy =
-          capturedWorkingCopies.get(folderPath) ??
-          (yield* workingCopyForMerge(
-            folderPath,
-            yield* requireFolder(
-              yield* decodeDescriptor(input.context.descriptor),
-            ),
-            "kept",
-          ))
-        if (ownChange) capturedWorkingCopies.set(folderPath, workingCopy)
-        else capturedWorkingCopies.delete(folderPath)
+          cachedCaptured !== undefined &&
+          Option.isSome(currentMarks) &&
+          currentMarks.value === cachedCaptured.marks &&
+          nowMillis - cachedCaptured.takenAt <= SEALED_SNAPSHOT_FRESH_MS
+            ? cachedCaptured.workingCopy
+            : yield* workingCopyForMerge(
+                folderPath,
+                yield* requireFolder(
+                  yield* decodeDescriptor(input.context.descriptor),
+                ),
+                "kept",
+              )
+        if (ownChange) {
+          const freshMarks = yield* folderMarks(folderPath)
+          if (Option.isSome(freshMarks))
+            capturedWorkingCopies.set(folderPath, {
+              workingCopy,
+              marks: freshMarks.value,
+              takenAt: nowMillis,
+            })
+        } else {
+          capturedWorkingCopies.delete(folderPath)
+        }
         const { based, editing } = workingCopy
         const after = (yield* decodeProviderRef(input.after.providerRef))
           .commitId
-        if (!ownChange) {
-          checkedWorkingCopies.set(`${folderPath}\0${after}`, based)
-          for (const [oldest] of checkedWorkingCopies) {
-            if (checkedWorkingCopies.size <= KEPT_CHANGE_SETS) break
-            checkedWorkingCopies.delete(oldest)
+        if (!ownChange && editing.length === 0) {
+          const freshMarks = yield* folderMarks(folderPath)
+          if (Option.isSome(freshMarks)) {
+            checkedWorkingCopies.set(`${folderPath}\0${after}`, {
+              based,
+              marks: freshMarks.value,
+              takenAt: nowMillis,
+            })
+            for (const [oldest] of checkedWorkingCopies) {
+              if (checkedWorkingCopies.size <= KEPT_CHANGE_SETS) break
+              checkedWorkingCopies.delete(oldest)
+            }
           }
         }
         if (based.kind === "unpinned" || editing.length === 0)
@@ -4635,227 +4702,235 @@ function makeJujutsuFolderProvider(options: {
         const base = based.parent
         const store = yield* ownerGitStore(folderPath)
         const custody = gitPath(input.custody.mountPath)
-        const ontoRef = "refs/outer/merge-onto"
-        yield* fetchCommit({
-          into: custody,
-          from: store,
-          commitId: base,
-          ref: ontoRef,
-        })
-        const original = (yield* decodeProviderRef(input.original.providerRef))
-          .commitId
-        const proposal = (yield* decodeProviderRef(input.proposal.providerRef))
-          .commitId
-        const copyStart = yield* ownChangeStart({
-          custody,
-          version: input.proposal,
-          change: proposal,
-          otherwise: original,
-        })
-        const landedBefore =
-          input.landedBefore === undefined ||
-          existing.length === 0 ||
-          !(yield* gitIsAncestor(custody, input.landedBefore.revision, base))
-            ? undefined
-            : (yield* decodeProviderRef(input.landedBefore.version.providerRef))
-                .commitId
-        const start =
-          landedBefore !== undefined &&
-          (yield* holdsCommit(custody, landedBefore))
-            ? landedBefore
-            : copyStart
-        const sealedLine = carriedOnSeal(
-          input.proposal.providerAttestation.details,
-        )
-        const ownLine =
-          sealedLine.length === 0 ||
-          !(yield* gitIsAncestor(custody, copyStart, base)) ||
-          (yield* holdsOwnersEdits({
-            gitDir: custody,
-            line: sealedLine,
-            canonical: base,
-          }))
-            ? []
-            : sealedLine
-        const forked =
-          ownLine.length === 0
-            ? Option.none<string>()
-            : yield* commandAnswer(
-                gitText({
-                  args: ["--git-dir", custody, "merge-base", base, ...ownLine],
-                }),
-              )
-        const merged = yield* withHolo(
-          mergeCommits(custody, { start, ours: base, theirs: proposal }),
-        )
-        if (!merged.clean) {
-          const resolved =
-            merged.conflicted.length > 0
-              ? merged.conflicted
-              : yield* Effect.gen(function* () {
-                  const changed = yield* gitPaths(custody, start, proposal)
-                  const moved = yield* gitPaths(custody, start, base)
-                  return changed.filter((path) => moved.includes(path))
-                })
-          return {
-            outcome: "content_conflict" as const,
-            onto: bookmark,
-            paths: resolved.slice(0, input.maxPaths),
-            message: `The changes clash with the ${bookmark} bookmark, so it was not moved.`,
-          }
-        }
-        const tree = merged.tree
-        const baseTree = yield* textCommand({
-          executable: "git",
-          args: ["--git-dir", custody, "rev-parse", `${base}^{tree}`],
-        })
-        if (input.preview === true) {
-          const paths = yield* gitPaths(custody, baseTree, tree)
-          yield* textCommand({
-            executable: "git",
-            args: ["--git-dir", custody, "update-ref", "-d", ontoRef],
+        const ontoRef = `refs/outer/merge-onto/${yield* (yield* Crypto.Crypto).randomUUIDv4}`
+        return yield* Effect.gen(function* () {
+          yield* fetchCommit({
+            into: custody,
+            from: store,
+            commitId: base,
+            ref: ontoRef,
           })
+          const original = (yield* decodeProviderRef(
+            input.original.providerRef,
+          )).commitId
+          const proposal = (yield* decodeProviderRef(
+            input.proposal.providerRef,
+          )).commitId
+          const copyStart = yield* ownChangeStart({
+            custody,
+            version: input.proposal,
+            change: proposal,
+            otherwise: original,
+          })
+          const landedBefore =
+            input.landedBefore === undefined ||
+            existing.length === 0 ||
+            !(yield* gitIsAncestor(custody, input.landedBefore.revision, base))
+              ? undefined
+              : (yield* decodeProviderRef(
+                  input.landedBefore.version.providerRef,
+                )).commitId
+          const start =
+            landedBefore !== undefined &&
+            (yield* holdsCommit(custody, landedBefore))
+              ? landedBefore
+              : copyStart
+          const sealedLine = carriedOnSeal(
+            input.proposal.providerAttestation.details,
+          )
+          const ownLine =
+            sealedLine.length === 0 ||
+            !(yield* gitIsAncestor(custody, copyStart, base)) ||
+            (yield* holdsOwnersEdits({
+              gitDir: custody,
+              line: sealedLine,
+              canonical: base,
+            }))
+              ? []
+              : sealedLine
+          const forked =
+            ownLine.length === 0
+              ? Option.none<string>()
+              : yield* commandAnswer(
+                  gitText({
+                    args: [
+                      "--git-dir",
+                      custody,
+                      "merge-base",
+                      base,
+                      ...ownLine,
+                    ],
+                  }),
+                )
+          const merged = yield* withHolo(
+            mergeCommits(custody, { start, ours: base, theirs: proposal }),
+          )
+          if (!merged.clean) {
+            const resolved =
+              merged.conflicted.length > 0
+                ? merged.conflicted
+                : yield* Effect.gen(function* () {
+                    const changed = yield* gitPaths(custody, start, proposal)
+                    const moved = yield* gitPaths(custody, start, base)
+                    return changed.filter((path) => moved.includes(path))
+                  })
+            return {
+              outcome: "content_conflict" as const,
+              onto: bookmark,
+              paths: resolved.slice(0, input.maxPaths),
+              message: `The changes clash with the ${bookmark} bookmark, so it was not moved.`,
+            }
+          }
+          const tree = merged.tree
+          const baseTree = yield* textCommand({
+            executable: "git",
+            args: ["--git-dir", custody, "rev-parse", `${base}^{tree}`],
+          })
+          if (input.preview === true) {
+            const paths = yield* gitPaths(custody, baseTree, tree)
+            return {
+              outcome: "merged" as const,
+              onto: bookmark,
+              revision: base,
+              paths: paths.slice(0, input.maxPaths),
+            }
+          }
+          const onBase = Option.contains(forked, base)
+          const [line] = ownLine
+          const asMade =
+            onBase &&
+            ownLine.length === 1 &&
+            line !== undefined &&
+            options.value.description === undefined &&
+            (yield* gitText({
+              args: ["--git-dir", custody, "rev-parse", `${line}^{tree}`],
+            })) === tree
+              ? line
+              : undefined
+          const revision =
+            tree === baseTree
+              ? base
+              : (asMade ??
+                (yield* textCommand({
+                  executable: "git",
+                  env: yield* ownersCommit({
+                    folder: folderPath,
+                    store: custody,
+                    tip: base,
+                    occurredAt: input.occurredAt,
+                    made: input,
+                  }),
+                  args: [
+                    "--git-dir",
+                    custody,
+                    "commit-tree",
+                    tree,
+                    ...(onBase ? ownLine : [base, ...ownLine]).flatMap(
+                      (parent) => ["-p", parent],
+                    ),
+                    "-m",
+                    options.value.description ??
+                      `Changes from Task ${input.taskRef.taskId}`,
+                  ],
+                })))
+          const landing = `${LANDING_REFS}onto-${revision}`
+          yield* fetchCommit({
+            into: store,
+            from: custody,
+            commitId: revision,
+            ref: landing,
+          })
+          yield* textCommand({
+            executable: "jj",
+            cwd: folderPath,
+            args: ["--ignore-working-copy", "git", "import"],
+          })
+          const named = `bookmarks(exact:"${bookmark}")`
+          const jujutsu = (args: ReadonlyArray<string>) =>
+            textCommand({
+              executable: "jj",
+              cwd: folderPath,
+              args: ["--ignore-working-copy", ...args],
+            })
+          const forgotten = textCommand({
+            executable: "git",
+            args: ["--git-dir", store, "update-ref", "-d", landing],
+          })
+          const moved = {
+            outcome: "moved" as const,
+            onto: bookmark,
+            message: `The ${bookmark} bookmark moved while this merge was prepared, so it was left where it is now; merge again.`,
+          }
+          const now = yield* commitIds(folderPath, named)
+          if (now.join(" ") !== existing.join(" ")) {
+            yield* forgotten
+            yield* jujutsu(["git", "import"])
+            return moved
+          }
+          const [seen] = existing
+          const placed =
+            seen === revision ||
+            Exit.isSuccess(
+              yield* commandOutcome(
+                jujutsu(
+                  seen === undefined
+                    ? ["bookmark", "create", "-r", revision, "--", bookmark]
+                    : [
+                        "bookmark",
+                        "move",
+                        `exact:${bookmark}`,
+                        "--from",
+                        seen,
+                        "--to",
+                        revision,
+                      ],
+                ),
+              ),
+            )
+          yield* forgotten
+          yield* jujutsu([...KEEP_UNREACHABLE_COMMITS, "git", "import"])
+          const after = yield* commitIds(folderPath, named)
+          const holdsRevision =
+            placed &&
+            after.length === 1 &&
+            (yield* commitIds(folderPath, `${revision} & ::${named}`)).length >
+              0
+          if (!holdsRevision) {
+            const theirs = after.filter((commitId) => commitId !== revision)
+            const [theirTarget] = theirs
+            if (after.length > theirs.length && theirs.length === 1)
+              yield* jujutsu([
+                "bookmark",
+                "set",
+                "--allow-backwards",
+                "-r",
+                theirTarget!,
+                "--",
+                bookmark,
+              ])
+            if (revision !== base)
+              yield* commandOutcome(jujutsu(["abandon", revision]))
+            return moved
+          }
+          const paths = yield* gitPaths(custody, base, revision)
+          const under =
+            seen !== undefined &&
+            (yield* commitIds(folderPath, "@-")).includes(seen)
           return {
             outcome: "merged" as const,
             onto: bookmark,
-            revision: base,
+            revision,
             paths: paths.slice(0, input.maxPaths),
+            said: `${seen === undefined ? `The ${bookmark} bookmark was made at it` : `The ${bookmark} bookmark moved from ${seen.slice(0, 12)} to it`}. ${under ? `The person's working copy in ${folderPath} still sits on ${seen.slice(0, 12)}, so it does not hold these changes until they run \`jj new ${bookmark}\` or \`jj rebase -d ${bookmark}\` there.` : `The person's working copy in ${folderPath} was left where it was.`}`,
           }
-        }
-        const onBase = Option.contains(forked, base)
-        const [line] = ownLine
-        const asMade =
-          onBase &&
-          ownLine.length === 1 &&
-          line !== undefined &&
-          options.value.description === undefined &&
-          (yield* gitText({
-            args: ["--git-dir", custody, "rev-parse", `${line}^{tree}`],
-          })) === tree
-            ? line
-            : undefined
-        const revision =
-          tree === baseTree
-            ? base
-            : (asMade ??
-              (yield* textCommand({
-                executable: "git",
-                env: yield* ownersCommit({
-                  folder: folderPath,
-                  store: custody,
-                  tip: base,
-                  occurredAt: input.occurredAt,
-                  made: input,
-                }),
-                args: [
-                  "--git-dir",
-                  custody,
-                  "commit-tree",
-                  tree,
-                  ...(onBase ? ownLine : [base, ...ownLine]).flatMap(
-                    (parent) => ["-p", parent],
-                  ),
-                  "-m",
-                  options.value.description ??
-                    `Changes from Task ${input.taskRef.taskId}`,
-                ],
-              })))
-        const landing = `${LANDING_REFS}onto-${revision}`
-        yield* fetchCommit({
-          into: store,
-          from: custody,
-          commitId: revision,
-          ref: landing,
-        })
-        yield* textCommand({
-          executable: "jj",
-          cwd: folderPath,
-          args: ["--ignore-working-copy", "git", "import"],
-        })
-        const named = `bookmarks(exact:"${bookmark}")`
-        const jujutsu = (args: ReadonlyArray<string>) =>
-          textCommand({
-            executable: "jj",
-            cwd: folderPath,
-            args: ["--ignore-working-copy", ...args],
-          })
-        const forgotten = textCommand({
-          executable: "git",
-          args: ["--git-dir", store, "update-ref", "-d", landing],
-        })
-        const moved = {
-          outcome: "moved" as const,
-          onto: bookmark,
-          message: `The ${bookmark} bookmark moved while this merge was prepared, so it was left where it is now; merge again.`,
-        }
-        const setAside = textCommand({
-          executable: "git",
-          args: ["--git-dir", custody, "update-ref", "-d", ontoRef],
-        }).pipe(Effect.as(moved))
-        const now = yield* commitIds(folderPath, named)
-        if (now.join(" ") !== existing.join(" ")) {
-          yield* forgotten
-          yield* jujutsu(["git", "import"])
-          return yield* setAside
-        }
-        const [seen] = existing
-        const placed =
-          seen === revision ||
-          Exit.isSuccess(
-            yield* commandOutcome(
-              jujutsu(
-                seen === undefined
-                  ? ["bookmark", "create", bookmark, "-r", revision]
-                  : [
-                      "bookmark",
-                      "move",
-                      `exact:${bookmark}`,
-                      "--from",
-                      seen,
-                      "--to",
-                      revision,
-                    ],
-              ),
-            ),
-          )
-        yield* forgotten
-        yield* jujutsu([...KEEP_UNREACHABLE_COMMITS, "git", "import"])
-        const after = yield* commitIds(folderPath, named)
-        const holdsRevision =
-          placed &&
-          after.length === 1 &&
-          (yield* commitIds(folderPath, `${revision} & ::${named}`)).length > 0
-        if (!holdsRevision) {
-          const theirs = after.filter((commitId) => commitId !== revision)
-          const [theirTarget] = theirs
-          if (after.length > theirs.length && theirs.length === 1)
-            yield* jujutsu([
-              "bookmark",
-              "set",
-              "--allow-backwards",
-              bookmark,
-              "-r",
-              theirTarget!,
-            ])
-          if (revision !== base)
-            yield* commandOutcome(jujutsu(["abandon", revision]))
-          return yield* setAside
-        }
-        const paths = yield* gitPaths(custody, base, revision)
-        yield* textCommand({
-          executable: "git",
-          args: ["--git-dir", custody, "update-ref", "-d", ontoRef],
-        })
-        const under =
-          seen !== undefined &&
-          (yield* commitIds(folderPath, "@-")).includes(seen)
-        return {
-          outcome: "merged" as const,
-          onto: bookmark,
-          revision,
-          paths: paths.slice(0, input.maxPaths),
-          said: `${seen === undefined ? `The ${bookmark} bookmark was made at it` : `The ${bookmark} bookmark moved from ${seen.slice(0, 12)} to it`}. ${under ? `The person's working copy in ${folderPath} still sits on ${seen.slice(0, 12)}, so it does not hold these changes until they run \`jj new ${bookmark}\` or \`jj rebase -d ${bookmark}\` there.` : `The person's working copy in ${folderPath} was left where it was.`}`,
-        }
+        }).pipe(
+          Effect.ensuring(
+            textCommand({
+              executable: "git",
+              args: ["--git-dir", custody, "update-ref", "-d", ontoRef],
+            }).pipe(Effect.ignore),
+          ),
+        )
       }),
     )
 
@@ -5313,9 +5388,10 @@ function makeJujutsuFolderProvider(options: {
             "bookmark",
             "set",
             "--allow-backwards",
-            bookmark,
             "-r",
             theirs,
+            "--",
+            bookmark,
           ])
           return {
             outcome: "moved" as const,
@@ -5409,7 +5485,8 @@ function makeJujutsuFolderProvider(options: {
           yield* applyContextRemotes(store, input.context.remotes)
           return yield* holdRefs
         }
-        if (input.bundle === null) return { outcome: "missing" as const }
+        const bundle = input.bundle
+        if (bundle === null) return { outcome: "missing" as const }
         if (!exists) {
           yield* fileSystem.makeDirectory(repository, { recursive: true })
           yield* textCommand({
@@ -5422,18 +5499,20 @@ function makeJujutsuFolderProvider(options: {
         yield* applyContextRemotes(store, input.context.remotes)
         const incoming = incomingVersionRefs(input.version.versionId)
         yield* clearRefs(store, incoming)
-        yield* withHolo(
-          importBundle({
-            custody: store,
-            bundleFile: `${input.bundle.mountPath}/${FOLDER_VERSION_BUNDLE_FILE}`,
-            refspec: `+${VERSION_REFS}:${incoming}*`,
-          }),
-        )
-        const carried = yield* holdsCommit(store, target)
-        const base = copyBaseOf(input.version)
-        if (base !== undefined && (yield* holdsCommit(store, base)))
-          yield* writeLooseRef(store, `refs/outer/sealed/${base}`, base)
-        yield* clearRefs(store, incoming)
+        const carried = yield* Effect.gen(function* () {
+          yield* withHolo(
+            importBundle({
+              custody: store,
+              bundleFile: `${bundle.mountPath}/${FOLDER_VERSION_BUNDLE_FILE}`,
+              refspec: `+${VERSION_REFS}:${incoming}*`,
+            }),
+          )
+          const found = yield* holdsCommit(store, target)
+          const base = copyBaseOf(input.version)
+          if (base !== undefined && (yield* holdsCommit(store, base)))
+            yield* writeLooseRef(store, `refs/outer/sealed/${base}`, base)
+          return found
+        }).pipe(Effect.ensuring(clearRefs(store, incoming).pipe(Effect.ignore)))
         if (!carried)
           return yield* Effect.fail(
             providerFailure(
@@ -5576,7 +5655,7 @@ function makeJujutsuFolderProvider(options: {
             args: [
               "log",
               "-r",
-              descriptor.defaultBookmark,
+              `bookmarks(exact:${JSON.stringify(descriptor.defaultBookmark)})`,
               "--no-graph",
               "-T",
               "commit_id",
@@ -6205,7 +6284,7 @@ function makeJujutsuFolderProvider(options: {
                               ? proposal.commitId
                               : canonical.commitId,
                             "--",
-                            resolution.path,
+                            `root-file:${JSON.stringify(resolution.path)}`,
                           ],
                         }),
                       { discard: true },
@@ -6456,7 +6535,10 @@ function makeJujutsuFolderProvider(options: {
                   ),
                 }
               }),
-            (root) => fs.remove(root, { recursive: true }).pipe(Effect.orDie),
+            (root) =>
+              fs
+                .remove(root, { recursive: true, force: true })
+                .pipe(Effect.ignore),
           )
         }),
       ),

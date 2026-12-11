@@ -1,3 +1,4 @@
+import { fchmodSync } from "node:fs"
 import type {
   PlaceAnswer,
   PlaceOperation,
@@ -318,12 +319,18 @@ const listed = (path: string, roots: RealRoots) =>
     }),
   )
 
-const writtenIn = (path: string, content: Uint8Array, roots: RealRoots) =>
+const writtenIn = (
+  path: string,
+  content: Uint8Array,
+  roots: RealRoots,
+  mode?: number,
+) =>
   Effect.scoped(
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem
       if (roots === undefined) {
         yield* fileSystem.writeFile(path, content)
+        if (mode !== undefined) yield* fileSystem.chmod(path, mode)
         return path
       }
       const made = yield* fileSystem.open(path, { flag: "wx+" }).pipe(
@@ -344,6 +351,18 @@ const writtenIn = (path: string, content: Uint8Array, roots: RealRoots) =>
       if (!made.created) yield* keptSingleNamed(made.opened, located, roots)
       yield* made.opened.truncate(0)
       yield* made.opened.writeAll(content)
+      if (mode !== undefined) {
+        if ("fd" in made.opened && typeof made.opened.fd === "number") {
+          const fd = made.opened.fd
+          yield* Effect.try(() => fchmodSync(fd, mode))
+        } else {
+          return yield* Effect.fail(
+            new Error(
+              "this runner cannot change permissions on an opened file without its descriptor",
+            ),
+          )
+        }
+      }
       return located
     }),
   )
@@ -491,9 +510,7 @@ const answerOf = (
             recursive: true,
           })
         else yield* madeFolder(paths.dirname(operation.path), roots)
-        const written = yield* writtenIn(operation.path, bytes.success, roots)
-        if (operation.mode !== undefined)
-          yield* fileSystem.chmod(written, operation.mode)
+        yield* writtenIn(operation.path, bytes.success, roots, operation.mode)
         return { kind: "file.write" }
       }
       case "file.remove":

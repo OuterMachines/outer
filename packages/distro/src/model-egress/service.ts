@@ -5,7 +5,14 @@ import type {
 } from "@outer/services/model"
 import { AUTHORIZED_MODEL_EGRESS_SCHEMA_VERSION } from "@outer/services/model"
 import type { InspectionModelCall } from "@outer/gate/contracts/task-inspection"
-import { Effect, Context as EffectContext, Layer, Option, PubSub } from "effect"
+import {
+  Effect,
+  Context as EffectContext,
+  Exit,
+  Layer,
+  Option,
+  PubSub,
+} from "effect"
 import { HostCredentialAuthority } from "#outer/credentials/host-credential-authority"
 import {
   ProviderCredentialCatalog,
@@ -312,7 +319,13 @@ export const authorizedModelEgressServiceLayer = Layer.effect(
             .handleOperation(method, payload, stream)
             .pipe(Effect.tap(() => noteModelCall(caller, method))),
         prepare: () =>
-          rawSession.prepare().pipe(Effect.tapError(() => forgetUnprepared)),
+          rawSession
+            .prepare()
+            .pipe(
+              Effect.onExit((exit) =>
+                Exit.isFailure(exit) ? forgetUnprepared : Effect.void,
+              ),
+            ),
         settle: (
           settleInput?: Parameters<AuthorizedModelEgressSession["settle"]>[0],
         ) => settleSessions(semanticKey, settleInput),

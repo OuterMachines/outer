@@ -214,15 +214,17 @@ export const pluginStoreLayer = Layer.effect(
             artifactFingerprint: artifact.integrity.artifactFingerprint,
           }),
         })
-        const moved = yield* fileSystem.rename(partial, rootOf(checksum)).pipe(
-          Effect.as(true),
-          Effect.catch(() =>
-            removeSealedTree(partial).pipe(
-              Effect.provide(platform),
-              Effect.as(false),
-            ),
-          ),
-        )
+        let moved = false
+        const renamed = yield* fileSystem
+          .rename(partial, rootOf(checksum))
+          .pipe(Effect.result)
+        if (renamed._tag === "Success") {
+          moved = true
+        } else if (!(yield* fileSystem.exists(rootOf(checksum)))) {
+          return yield* new PluginBuildUnavailable({
+            message: `The received plugin build could not be moved into place: ${String(renamed.failure)}`,
+          })
+        }
         if (
           moved &&
           (yield* stamps.stampOf(rootOf(checksum), artifact)) === verifiedStamp
@@ -232,7 +234,7 @@ export const pluginStoreLayer = Layer.effect(
         return yield* Effect.void
       }).pipe(
         Effect.provide(Layer.merge(platform, nodeStreamingHashLayer)),
-        Effect.tapError(() =>
+        Effect.onExit(() =>
           removeSealedTree(partial).pipe(
             Effect.provide(platform),
             Effect.ignore,

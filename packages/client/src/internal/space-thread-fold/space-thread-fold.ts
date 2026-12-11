@@ -7,7 +7,9 @@ import {
   type SpaceThreadMessage,
 } from "#internal/space-thread-contract"
 
-const sameMessage = Schema.toEquivalence(SpaceThreadMessageSchema)
+const sameMessageDeep = Schema.toEquivalence(SpaceThreadMessageSchema)
+const sameMessage = (left: SpaceThreadMessage, right: SpaceThreadMessage) =>
+  left === right || sameMessageDeep(left, right)
 
 const ASK_COPY_WINDOW_MS = 60_000
 const FORWARD_MARK_SUFFIX = /\n\nForwarded from (?:\[cite:[^\]]+\]|"[^"]+")$/u

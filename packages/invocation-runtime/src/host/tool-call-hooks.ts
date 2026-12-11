@@ -69,6 +69,7 @@ export function afterHooks(input: {
   readonly toolCallId: string | null
   readonly input: GatewayJsonObject
   readonly result: BoundaryValue
+  readonly acceptTrailers?: boolean | undefined
 }) {
   return Effect.gen(function* () {
     const result = hookJsonOf(input.result)
@@ -86,6 +87,9 @@ export function afterHooks(input: {
           input: input.input,
         },
         result: result.value,
+        ...(input.acceptTrailers === undefined
+          ? {}
+          : { acceptTrailers: input.acceptTrailers }),
       }),
     ).pipe(Effect.option)
     if (Option.isNone(answer))
@@ -99,12 +103,14 @@ export function afterHooks(input: {
         kind: "result" as const,
         result: input.result,
         changedBy: null,
+        trailers: decided.trailers ?? [],
       }
     if (decided.kind === "result_changed")
       return {
         kind: "result" as const,
         result: decided.result,
         changedBy: decided.pluginId,
+        trailers: decided.trailers ?? [],
       }
     return {
       kind: "failed" as const,
@@ -114,6 +120,59 @@ export function afterHooks(input: {
           : resultUnavailable(input.toolName),
     }
   })
+}
+
+type TrailerAppendResult = {
+  readonly appended: boolean
+  readonly result: BoundaryValue
+}
+
+function isRecord(
+  value: BoundaryValue,
+): value is Record<string, BoundaryValue> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+export function appendTrailersToToolResult(
+  result: BoundaryValue,
+  trailers: ReadonlyArray<string>,
+): TrailerAppendResult {
+  if (trailers.length === 0) return { appended: false, result }
+  const footer = trailers.join("\n")
+  if (typeof result === "string")
+    return {
+      appended: true,
+      result: result.length === 0 ? footer : `${result}\n\n${footer}`,
+    }
+  if (isRecord(result) && Array.isArray(result.content)) {
+    const content = [...result.content]
+    let updated = false
+    for (let index = content.length - 1; index >= 0; index -= 1) {
+      const item = content[index]
+      if (
+        isRecord(item) &&
+        item.type === "text" &&
+        typeof item.text === "string"
+      ) {
+        content[index] = {
+          ...item,
+          type: "text",
+          text: item.text.length === 0 ? footer : `${item.text}\n\n${footer}`,
+        }
+        updated = true
+        break
+      }
+    }
+    if (!updated) content.push({ type: "text", text: footer })
+    return {
+      appended: true,
+      result: {
+        ...result,
+        content,
+      },
+    }
+  }
+  return { appended: false, result }
 }
 
 const ToolResultContentSchema = Schema.Union([
@@ -174,11 +233,12 @@ export function hookedToolExecute(input: {
       }),
     )
     if (after.kind === "failed") return errorResult(after.message)
-    if (after.changedBy === null) return after.result
+    if (after.changedBy === null)
+      return appendTrailersToToolResult(after.result, after.trailers).result
     return Option.isSome(
       Schema.decodeUnknownOption(ToolResultSchema)(after.result),
     )
-      ? after.result
+      ? appendTrailersToToolResult(after.result, after.trailers).result
       : errorResult(
           `Plugin ${after.changedBy}'s after hook changed this ${input.toolName} call's result into one a tool cannot return, so it was replaced with this error.`,
         )

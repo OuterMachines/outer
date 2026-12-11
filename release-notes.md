@@ -1,19 +1,16 @@
-Outer 0.10.2-beta.2 adds a Markdown render toggle to the file viewer, hardens Lead failover, MCP server preparation, egress brokering, and place session concurrency, and speeds up storage measurement and live thread updates.
+Outer 0.10.2-beta.3 introduces windowed transcripts with in-app Find across conversations, pages, and artifacts, adds the unified Handles primitive and Swarm feed plugin, cuts Gateway/machine log bloat and mobile socket churn, and lands broad security and concurrency hardening across folders, places, fleet, and task execution.
 
-## File viewer and app stability
+## Conversations, search, and performance
 
-- **Markdown render toggle.** Switch between rendered Markdown and raw source directly in the file viewer.
-- **No page-router crashes on teardown.** Fixed a command-registration teardown race that could tear down the page router when a surface closed.
-- **Faster storage measurement and quieter live updates.** Computer storage measurement now runs off the Gateway event loop, and live Space updates no longer repeat redundant thread lookups for non-child tasks.
+- **Windowed transcripts and smoother scrolling.** Space conversations, Task threads, and preview threads now window mounted rows so scrolling stays flat and responsive as long histories load. Eliminated media pop-in, empty Ask bubbles, loader flicker, and scroll resets when switching Spaces.
+- **Find across conversations, pages, and artifacts.** Search directly inside conversations, pages, and rendered artifacts.
+- **Clearer waiting task icons.** Waiting Task status marks now show a clock icon.
 
-## Tasks, MCP, and paired computers
+## Handles and plugins
 
-- **Isolated MCP preparation and recovery.** A slow or unreachable paired computer no longer blocks MCP listing for the rest of a Space, and degraded kept sessions automatically recover MCP tools once the server is reachable again.
-- **Keep triggered Tasks standing.** Triggered root Tasks stay waiting for future triggers rather than settling after a single run.
-- **Remote guest sessions stay alive.** Parent hosted place sessions remain open while attached guest dev servers or workspaces are active instead of timing out after 5 minutes of parent inactivity.
-- **Hardened Lead failover and follower intake.** Fixed Lead failover wedges, stale backfill resurrections, channel framing desyncs, multi-part writer corruption, and slow follower lazy-content table scans.
+- **Unified Handles, `outer/classify`, and Swarm feed plugin.** Added the unified Handles primitive, the `outer/classify` service, and the new Swarm feed plugin in the beta plugin marketplace.
 
-## Places and egress security
+## Security, logging, and reliability
 
-- **Place session and local-place keeper fixes.** Resolved concurrency and resource-leak bugs across place workers, host sessions, spare VM preparation, descriptor handover, spooling, and kept background jobs.
-- **Egress broker hardening.** Fixed security, budget, and concurrency issues in model egress and the egress broker.
+- **Broad hardening across Gateway auth, egress, folders, fleet, places, and tasks.** Hardened the Gateway HTTP/WebSocket auth boundary, users, passwords, webhooks, pairing, egress, plugin runtime, runtime packs, and invocation runtime; fixed security, symlink, GC, authority, concurrency, and recovery bugs across folders; security, revocation, and transport bugs across computers and fleet; and lifecycle, interrupt, and concurrency races across execution hosts, execution cells, joined/local places, task invocation, triggers, scheduler, harness sessions, and runner runtimes.
+- **Lower log footprint and calmer mobile connections.** Cut Gateway and telemetry log bloat, capped machine logs, and stopped unnecessary mobile socket reconnect churn.

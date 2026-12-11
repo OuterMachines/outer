@@ -2,7 +2,7 @@ import { makePermitsInTurn } from "@outer/utils/permits-in-turn"
 import { compareCanonicalText } from "@outer/utils/canonical-json"
 import { canonicalJson as sharedCanonicalJson } from "@outer/utils/canonical-json"
 import { createHash } from "node:crypto"
-import { lstatSync } from "node:fs"
+import { lstatSync, readlinkSync, statSync } from "node:fs"
 import {
   decodeAdmittedRuntimePackProvision,
   type AdmittedRuntimePackProvision,
@@ -1311,7 +1311,11 @@ export const runtimePackAmbientWitnessServiceLayer = Layer.effect(
           .sort()
           .map((entry) => {
             const info = lstatSync(entry)
-            return `${entry}\0${info.dev}:${info.ino}:${info.mode}:${info.nlink}:${info.size}:${info.mtimeMs}:${info.ctimeMs}`
+            const base = `${entry}\0${info.dev}:${info.ino}:${info.mode}:${info.nlink}:${info.size}:${info.mtimeMs}:${info.ctimeMs}`
+            if (!info.isSymbolicLink()) return base
+            const targetLink = readlinkSync(entry)
+            const targetInfo = statSync(entry)
+            return `${base}\0link:${targetLink}\0${targetInfo.dev}:${targetInfo.ino}:${targetInfo.mode}:${targetInfo.nlink}:${targetInfo.size}:${targetInfo.mtimeMs}:${targetInfo.ctimeMs}`
           })
           .join("\n"),
       ).pipe(Effect.orElseSucceed(() => null))

@@ -2,6 +2,7 @@ import {
   Cause,
   Effect,
   Inspectable,
+  Layer,
   Logger,
   Option,
   References,
@@ -53,7 +54,7 @@ const logger = Logger.make((options) => {
     const decoded = decodeLogField(value)
     extra[key] = Option.isSome(decoded)
       ? decoded.value
-      : Inspectable.toStringUnknown(value)
+      : Inspectable.toStringUnknown(value, 0)
   }
   const now = options.date.getTime()
   for (const [key, start] of options.fiber.getRef(References.CurrentLogSpans)) {
@@ -69,10 +70,12 @@ const logger = Logger.make((options) => {
     ? Log.create({ service: service.value })
     : Log.Default
   const message = Array.isArray(options.message)
-    ? options.message.map((item) => Inspectable.toStringUnknown(item)).join(" ")
+    ? options.message
+        .map((item) => Inspectable.toStringUnknown(item, 0))
+        .join(" ")
     : options.message === undefined
       ? ""
-      : Inspectable.toStringUnknown(options.message)
+      : Inspectable.toStringUnknown(options.message, 0)
 
   switch (options.logLevel) {
     case "Trace":
@@ -88,7 +91,15 @@ const logger = Logger.make((options) => {
   }
 })
 
-export const layer = Logger.layer([logger], { mergeWithExisting: false })
+const minimumLogLevel = () =>
+  process.env.LOG_LEVEL?.trim().toLowerCase() === "debug"
+    ? ("Debug" as const)
+    : ("Info" as const)
+
+export const layer = Layer.merge(
+  Logger.layer([logger], { mergeWithExisting: false }),
+  Layer.sync(References.MinimumLogLevel, minimumLogLevel),
+)
 
 export const create = (base: Fields = {}): Handle => ({
   debug: (msg, extra) =>

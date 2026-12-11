@@ -129,6 +129,9 @@
       "path": "capabilities/plugins/terminals"
     },
     {
+      "path": "capabilities/plugins/swarm"
+    },
+    {
       "path": "capabilities/plugins/telegram"
     },
     {

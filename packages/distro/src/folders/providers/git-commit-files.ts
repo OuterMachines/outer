@@ -97,6 +97,38 @@ function readTrees<E, R>(
     const asked = directories.map((directory) =>
       directory === "" ? `${commit}^{tree}` : `${commit}:${directory}`,
     )
+    const checked = Buffer.from(
+      yield* place.gitBytes({
+        args: [
+          "--no-replace-objects",
+          "--git-dir",
+          place.gitDir,
+          "cat-file",
+          "--batch-check",
+          "-z",
+        ],
+        stdin: Buffer.from(asked.map((spec) => `${spec}\0`).join("")),
+      }),
+    )
+    const treeDirs: Array<{
+      readonly directory: string
+      readonly spec: string
+    }> = []
+    let rootTree = ""
+    let checkAt = 0
+    for (const [index, spec] of asked.entries()) {
+      const lineEnd = checked.indexOf(0x0a, checkAt)
+      if (lineEnd === -1) break
+      const header = checked.toString("latin1", checkAt, lineEnd)
+      checkAt = lineEnd + 1
+      if (header.endsWith(" missing")) continue
+      const [oid = "", type = ""] = header.split(" ")
+      const directory = directories[index]!
+      if (directory === "") rootTree = oid
+      if (type === "tree") treeDirs.push({ directory, spec })
+    }
+    const listings = new Map<string, TreeListing>()
+    if (treeDirs.length === 0) return { rootTree, listings }
     const answered = Buffer.from(
       yield* place.gitBytes({
         args: [
@@ -107,13 +139,11 @@ function readTrees<E, R>(
           "--batch",
           "-z",
         ],
-        stdin: Buffer.from(asked.map((spec) => `${spec}\0`).join("")),
+        stdin: Buffer.from(treeDirs.map(({ spec }) => `${spec}\0`).join("")),
       }),
     )
-    const listings = new Map<string, TreeListing>()
-    let rootTree = ""
     let at = 0
-    for (const [index, spec] of asked.entries()) {
+    for (const { directory, spec } of treeDirs) {
       const missing = Buffer.from(`${spec} missing\n`)
       if (answered.subarray(at, at + missing.length).equals(missing)) {
         at += missing.length
@@ -125,8 +155,6 @@ function readTrees<E, R>(
         .split(" ")
       const start = line + 1
       const end = start + Number(size)
-      const directory = directories[index]!
-      if (directory === "") rootTree = oid
       if (type === "tree")
         listings.set(
           directory,

@@ -552,6 +552,7 @@ const makePersonAccountCustody = Effect.gen(function* () {
         sealed: [],
         receipted: false,
       })
+      if (sealedAccess.size > 1024) sealedAccess.clear()
       sealedAccess.set(grant.factId, accessDigest(input.account))
       yield* Effect.logInfo(
         "One of the person's accounts was sealed for the computers there are now.",
@@ -696,6 +697,7 @@ const makePersonAccountCustody = Effect.gen(function* () {
       const opened = yield* openSealed(sealed.record).pipe(Effect.option)
       if (Option.isNone(opened)) return undefined
       const digest = accessDigest(opened.value)
+      if (sealedAccess.size > 1024) sealedAccess.clear()
       sealedAccess.set(head.factId, digest)
       return digest
     })
@@ -780,6 +782,7 @@ const makePersonAccountCustody = Effect.gen(function* () {
         localComputerId: input.computerId,
         receivedFrom: head.record.issuer.computerId,
       })
+      if (sealedAccess.size > 1024) sealedAccess.clear()
       sealedAccess.set(head.factId, accessDigest(account))
       if (installed.installed && account.lentBy !== null)
         yield* warmLentAccount({ personId, account })

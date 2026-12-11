@@ -143,9 +143,20 @@ const connectTarget = (state: HeldEgressForwarder) =>
     })
   })
 
+const FORWARD_READ_HEAD_TIMEOUT = Duration.seconds(15)
+const FORWARD_CONNECT_TIMEOUT = Duration.seconds(15)
+
 const forward = (socket: net.Socket, stateFile: string) =>
   Effect.gen(function* () {
-    const received = yield* readHead(socket)
+    const received = yield* readHead(socket).pipe(
+      Effect.timeoutOrElse({
+        duration: FORWARD_READ_HEAD_TIMEOUT,
+        orElse: () =>
+          Effect.fail(
+            new ForwardFailed({ status: 408, reason: "Request Timeout" }),
+          ),
+      }),
+    )
     const end = received.indexOf(HEAD_END)
     const state = yield* readState(stateFile).pipe(
       Effect.flatMap((found) =>
@@ -163,7 +174,20 @@ const forward = (socket: net.Socket, stateFile: string) =>
       received.subarray(0, end).toString("latin1"),
       state,
     )
-    const upstream = yield* connectTarget(state)
+    if (socket.destroyed) return
+    const upstream = yield* connectTarget(state).pipe(
+      Effect.timeoutOrElse({
+        duration: FORWARD_CONNECT_TIMEOUT,
+        orElse: () =>
+          Effect.fail(
+            new ForwardFailed({ status: 504, reason: "Gateway Timeout" }),
+          ),
+      }),
+    )
+    if (socket.destroyed) {
+      upstream.destroy()
+      return
+    }
     upstream.write(Buffer.from(head, "latin1"))
     upstream.write(received.subarray(end + HEAD_END.byteLength))
     socket.pipe(upstream)

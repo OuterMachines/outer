@@ -598,9 +598,15 @@ export function runtimePackServiceLayer(options: RuntimePackServiceOptions) {
             recursive: true,
           })
           const temporary = `${filePath}.${crypto.randomUUID()}.tmp`
-          yield* fileSystem.writeFile(temporary, jsonBytes(value))
-          yield* fileSystem.chmod(temporary, 0o600)
-          yield* fileSystem.rename(temporary, filePath)
+          yield* Effect.gen(function* () {
+            yield* fileSystem.writeFile(temporary, jsonBytes(value))
+            yield* fileSystem.chmod(temporary, 0o600)
+            yield* fileSystem.rename(temporary, filePath)
+          }).pipe(
+            Effect.onError(() =>
+              fileSystem.remove(temporary, { force: true }).pipe(Effect.ignore),
+            ),
+          )
         }).pipe(
           Effect.mapError((cause) =>
             runtimePackError(
@@ -806,6 +812,7 @@ export function runtimePackServiceLayer(options: RuntimePackServiceOptions) {
         for (const entry of yield* fileSystem.readDirectory(
           managedRealizationJournalRoot,
         )) {
+          if (entry.endsWith(".tmp")) continue
           if (!/^[a-f0-9]{64}\.json$/u.test(entry)) {
             return yield* Effect.fail(
               runtimePackError(
@@ -1426,20 +1433,33 @@ export function runtimePackServiceLayer(options: RuntimePackServiceOptions) {
         const entries = yield* fileSystem
           .readDirectory(casRoot)
           .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []))
+        const quarantined = yield* quarantineRecords.pipe(
+          Effect.orElseSucceed(() => []),
+        )
         for (const entry of [...entries].sort()) {
+          const contentAddress = `sha256:${entry}` as const
           const metadata = yield* readManagedGenerationMetadata(
-            `sha256:${entry}`,
+            contentAddress,
           ).pipe(Effect.option)
           if (
             Option.isNone(metadata) ||
             metadata.value.contentsChecked !== true
           )
             continue
+          if (
+            quarantined.some(
+              (record) =>
+                record.packId === metadata.value.packId &&
+                (record.contentAddress === null ||
+                  record.contentAddress === contentAddress),
+            )
+          )
+            continue
           for (const file of metadata.value.files)
             if (!held.has(file.sha256))
               held.set(
                 file.sha256,
-                path.join(generationFilesRoot(`sha256:${entry}`), file.path),
+                path.join(generationFilesRoot(contentAddress), file.path),
               )
         }
         return held
@@ -2608,6 +2628,8 @@ export function runtimePackServiceLayer(options: RuntimePackServiceOptions) {
               generationFingerprint,
             ).pipe(Effect.exit)
             if (metadata._tag === "Failure") {
+              if (Cause.hasInterruptsOnly(metadata.cause))
+                return yield* Effect.failCause(metadata.cause)
               const refusal = Option.getOrNull(
                 Cause.findErrorOption(metadata.cause),
               )
@@ -3061,7 +3083,6 @@ export function runtimePackServiceLayer(options: RuntimePackServiceOptions) {
             const stagedTree = { root: stagedFiles, generation: identity }
             yield* (
               identity.source.kind === "https-archive" ||
-              identity.source.kind === "https-objects" ||
               identity.source.kind === "npm-package"
                 ? checkRuntimePackManagedDirectorySizes(stagedTree)
                 : verifyRuntimePackManagedDirectory(stagedTree)
@@ -3101,6 +3122,11 @@ export function runtimePackServiceLayer(options: RuntimePackServiceOptions) {
                   packId: provision.packId,
                   state: "published",
                 })
+                const published = yield* verifyManagedGeneration({
+                  provision,
+                  target: request.target,
+                  generationFingerprint,
+                })
                 yield* rememberVerifiedTree(
                   generationFingerprint,
                   yield* runtimePackManagedTreeSignature({
@@ -3118,11 +3144,6 @@ export function runtimePackServiceLayer(options: RuntimePackServiceOptions) {
                     ),
                   ),
                 )
-                const published = yield* verifyManagedGeneration({
-                  provision,
-                  target: request.target,
-                  generationFingerprint,
-                })
                 yield* activateManagedGeneration({ generation: published })
                 yield* writeManagedRealizationJournal({
                   generationFingerprint,
@@ -3165,24 +3186,30 @@ export function runtimePackServiceLayer(options: RuntimePackServiceOptions) {
                 realizationRevision,
               }).generationFingerprint,
             )
-            return writeManagedRealizationJournal({
-              generationFingerprint,
-              packId: provision.packId,
-              state: "failed",
-              failure: `${error.code}: ${error.message}`,
-            }).pipe(
-              Effect.andThen(
+            return Effect.gen(function* () {
+              const publishedOnDisk = yield* fileSystem.exists(
+                generationRoot(generationFingerprint),
+              )
+              if (!publishedOnDisk) {
+                yield* writeManagedRealizationJournal({
+                  generationFingerprint,
+                  packId: provision.packId,
+                  state: "failed",
+                  failure: `${error.code}: ${error.message}`,
+                })
+                return
+              }
+              if (
                 error.code === "invalid_document" ||
-                  error.code === "integrity_failed"
-                  ? writeQuarantineRecord({
-                      packId: provision.packId,
-                      contentAddress: generationFingerprint,
-                      reason: `${error.code}: ${error.message}`,
-                    })
-                  : Effect.void,
-              ),
-              Effect.ignore,
-            )
+                error.code === "integrity_failed"
+              ) {
+                yield* writeQuarantineRecord({
+                  packId: provision.packId,
+                  contentAddress: generationFingerprint,
+                  reason: `${error.code}: ${error.message}`,
+                })
+              }
+            }).pipe(Effect.ignore)
           }),
         )
 
@@ -3222,6 +3249,21 @@ export function runtimePackServiceLayer(options: RuntimePackServiceOptions) {
             }).pipe(Effect.exit)
             if (active._tag === "Success") {
               return managedRealizationFromGeneration(active.value)
+            }
+            if (Cause.hasInterruptsOnly(active.cause)) {
+              return yield* Effect.failCause(active.cause)
+            }
+            const activeRefusal = Option.getOrNull(
+              Cause.findErrorOption(active.cause),
+            )
+            if (
+              activeRefusal === null ||
+              !(
+                isIntegrityRefusal(activeRefusal) ||
+                activeRefusal.code === "quarantined"
+              )
+            ) {
+              return yield* Effect.failCause(active.cause)
             }
             const metadataPath = managedGenerationMetadataPath(
               pointer.activeContentAddress,

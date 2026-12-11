@@ -2,6 +2,7 @@ import {
   MergeFolderOntoRequestSchema,
   PrepareFolderIntegrationRequestSchema,
 } from "@outer/services/folder-kind"
+import { ownerPrincipalRefsEqual } from "@outer/gate/contracts/owner-principal"
 import { SpaceFolderError } from "@outer/gate/contracts/space-folders"
 import { Effect, Schema } from "effect"
 import { canonicalJson } from "#outer/space-lanes/canonical-json"
@@ -185,6 +186,24 @@ export function makeFolderRuntimeMerges(scope: FolderRuntimeRetirementScope) {
             "Only an uncommitted merge preparation can be discarded.",
           ),
         )
+      if (pending.items.length === 0) {
+        return yield* Effect.fail(
+          runtimeError(
+            "folder_authorization_denied",
+            "Only an authorized caller can discard an uncommitted merge preparation.",
+          ),
+        )
+      }
+      if (
+        pending.items.some(
+          (item) =>
+            !ownerPrincipalRefsEqual(actor, item.settlementReceipt.actor),
+        )
+      ) {
+        for (const item of pending.items) {
+          yield* repository.get(actor, item.folderId)
+        }
+      }
       yield* repository.failPreparedSettlement(pending.operation.operationId)
       for (const item of pending.items) {
         if (item.preparationId === null) continue

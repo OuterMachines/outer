@@ -35,6 +35,7 @@ import {
 } from "#internal/view-state-definition"
 import type { SurfaceDefectRecipient } from "#internal/partition-surface-registry"
 import type { RuntimeIdentity } from "#internal/runtime-identity"
+import { shareEqualStructure } from "#internal/share-equal-structure"
 import { inspectAdmittedSurfaceInstance } from "#internal/surface-admission"
 
 type ContextFreeCodec = Schema.Codec<unknown, unknown> & {
@@ -346,7 +347,10 @@ const makeOwner = <
           }> => {
             const next = inspection.reduce(current, event)
             const encoded = encodeState(next, { onExcessProperty: "error" })
-            const value = decodeState(encoded, { onExcessProperty: "error" })
+            const value = shareEqualStructure(
+              current,
+              decodeState(encoded, { onExcessProperty: "error" }),
+            )
             return Object.freeze({ encoded, value })
           }
           const publishReduced = (event: Event["Type"]): Effect.Effect<void> =>

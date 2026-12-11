@@ -846,7 +846,17 @@ export const defaultPolicyHttpClientLayer = Layer.effect(
             }
             method = nextMethod
             previousRedirectHopId = decision.destination.redirectHopId
-            url = new URL(location, url).toString()
+            url = yield* Effect.try({
+              try: () => new URL(location, url).toString(),
+              catch: (cause) =>
+                clientError({
+                  code: "redirect_denied",
+                  message: "Host HTTP redirect location is invalid.",
+                  decisions,
+                  peerValidations,
+                  cause,
+                }),
+            })
           }
         }),
     })

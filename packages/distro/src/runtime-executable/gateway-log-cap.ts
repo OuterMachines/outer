@@ -2,7 +2,7 @@ import { Effect, Option, Ref, Stream } from "effect"
 import { FileSystem } from "effect/FileSystem"
 import type { File } from "effect/FileSystem"
 
-const GATEWAY_LOG_CAP_MEGABYTES = 64
+const GATEWAY_LOG_CAP_MEGABYTES = 16
 const GATEWAY_LOG_BYTE_CAP = GATEWAY_LOG_CAP_MEGABYTES * 1024 * 1024
 const GATEWAY_OUTPUT_DESCRIPTORS = ["/dev/fd/1", "/dev/fd/2"] as const
 

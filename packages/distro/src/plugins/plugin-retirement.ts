@@ -5,6 +5,7 @@ import {
   loadedPluginCopies,
 } from "#outer/plugins/loaded-plugins-service"
 import { defaultRootFor } from "#outer/spaces/default-root"
+import { HandleService } from "#outer/handles/service"
 
 const ProvidersSchema = Schema.Array(
   Schema.Struct({
@@ -111,14 +112,28 @@ export function retirePluginServers(input: {
           ),
         )).flat()
       : []
+    const reason =
+      input.from.kind === "space"
+        ? `${name} was turned off in ${input.from.space}.`
+        : `${name} was uninstalled.`
     yield* input.places.retirePlugin({
       spaceId: input.from.kind === "space" ? input.from.spaceId : null,
-      reason:
-        input.from.kind === "space"
-          ? `${name} was turned off in ${input.from.space}.`
-          : `${name} was uninstalled.`,
+      reason,
       servers,
       wakeAs,
     })
+    const handles = yield* Effect.serviceOption(HandleService)
+    if (Option.isSome(handles))
+      yield* Effect.forEach(
+        spaces,
+        (space) =>
+          handles.value.retirePluginInSpace({
+            personId: space.personId,
+            spaceId: space.spaceId,
+            pluginId: input.pluginId,
+            reason,
+          }),
+        { discard: true },
+      )
   })
 }

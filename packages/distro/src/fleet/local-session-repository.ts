@@ -9,7 +9,7 @@ import {
   SqliteGatewayDatabase,
   type SqliteGatewayDatabaseService,
 } from "@outer/gate-adapters/sqlite"
-import { and, desc, eq, isNull, lt, ne } from "drizzle-orm"
+import { and, desc, eq, inArray, isNull, lt, ne } from "drizzle-orm"
 import { Data, Effect, Context as EffectContext, Layer } from "effect"
 import {
   outerFleetDeviceProofNonces,
@@ -77,6 +77,7 @@ type FleetLocalSessionRepositoryApi = {
   readonly reserveManagedAdmission: (input: {
     readonly slotKey: string
     readonly reservedAt: string
+    readonly sourceGeneration?: number
   }) => Effect.Effect<number, FleetLocalSessionRepositoryError>
   readonly storeReservedSession: (
     record: FleetLocalSessionRecord,
@@ -235,10 +236,18 @@ function makeFleetLocalSessionRepository(
         "reserve device admission",
         withSqliteTransaction(
           Effect.gen(function* () {
+            const slotKeys = input.slotKey.endsWith(":http")
+              ? [input.slotKey, `${input.slotKey.slice(0, -5)}:socket`]
+              : input.slotKey.endsWith(":socket")
+                ? [input.slotKey, `${input.slotKey.slice(0, -7)}:http`]
+                : [input.slotKey]
             const slot = yield* db
-              .select()
+              .select({
+                sourceGeneration: outerFleetLocalSessionSlots.sourceGeneration,
+              })
               .from(outerFleetLocalSessionSlots)
-              .where(eq(outerFleetLocalSessionSlots.slotKey, input.slotKey))
+              .where(inArray(outerFleetLocalSessionSlots.slotKey, slotKeys))
+              .orderBy(desc(outerFleetLocalSessionSlots.sourceGeneration))
               .limit(1)
               .get()
             const retained = yield* db
@@ -246,7 +255,7 @@ function makeFleetLocalSessionRepository(
                 sourceGeneration: outerFleetLocalSessions.sourceGeneration,
               })
               .from(outerFleetLocalSessions)
-              .where(eq(outerFleetLocalSessions.slotKey, input.slotKey))
+              .where(inArray(outerFleetLocalSessions.slotKey, slotKeys))
               .orderBy(desc(outerFleetLocalSessions.sourceGeneration))
               .limit(1)
               .get()

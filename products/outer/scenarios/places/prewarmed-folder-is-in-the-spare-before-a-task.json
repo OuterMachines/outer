@@ -485,13 +485,13 @@
         {
           "pointer": "/lines/0",
           "expect": {
-            "matches": "\"sent\": [1-9]"
+            "matches": "\"sent\": ?[1-9]"
           }
         },
         {
           "pointer": "/lines/0",
           "expect": {
-            "matches": "\"contents\": [1-9]"
+            "matches": "\"contents\": ?[1-9]"
           }
         }
       ]

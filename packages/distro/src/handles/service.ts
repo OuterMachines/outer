@@ -1,0 +1,2153 @@
+import { SqliteGatewayDatabase } from "@outer/gate-adapters/sqlite"
+import {
+  CLASSIFIER_MCP_METHOD,
+  McpClassifyRequestSchema,
+} from "@outer/gate/contracts/classifier"
+import {
+  HANDLE_ACTIVITY_MCP_METHOD,
+  type HandleAttachedAsk,
+  HANDLE_ATTACHED_MCP_METHOD,
+  HANDLE_CLOSED_MCP_METHOD,
+  HANDLE_CONTEXT_MCP_METHOD,
+  HANDLE_DETACHED_MCP_METHOD,
+  HANDLE_META,
+  HANDLE_NOTIFY_CLEAR_MCP_METHOD,
+  HANDLE_NOTIFY_MCP_METHOD,
+  HandleContextAnswerSchema,
+  type HandleDeclaration,
+  HandleDeclarationSchema,
+  type HandleDetachedReason,
+  type HandleMeta,
+  HandleMetaSchema,
+  HandleNotifyAskSchema,
+  HandleNotifyClearAskSchema,
+  type HandleNotifyFallback,
+  type HandleNotifyMode,
+  OUTER_JOB_HANDLE_SERVER_ID,
+  OUTER_PORT_HANDLE_SERVER_ID,
+  type ResolvedHandleDefaults,
+  resolveHandleDefaults,
+  type TaskHandlesOverride,
+  type TaskHandleSummary,
+} from "@outer/gate/contracts/handles"
+import { ManagedMcpServerTargetSchema } from "@outer/gate/contracts/mcp"
+import {
+  PLUGIN_COMMAND_MCP_METHOD,
+  PluginCommandAnswerSchema,
+} from "@outer/gate/contracts/place-server"
+import { PLUGIN_DATA_MCP_METHOD } from "@outer/gate/contracts/plugin-data"
+import type { TaskView } from "@outer/gate/contracts/task"
+import { HostExecServers, hostPlaceTarget } from "@outer/services/host-process"
+import {
+  Cause,
+  Clock,
+  Context,
+  Deferred,
+  Duration,
+  Effect,
+  Exit,
+  Fiber,
+  FileSystem,
+  Layer,
+  Option,
+  Path,
+  Schema,
+  Scope,
+  type Types,
+} from "effect"
+import { LOCAL_LEXICAL_CLASSIFIER_ID } from "#outer/apps/services/classifier-selection"
+import { scoreCandidatesLexically } from "#outer/apps/services/classifier-service"
+import {
+  openPlaceToolServer,
+  type PlaceToolServerClient,
+} from "#outer/execution-host/place-tool-servers"
+import {
+  type AttachedHandleRow,
+  attachmentOfTask,
+  blockingHandlesOfTask,
+  type ClosedHandleOutcome,
+  closeHandleIfNoHolders,
+  closeHandleRecord,
+  closeHandlesOfPluginInSpace,
+  detachHandleAttachment,
+  findHandlesByIdInSpace,
+  getHandle,
+  type HandleRow,
+  inheritableHandlesOfTask,
+  liveAttachmentsOfHandle,
+  liveGatewayHandlesOfTask,
+  liveHandlesOfTask,
+  touchHandleAttachment,
+  upsertHandle,
+  upsertHandleAttachment,
+} from "#outer/handles/store"
+import {
+  hasSecretRefs,
+  resolvedPluginSettings,
+} from "#outer/plugins/plugin-secret-settings"
+import { listActiveGatewayPluginRuntimeSourcesForUser } from "#outer/plugins/plugin-sources"
+import {
+  type GatewayPluginArtifactRuntimeSource,
+  sourceProviderCapabilities,
+} from "#outer/plugins/runtime-source-schema"
+import { outerRuntimeRoots } from "#outer/runtime/storage-roots"
+import { messageFromUnknown } from "#outer/shared/message-from-unknown"
+import { placeMcpServerOf } from "#outer/spaces/services/managed-mcp-servers"
+import { TaskQueryService } from "#outer/task/queries/service"
+
+const CONTEXT_TIMEOUT = Duration.millis(2_500)
+const LIFECYCLE_TIMEOUT = Duration.seconds(10)
+const CALL_TIMEOUT = Duration.seconds(60)
+const MAX_TRAILERS_PER_TASK = 16
+
+const GatewayHandleCapabilitySchema = Schema.Struct({
+  serverId: Schema.NonEmptyString,
+  name: Schema.optional(Schema.String),
+  runs: Schema.optional(Schema.Literal("gateway")),
+  targets: Schema.optional(Schema.Array(ManagedMcpServerTargetSchema)),
+  handles: Schema.optional(HandleDeclarationSchema),
+  commands: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        command: Schema.NonEmptyString,
+        list: Schema.optional(Schema.String),
+      }),
+    ),
+  ),
+})
+
+const McpToolCallResultSchema = Schema.Struct({
+  content: Schema.Array(
+    Schema.Struct({
+      type: Schema.String,
+      text: Schema.optional(Schema.String),
+      data: Schema.optional(Schema.String),
+      mimeType: Schema.optional(Schema.String),
+    }),
+  ),
+  isError: Schema.optional(Schema.Boolean),
+  _meta: Schema.optional(Schema.Record(Schema.String, Schema.Json)),
+})
+
+const decodeToolCallResult = Schema.decodeUnknownOption(McpToolCallResultSchema)
+const decodeHandleMeta = Schema.decodeUnknownOption(HandleMetaSchema)
+const decodeContextAnswer = Schema.decodeUnknownOption(
+  HandleContextAnswerSchema,
+)
+const decodeNotifyAsk = Schema.decodeUnknownOption(HandleNotifyAskSchema)
+const decodeNotifyClearAsk = Schema.decodeUnknownOption(
+  HandleNotifyClearAskSchema,
+)
+const decodeCommandAnswer = Schema.decodeUnknownOption(
+  PluginCommandAnswerSchema,
+)
+const decodePluginDataAsk = Schema.decodeUnknownOption(
+  Schema.Struct({
+    callId: Schema.NonEmptyString,
+    taskId: Schema.NonEmptyString,
+  }),
+)
+
+type PendingTrailer = {
+  readonly serverId: string
+  readonly handleId: string
+  readonly key: string
+  readonly text: string
+  readonly fallback: HandleNotifyFallback
+  readonly updatedAtMillis: number
+}
+
+type GatewayHandleOffer = {
+  readonly source: GatewayPluginArtifactRuntimeSource
+  readonly pluginId: string
+  readonly serverId: string
+  readonly name: string
+  readonly targets: ReadonlyArray<
+    Schema.Schema.Type<typeof ManagedMcpServerTargetSchema>
+  >
+  readonly handles: HandleDeclaration
+  readonly resolved: ResolvedHandleDefaults
+  readonly commands: ReadonlyArray<{
+    readonly command: string
+    readonly list: string | undefined
+  }>
+}
+
+type RunningGatewayHandleServer = {
+  readonly key: string
+  readonly identity: string
+  readonly personId: string
+  readonly spaceId: string
+  readonly pluginId: string
+  readonly serverId: string
+  readonly handles: ResolvedHandleDefaults
+  readonly client: PlaceToolServerClient
+  readonly scope: Scope.Closeable
+}
+
+type StartingGatewayHandleServer = {
+  readonly key: string
+  readonly personId: string
+  readonly spaceId: string
+  readonly pluginId: string
+  readonly deferred: Deferred.Deferred<RunningGatewayHandleServer, Error>
+  readonly fiber: Fiber.Fiber<void>
+  waiters: number
+}
+
+export type HandleTurnDelivery = (input: {
+  readonly taskId: string
+  readonly serverId: string
+  readonly handleId: string
+  readonly mode: Exclude<HandleNotifyMode, "trailer">
+  readonly key: string
+  readonly text: string
+}) => Effect.Effect<boolean>
+
+export type GatewayHandleToolCallResult = {
+  readonly content: ReadonlyArray<{
+    readonly type: string
+    readonly text?: string | undefined
+    readonly data?: string | undefined
+    readonly mimeType?: string | undefined
+  }>
+  readonly isError: boolean
+}
+
+export type GatewayHandleCommandResult = {
+  readonly handled: boolean
+  readonly exitCode: number
+  readonly output: string
+}
+
+export type HandleHostRequests = {
+  readonly classify: (input: {
+    readonly personId: string
+    readonly spaceId: string
+    readonly authorizedHandleId: string
+    readonly params: Schema.Json | undefined
+  }) => Effect.Effect<Schema.Json, Error>
+  readonly pluginData: (input: {
+    readonly pluginId: string
+    readonly taskId: string
+    readonly callId: string
+    readonly params: Schema.Json | undefined
+  }) => Effect.Effect<Schema.Json, Error>
+}
+
+export type GatewayHandleCommandInfo = {
+  readonly pluginId: string
+  readonly serverId: string
+  readonly list: string | undefined
+}
+
+export type HandleAccessTask = Pick<
+  TaskView,
+  "taskId" | "identity" | "lineage" | "tools" | "replyOnly"
+>
+
+export interface HandleServiceApi {
+  readonly setTurnDelivery: (deliver: HandleTurnDelivery) => Effect.Effect<void>
+  readonly setHostRequests: (
+    handlers: HandleHostRequests,
+  ) => Effect.Effect<void>
+  readonly gatewayCommandInfo: (input: {
+    readonly personId: string
+    readonly command: string
+  }) => Effect.Effect<Option.Option<GatewayHandleCommandInfo>>
+  readonly registerBuiltInPort: (input: {
+    readonly taskId: string
+    readonly spaceId: string
+    readonly personId: string
+    readonly placeKey: string
+    readonly vm?: string | undefined
+    readonly port: number
+    readonly web: boolean
+    readonly hostPort?: number | null | undefined
+  }) => Effect.Effect<void>
+  readonly closeBuiltInPort: (input: {
+    readonly taskId: string
+    readonly placeKey: string
+    readonly port: number
+    readonly reason: string
+  }) => Effect.Effect<void>
+  readonly registerBuiltInJob: (input: {
+    readonly taskId: string
+    readonly spaceId: string
+    readonly personId: string
+    readonly placeKey: string
+    readonly vm?: string | undefined
+    readonly jobId: string
+    readonly command: string
+  }) => Effect.Effect<void>
+  readonly closeBuiltInJob: (input: {
+    readonly taskId: string
+    readonly placeKey: string
+    readonly jobId: string
+    readonly reason: string
+  }) => Effect.Effect<void>
+  readonly listTaskHandles: (
+    taskId: string,
+  ) => Effect.Effect<ReadonlyArray<TaskHandleSummary>>
+  readonly blockingHandles: (
+    taskId: string,
+  ) => Effect.Effect<ReadonlyArray<AttachedHandleRow>>
+  readonly validateCreateNodeHandles: (input: {
+    readonly creator: HandleAccessTask
+    readonly nodeKey: string
+    readonly override: TaskHandlesOverride | undefined
+    readonly restricted: boolean
+  }) => Effect.Effect<string | undefined>
+  readonly inheritHandlesForTask: (input: {
+    readonly parentTaskId: string
+    readonly childTask: TaskView
+    readonly override: TaskHandlesOverride | undefined
+  }) => Effect.Effect<void>
+  readonly callGatewayHandleTool: (input: {
+    readonly personId: string
+    readonly spaceId: string
+    readonly taskId: string
+    readonly attemptId: string
+    readonly serverId: string
+    readonly toolName: string
+    readonly args: Readonly<Record<string, Schema.Json>>
+    readonly toolCallId?: string | undefined
+  }) => Effect.Effect<Option.Option<GatewayHandleToolCallResult>, Error>
+  readonly runGatewayHandleCommand: (input: {
+    readonly personId: string
+    readonly spaceId: string
+    readonly command: string
+    readonly argv: ReadonlyArray<string>
+  }) => Effect.Effect<Option.Option<GatewayHandleCommandResult>, Error>
+  readonly contextForAttemptStart: (input: {
+    readonly taskId: string
+    readonly attemptId: string
+    readonly turn: number
+  }) => Effect.Effect<string | undefined>
+  readonly hasHookWork: (taskId: string) => Effect.Effect<boolean>
+  readonly drainTrailers: (
+    taskId: string,
+  ) => Effect.Effect<ReadonlyArray<string>>
+  readonly flushTrailersOnAttemptEnd: (taskId: string) => Effect.Effect<void>
+  readonly observeToolActivity: (input: {
+    readonly taskId: string
+    readonly toolName: string
+    readonly input: Readonly<Record<string, Schema.Json>>
+  }) => Effect.Effect<void>
+  readonly onTaskStopped: (
+    taskId: string,
+    reason: string,
+  ) => Effect.Effect<void>
+  readonly onTaskEnded: (
+    taskId: string,
+    reason: "settled" | "canceled",
+  ) => Effect.Effect<void>
+  readonly retirePluginInSpace: (input: {
+    readonly personId: string
+    readonly spaceId: string
+    readonly pluginId: string
+    readonly reason: string
+  }) => Effect.Effect<void>
+}
+
+export class HandleService extends Context.Service<
+  HandleService,
+  HandleServiceApi
+>()("@outer/distro/HandleService") {}
+
+function restrictedTask(task: Pick<TaskView, "tools" | "replyOnly">) {
+  return task.tools !== undefined || task.replyOnly === true
+}
+
+function parentTaskIdOf(task: Pick<TaskView, "lineage">): string | undefined {
+  const parent = task.lineage?.find((edge) => edge.relation === "parent")
+  if (parent === undefined) return undefined
+  return parent.taskRef.kind === "task" ? parent.taskRef.taskId : undefined
+}
+
+function goalTextOf(task: TaskView): string | undefined {
+  const statement = task.goal.goal.statement.trim()
+  const details = task.goal.goal.details?.trim() ?? ""
+  if (statement === "" && details === "") return undefined
+  if (details === "") return statement
+  if (statement === "") return details
+  return `${statement}\n${details}`
+}
+
+function portHandleId(taskId: string, placeKey: string, port: number) {
+  return `${taskId}:${placeKey}:${String(port)}`
+}
+
+function jobHandleId(taskId: string, placeKey: string, jobId: string) {
+  return `${taskId}:${placeKey}:${jobId}`
+}
+
+function gatewayHandleOffersOf(
+  source: GatewayPluginArtifactRuntimeSource,
+): ReadonlyArray<GatewayHandleOffer> {
+  return sourceProviderCapabilities(source, "managed_mcp_server").flatMap(
+    (record) => {
+      const decoded = Schema.decodeUnknownOption(GatewayHandleCapabilitySchema)(
+        record,
+      )
+      if (Option.isNone(decoded)) return []
+      const value = decoded.value
+      if (
+        value.handles === undefined ||
+        value.targets === undefined ||
+        value.targets.length === 0
+      )
+        return []
+      const resolved = resolveHandleDefaults(value.handles, {
+        serverId: value.serverId,
+        runsOnGateway: value.runs === "gateway",
+      })
+      if (resolved.scope !== "gateway") return []
+      return [
+        {
+          source,
+          pluginId: source.pluginId,
+          serverId: value.serverId.trim().toLowerCase(),
+          name: value.name ?? value.serverId,
+          targets: value.targets,
+          handles: value.handles,
+          resolved,
+          commands: (value.commands ?? []).map((entry) => ({
+            command: entry.command,
+            list: entry.list,
+          })),
+        },
+      ]
+    },
+  )
+}
+
+const FILE_TOOL_PATH_KEYS = ["path", "file", "file_path", "filePath", "target"]
+const FILE_TOOL_PATHS_KEYS = ["paths", "files"]
+const WRITE_TOOL_NAME_PATTERN =
+  /(?:write|edit|remove|delete|merge|patch|create|save)/iu
+
+type ExtractedToolPaths = {
+  readonly paths: ReadonlyArray<string>
+  readonly write: boolean
+}
+
+type GatewayHandleCallMeta = {
+  "outer/task": string
+  "outer/space": string
+  "outer/call"?: string
+  "outer/parent_task"?: string
+  "outer/task_title"?: string
+  "outer/task_goal"?: string
+}
+
+function extractPathsFromToolInput(
+  toolName: string,
+  input: Readonly<Record<string, Schema.Json>>,
+): ExtractedToolPaths {
+  const found = new Set<string>()
+  const addString = (value: Schema.Json | undefined) => {
+    if (typeof value === "string" && value.trim().length > 0)
+      found.add(value.trim())
+  }
+  for (const key of FILE_TOOL_PATH_KEYS) addString(input[key])
+  for (const key of FILE_TOOL_PATHS_KEYS) {
+    const value = input[key]
+    if (Array.isArray(value))
+      for (const item of value) {
+        if (typeof item === "string") addString(item)
+        else if (
+          typeof item === "object" &&
+          item !== null &&
+          !Array.isArray(item) &&
+          "path" in item
+        )
+          addString(item.path)
+      }
+  }
+  const action = typeof input.action === "string" ? input.action : ""
+  const write =
+    WRITE_TOOL_NAME_PATTERN.test(toolName) ||
+    WRITE_TOOL_NAME_PATTERN.test(action)
+  return { paths: [...found], write }
+}
+
+function summaryOf(row: AttachedHandleRow): TaskHandleSummary {
+  const summary: Types.Mutable<TaskHandleSummary> = {
+    handleId: row.handle.handleId,
+    kind: row.handle.kind,
+    serverId: row.handle.serverId,
+    location: row.handle.locationKind,
+    role: row.attachment.role,
+    inherit: row.attachment.inherit,
+    blocksSettle: row.handle.blocksSettle,
+  }
+  if (row.handle.placeKey !== null) summary.place = row.handle.placeKey
+  if (row.handle.label !== null) summary.label = row.handle.label
+  if (row.handle.mode !== null) summary.mode = row.handle.mode
+  return summary
+}
+
+export const handlesLayer = Layer.effect(
+  HandleService,
+  Effect.gen(function* () {
+    const ownerScope = yield* Effect.scope
+    const database = yield* Effect.serviceOption(SqliteGatewayDatabase)
+    const queries = yield* TaskQueryService
+    const ambient = yield* Effect.context<
+      | HostExecServers
+      | FileSystem.FileSystem
+      | Path.Path
+      | Effect.Services<
+          ReturnType<typeof listActiveGatewayPluginRuntimeSourcesForUser>
+        >
+      | Effect.Services<ReturnType<typeof placeMcpServerOf>>
+    >()
+
+    const servers = new Map<string, RunningGatewayHandleServer>()
+    const starting = new Map<string, StartingGatewayHandleServer>()
+    const retireGenerations = new Map<string, number>()
+    const pendingTrailers = new Map<string, Map<string, PendingTrailer>>()
+    const hookedTasks = new Set<string>()
+    let turnDelivery: HandleTurnDelivery | null = null
+    let hostRequests: HandleHostRequests | null = null
+
+    const pluginRetireKey = (
+      personId: string,
+      spaceId: string,
+      pluginId: string,
+    ) => `${personId}\u0000${spaceId}\u0000${pluginId}`
+
+    const retireGenerationOf = (
+      personId: string,
+      spaceId: string,
+      pluginId: string,
+    ) =>
+      retireGenerations.get(pluginRetireKey(personId, spaceId, pluginId)) ?? 0
+
+    const handlesNeedAfterHook = (handles: ResolvedHandleDefaults) =>
+      handles.observe.length > 0 || handles.notify.includes("trailer")
+
+    yield* Effect.addFinalizer(() =>
+      Effect.forEach(
+        [...starting.values()],
+        (entry) => Fiber.interrupt(entry.fiber).pipe(Effect.ignore),
+        { discard: true },
+      ).pipe(
+        Effect.andThen(
+          Effect.forEach(
+            [...servers.values()],
+            (server) =>
+              server.client.close.pipe(
+                Effect.andThen(Scope.close(server.scope, Exit.void)),
+                Effect.ignore,
+              ),
+            { discard: true },
+          ),
+        ),
+        Effect.andThen(
+          Effect.sync(() => {
+            starting.clear()
+            servers.clear()
+          }),
+        ),
+      ),
+    )
+
+    const isDescendantOf = (
+      task: Pick<TaskView, "taskId" | "lineage">,
+      ancestorTaskId: string,
+    ): Effect.Effect<boolean> =>
+      Effect.gen(function* () {
+        if (task.taskId === ancestorTaskId) return true
+        const seen = new Set<string>([task.taskId])
+        let current = parentTaskIdOf(task)
+        while (current !== undefined && !seen.has(current)) {
+          if (current === ancestorTaskId) return true
+          seen.add(current)
+          const found = yield* queries
+            .getTask(current)
+            .pipe(Effect.orElseSucceed(() => Option.none()))
+          if (Option.isNone(found)) return false
+          current = parentTaskIdOf(found.value)
+        }
+        return false
+      })
+
+    const canAccessHandle = (
+      handle: HandleRow,
+      task: HandleAccessTask,
+    ): Effect.Effect<boolean> =>
+      Effect.gen(function* () {
+        if (handle.endedReason !== null || handle.goneAtMillis !== null)
+          return false
+        if (handle.spaceId !== task.identity.spaceId) return false
+        if (Option.isSome(database)) {
+          const existing = yield* attachmentOfTask(database.value, {
+            serverId: handle.serverId,
+            handleId: handle.handleId,
+            taskId: task.taskId,
+          }).pipe(Effect.orElseSucceed(() => undefined))
+          if (existing !== undefined && existing.detachedReason === null)
+            return true
+        }
+        if (restrictedTask(task)) return false
+        if (handle.sharing === "space") return true
+        if (
+          handle.personId !== "" &&
+          handle.personId !== task.identity.personId
+        )
+          return false
+        if (handle.sharing === "space_person") return true
+        if (handle.sharing === "exclusive")
+          return handle.madeByTaskId === task.taskId
+        return yield* isDescendantOf(task, handle.madeByTaskId)
+      })
+
+    const offersFor = (personId: string) =>
+      listActiveGatewayPluginRuntimeSourcesForUser(personId).pipe(
+        Effect.map((sources) =>
+          sources.flatMap((source) =>
+            source.sourceKind === "artifact"
+              ? gatewayHandleOffersOf(source)
+              : [],
+          ),
+        ),
+        Effect.provide(ambient),
+        Effect.mapError((cause) => new Error(messageFromUnknown(cause))),
+      )
+
+    const offerForServer = (personId: string, serverId: string) =>
+      offersFor(personId).pipe(
+        Effect.map((offers) =>
+          offers.find(
+            (candidate) => candidate.serverId === serverId.trim().toLowerCase(),
+          ),
+        ),
+      )
+
+    const pluginOptionsForSpace = (
+      source: GatewayPluginArtifactRuntimeSource,
+      spaceId: string,
+    ) =>
+      Effect.gen(function* () {
+        const pinned =
+          source.pinnedIn?.find(
+            (candidate) =>
+              candidate.spaceId === spaceId && candidate.options !== null,
+          ) ??
+          source.pinnedIn?.find(
+            (candidate) => candidate.account && candidate.options !== null,
+          )
+        if (pinned === undefined || pinned.options === null) return {}
+        if (!hasSecretRefs(pinned.options)) return pinned.options
+        return yield* resolvedPluginSettings({
+          pluginId: source.pluginId,
+          spaceId: pinned.spaceId,
+          settings: pinned.options,
+        }).pipe(
+          Effect.provide(ambient),
+          Effect.orElseSucceed(() => pinned.options ?? {}),
+        )
+      })
+
+    const clearTrailersFor = (input: {
+      readonly taskId: string
+      readonly serverId?: string
+      readonly handleId?: string
+      readonly key?: string
+    }) => {
+      const held = pendingTrailers.get(input.taskId)
+      if (held === undefined) return 0
+      let cleared = 0
+      for (const [slot, entry] of held) {
+        if (input.serverId !== undefined && entry.serverId !== input.serverId)
+          continue
+        if (input.handleId !== undefined && entry.handleId !== input.handleId)
+          continue
+        if (input.key !== undefined && entry.key !== input.key) continue
+        held.delete(slot)
+        cleared += 1
+      }
+      if (held.size === 0) pendingTrailers.delete(input.taskId)
+      return cleared
+    }
+
+    const clearTrailersForHandle = (serverId: string, handleId: string) => {
+      for (const taskId of pendingTrailers.keys())
+        clearTrailersFor({ taskId, serverId, handleId })
+    }
+
+    const handleServerRequest = (input: {
+      readonly personId: string
+      readonly spaceId: string
+      readonly pluginId: string
+      readonly serverId: string
+      readonly handles: ResolvedHandleDefaults
+      readonly method: string
+      readonly params: Schema.Json | undefined
+    }): Effect.Effect<Schema.Json, Error> | undefined => {
+      if (input.method === HANDLE_NOTIFY_MCP_METHOD) {
+        return Effect.gen(function* () {
+          const ask = Option.getOrUndefined(decodeNotifyAsk(input.params))
+          if (ask === undefined)
+            return yield* Effect.fail(new Error("Invalid handle notify ask."))
+          if (!input.handles.notify.includes(ask.mode))
+            return {
+              delivered: false,
+              reason: `Server ${input.serverId} did not declare notify mode ${ask.mode}.`,
+            } satisfies Schema.Json
+          if (Option.isNone(database))
+            return {
+              delivered: false,
+              reason: "Handle store unavailable.",
+            } satisfies Schema.Json
+          const handle = yield* getHandle(database.value, {
+            serverId: input.serverId,
+            handleId: ask.handleId,
+          }).pipe(Effect.orElseSucceed(() => undefined))
+          if (
+            handle === undefined ||
+            handle.spaceId !== input.spaceId ||
+            handle.goneAtMillis !== null ||
+            handle.endedReason !== null
+          )
+            return {
+              delivered: false,
+              reason: `Handle ${ask.handleId} is not live in this Space.`,
+            } satisfies Schema.Json
+          const attachment = yield* attachmentOfTask(database.value, {
+            serverId: input.serverId,
+            handleId: ask.handleId,
+            taskId: ask.taskId,
+          }).pipe(Effect.orElseSucceed(() => undefined))
+          if (attachment === undefined || attachment.detachedReason !== null)
+            return {
+              delivered: false,
+              reason: `Task ${ask.taskId} is not attached to ${ask.handleId}.`,
+            } satisfies Schema.Json
+          if (ask.mode === "trailer") {
+            const now = yield* Clock.currentTimeMillis
+            const key = ask.key ?? "default"
+            const slot = `${input.serverId}\u0000${ask.handleId}\u0000${key}`
+            const bucket =
+              pendingTrailers.get(ask.taskId) ??
+              new Map<string, PendingTrailer>()
+            if (bucket.size >= MAX_TRAILERS_PER_TASK && !bucket.has(slot)) {
+              const oldest = [...bucket.entries()].sort(
+                (left, right) =>
+                  left[1].updatedAtMillis - right[1].updatedAtMillis,
+              )[0]
+              if (oldest !== undefined) bucket.delete(oldest[0])
+            }
+            bucket.set(slot, {
+              serverId: input.serverId,
+              handleId: ask.handleId,
+              key,
+              text: ask.text,
+              fallback: ask.fallback ?? "drop",
+              updatedAtMillis: now,
+            })
+            pendingTrailers.set(ask.taskId, bucket)
+            return { delivered: true } satisfies Schema.Json
+          }
+          if (turnDelivery === null)
+            return {
+              delivered: false,
+              reason: "Turn delivery is not bound on this Gateway.",
+            } satisfies Schema.Json
+          const delivered = yield* turnDelivery({
+            taskId: ask.taskId,
+            serverId: input.serverId,
+            handleId: ask.handleId,
+            mode: ask.mode,
+            key:
+              ask.key ??
+              `${ask.handleId}:${String(yield* Clock.currentTimeMillis)}`,
+            text: ask.text,
+          }).pipe(Effect.orElseSucceed(() => false))
+          const answer: Schema.Json = delivered
+            ? { delivered: true }
+            : {
+                delivered: false,
+                reason: `Task ${ask.taskId} did not accept ${ask.mode} delivery.`,
+              }
+          return answer
+        })
+      }
+      if (input.method === HANDLE_NOTIFY_CLEAR_MCP_METHOD) {
+        return Effect.gen(function* () {
+          const ask = Option.getOrUndefined(decodeNotifyClearAsk(input.params))
+          if (ask === undefined)
+            return yield* Effect.fail(
+              new Error("Invalid handle notify clear ask."),
+            )
+          const cleared = clearTrailersFor({
+            taskId: ask.taskId,
+            serverId: input.serverId,
+            handleId: ask.handleId,
+            ...(ask.key === undefined ? {} : { key: ask.key }),
+          })
+          return { cleared }
+        })
+      }
+      if (input.method === CLASSIFIER_MCP_METHOD) {
+        return Effect.gen(function* () {
+          const decoded = Schema.decodeUnknownOption(McpClassifyRequestSchema)(
+            input.params,
+          )
+          if (Option.isNone(decoded) || decoded.value.handleId === undefined)
+            return yield* Effect.fail(
+              new Error("Gateway handle classify calls must name handleId."),
+            )
+          const handleId = decoded.value.handleId
+          if (Option.isNone(database))
+            return yield* Effect.fail(new Error("Handle store unavailable."))
+          const handle = yield* getHandle(database.value, {
+            serverId: input.serverId,
+            handleId,
+          }).pipe(Effect.orElseSucceed(() => undefined))
+          if (handle === undefined || handle.spaceId !== input.spaceId)
+            return yield* Effect.fail(
+              new Error(
+                `Handle ${handleId} does not belong to ${input.serverId} in this Space.`,
+              ),
+            )
+          if (hostRequests !== null)
+            return yield* hostRequests.classify({
+              personId: input.personId,
+              spaceId: input.spaceId,
+              authorizedHandleId: handleId,
+              params: input.params,
+            })
+          return Schema.decodeUnknownSync(Schema.Json)({
+            scores: scoreCandidatesLexically({
+              rubric: decoded.value.rubric,
+              subject: decoded.value.subject,
+              candidates: decoded.value.candidates,
+            }),
+            model: "lexical-v1",
+            classifierServiceId: LOCAL_LEXICAL_CLASSIFIER_ID,
+          })
+        })
+      }
+      if (input.method === PLUGIN_DATA_MCP_METHOD) {
+        return Effect.gen(function* () {
+          const ask = Option.getOrUndefined(decodePluginDataAsk(input.params))
+          if (ask === undefined)
+            return yield* Effect.fail(new Error("Invalid plugin data ask."))
+          if (hostRequests === null)
+            return yield* Effect.fail(
+              new Error("Plugin data service is not ready yet."),
+            )
+          return yield* hostRequests.pluginData({
+            pluginId: input.pluginId,
+            taskId: ask.taskId,
+            callId: ask.callId,
+            params: input.params,
+          })
+        })
+      }
+      return undefined
+    }
+
+    const serverKey = (personId: string, spaceId: string, serverId: string) =>
+      `${personId}\u0000${spaceId}\u0000${serverId}`
+
+    const startGatewayServer = (
+      personId: string,
+      spaceId: string,
+      offer: GatewayHandleOffer,
+    ) =>
+      Effect.gen(function* () {
+        const key = serverKey(personId, spaceId, offer.serverId)
+        const generationBefore = retireGenerationOf(
+          personId,
+          spaceId,
+          offer.pluginId,
+        )
+        const options = yield* pluginOptionsForSpace(offer.source, spaceId)
+        const identity = JSON.stringify([
+          offer.source.artifactFingerprint ?? "",
+          options,
+        ])
+        const held = servers.get(key)
+        if (
+          held !== undefined &&
+          held.client.alive() &&
+          held.identity === identity
+        )
+          return held
+        if (held !== undefined) {
+          servers.delete(key)
+          yield* held.client.close.pipe(Effect.ignore)
+          yield* Scope.close(held.scope, Exit.void).pipe(Effect.ignore)
+        }
+        const server = yield* placeMcpServerOf({
+          managedPackageRoot: offer.source.artifactRoot,
+          serverId: offer.serverId,
+          targets: offer.targets,
+          tools: undefined,
+          needs: undefined,
+          handles: offer.handles,
+          screenLook: undefined,
+          runsIn: undefined,
+          gateway: true,
+          toolsFrom: undefined,
+          runtimePacks: [],
+          args: [],
+          environment: {},
+          sourceVersion: offer.source.artifactFingerprint,
+        }).pipe(Effect.provide(ambient))
+        const target = hostPlaceTarget()
+        const entry = server.targets.find(
+          (candidate) => candidate.target === target,
+        )
+        if (entry === undefined)
+          return yield* Effect.fail(
+            new Error(
+              `${offer.pluginId} has no gateway handle server for ${target}.`,
+            ),
+          )
+        const path = yield* Path.Path.pipe(Effect.provide(ambient))
+        const fs = yield* FileSystem.FileSystem.pipe(Effect.provide(ambient))
+        const stateFolder = path.join(
+          outerRuntimeRoots(path).dataRoot,
+          "handles",
+          offer.pluginId,
+          spaceId,
+        )
+        yield* fs
+          .makeDirectory(stateFolder, { recursive: true, mode: 0o700 })
+          .pipe(
+            Effect.mapError((cause) => new Error(messageFromUnknown(cause))),
+          )
+        const scope = yield* Scope.fork(ownerScope)
+        const client = yield* Effect.gen(function* () {
+          const exec = yield* Effect.gen(function* () {
+            const execServers = yield* HostExecServers
+            const opened = yield* execServers.open
+            return yield* opened.spawn({
+              command: process.execPath,
+              args: [entry.entryHostPath],
+              cwd: server.packageRootHostPath,
+              env: {
+                PATH: process.env.PATH ?? "/usr/bin:/bin",
+                HOME: process.env.HOME ?? stateFolder,
+                LANG: "C.UTF-8",
+                BUN_BE_BUN: "1",
+                OUTER_HANDLE_STATE: stateFolder,
+                OUTER_SPACE_ID: spaceId,
+                OUTER_PERSON_ID: personId,
+                OUTER_PLUGIN_OPTIONS: JSON.stringify(options),
+              },
+              admission: new TextEncoder().encode(
+                JSON.stringify({ mcpServer: offer.serverId }),
+              ),
+            })
+          }).pipe(
+            Effect.provide(ambient),
+            Scope.provide(scope),
+            Effect.mapError(
+              (cause) =>
+                new Error(
+                  `${offer.pluginId}'s handle server could not start: ${messageFromUnknown(cause)}`,
+                ),
+            ),
+          )
+          yield* Scope.addFinalizer(scope, exec.stop.pipe(Effect.ignore))
+          return yield* openPlaceToolServer({
+            name: `${offer.pluginId}'s handle server`,
+            process: {
+              write: (bytes) =>
+                exec
+                  .write(bytes)
+                  .pipe(Effect.mapError((cause) => new Error(cause.message))),
+              next: exec.output.pipe(
+                Effect.map((output) =>
+                  output.kind === "exit"
+                    ? {
+                        stdout: [],
+                        ended: `it exited (${String(output.exitCode)})`,
+                      }
+                    : output.kind === "stdout"
+                      ? { stdout: [output.payload], ended: null }
+                      : { stdout: [], ended: null },
+                ),
+                Effect.orElseSucceed(() => ({
+                  stdout: [],
+                  ended: "its output could not be read",
+                })),
+              ),
+              stop: exec.stop.pipe(Effect.ignore),
+            },
+            answer: (method, params) =>
+              handleServerRequest({
+                personId,
+                spaceId,
+                pluginId: offer.pluginId,
+                serverId: offer.serverId,
+                handles: offer.resolved,
+                method,
+                params,
+              }),
+          })
+        }).pipe(
+          Effect.onExit((exit) =>
+            Exit.isFailure(exit)
+              ? Scope.close(scope, Exit.void).pipe(Effect.ignore)
+              : Effect.void,
+          ),
+        )
+        if (
+          retireGenerationOf(personId, spaceId, offer.pluginId) !==
+          generationBefore
+        ) {
+          yield* client.close.pipe(Effect.ignore)
+          yield* Scope.close(scope, Exit.void).pipe(Effect.ignore)
+          return yield* Effect.fail(
+            new Error(
+              `${offer.pluginId} was retired while its handle server was starting.`,
+            ),
+          )
+        }
+        const running: RunningGatewayHandleServer = {
+          key,
+          identity,
+          personId,
+          spaceId,
+          pluginId: offer.pluginId,
+          serverId: offer.serverId,
+          handles: offer.resolved,
+          client,
+          scope,
+        }
+        servers.set(key, running)
+        return running
+      })
+
+    const gatewayServerFor = (
+      personId: string,
+      spaceId: string,
+      offer: GatewayHandleOffer,
+    ) =>
+      Effect.gen(function* () {
+        const key = serverKey(personId, spaceId, offer.serverId)
+        let entry = starting.get(key)
+        if (entry === undefined) {
+          const deferred = yield* Deferred.make<
+            RunningGatewayHandleServer,
+            Error
+          >()
+          let created: StartingGatewayHandleServer | undefined
+          let finished = false
+          const fiber = yield* startGatewayServer(
+            personId,
+            spaceId,
+            offer,
+          ).pipe(
+            Effect.onExit((exit) =>
+              Effect.gen(function* () {
+                finished = true
+                if (starting.get(key) === created) starting.delete(key)
+                if (Exit.isSuccess(exit))
+                  yield* Deferred.succeed(deferred, exit.value)
+                else
+                  yield* Deferred.fail(
+                    deferred,
+                    new Error(Cause.pretty(exit.cause)),
+                  )
+              }),
+            ),
+            Effect.asVoid,
+            Effect.ignore,
+            Effect.forkIn(ownerScope),
+          )
+          entry = {
+            key,
+            personId,
+            spaceId,
+            pluginId: offer.pluginId,
+            deferred,
+            fiber,
+            waiters: 0,
+          }
+          created = entry
+          if (!finished) starting.set(key, entry)
+        }
+        const active = entry
+        active.waiters += 1
+        return yield* Deferred.await(active.deferred).pipe(
+          Effect.onExit((exit) => {
+            active.waiters = Math.max(0, active.waiters - 1)
+            if (
+              Exit.isFailure(exit) &&
+              active.waiters === 0 &&
+              starting.get(key) === active
+            ) {
+              starting.delete(key)
+              return Fiber.interrupt(active.fiber).pipe(Effect.ignore)
+            }
+            return Effect.void
+          }),
+        )
+      })
+
+    const liveServerForHandle = (handle: HandleRow) =>
+      Effect.gen(function* () {
+        if (handle.locationKind !== "gateway") return undefined
+        const offer = yield* offerForServer(
+          handle.personId,
+          handle.serverId,
+        ).pipe(Effect.orElseSucceed(() => undefined))
+        if (offer === undefined) return undefined
+        return yield* gatewayServerFor(
+          handle.personId,
+          handle.spaceId,
+          offer,
+        ).pipe(Effect.orElseSucceed(() => undefined))
+      })
+
+    const sendAttached = (input: {
+      readonly server: RunningGatewayHandleServer
+      readonly handleId: string
+      readonly task: TaskView
+      readonly role: "owner" | "member" | "use" | "claim"
+      readonly inherited: boolean
+    }) =>
+      Effect.gen(function* () {
+        if (handlesNeedAfterHook(input.server.handles))
+          hookedTasks.add(input.task.taskId)
+        const parentTaskId = parentTaskIdOf(input.task)
+        const goal = goalTextOf(input.task)
+        const attachedParams: Types.Mutable<HandleAttachedAsk> = {
+          handleId: input.handleId,
+          taskId: input.task.taskId,
+          spaceId: input.task.spaceRef.spaceId,
+          role: input.role,
+          inherited: input.inherited,
+        }
+        if (parentTaskId !== undefined)
+          attachedParams.parentTaskId = parentTaskId
+        if (input.task.title !== undefined)
+          attachedParams.title = input.task.title
+        if (goal !== undefined) attachedParams.goal = goal
+        yield* input.server.client
+          .request(
+            HANDLE_ATTACHED_MCP_METHOD,
+            Schema.decodeUnknownSync(Schema.JsonObject)(attachedParams),
+          )
+          .pipe(
+            Effect.timeout(LIFECYCLE_TIMEOUT),
+            Effect.catchCause((cause) =>
+              Effect.logWarning(
+                "A gateway handle server did not answer outer/handle_attached.",
+                {
+                  serverId: input.server.serverId,
+                  handleId: input.handleId,
+                  taskId: input.task.taskId,
+                  cause: Cause.pretty(cause),
+                },
+              ),
+            ),
+          )
+      })
+
+    const sendDetachedAndMaybeClose = (input: {
+      readonly handle: HandleRow
+      readonly taskId: string
+      readonly role: "owner" | "member" | "use" | "claim"
+      readonly releaseOn: "attempt_stop" | "task_end"
+      readonly reason: HandleDetachedReason
+    }) =>
+      Effect.gen(function* () {
+        if (Option.isNone(database)) return
+        const db = database.value
+        const remaining = yield* liveAttachmentsOfHandle(db, {
+          serverId: input.handle.serverId,
+          handleId: input.handle.handleId,
+        }).pipe(Effect.orElseSucceed(() => []))
+        const server = yield* liveServerForHandle(input.handle)
+        if (server !== undefined)
+          yield* server.client
+            .request(HANDLE_DETACHED_MCP_METHOD, {
+              handleId: input.handle.handleId,
+              taskId: input.taskId,
+              reason: input.reason,
+              remainingHolders: remaining.length,
+            })
+            .pipe(Effect.timeout(LIFECYCLE_TIMEOUT), Effect.ignore)
+        const now = yield* Clock.currentTimeMillis
+        let outcome: ClosedHandleOutcome = {
+          closed: false,
+          detachedTaskIds: [],
+        }
+        if (input.handle.destroyWhen === "no_holders") {
+          outcome = yield* closeHandleIfNoHolders(db, {
+            serverId: input.handle.serverId,
+            handleId: input.handle.handleId,
+            reason: input.reason,
+            atMillis: now,
+          }).pipe(
+            Effect.orElseSucceed(() => ({
+              closed: false,
+              detachedTaskIds: [],
+            })),
+          )
+        } else if (
+          input.handle.destroyWhen === "owner_ended" &&
+          (input.role === "owner" ||
+            input.handle.madeByTaskId === input.taskId) &&
+          (input.reason === "settled" ||
+            input.reason === "canceled" ||
+            (input.reason === "stopped" && input.releaseOn === "attempt_stop"))
+        ) {
+          outcome = yield* closeHandleRecord(db, {
+            serverId: input.handle.serverId,
+            handleId: input.handle.handleId,
+            reason: input.reason,
+            atMillis: now,
+          }).pipe(
+            Effect.orElseSucceed(() => ({
+              closed: false,
+              detachedTaskIds: [],
+            })),
+          )
+        }
+        if (!outcome.closed) return
+        clearTrailersForHandle(input.handle.serverId, input.handle.handleId)
+        if (server !== undefined) {
+          for (const otherTaskId of outcome.detachedTaskIds)
+            yield* server.client
+              .request(HANDLE_DETACHED_MCP_METHOD, {
+                handleId: input.handle.handleId,
+                taskId: otherTaskId,
+                reason: input.reason,
+                remainingHolders: 0,
+              })
+              .pipe(Effect.timeout(LIFECYCLE_TIMEOUT), Effect.ignore)
+          yield* server.client
+            .request(HANDLE_CLOSED_MCP_METHOD, {
+              handleId: input.handle.handleId,
+              reason: input.reason,
+            })
+            .pipe(Effect.timeout(LIFECYCLE_TIMEOUT), Effect.ignore)
+        }
+      })
+
+    const applyHandleMeta = (input: {
+      readonly server: RunningGatewayHandleServer
+      readonly task: TaskView
+      readonly meta: HandleMeta
+    }) =>
+      Effect.gen(function* () {
+        if (Option.isNone(database)) return
+        const db = database.value
+        const now = yield* Clock.currentTimeMillis
+        const action = input.meta.action ?? "create"
+        const defaults = input.server.handles
+        if (action === "create") {
+          const conflicting = yield* getHandle(db, {
+            serverId: input.server.serverId,
+            handleId: input.meta.id,
+          }).pipe(Effect.orElseSucceed(() => undefined))
+          if (
+            conflicting !== undefined &&
+            conflicting.spaceId !== input.task.spaceRef.spaceId &&
+            conflicting.goneAtMillis === null &&
+            conflicting.endedReason === null
+          ) {
+            yield* Effect.logWarning(
+              "Refused cross-Space handle create collision.",
+              {
+                serverId: input.server.serverId,
+                handleId: input.meta.id,
+                existingSpaceId: conflicting.spaceId,
+                callingSpaceId: input.task.spaceRef.spaceId,
+              },
+            )
+            return
+          }
+          yield* upsertHandle(db, {
+            serverId: input.server.serverId,
+            handleId: input.meta.id,
+            pluginId: input.server.pluginId,
+            kind: defaults.kind,
+            spaceId: input.task.spaceRef.spaceId,
+            personId: input.task.identity.personId,
+            madeByTaskId: input.task.taskId,
+            restricted: restrictedTask(input.task),
+            locationKind: "gateway",
+            placeKey: null,
+            vm: null,
+            label: input.meta.label ?? null,
+            mode: input.meta.mode ?? null,
+            argument: defaults.argument,
+            listTool: defaults.list ?? null,
+            wakeTool: null,
+            sharing: input.meta.sharing ?? defaults.sharing,
+            destroyWhen: defaults.destroyWhen,
+            blocksSettle: defaults.blocksSettle,
+            metadataJson:
+              input.meta.metadata === undefined
+                ? null
+                : JSON.stringify(input.meta.metadata),
+            createdAtMillis: now,
+          })
+          yield* upsertHandleAttachment(db, {
+            serverId: input.server.serverId,
+            handleId: input.meta.id,
+            taskId: input.task.taskId,
+            role: "owner",
+            inherit: input.meta.inherit ?? defaults.inherit,
+            releaseOn: defaults.releaseOn,
+            attachedAtMillis: now,
+            usedAtMillis: now,
+          })
+          yield* sendAttached({
+            server: input.server,
+            handleId: input.meta.id,
+            task: input.task,
+            role: "owner",
+            inherited: false,
+          })
+          return
+        }
+        const existing = yield* getHandle(db, {
+          serverId: input.server.serverId,
+          handleId: input.meta.id,
+        }).pipe(Effect.orElseSucceed(() => undefined))
+        if (existing === undefined) return
+        if (action === "attach") {
+          if (!(yield* canAccessHandle(existing, input.task))) return
+          yield* upsertHandleAttachment(db, {
+            serverId: input.server.serverId,
+            handleId: input.meta.id,
+            taskId: input.task.taskId,
+            role: "member",
+            inherit: input.meta.inherit ?? defaults.inherit,
+            releaseOn: defaults.releaseOn,
+            attachedAtMillis: now,
+            usedAtMillis: now,
+          })
+          yield* sendAttached({
+            server: input.server,
+            handleId: input.meta.id,
+            task: input.task,
+            role: "member",
+            inherited: false,
+          })
+          return
+        }
+        if (action === "detach") {
+          const prior = yield* attachmentOfTask(db, {
+            serverId: input.server.serverId,
+            handleId: input.meta.id,
+            taskId: input.task.taskId,
+          }).pipe(Effect.orElseSucceed(() => undefined))
+          const detached = yield* detachHandleAttachment(db, {
+            serverId: input.server.serverId,
+            handleId: input.meta.id,
+            taskId: input.task.taskId,
+            reason: "explicit",
+          })
+          if (!detached) return
+          clearTrailersFor({
+            taskId: input.task.taskId,
+            serverId: input.server.serverId,
+            handleId: input.meta.id,
+          })
+          yield* sendDetachedAndMaybeClose({
+            handle: existing,
+            taskId: input.task.taskId,
+            role: prior?.role ?? "member",
+            releaseOn: prior?.releaseOn ?? defaults.releaseOn,
+            reason: "explicit",
+          })
+          return
+        }
+        if (action === "close") {
+          if (
+            existing.spaceId !== input.task.spaceRef.spaceId ||
+            !(yield* canAccessHandle(existing, input.task))
+          )
+            return
+          const outcome = yield* closeHandleRecord(db, {
+            serverId: input.server.serverId,
+            handleId: input.meta.id,
+            reason: "closed",
+            atMillis: now,
+          })
+          clearTrailersForHandle(input.server.serverId, input.meta.id)
+          if (outcome.closed)
+            yield* input.server.client
+              .request(HANDLE_CLOSED_MCP_METHOD, {
+                handleId: input.meta.id,
+                reason: "closed",
+              })
+              .pipe(Effect.timeout(LIFECYCLE_TIMEOUT), Effect.ignore)
+        }
+      }).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning(
+            "A gateway handle metadata update could not be stored.",
+            {
+              serverId: input.server.serverId,
+              handleId: input.meta.id,
+              cause: Cause.pretty(cause),
+            },
+          ),
+        ),
+      )
+
+    const resolveAttachableHandle = (
+      creator: HandleAccessTask,
+      named: string,
+    ): Effect.Effect<
+      | { readonly ok: true; readonly handle: HandleRow }
+      | { readonly ok: false; readonly reason: string }
+    > =>
+      Effect.gen(function* () {
+        if (Option.isNone(database))
+          return {
+            ok: false as const,
+            reason: `This computer keeps no handles, so ${named} cannot be attached.`,
+          }
+        const colon = named.indexOf(":")
+        const exact =
+          colon > 0
+            ? yield* getHandle(database.value, {
+                serverId: named.slice(0, colon),
+                handleId: named.slice(colon + 1),
+              }).pipe(Effect.orElseSucceed(() => undefined))
+            : undefined
+        const matched =
+          exact !== undefined
+            ? [exact]
+            : yield* findHandlesByIdInSpace(database.value, {
+                spaceId: creator.identity.spaceId,
+                handleId: named,
+              }).pipe(Effect.orElseSucceed(() => []))
+        const liveMatched = matched.filter(
+          (candidate) =>
+            candidate.endedReason === null && candidate.goneAtMillis === null,
+        )
+        if (liveMatched.length > 1)
+          return {
+            ok: false as const,
+            reason: `More than one live handle is named ${named}; name it as <serverId>:${named}.`,
+          }
+        const handle = liveMatched[0] ?? matched[0]
+        if (handle === undefined)
+          return {
+            ok: false as const,
+            reason: `There is no handle ${named} in this Space.`,
+          }
+        if (handle.endedReason !== null || handle.goneAtMillis !== null)
+          return {
+            ok: false as const,
+            reason: `Handle ${named} has ended (${handle.endedReason ?? "closed"}).`,
+          }
+        if (handle.sharing === "exclusive")
+          return {
+            ok: false as const,
+            reason: `Handle ${named} is exclusive to its creator and cannot be attached to another Task.`,
+          }
+        const allowed = yield* canAccessHandle(handle, creator)
+        if (!allowed)
+          return {
+            ok: false as const,
+            reason: `You do not hold or have authority to share handle ${named}.`,
+          }
+        return { ok: true as const, handle }
+      })
+
+    const api: HandleServiceApi = {
+      setTurnDelivery: (deliver) =>
+        Effect.sync(() => {
+          turnDelivery = deliver
+        }),
+
+      setHostRequests: (handlers) =>
+        Effect.sync(() => {
+          hostRequests = handlers
+        }),
+
+      gatewayCommandInfo: (input) =>
+        offersFor(input.personId).pipe(
+          Effect.map((offers) => {
+            for (const offer of offers) {
+              const found = offer.commands.find(
+                (entry) => entry.command === input.command,
+              )
+              if (found !== undefined)
+                return Option.some({
+                  pluginId: offer.pluginId,
+                  serverId: offer.serverId,
+                  list: found.list,
+                })
+            }
+            return Option.none<GatewayHandleCommandInfo>()
+          }),
+          Effect.orElseSucceed(() => Option.none<GatewayHandleCommandInfo>()),
+        ),
+
+      registerBuiltInPort: (input) =>
+        Option.isNone(database)
+          ? Effect.void
+          : Effect.gen(function* () {
+              const now = yield* Clock.currentTimeMillis
+              const handleId = portHandleId(
+                input.taskId,
+                input.placeKey,
+                input.port,
+              )
+              yield* upsertHandle(database.value, {
+                serverId: OUTER_PORT_HANDLE_SERVER_ID,
+                handleId,
+                pluginId: null,
+                kind: "port",
+                spaceId: input.spaceId,
+                personId: input.personId,
+                madeByTaskId: input.taskId,
+                restricted: false,
+                locationKind: "place",
+                placeKey: input.placeKey,
+                vm: input.vm ?? null,
+                label: `port ${String(input.port)}`,
+                mode: input.web ? "web" : "tcp",
+                argument: null,
+                listTool: null,
+                wakeTool: null,
+                sharing: "exclusive",
+                destroyWhen: "owner_ended",
+                blocksSettle: false,
+                metadataJson: JSON.stringify({
+                  port: input.port,
+                  web: input.web,
+                  ...(input.hostPort === undefined
+                    ? {}
+                    : { hostPort: input.hostPort }),
+                }),
+                createdAtMillis: now,
+              })
+              yield* upsertHandleAttachment(database.value, {
+                serverId: OUTER_PORT_HANDLE_SERVER_ID,
+                handleId,
+                taskId: input.taskId,
+                role: "owner",
+                inherit: "none",
+                releaseOn: "task_end",
+                attachedAtMillis: now,
+                usedAtMillis: now,
+              })
+            }).pipe(Effect.ignore),
+
+      closeBuiltInPort: (input) =>
+        Option.isNone(database)
+          ? Effect.void
+          : Effect.gen(function* () {
+              const now = yield* Clock.currentTimeMillis
+              yield* closeHandleRecord(database.value, {
+                serverId: OUTER_PORT_HANDLE_SERVER_ID,
+                handleId: portHandleId(
+                  input.taskId,
+                  input.placeKey,
+                  input.port,
+                ),
+                reason: input.reason,
+                atMillis: now,
+              })
+            }).pipe(Effect.ignore),
+
+      registerBuiltInJob: (input) =>
+        Option.isNone(database)
+          ? Effect.void
+          : Effect.gen(function* () {
+              const now = yield* Clock.currentTimeMillis
+              const handleId = jobHandleId(
+                input.taskId,
+                input.placeKey,
+                input.jobId,
+              )
+              yield* upsertHandle(database.value, {
+                serverId: OUTER_JOB_HANDLE_SERVER_ID,
+                handleId,
+                pluginId: null,
+                kind: "job",
+                spaceId: input.spaceId,
+                personId: input.personId,
+                madeByTaskId: input.taskId,
+                restricted: false,
+                locationKind: "place",
+                placeKey: input.placeKey,
+                vm: input.vm ?? null,
+                label: input.command,
+                mode: null,
+                argument: null,
+                listTool: null,
+                wakeTool: null,
+                sharing: "exclusive",
+                destroyWhen: "owner_ended",
+                blocksSettle: true,
+                metadataJson: JSON.stringify({
+                  jobId: input.jobId,
+                  command: input.command,
+                }),
+                createdAtMillis: now,
+              })
+              yield* upsertHandleAttachment(database.value, {
+                serverId: OUTER_JOB_HANDLE_SERVER_ID,
+                handleId,
+                taskId: input.taskId,
+                role: "owner",
+                inherit: "none",
+                releaseOn: "attempt_stop",
+                attachedAtMillis: now,
+                usedAtMillis: now,
+              })
+            }).pipe(Effect.ignore),
+
+      closeBuiltInJob: (input) =>
+        Option.isNone(database)
+          ? Effect.void
+          : Effect.gen(function* () {
+              const now = yield* Clock.currentTimeMillis
+              yield* closeHandleRecord(database.value, {
+                serverId: OUTER_JOB_HANDLE_SERVER_ID,
+                handleId: jobHandleId(
+                  input.taskId,
+                  input.placeKey,
+                  input.jobId,
+                ),
+                reason: input.reason,
+                atMillis: now,
+              })
+            }).pipe(Effect.ignore),
+
+      listTaskHandles: (taskId) =>
+        Option.isNone(database)
+          ? Effect.succeed([])
+          : liveHandlesOfTask(database.value, taskId).pipe(
+              Effect.map((rows) => rows.map(summaryOf)),
+              Effect.orElseSucceed(() => []),
+            ),
+
+      blockingHandles: (taskId) =>
+        Option.isNone(database)
+          ? Effect.succeed([])
+          : blockingHandlesOfTask(database.value, taskId).pipe(
+              Effect.orElseSucceed(() => []),
+            ),
+
+      validateCreateNodeHandles: (input) =>
+        Effect.gen(function* () {
+          const attach = input.override?.attach
+          if (attach === undefined || attach.length === 0) return undefined
+          for (const named of attach) {
+            const resolved = yield* resolveAttachableHandle(
+              input.creator,
+              named,
+            )
+            if (!resolved.ok)
+              return `Node ${input.nodeKey}, handles.attach ${named}: ${resolved.reason} Nothing was created.`
+          }
+          return undefined
+        }),
+
+      inheritHandlesForTask: (input) =>
+        Option.isNone(database)
+          ? Effect.void
+          : Effect.gen(function* () {
+              const db = database.value
+              const now = yield* Clock.currentTimeMillis
+              const detachSet = new Set(input.override?.detach ?? [])
+              const toAttach = new Map<
+                string,
+                {
+                  readonly handle: HandleRow
+                  readonly inherit: "none" | "children"
+                  readonly releaseOn: "attempt_stop" | "task_end"
+                  readonly inherited: boolean
+                }
+              >()
+              if (input.override?.inherit !== false) {
+                const inheritable = yield* inheritableHandlesOfTask(
+                  db,
+                  input.parentTaskId,
+                ).pipe(Effect.orElseSucceed(() => []))
+                for (const row of inheritable) {
+                  if (
+                    detachSet.has(row.handle.handleId) ||
+                    detachSet.has(
+                      `${row.handle.serverId}:${row.handle.handleId}`,
+                    )
+                  )
+                    continue
+                  toAttach.set(
+                    `${row.handle.serverId}\u0000${row.handle.handleId}`,
+                    {
+                      handle: row.handle,
+                      inherit: row.attachment.inherit,
+                      releaseOn: row.attachment.releaseOn,
+                      inherited: true,
+                    },
+                  )
+                }
+              }
+              const explicitAttach = input.override?.attach ?? []
+              if (explicitAttach.length > 0) {
+                const parent = yield* queries
+                  .getTask(input.parentTaskId)
+                  .pipe(Effect.orElseSucceed(() => Option.none()))
+                if (Option.isSome(parent))
+                  for (const named of explicitAttach) {
+                    const resolved = yield* resolveAttachableHandle(
+                      parent.value,
+                      named,
+                    )
+                    if (!resolved.ok) continue
+                    toAttach.set(
+                      `${resolved.handle.serverId}\u0000${resolved.handle.handleId}`,
+                      {
+                        handle: resolved.handle,
+                        inherit:
+                          resolved.handle.locationKind === "gateway"
+                            ? "children"
+                            : "none",
+                        releaseOn:
+                          resolved.handle.locationKind === "gateway"
+                            ? "task_end"
+                            : "attempt_stop",
+                        inherited: false,
+                      },
+                    )
+                  }
+              }
+              for (const entry of toAttach.values()) {
+                yield* upsertHandleAttachment(db, {
+                  serverId: entry.handle.serverId,
+                  handleId: entry.handle.handleId,
+                  taskId: input.childTask.taskId,
+                  role: "member",
+                  inherit: entry.inherit,
+                  releaseOn: entry.releaseOn,
+                  attachedAtMillis: now,
+                  usedAtMillis: now,
+                }).pipe(Effect.ignore)
+                if (entry.handle.locationKind === "gateway") {
+                  const server = yield* liveServerForHandle(entry.handle)
+                  if (server !== undefined)
+                    yield* sendAttached({
+                      server,
+                      handleId: entry.handle.handleId,
+                      task: input.childTask,
+                      role: "member",
+                      inherited: entry.inherited,
+                    })
+                }
+              }
+            }),
+
+      callGatewayHandleTool: (input) =>
+        Effect.gen(function* () {
+          const offer = yield* offerForServer(input.personId, input.serverId)
+          if (offer === undefined) return Option.none()
+          const task = yield* queries
+            .getTask(input.taskId)
+            .pipe(Effect.orElseSucceed(() => Option.none()))
+          if (Option.isNone(task))
+            return Option.some<GatewayHandleToolCallResult>({
+              content: [
+                {
+                  type: "text",
+                  text: `Task ${input.taskId} could not be read.`,
+                },
+              ],
+              isError: true,
+            })
+          const argName = offer.resolved.argument
+          const rawArgHandle =
+            typeof input.args[argName] === "string"
+              ? input.args[argName].trim()
+              : ""
+          const argHandleId = rawArgHandle.length > 0 ? rawArgHandle : undefined
+          if (argHandleId !== undefined && Option.isSome(database)) {
+            const existing = yield* getHandle(database.value, {
+              serverId: offer.serverId,
+              handleId: argHandleId,
+            }).pipe(Effect.orElseSucceed(() => undefined))
+            if (existing !== undefined) {
+              if (
+                existing.endedReason !== null ||
+                existing.goneAtMillis !== null
+              )
+                return Option.some<GatewayHandleToolCallResult>({
+                  content: [
+                    {
+                      type: "text",
+                      text: `${argHandleId} ended: ${existing.endedReason ?? "closed"}.`,
+                    },
+                  ],
+                  isError: true,
+                })
+              if (!(yield* canAccessHandle(existing, task.value)))
+                return Option.some<GatewayHandleToolCallResult>({
+                  content: [
+                    {
+                      type: "text",
+                      text: `This Task cannot access ${argHandleId}.`,
+                    },
+                  ],
+                  isError: true,
+                })
+              yield* touchHandleAttachment(database.value, {
+                serverId: offer.serverId,
+                handleId: argHandleId,
+                taskId: input.taskId,
+                atMillis: yield* Clock.currentTimeMillis,
+              }).pipe(Effect.ignore)
+            }
+          }
+          const server = yield* gatewayServerFor(
+            input.personId,
+            input.spaceId,
+            offer,
+          )
+          const goalText = goalTextOf(task.value)
+          const parentTask = parentTaskIdOf(task.value)
+          const callMeta: GatewayHandleCallMeta = {
+            "outer/task": input.taskId,
+            "outer/space": input.spaceId,
+          }
+          if (input.toolCallId !== undefined)
+            callMeta["outer/call"] = input.toolCallId
+          if (parentTask !== undefined)
+            callMeta["outer/parent_task"] = parentTask
+          if (task.value.title !== undefined)
+            callMeta["outer/task_title"] = task.value.title
+          if (goalText !== undefined) callMeta["outer/task_goal"] = goalText
+          const raw = yield* server.client
+            .request("tools/call", {
+              name: input.toolName,
+              arguments: input.args,
+              _meta: Schema.decodeUnknownSync(Schema.JsonObject)(callMeta),
+            })
+            .pipe(Effect.timeout(CALL_TIMEOUT))
+          const parsed = Option.getOrUndefined(decodeToolCallResult(raw))
+          if (parsed === undefined)
+            return yield* Effect.fail(
+              new Error(
+                `${offer.name} answered ${input.toolName} in a shape Outer does not read.`,
+              ),
+            )
+          if (parsed.isError !== true && parsed._meta !== undefined) {
+            const meta = Option.getOrUndefined(
+              decodeHandleMeta(parsed._meta[HANDLE_META]),
+            )
+            if (meta !== undefined)
+              yield* applyHandleMeta({ server, task: task.value, meta })
+          }
+          return Option.some({
+            content: parsed.content,
+            isError: parsed.isError ?? false,
+          })
+        }),
+
+      runGatewayHandleCommand: (input) =>
+        Effect.gen(function* () {
+          const offers = yield* offersFor(input.personId)
+          const offer = offers.find((candidate) =>
+            candidate.commands.some((cmd) => cmd.command === input.command),
+          )
+          if (offer === undefined) return Option.none()
+          const server = yield* gatewayServerFor(
+            input.personId,
+            input.spaceId,
+            offer,
+          )
+          const raw = yield* server.client
+            .request(PLUGIN_COMMAND_MCP_METHOD, {
+              argv: [...input.argv],
+              person: input.personId,
+            })
+            .pipe(Effect.timeout(CALL_TIMEOUT))
+          const answered = Option.getOrUndefined(decodeCommandAnswer(raw))
+          if (answered === undefined)
+            return Option.some<GatewayHandleCommandResult>({
+              handled: false,
+              exitCode: 1,
+              output: `${offer.name} answered the command in an unexpected shape.`,
+            })
+          return Option.some({
+            handled: answered.handled,
+            exitCode: answered.exitCode ?? 0,
+            output: answered.output ?? "",
+          })
+        }),
+
+      contextForAttemptStart: (input) =>
+        Option.isNone(database)
+          ? Effect.succeed(undefined)
+          : Effect.gen(function* () {
+              const attached = yield* liveGatewayHandlesOfTask(
+                database.value,
+                input.taskId,
+              ).pipe(Effect.orElseSucceed(() => []))
+              if (attached.length === 0) return undefined
+              const parts: Array<string> = []
+              for (const row of attached) {
+                const server = yield* liveServerForHandle(row.handle)
+                if (server === undefined || !server.handles.initialContext)
+                  continue
+                if (handlesNeedAfterHook(server.handles))
+                  hookedTasks.add(input.taskId)
+                const answer = yield* server.client
+                  .request(HANDLE_CONTEXT_MCP_METHOD, {
+                    handleId: row.handle.handleId,
+                    taskId: input.taskId,
+                    attemptId: input.attemptId,
+                    turn: input.turn,
+                  })
+                  .pipe(
+                    Effect.timeoutOption(CONTEXT_TIMEOUT),
+                    Effect.orElseSucceed(() => Option.none<Schema.Json>()),
+                  )
+                const decoded = Option.flatMap(answer, decodeContextAnswer)
+                const content = Option.getOrUndefined(decoded)?.content?.trim()
+                if (content !== undefined && content.length > 0)
+                  parts.push(content)
+              }
+              return parts.length === 0 ? undefined : parts.join("\n\n")
+            }),
+
+      hasHookWork: (taskId) =>
+        Effect.gen(function* () {
+          const held = pendingTrailers.get(taskId)
+          if (held !== undefined && held.size > 0) return true
+          if (hookedTasks.has(taskId)) return true
+          if (Option.isNone(database)) return false
+          const attached = yield* liveGatewayHandlesOfTask(
+            database.value,
+            taskId,
+          ).pipe(Effect.orElseSucceed(() => []))
+          if (attached.length === 0) return false
+          for (const row of attached) {
+            const server = yield* liveServerForHandle(row.handle)
+            if (server !== undefined && handlesNeedAfterHook(server.handles)) {
+              hookedTasks.add(taskId)
+              return true
+            }
+          }
+          return false
+        }),
+
+      drainTrailers: (taskId) =>
+        Effect.sync(() => {
+          const held = pendingTrailers.get(taskId)
+          if (held === undefined || held.size === 0) return []
+          pendingTrailers.delete(taskId)
+          return [...held.values()]
+            .sort((left, right) => left.updatedAtMillis - right.updatedAtMillis)
+            .map((entry) => entry.text)
+        }),
+
+      flushTrailersOnAttemptEnd: (taskId) =>
+        Effect.gen(function* () {
+          const held = pendingTrailers.get(taskId)
+          if (held === undefined || held.size === 0) return
+          pendingTrailers.delete(taskId)
+          if (turnDelivery === null) return
+          const followUps = [...held.values()].filter(
+            (entry) => entry.fallback === "followUp",
+          )
+          if (followUps.length === 0) return
+          const byHandle = new Map<string, Array<PendingTrailer>>()
+          for (const entry of followUps) {
+            const slot = `${entry.serverId}\u0000${entry.handleId}`
+            const list = byHandle.get(slot) ?? []
+            list.push(entry)
+            byHandle.set(slot, list)
+          }
+          for (const entries of byHandle.values()) {
+            const first = entries[0]
+            if (first === undefined) continue
+            const text = entries.map((entry) => entry.text).join("\n")
+            yield* turnDelivery({
+              taskId,
+              serverId: first.serverId,
+              handleId: first.handleId,
+              mode: "followUp",
+              key: `trailer-followup:${first.handleId}:${String(yield* Clock.currentTimeMillis)}`,
+              text,
+            }).pipe(Effect.ignore)
+          }
+        }),
+
+      observeToolActivity: (input) =>
+        Option.isNone(database)
+          ? Effect.void
+          : Effect.gen(function* () {
+              const attached = yield* liveGatewayHandlesOfTask(
+                database.value,
+                input.taskId,
+              ).pipe(Effect.orElseSucceed(() => []))
+              if (attached.length === 0) {
+                hookedTasks.delete(input.taskId)
+                return
+              }
+              const extracted = extractPathsFromToolInput(
+                input.toolName,
+                input.input,
+              )
+              for (const row of attached) {
+                const server = yield* liveServerForHandle(row.handle)
+                if (server === undefined) continue
+                const observesFiles =
+                  server.handles.observe.includes("files") &&
+                  extracted.paths.length > 0
+                const observesCalls =
+                  server.handles.observe.includes("tool_calls")
+                if (!observesFiles && !observesCalls) continue
+                yield* server.client.notify(HANDLE_ACTIVITY_MCP_METHOD, {
+                  handleId: row.handle.handleId,
+                  taskId: input.taskId,
+                  kind: observesFiles ? "files" : "tool_calls",
+                  toolName: input.toolName,
+                  ...(extracted.paths.length === 0
+                    ? {}
+                    : { paths: [...extracted.paths] }),
+                  write: extracted.write,
+                })
+              }
+            }).pipe(Effect.ignore),
+
+      onTaskStopped: (taskId, reason) =>
+        Effect.gen(function* () {
+          clearTrailersFor({ taskId })
+          if (Option.isNone(database)) return
+          const db = database.value
+          const attached = yield* liveHandlesOfTask(db, taskId).pipe(
+            Effect.orElseSucceed(() => []),
+          )
+          for (const row of attached) {
+            if (row.attachment.releaseOn !== "attempt_stop") continue
+            if (
+              row.handle.locationKind === "gateway" ||
+              row.handle.serverId === OUTER_JOB_HANDLE_SERVER_ID
+            ) {
+              const detached = yield* detachHandleAttachment(db, {
+                serverId: row.handle.serverId,
+                handleId: row.handle.handleId,
+                taskId,
+                reason,
+              }).pipe(Effect.orElseSucceed(() => false))
+              if (!detached) continue
+              yield* sendDetachedAndMaybeClose({
+                handle: row.handle,
+                taskId,
+                role: row.attachment.role,
+                releaseOn: row.attachment.releaseOn,
+                reason: "stopped",
+              })
+            }
+          }
+        }),
+
+      onTaskEnded: (taskId, reason) =>
+        Effect.gen(function* () {
+          clearTrailersFor({ taskId })
+          hookedTasks.delete(taskId)
+          if (Option.isNone(database)) return
+          const db = database.value
+          const attached = yield* liveHandlesOfTask(db, taskId).pipe(
+            Effect.orElseSucceed(() => []),
+          )
+          for (const row of attached) {
+            if (
+              row.handle.locationKind !== "gateway" &&
+              row.handle.serverId !== OUTER_PORT_HANDLE_SERVER_ID &&
+              row.handle.serverId !== OUTER_JOB_HANDLE_SERVER_ID
+            )
+              continue
+            const detached = yield* detachHandleAttachment(db, {
+              serverId: row.handle.serverId,
+              handleId: row.handle.handleId,
+              taskId,
+              reason,
+            }).pipe(Effect.orElseSucceed(() => false))
+            if (!detached) continue
+            yield* sendDetachedAndMaybeClose({
+              handle: row.handle,
+              taskId,
+              role: row.attachment.role,
+              releaseOn: row.attachment.releaseOn,
+              reason,
+            })
+          }
+        }),
+
+      retirePluginInSpace: (input) =>
+        Effect.gen(function* () {
+          const genKey = pluginRetireKey(
+            input.personId,
+            input.spaceId,
+            input.pluginId,
+          )
+          retireGenerations.set(
+            genKey,
+            (retireGenerations.get(genKey) ?? 0) + 1,
+          )
+          const pendingStarts = [...starting.values()].filter(
+            (entry) =>
+              entry.personId === input.personId &&
+              entry.spaceId === input.spaceId &&
+              entry.pluginId === input.pluginId,
+          )
+          for (const entry of pendingStarts) {
+            starting.delete(entry.key)
+            yield* Fiber.interrupt(entry.fiber).pipe(Effect.ignore)
+          }
+          const matching = [...servers.values()].filter(
+            (server) =>
+              server.personId === input.personId &&
+              server.spaceId === input.spaceId &&
+              server.pluginId === input.pluginId,
+          )
+          const serverById = new Map(
+            matching.map((server) => [server.serverId, server]),
+          )
+          const now = yield* Clock.currentTimeMillis
+          if (Option.isSome(database)) {
+            const closedHandles = yield* closeHandlesOfPluginInSpace(
+              database.value,
+              {
+                pluginId: input.pluginId,
+                spaceId: input.spaceId,
+                reason: input.reason,
+                atMillis: now,
+              },
+            ).pipe(Effect.orElseSucceed(() => []))
+            for (const closed of closedHandles) {
+              clearTrailersForHandle(closed.serverId, closed.handleId)
+              const server = serverById.get(closed.serverId)
+              if (server !== undefined)
+                yield* server.client
+                  .request(HANDLE_CLOSED_MCP_METHOD, {
+                    handleId: closed.handleId,
+                    reason: input.reason,
+                  })
+                  .pipe(Effect.timeout(LIFECYCLE_TIMEOUT), Effect.ignore)
+            }
+          }
+          for (const server of matching) {
+            servers.delete(server.key)
+            yield* server.client.close.pipe(Effect.ignore)
+            yield* Scope.close(server.scope, Exit.void).pipe(Effect.ignore)
+          }
+        }),
+    }
+
+    return HandleService.of(api)
+  }),
+)

@@ -1,6 +1,6 @@
 import { SqliteGatewayDatabase } from "@outer/gate-adapters/sqlite"
 import { and, eq, inArray, sql } from "drizzle-orm"
-import { Clock, Duration, Effect, Option, PubSub, Result } from "effect"
+import { Cause, Clock, Duration, Effect, Option, PubSub, Result } from "effect"
 import * as Crypto from "@outer/utils/crypto"
 import { LocalComputerIdentity } from "#outer/computers/local-computer-identity"
 import { JournalCommandReceiver } from "#outer/fleet/journal-command-relay"
@@ -371,10 +371,12 @@ export const startAddressedCommands = Effect.gen(function* () {
     }).pipe(
       Effect.provide(services),
       Effect.catchCause((cause) =>
-        Effect.logWarning(
-          "A command addressed to a Task could not be applied yet; it is tried again shortly.",
-          { taskId, cause },
-        ).pipe(Effect.andThen(retryLater(taskId))),
+        Cause.hasInterruptsOnly(cause)
+          ? Effect.interrupt
+          : Effect.logWarning(
+              "A command addressed to a Task could not be applied yet; it is tried again shortly.",
+              { taskId, cause },
+            ).pipe(Effect.andThen(retryLater(taskId))),
       ),
     )
   const answerHere = (taskId: string) =>
@@ -398,10 +400,12 @@ export const startAddressedCommands = Effect.gen(function* () {
       }
     }).pipe(
       Effect.catchCause((cause) =>
-        Effect.logWarning(
-          "What a Task's holder decided for a command asked on this computer could not be shown here.",
-          { taskId, cause },
-        ),
+        Cause.hasInterruptsOnly(cause)
+          ? Effect.interrupt
+          : Effect.logWarning(
+              "What a Task's holder decided for a command asked on this computer could not be shown here.",
+              { taskId, cause },
+            ),
       ),
     )
   yield* PubSub.take(arrived).pipe(
@@ -464,10 +468,12 @@ export const startAddressedCommands = Effect.gen(function* () {
         }),
       ),
       Effect.catchCause((cause) =>
-        Effect.logWarning(
-          "The commands addressed to Tasks before this computer started could not be read; each is applied at its Task's next change.",
-          { cause },
-        ),
+        Cause.hasInterruptsOnly(cause)
+          ? Effect.interrupt
+          : Effect.logWarning(
+              "The commands addressed to Tasks before this computer started could not be read; each is applied at its Task's next change.",
+              { cause },
+            ),
       ),
       afterGatewayStarted,
       Effect.forkScoped,

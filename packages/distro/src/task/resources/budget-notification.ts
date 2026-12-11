@@ -10,6 +10,7 @@ import {
 } from "@outer/gate/contracts/runtime-event-payloads"
 import { TaskEvidenceRefSchema } from "@outer/gate/contracts/task"
 import {
+  Cause,
   Effect,
   Context as EffectContext,
   Layer,
@@ -122,7 +123,13 @@ export const budgetNotificationServiceLayer = Layer.effect(
         const task = yield* taskQueries.value.getTask(input.taskId)
         if (Option.isNone(task)) return null
         return task.value.identity.personId
-      }).pipe(Effect.catchCause(() => Effect.succeed(null)))
+      }).pipe(
+        Effect.catchCause((cause) =>
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.interrupt
+            : Effect.succeed(null),
+        ),
+      )
 
     const reserveDebounceKey = (key: string) =>
       Ref.modify(publishedKeys, (keys) => {

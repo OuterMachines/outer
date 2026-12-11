@@ -427,18 +427,20 @@ const retire = (held: HeldProvider) =>
   ]).pipe(Effect.flatMap((close) => closeWhen(held, close)))
 
 const lease = (held: HeldProvider) =>
-  Ref.update(held.use, (state) => ({
-    ...state,
-    running: state.running + 1,
-  })).pipe(
-    Effect.as({
-      provider: held.provider,
-      pluginId: held.pluginId,
-      done: Ref.modify(held.use, (state) => [
-        state.retired && state.running === 1,
-        { ...state, running: state.running - 1 },
-      ]).pipe(Effect.flatMap((close) => closeWhen(held, close))),
-    } satisfies ProviderLease),
+  Ref.modify(held.use, (state) =>
+    state.retired
+      ? ([Option.none<ProviderLease>(), state] as const)
+      : ([
+          Option.some<ProviderLease>({
+            provider: held.provider,
+            pluginId: held.pluginId,
+            done: Ref.modify(held.use, (current) => [
+              current.retired && current.running === 1,
+              { ...current, running: current.running - 1 },
+            ]).pipe(Effect.flatMap((close) => closeWhen(held, close))),
+          }),
+          { ...state, running: state.running + 1 },
+        ] as const),
   )
 
 const PROVIDER_STATE_FOLDER = "infrastructure-host-providers"
@@ -484,80 +486,135 @@ export const installedInfrastructureHostProviderLayer = Layer.effect(
         const active = yield* activeInfrastructureHostProviders(index)
         const previous = yield* Ref.get(loaded)
         const next = new Map<string, LoadedProvider>()
-        for (const entry of active) {
-          const providerId = entry.declaration.providerId
-          const key = canonicalJson([
-            entry.artifact.artifactKey,
-            entry.artifact.artifactFingerprint,
-            entry.contribution.metadata,
-          ])
-          const held = previous.get(providerId)
-          if (held?.key === key) {
-            next.set(providerId, held)
-            continue
-          }
-          if (held?.outcome._tag === "held") yield* retire(held.outcome.held)
-          const scope = yield* Scope.fork(layerScope)
-          const attempt = yield* loadProvider(entry, scope, distribution).pipe(
-            Effect.onError(() => Scope.close(scope, Exit.void)),
-            Effect.result,
-          )
-          next.set(providerId, {
-            key,
-            outcome:
-              attempt._tag === "Failure"
-                ? { _tag: "refused", failure: attempt.failure }
-                : {
-                    _tag: "held",
-                    held: {
-                      scope,
-                      pluginId: entry.artifact.pluginId,
-                      provider: attempt.success,
-                      use: yield* Ref.make({ running: 0, retired: false }),
+        const openedScopes: Array<Scope.Closeable> = []
+        const toRetire: Array<HeldProvider> = []
+        let committed = false
+        return yield* Effect.gen(function* () {
+          for (const entry of active) {
+            const providerId = entry.declaration.providerId
+            const key = canonicalJson([
+              entry.artifact.artifactKey,
+              entry.artifact.artifactFingerprint,
+              entry.contribution.metadata,
+            ])
+            const held = previous.get(providerId)
+            if (
+              held?.key === key &&
+              (held.outcome._tag === "held" ||
+                held.outcome.failure.code ===
+                  "infrastructure_host_provider_artifact_mismatch")
+            ) {
+              next.set(providerId, held)
+              continue
+            }
+            if (held?.outcome._tag === "held") toRetire.push(held.outcome.held)
+            const scope = yield* Scope.fork(layerScope)
+            openedScopes.push(scope)
+            const attempt = yield* loadProvider(
+              entry,
+              scope,
+              distribution,
+            ).pipe(
+              Effect.onExit((exit) =>
+                Exit.isFailure(exit)
+                  ? Scope.close(scope, Exit.void)
+                  : Effect.void,
+              ),
+              Effect.result,
+            )
+            next.set(providerId, {
+              key,
+              outcome:
+                attempt._tag === "Failure"
+                  ? { _tag: "refused", failure: attempt.failure }
+                  : {
+                      _tag: "held",
+                      held: {
+                        scope,
+                        pluginId: entry.artifact.pluginId,
+                        provider: attempt.success,
+                        use: yield* Ref.make({ running: 0, retired: false }),
+                      },
                     },
-                  },
-          })
-        }
-        for (const [providerId, held] of previous)
-          if (!next.has(providerId) && held.outcome._tag === "held")
-            yield* retire(held.outcome.held)
-        yield* Ref.set(loaded, next)
-        return next
+            })
+          }
+          for (const [providerId, held] of previous)
+            if (!next.has(providerId) && held.outcome._tag === "held")
+              toRetire.push(held.outcome.held)
+          yield* Ref.set(loaded, next)
+          committed = true
+          for (const retiring of toRetire) yield* retire(retiring)
+          return next
+        }).pipe(
+          Effect.onExit((exit) =>
+            !committed && Exit.isFailure(exit)
+              ? Effect.forEach(
+                  openedScopes,
+                  (scope) => Scope.close(scope, Exit.void).pipe(Effect.ignore),
+                  { discard: true },
+                )
+              : Effect.void,
+          ),
+        )
       }),
     ).pipe(Effect.provide(services))
-    const leased = (providerId: string, held: LoadedProvider) =>
+    const leased = (
+      providerId: string,
+      held: LoadedProvider,
+    ): Effect.Effect<
+      Option.Option<ActiveProviderLease>,
+      InfrastructureHostProviderError
+    > =>
       held.outcome._tag === "held"
         ? lease(held.outcome.held).pipe(
             Effect.map(
-              (lease): ActiveProviderLease => ({ ...lease, providerId }),
+              Option.map(
+                (acquired): ActiveProviderLease => ({
+                  ...acquired,
+                  providerId,
+                }),
+              ),
             ),
           )
         : Effect.fail(held.outcome.failure)
-    const acquireFor = (providerId: string | undefined) =>
+    const acquireFor = (
+      providerId: string | undefined,
+    ): Effect.Effect<ActiveProviderLease, InfrastructureHostProviderError> =>
       Effect.gen(function* () {
-        const all = yield* loadAll
-        if (all.size === 0)
-          return { ...unheld(notInstalledProvider), providerId: "" }
-        if (providerId === undefined) {
-          if (all.size > 1)
+        for (let attempt = 0; attempt < 3; attempt += 1) {
+          const all = yield* loadAll
+          if (all.size === 0)
+            return { ...unheld(notInstalledProvider), providerId: "" }
+          if (providerId === undefined) {
+            if (all.size > 1)
+              return yield* Effect.fail(
+                refusal(
+                  "infrastructure_host_operation_unsupported",
+                  `More than one hosted-computer provider is on (${[...all.keys()].join(", ")}), so this request must name its provider.`,
+                ),
+              )
+            const [only] = [...all.entries()]
+            const acquired = yield* leased(only![0], only![1])
+            if (Option.isSome(acquired)) return acquired.value
+            continue
+          }
+          const held = all.get(providerId)
+          if (held === undefined)
             return yield* Effect.fail(
               refusal(
                 "infrastructure_host_operation_unsupported",
-                `More than one hosted-computer provider is on (${[...all.keys()].join(", ")}), so this request must name its provider.`,
+                `The hosted-computer provider ${providerId} is not installed on this computer.`,
               ),
             )
-          const [only] = [...all.entries()]
-          return yield* leased(only![0], only![1])
+          const acquired = yield* leased(providerId, held)
+          if (Option.isSome(acquired)) return acquired.value
         }
-        const held = all.get(providerId)
-        if (held === undefined)
-          return yield* Effect.fail(
-            refusal(
-              "infrastructure_host_operation_unsupported",
-              `The hosted-computer provider ${providerId} is not installed on this computer.`,
-            ),
-          )
-        return yield* leased(providerId, held)
+        return yield* Effect.fail(
+          refusal(
+            "infrastructure_host_provider_failed",
+            "The hosted-computer provider retired while being acquired.",
+          ),
+        )
       })
     const accountServices =
       yield* Effect.context<
@@ -615,15 +672,24 @@ export const installedInfrastructureHostProviderLayer = Layer.effect(
     ) =>
       Effect.gen(function* () {
         const all = yield* loadAll
-        const answered = yield* Effect.forEach(
-          [...all.keys()],
+        const providerIds = [...all.keys()]
+        if (providerIds.length === 0) return []
+        const results = yield* Effect.forEach(
+          providerIds,
           (providerId) =>
             withProvider(providerId, (provider) =>
               operation(provider, providerId),
-            ),
+            ).pipe(Effect.result),
           { concurrency: "unbounded" },
         )
-        return answered.flat()
+        const succeeded = results.flatMap((res) =>
+          res._tag === "Success" ? [res.success] : [],
+        )
+        if (succeeded.length > 0) return succeeded.flat()
+        const firstFailure = results.find((res) => res._tag === "Failure")
+        return firstFailure !== undefined && firstFailure._tag === "Failure"
+          ? yield* Effect.fail(firstFailure.failure)
+          : []
       })
     const listEvery = (filter: InfrastructureHostListFilter | undefined) =>
       everyProvider((provider, providerId) =>
@@ -643,7 +709,15 @@ export const installedInfrastructureHostProviderLayer = Layer.effect(
         const all = yield* loadAll
         if (all.size <= 1) return undefined
         yield* listEvery(undefined)
-        return (yield* Ref.get(owners)).get(hostId)
+        const found = (yield* Ref.get(owners)).get(hostId)
+        if (found === undefined)
+          return yield* Effect.fail(
+            refusal(
+              "infrastructure_host_not_found",
+              `Hosted computer ${hostId} was not found in any installed provider.`,
+            ),
+          )
+        return found
       })
     const onHost = <A>(
       hostId: string,
@@ -691,16 +765,13 @@ export const installedInfrastructureHostProviderLayer = Layer.effect(
           Effect.catchTag("InfrastructureHostProviderError", noCapabilities),
         ),
       provisionHost: (spec, network) =>
-        withProvider(spec.labels[HOSTED_PROVIDER_LABEL], (provider) =>
-          provider.provisionHost(spec, network),
-        ).pipe(
-          Effect.tap(() =>
-            Option.match(
-              Option.fromNullishOr(spec.labels[HOSTED_PROVIDER_LABEL]),
-              {
-                onNone: () => Effect.void,
-                onSome: (providerId) => learn(providerId, [spec.hostId]),
-              },
+        Option.match(Option.fromNullishOr(spec.labels[HOSTED_PROVIDER_LABEL]), {
+          onNone: () => Effect.void,
+          onSome: (providerId) => learn(providerId, [spec.hostId]),
+        }).pipe(
+          Effect.andThen(
+            withProvider(spec.labels[HOSTED_PROVIDER_LABEL], (provider) =>
+              provider.provisionHost(spec, network),
             ),
           ),
         ),

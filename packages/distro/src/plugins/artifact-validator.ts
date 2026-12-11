@@ -267,6 +267,11 @@ function providerCapabilityCollections() {
       fields: ["imageServiceId", "id"],
     },
     {
+      kind: "classifier provider capability",
+      type: "classifier_service",
+      fields: ["classifierServiceId", "id"],
+    },
+    {
       kind: "password source provider capability",
       type: "password_source",
       fields: ["passwordSourceId", "id"],

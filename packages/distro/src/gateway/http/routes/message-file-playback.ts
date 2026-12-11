@@ -6,6 +6,7 @@ import {
 } from "@outer/gate/contracts/task-files"
 import { DateTime, Effect, Option } from "effect"
 import { HttpServerResponse } from "effect/http"
+import { readStoredImageDimensions } from "#outer/conversation/image-dimensions"
 import { messageFileHere } from "#outer/conversation/message-file-fetch"
 import { taskMessageFileNamed } from "#outer/conversation/message-file-read"
 import { MessageFileStore } from "#outer/conversation/message-file-store"
@@ -93,12 +94,28 @@ function issuePlayback(input: GatewayRouteInput) {
       taskId,
       file: held.value.file,
     })
-    return ok(request, options, {
-      path: messageFilePlaybackPath(issued.ticket),
-      expiresAt: DateTime.formatIso(
-        DateTime.makeUnsafe(issued.expiresAtMillis),
-      ),
-    })
+    const dimensions = yield* readStoredImageDimensions(
+      held.value.store,
+      held.value.file,
+    )
+    const expiresAt = DateTime.formatIso(
+      DateTime.makeUnsafe(issued.expiresAtMillis),
+    )
+    return ok(
+      request,
+      options,
+      Option.isSome(dimensions)
+        ? {
+            path: messageFilePlaybackPath(issued.ticket),
+            expiresAt,
+            width: dimensions.value.width,
+            height: dimensions.value.height,
+          }
+        : {
+            path: messageFilePlaybackPath(issued.ticket),
+            expiresAt,
+          },
+    )
   })
 }
 
@@ -149,12 +166,19 @@ function servePlayback(input: GatewayRouteInput) {
     if (Option.isNone(held))
       return notFound(request, options, "This playback address has ended")
     const { file, store } = held.value
-    const headers = {
+    const baseHeaders = {
       ...headersFor(request, options),
       "accept-ranges": "bytes",
       "cache-control": "private, max-age=600",
       "content-disposition": `inline; filename="${messageFileBaseName(file.name)}"`,
       "x-content-type-options": "nosniff",
+    }
+    const headers = {
+      ...baseHeaders,
+      "content-security-policy":
+        file.mediaType === "image/svg+xml"
+          ? "default-src 'none'; style-src 'unsafe-inline'; sandbox"
+          : "default-src 'none'; sandbox",
     }
     const range = requestedRange(request.headers["range"], file.sizeBytes)
     if (range === "unsatisfiable")

@@ -1,9 +1,9 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "5c408c49-a59a-4e32-a8a7-1aa2dd0fc6e6",
+  "id": "6973186a-f608-48bb-a08b-ca11b35bcc9f",
   "prevIds": [
-    "7ef3db93-473f-44e7-bccd-f101fa3d5b96"
+    "5c408c49-a59a-4e32-a8a7-1aa2dd0fc6e6"
   ],
   "ddl": [
     {
@@ -195,15 +195,11 @@
       "entityType": "tables"
     },
     {
-      "name": "outer_place_vms",
+      "name": "outer_handles",
       "entityType": "tables"
     },
     {
-      "name": "outer_place_vm_holds",
-      "entityType": "tables"
-    },
-    {
-      "name": "outer_place_handles",
+      "name": "outer_handle_attachments",
       "entityType": "tables"
     },
     {
@@ -4796,163 +4792,13 @@
     },
     {
       "type": "text",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "name": "name",
-      "entityType": "columns",
-      "table": "outer_place_vms"
-    },
-    {
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "name": "place_id",
-      "entityType": "columns",
-      "table": "outer_place_vms"
-    },
-    {
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "name": "space_id",
-      "entityType": "columns",
-      "table": "outer_place_vms"
-    },
-    {
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "name": "person_id",
-      "entityType": "columns",
-      "table": "outer_place_vms"
-    },
-    {
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "name": "made_by",
-      "entityType": "columns",
-      "table": "outer_place_vms"
-    },
-    {
-      "type": "integer",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "name": "restricted",
-      "entityType": "columns",
-      "table": "outer_place_vms"
-    },
-    {
-      "type": "integer",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "name": "made_at_millis",
-      "entityType": "columns",
-      "table": "outer_place_vms"
-    },
-    {
-      "type": "integer",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "name": "gone_at_millis",
-      "entityType": "columns",
-      "table": "outer_place_vms"
-    },
-    {
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "name": "vm_name",
-      "entityType": "columns",
-      "table": "outer_place_vm_holds"
-    },
-    {
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "name": "task_id",
-      "entityType": "columns",
-      "table": "outer_place_vm_holds"
-    },
-    {
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "name": "kind",
-      "entityType": "columns",
-      "table": "outer_place_vm_holds"
-    },
-    {
-      "type": "integer",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "name": "held_at_millis",
-      "entityType": "columns",
-      "table": "outer_place_vm_holds"
-    },
-    {
-      "type": "integer",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "name": "used_at_millis",
-      "entityType": "columns",
-      "table": "outer_place_vm_holds"
-    },
-    {
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "name": "task_id",
-      "entityType": "columns",
-      "table": "outer_place_handles"
-    },
-    {
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "name": "space_id",
-      "entityType": "columns",
-      "table": "outer_place_handles"
-    },
-    {
-      "type": "text",
       "notNull": true,
       "autoincrement": false,
       "default": null,
       "generated": null,
       "name": "server_id",
       "entityType": "columns",
-      "table": "outer_place_handles"
+      "table": "outer_handles"
     },
     {
       "type": "text",
@@ -4962,17 +4808,7 @@
       "generated": null,
       "name": "handle_id",
       "entityType": "columns",
-      "table": "outer_place_handles"
-    },
-    {
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "name": "argument",
-      "entityType": "columns",
-      "table": "outer_place_handles"
+      "table": "outer_handles"
     },
     {
       "type": "text",
@@ -4980,29 +4816,79 @@
       "autoincrement": false,
       "default": null,
       "generated": null,
-      "name": "list_tool",
+      "name": "plugin_id",
       "entityType": "columns",
-      "table": "outer_place_handles"
-    },
-    {
-      "type": "text",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "name": "wake_tool",
-      "entityType": "columns",
-      "table": "outer_place_handles"
+      "table": "outer_handles"
     },
     {
       "type": "text",
       "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "kind",
+      "entityType": "columns",
+      "table": "outer_handles"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "space_id",
+      "entityType": "columns",
+      "table": "outer_handles"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "person_id",
+      "entityType": "columns",
+      "table": "outer_handles"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "made_by_task_id",
+      "entityType": "columns",
+      "table": "outer_handles"
+    },
+    {
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "restricted",
+      "entityType": "columns",
+      "table": "outer_handles"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "location_kind",
+      "entityType": "columns",
+      "table": "outer_handles"
+    },
+    {
+      "type": "text",
+      "notNull": false,
       "autoincrement": false,
       "default": null,
       "generated": null,
       "name": "place_key",
       "entityType": "columns",
-      "table": "outer_place_handles"
+      "table": "outer_handles"
     },
     {
       "type": "text",
@@ -5012,7 +4898,17 @@
       "generated": null,
       "name": "vm",
       "entityType": "columns",
-      "table": "outer_place_handles"
+      "table": "outer_handles"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "label",
+      "entityType": "columns",
+      "table": "outer_handles"
     },
     {
       "type": "text",
@@ -5022,7 +4918,57 @@
       "generated": null,
       "name": "mode",
       "entityType": "columns",
-      "table": "outer_place_handles"
+      "table": "outer_handles"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "argument",
+      "entityType": "columns",
+      "table": "outer_handles"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "list_tool",
+      "entityType": "columns",
+      "table": "outer_handles"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "wake_tool",
+      "entityType": "columns",
+      "table": "outer_handles"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "sharing",
+      "entityType": "columns",
+      "table": "outer_handles"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "destroy_when",
+      "entityType": "columns",
+      "table": "outer_handles"
     },
     {
       "type": "integer",
@@ -5030,9 +4976,29 @@
       "autoincrement": false,
       "default": null,
       "generated": null,
-      "name": "recorded_at_millis",
+      "name": "blocks_settle",
       "entityType": "columns",
-      "table": "outer_place_handles"
+      "table": "outer_handles"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "metadata_json",
+      "entityType": "columns",
+      "table": "outer_handles"
+    },
+    {
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "created_at_millis",
+      "entityType": "columns",
+      "table": "outer_handles"
     },
     {
       "type": "text",
@@ -5042,7 +5008,77 @@
       "generated": null,
       "name": "ended_reason",
       "entityType": "columns",
-      "table": "outer_place_handles"
+      "table": "outer_handles"
+    },
+    {
+      "type": "integer",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "gone_at_millis",
+      "entityType": "columns",
+      "table": "outer_handles"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "server_id",
+      "entityType": "columns",
+      "table": "outer_handle_attachments"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "handle_id",
+      "entityType": "columns",
+      "table": "outer_handle_attachments"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "task_id",
+      "entityType": "columns",
+      "table": "outer_handle_attachments"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "role",
+      "entityType": "columns",
+      "table": "outer_handle_attachments"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "inherit",
+      "entityType": "columns",
+      "table": "outer_handle_attachments"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "release_on",
+      "entityType": "columns",
+      "table": "outer_handle_attachments"
     },
     {
       "type": "integer",
@@ -5050,9 +5086,29 @@
       "autoincrement": false,
       "default": null,
       "generated": null,
-      "name": "ended_listed",
+      "name": "attached_at_millis",
       "entityType": "columns",
-      "table": "outer_place_handles"
+      "table": "outer_handle_attachments"
+    },
+    {
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "used_at_millis",
+      "entityType": "columns",
+      "table": "outer_handle_attachments"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "detached_reason",
+      "entityType": "columns",
+      "table": "outer_handle_attachments"
     },
     {
       "type": "text",
@@ -5062,7 +5118,17 @@
       "generated": null,
       "name": "stop_owed_why",
       "entityType": "columns",
-      "table": "outer_place_handles"
+      "table": "outer_handle_attachments"
+    },
+    {
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "ended_listed",
+      "entityType": "columns",
+      "table": "outer_handle_attachments"
     },
     {
       "type": "text",
@@ -22898,24 +22964,24 @@
     },
     {
       "columns": [
-        "vm_name",
-        "task_id"
-      ],
-      "nameExplicit": false,
-      "name": "outer_place_vm_holds_pk",
-      "entityType": "pks",
-      "table": "outer_place_vm_holds"
-    },
-    {
-      "columns": [
-        "task_id",
         "server_id",
         "handle_id"
       ],
       "nameExplicit": false,
-      "name": "outer_place_handles_pk",
+      "name": "outer_handles_pk",
       "entityType": "pks",
-      "table": "outer_place_handles"
+      "table": "outer_handles"
+    },
+    {
+      "columns": [
+        "server_id",
+        "handle_id",
+        "task_id"
+      ],
+      "nameExplicit": false,
+      "name": "outer_handle_attachments_pk",
+      "entityType": "pks",
+      "table": "outer_handle_attachments"
     },
     {
       "columns": [
@@ -23691,15 +23757,6 @@
       "nameExplicit": false,
       "name": "outer_lead_content_pk",
       "table": "outer_lead_content",
-      "entityType": "pks"
-    },
-    {
-      "columns": [
-        "name"
-      ],
-      "nameExplicit": false,
-      "name": "outer_place_vms_pk",
-      "table": "outer_place_vms",
       "entityType": "pks"
     },
     {
@@ -25706,30 +25763,16 @@
           "isExpression": false
         },
         {
-          "value": "place_id",
+          "value": "kind",
           "isExpression": false
         }
       ],
       "isUnique": false,
       "where": null,
       "origin": "manual",
-      "name": "outer_place_vms_space_idx",
+      "name": "outer_handles_space_kind_idx",
       "entityType": "indexes",
-      "table": "outer_place_vms"
-    },
-    {
-      "columns": [
-        {
-          "value": "task_id",
-          "isExpression": false
-        }
-      ],
-      "isUnique": false,
-      "where": null,
-      "origin": "manual",
-      "name": "outer_place_vm_holds_task_idx",
-      "entityType": "indexes",
-      "table": "outer_place_vm_holds"
+      "table": "outer_handles"
     },
     {
       "columns": [
@@ -25749,9 +25792,37 @@
       "isUnique": false,
       "where": null,
       "origin": "manual",
-      "name": "outer_place_handles_server_idx",
+      "name": "outer_handles_server_place_idx",
       "entityType": "indexes",
-      "table": "outer_place_handles"
+      "table": "outer_handles"
+    },
+    {
+      "columns": [
+        {
+          "value": "handle_id",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "name": "outer_handles_handle_id_idx",
+      "entityType": "indexes",
+      "table": "outer_handles"
+    },
+    {
+      "columns": [
+        {
+          "value": "task_id",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "name": "outer_handle_attachments_task_idx",
+      "entityType": "indexes",
+      "table": "outer_handle_attachments"
     },
     {
       "columns": [
@@ -30827,10 +30898,40 @@
       "table": "outer_computer_availability"
     },
     {
-      "value": "\"kind\" IN ('use', 'claim')",
-      "name": "outer_place_vm_holds_kind_check",
+      "value": "\"location_kind\" IN ('place', 'gateway')",
+      "name": "outer_handles_location_kind_check",
       "entityType": "checks",
-      "table": "outer_place_vm_holds"
+      "table": "outer_handles"
+    },
+    {
+      "value": "\"sharing\" IN ('exclusive', 'subtree', 'space_person', 'space')",
+      "name": "outer_handles_sharing_check",
+      "entityType": "checks",
+      "table": "outer_handles"
+    },
+    {
+      "value": "\"destroy_when\" IN ('owner_ended', 'no_holders', 'explicit')",
+      "name": "outer_handles_destroy_when_check",
+      "entityType": "checks",
+      "table": "outer_handles"
+    },
+    {
+      "value": "\"role\" IN ('owner', 'member', 'use', 'claim')",
+      "name": "outer_handle_attachments_role_check",
+      "entityType": "checks",
+      "table": "outer_handle_attachments"
+    },
+    {
+      "value": "\"inherit\" IN ('none', 'children')",
+      "name": "outer_handle_attachments_inherit_check",
+      "entityType": "checks",
+      "table": "outer_handle_attachments"
+    },
+    {
+      "value": "\"release_on\" IN ('attempt_stop', 'task_end')",
+      "name": "outer_handle_attachments_release_on_check",
+      "entityType": "checks",
+      "table": "outer_handle_attachments"
     },
     {
       "value": "\"uses_allowed\" IS NULL OR \"uses_allowed\" >= 1",

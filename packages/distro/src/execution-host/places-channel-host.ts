@@ -334,35 +334,36 @@ const servePort = (input: {
       return
     }
     const place = hosted.dialed.connection
-    yield* decide({ open: true })
-    const toPlace = Effect.gen(function* () {
-      while (true) {
-        const bytes = yield* input.channel.receive
-        if (bytes === null) return yield* place.end
-        yield* place.write(bytes)
-      }
-    })
-    const fromPlace = Effect.gen(function* () {
-      while (true) {
-        const bytes = yield* place.read
-        if (bytes === null) return yield* input.channel.end
-        yield* input.channel.send(bytes)
-      }
-    })
-    const whole = yield* Effect.all([toPlace, fromPlace], {
-      concurrency: "unbounded",
-      discard: true,
-    }).pipe(
-      Effect.as(true),
-      Effect.catchCause((cause) =>
-        Cause.hasInterruptsOnly(cause)
-          ? Effect.failCause(cause)
-          : Effect.succeed(false),
-      ),
-      Effect.raceFirst(hosted.closed.pipe(Effect.as(false))),
-    )
-    yield* place.close
-    if (!whole) yield* input.channel.abort.pipe(Effect.ignore)
+    yield* Effect.gen(function* () {
+      yield* decide({ open: true })
+      const toPlace = Effect.gen(function* () {
+        while (true) {
+          const bytes = yield* input.channel.receive
+          if (bytes === null) return yield* place.end
+          yield* place.write(bytes)
+        }
+      })
+      const fromPlace = Effect.gen(function* () {
+        while (true) {
+          const bytes = yield* place.read
+          if (bytes === null) return yield* input.channel.end
+          yield* input.channel.send(bytes)
+        }
+      })
+      const whole = yield* Effect.all([toPlace, fromPlace], {
+        concurrency: "unbounded",
+        discard: true,
+      }).pipe(
+        Effect.as(true),
+        Effect.catchCause((cause) =>
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.failCause(cause)
+            : Effect.succeed(false),
+        ),
+        Effect.raceFirst(hosted.closed.pipe(Effect.as(false))),
+      )
+      if (!whole) yield* input.channel.abort.pipe(Effect.ignore)
+    }).pipe(Effect.ensuring(place.close))
   })
 
 type PortsServed = { count: number; readonly scope: Scope.Scope }
@@ -395,17 +396,21 @@ const serveOffer =
           )
           return
         }
-        served.count += 1
-        yield* Effect.forkIn(
-          Deferred.await(channel.closed).pipe(
-            Effect.exit,
-            Effect.andThen(
-              Effect.sync(() => {
-                served.count -= 1
-              }),
-            ),
-          ),
-          served.scope,
+        yield* Effect.uninterruptible(
+          Effect.gen(function* () {
+            served.count += 1
+            yield* Effect.forkIn(
+              Deferred.await(channel.closed).pipe(
+                Effect.exit,
+                Effect.andThen(
+                  Effect.sync(() => {
+                    served.count -= 1
+                  }),
+                ),
+              ),
+              served.scope,
+            )
+          }),
         )
         yield* servePort({ channel, opening: opening.value })
         return

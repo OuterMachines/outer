@@ -8,6 +8,7 @@ import {
   GatewayProviderAuthCredentialSchema,
 } from "#outer/gateway/http/types"
 import {
+  computerSecretRef,
   forgetOnComputer,
   keepOnComputer,
   readOnComputer,
@@ -133,7 +134,10 @@ export function carryOverModelLogins() {
         (credential.value.refresh?.trim().length ?? 0) > 0
       const lent = row.receivedFrom !== null && refreshes
       const secretName = lent
-        ? ""
+        ? yield* computerSecretRef({
+            personId: row.personId,
+            accountId: row.accountId,
+          })
         : yield* keepOnComputer({
             personId: row.personId,
             accountId: row.accountId,

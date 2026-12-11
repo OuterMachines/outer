@@ -225,12 +225,31 @@ export function runCommand(input: CommandRun) {
           durationMs: (yield* Clock.currentTimeMillis) - startedAt,
         }
       results = `${session.value.temporary}/${files.name}`
-      yield* call(
+      const madeDir = yield* call(
         { kind: "file.mkdir", path: results },
         `${COMMAND_CALL_ID}:files`,
       )
-      for (const file of read.success)
-        yield* writeIn(`${results}/${file.name}`, file.content, 0)
+      if (!madeDir.ok || madeDir.answer.kind !== "file.mkdir")
+        return {
+          kind: "refused" as const,
+          message: madeDir.ok
+            ? "The place could not create the temporary folder for the command's input files."
+            : madeDir.message,
+          durationMs: (yield* Clock.currentTimeMillis) - startedAt,
+        }
+      for (const file of read.success) {
+        const written = yield* writeIn(
+          `${results}/${file.name}`,
+          file.content,
+          0,
+        )
+        if (!written)
+          return {
+            kind: "refused" as const,
+            message: `The place could not write the command's input file "${file.name}".`,
+            durationMs: (yield* Clock.currentTimeMillis) - startedAt,
+          }
+      }
     }
     let adopted = Option.none<PlaceAdopted>()
     if (input.adopt !== undefined) {
@@ -269,8 +288,10 @@ export function runCommand(input: CommandRun) {
       onNone: () => null,
       onSome: (held) => `${held.temporary}/${input.outputName}`,
     })
+    const MAX_BUFFERED_OUTPUT_BYTES = 16 * 1024 * 1024
     let blockStart = 0
-    let block = new Uint8Array(0)
+    let blockChunks: Uint8Array[] = []
+    let blockBytes = 0
     let pendingBytes = 0
     let flushedAt = startedAt
     let tail = new Uint8Array(0)
@@ -278,12 +299,14 @@ export function runCommand(input: CommandRun) {
     let writeAgainAt = 0
     const flush = (last: boolean) =>
       Effect.gen(function* () {
-        if (outputPath === null) return
-        if (pendingBytes === 0 && blockStart + block.byteLength > 0) return
+        if (outputPath === null || !fileKept) return
+        if (pendingBytes === 0 && blockStart + blockBytes > 0) return
         const now = yield* Clock.currentTimeMillis
         if (!last && now < writeAgainAt) return
         const pending = pendingBytes
         pendingBytes = 0
+        let block =
+          blockChunks.length === 1 ? blockChunks[0]! : concatBytes(blockChunks)
         for (;;) {
           const whole = block.byteLength >= PLACE_WRITE_BLOCK_BYTES
           const content = whole
@@ -299,11 +322,23 @@ export function runCommand(input: CommandRun) {
           blockStart += PLACE_WRITE_BLOCK_BYTES
           block = block.slice(PLACE_WRITE_BLOCK_BYTES)
         }
+        blockChunks = block.byteLength > 0 ? [block] : []
+        blockBytes = block.byteLength
         flushedAt = yield* Clock.currentTimeMillis
       })
     const keep = (bytes: Uint8Array) => {
-      block = concatBytes([block, bytes])
-      pendingBytes += bytes.byteLength
+      if (outputPath !== null && fileKept && bytes.byteLength > 0) {
+        if (blockBytes + bytes.byteLength > MAX_BUFFERED_OUTPUT_BYTES) {
+          fileKept = false
+          blockChunks = []
+          blockBytes = 0
+          pendingBytes = 0
+        } else {
+          blockChunks.push(bytes)
+          blockBytes += bytes.byteLength
+          pendingBytes += bytes.byteLength
+        }
+      }
       const joined = concatBytes([tail, bytes])
       tail =
         joined.byteLength > TAIL_KEPT_BYTES
@@ -312,7 +347,7 @@ export function runCommand(input: CommandRun) {
     }
     const outputFile = () =>
       outputPath !== null && fileKept
-        ? { path: outputPath, bytes: blockStart + block.byteLength }
+        ? { path: outputPath, bytes: blockStart + blockBytes }
         : null
     let from: PlaceOutputOffsets = Option.match(adopted, {
       onNone: () => ({ stdout: 0, stderr: 0 }),

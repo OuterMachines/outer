@@ -1,3 +1,4 @@
+import os from "node:os"
 import { programLanguageOf } from "@outer/gate/contracts/task-execution"
 import { quietestCallPlaceMs } from "#outer/execution-host/place-call-quiet"
 import {
@@ -22,6 +23,9 @@ import {
   PlaceFailure,
   TaskPlaces,
 } from "#outer/execution-host/task-places"
+import { answerClassifyRequest } from "#outer/apps/services/classifier-service"
+import { HandleService } from "#outer/handles/service"
+import { answerPluginDataRequest } from "#outer/plugins/plugin-data"
 import {
   beginListing,
   endListing,
@@ -2457,38 +2461,43 @@ function openHeldHarnessSession(
           ),
         ),
       )
-    const prepared = yield* workspaceProvider
-      .prepare({
-        init: opening,
-        space: attemptSpaceTarget(runtimeContext.space, runtimePersonId),
-        ownerPrincipal,
-        taskPlaceBinding: place.binding,
-        metadata: {
-          ...(placeProvider === undefined
-            ? {}
-            : {
-                providerId: placeProvider.providerId,
-                sourceKind: placeProvider.sourceKind,
-              }),
-          taskId: task.taskId,
-          attemptId: commit.sessionKey,
-        },
-        workspaceMaterialization:
-          place.native !== undefined &&
-          place.binding.workspaceIsolationOwner === "place_owned"
-            ? "place"
-            : "host",
-      })
-      .pipe(
-        Effect.withSpan("task.invocation.session.workspace"),
-        Effect.mapError((cause) => startFailed(runnerErrorFromUnknown(cause))),
-      )
-    yield* Scope.addFinalizer(
-      sessionScope,
+    const prepared = yield* Effect.acquireRelease(
       workspaceProvider
-        .release({ prepared, reason: { code: "runner_scope_closed" } })
-        .pipe(Effect.ignore),
-    )
+        .prepare({
+          init: opening,
+          space: attemptSpaceTarget(runtimeContext.space, runtimePersonId),
+          ownerPrincipal,
+          taskPlaceBinding: place.binding,
+          metadata: {
+            ...(placeProvider === undefined
+              ? {}
+              : {
+                  providerId: placeProvider.providerId,
+                  sourceKind: placeProvider.sourceKind,
+                }),
+            taskId: task.taskId,
+            attemptId: commit.sessionKey,
+          },
+          workspaceMaterialization:
+            place.native !== undefined &&
+            place.binding.workspaceIsolationOwner === "place_owned"
+              ? "place"
+              : "host",
+        })
+        .pipe(
+          Effect.withSpan("task.invocation.session.workspace"),
+          Effect.mapError((cause) =>
+            startFailed(runnerErrorFromUnknown(cause)),
+          ),
+        ),
+      (preparedWorkspace) =>
+        workspaceProvider
+          .release({
+            prepared: preparedWorkspace,
+            reason: { code: "runner_scope_closed" },
+          })
+          .pipe(Effect.ignore),
+    ).pipe(Scope.provide(sessionScope))
     const projectedSkillsDir =
       prepared.init.runnerDirectories?.workspaceSkillsDir
     const skillsDir =
@@ -2631,7 +2640,11 @@ function openHeldHarnessSession(
     const holdHarnessSkills = (payload: RunnerHostSkillsHoldPayload) =>
       Effect.gen(function* () {
         const named = (name: string) =>
-          name !== "." && name !== ".." && !name.includes("/")
+          name.length > 0 &&
+          name !== "." &&
+          name !== ".." &&
+          !name.includes("/") &&
+          !name.includes("\\")
         if (
           place.native !== undefined ||
           Option.isNone(spaceFolderRuntime) ||
@@ -2639,14 +2652,57 @@ function openHeldHarnessSession(
         )
           return { held: [] }
         const fileSystem = yield* FileSystem.FileSystem
+        const home = os.homedir()
+        const allowedSkillRoots = yield* Effect.forEach(
+          [
+            path.join(home, ".codex", "skills"),
+            path.join(home, ".agents", "skills"),
+            path.join(home, ".claude", "skills"),
+          ],
+          (candidate) =>
+            fileSystem
+              .realPath(candidate)
+              .pipe(Effect.option, Effect.map(Option.getOrUndefined)),
+        ).pipe(
+          Effect.map((roots) =>
+            roots.filter((root): root is string => root !== undefined),
+          ),
+        )
+        const withinAllowedRoot = (candidate: string) =>
+          allowedSkillRoots.some((root) => {
+            const rel = path.relative(root, candidate)
+            return (
+              rel === "" ||
+              (rel !== ".." &&
+                !rel.startsWith(`..${path.sep}`) &&
+                !path.isAbsolute(rel))
+            )
+          })
         const held = yield* Effect.filter(payload.skills, (skill) =>
           named(skill.name) &&
           named(skill.file) &&
           path.isAbsolute(skill.folder)
-            ? fileSystem.stat(path.join(skill.folder, skill.file)).pipe(
-                Effect.map((info) => info.type === "File"),
-                Effect.orElseSucceed(() => false),
-              )
+            ? Effect.gen(function* () {
+                const realFolder = yield* fileSystem
+                  .realPath(skill.folder)
+                  .pipe(Effect.option)
+                if (
+                  Option.isNone(realFolder) ||
+                  !withinAllowedRoot(realFolder.value)
+                )
+                  return false
+                const filePath = path.join(realFolder.value, skill.file)
+                if (
+                  Option.isSome(
+                    yield* fileSystem.readLink(filePath).pipe(Effect.option),
+                  )
+                )
+                  return false
+                const info = yield* fileSystem
+                  .stat(filePath)
+                  .pipe(Effect.option)
+                return Option.isSome(info) && info.value.type === "File"
+              })
             : Effect.succeed(false),
         )
         const folders = held.map((skill) => ({
@@ -2669,10 +2725,12 @@ function openHeldHarnessSession(
               : Effect.void,
           ),
           Effect.catchCause((cause) =>
-            Effect.logWarning(
-              "A harness's skills could not be put in this Task's checked-out folder.",
-              { taskId: task.taskId, cause },
-            ),
+            Cause.hasInterruptsOnly(cause)
+              ? Effect.interrupt
+              : Effect.logWarning(
+                  "A harness's skills could not be put in this Task's checked-out folder.",
+                  { taskId: task.taskId, cause },
+                ),
           ),
           Effect.forkIn(sessionScope),
         )
@@ -2887,30 +2945,30 @@ function openHeldHarnessSession(
     ) {
       const places = copyPlaces.value
       const copyPlaceId = place.profile.place?.placeId ?? place.binding.placeId
-      const token = yield* places.open({
-        taskId: task.taskId,
-        holderTaskId: folderHolderTaskId,
-        placeId: copyPlaceId,
-        kind: "same_disk",
-        copies: [],
-        listing: () => undefined,
-        ...(Option.isNone(spaceFolderRuntime)
-          ? {}
-          : {
-              rescan: taskCopyRescan({
-                holderTaskId: folderHolderTaskId,
-                folders: spaceFolderRuntime.value,
-              }),
-            }),
-      })
-      yield* Scope.addFinalizer(
-        sessionScope,
-        places.close({
+      yield* Effect.acquireRelease(
+        places.open({
           taskId: task.taskId,
+          holderTaskId: folderHolderTaskId,
           placeId: copyPlaceId,
-          token,
+          kind: "same_disk",
+          copies: [],
+          listing: () => undefined,
+          ...(Option.isNone(spaceFolderRuntime)
+            ? {}
+            : {
+                rescan: taskCopyRescan({
+                  holderTaskId: folderHolderTaskId,
+                  folders: spaceFolderRuntime.value,
+                }),
+              }),
         }),
-      )
+        (token) =>
+          places.close({
+            taskId: task.taskId,
+            placeId: copyPlaceId,
+            token,
+          }),
+      ).pipe(Scope.provide(sessionScope))
     }
     const option = <A>(service: Option.Option<A>) =>
       Option.getOrUndefined(service)
@@ -3011,12 +3069,18 @@ function openHeldHarnessSession(
       spaceProjection,
       spaceProjectionQueries,
     }
-    const sessionEnded = placeRuntime
-      .invalidate(task.taskId)
-      .pipe(Effect.ignore)
+    const sessionPlaceHandle = yield* placeRuntime.current(task.taskId)
+    let workerOpen = true
+    const sessionEnded = Effect.gen(function* () {
+      if (!workerOpen) return
+      if (sessionPlaceHandle !== null) {
+        const current = yield* placeRuntime.current(task.taskId)
+        if (current !== sessionPlaceHandle) return
+      }
+      yield* placeRuntime.invalidate(task.taskId)
+    }).pipe(Effect.ignore)
     let workerModelRoute: WorkerModelTransport | undefined
     let workerPlaceRoute: WorkerModelTransport | undefined
-    let workerOpen = true
     const workerClosing = new Set<() => void>()
     let workerRequest = 0
     const workerStreams = new Map<
@@ -3070,12 +3134,13 @@ function openHeldHarnessSession(
     const modelEndpoints =
       modelEndpoint === undefined
         ? undefined
-        : yield* hostServedModelEndpoints({
-            launch: source.digest,
-            modelEndpointPort: modelEndpoint.port,
-          })
-    if (modelEndpoints !== undefined)
-      yield* Scope.addFinalizer(sessionScope, modelEndpoints.close)
+        : yield* Effect.acquireRelease(
+            hostServedModelEndpoints({
+              launch: source.digest,
+              modelEndpointPort: modelEndpoint.port,
+            }),
+            (endpoints) => endpoints?.close ?? Effect.void,
+          ).pipe(Scope.provide(sessionScope))
     const modelGraph = yield* Effect.serviceOption(OuterModelGraphRepository)
     const modelTransportUsers =
       yield* Effect.serviceOption(OuterUsersRepository)
@@ -3255,6 +3320,7 @@ function openHeldHarnessSession(
         }
         const selected = handle
         const openedStreams: string[] = []
+        let settled = false
         return yield* selected(rpc, {
           emit: (event) => {
             const opened =
@@ -3271,13 +3337,23 @@ function openHeldHarnessSession(
             return stream.emit(event)
           },
         }).pipe(
-          Effect.onError(() => settle.pipe(Effect.ignore)),
-          Effect.flatMap((result) => settle.pipe(Effect.as(result))),
+          Effect.flatMap((result) =>
+            settle.pipe(
+              Effect.tap(() =>
+                Effect.sync(() => {
+                  settled = true
+                }),
+              ),
+              Effect.as(result),
+            ),
+          ),
           Effect.ensuring(
-            Effect.sync(() => {
+            Effect.gen(function* () {
               for (const streamId of openedStreams)
                 workerStreams.delete(streamId)
-            }).pipe(Effect.andThen(close)),
+              yield* close
+              if (!settled) yield* settle.pipe(Effect.ignore)
+            }),
           ),
         )
       }).pipe(Effect.provide(hostRpcContext))
@@ -3537,6 +3613,22 @@ function openHeldHarnessSession(
         const closeTransports = (
           modelTransport?.closeAll() ?? Effect.void
         ).pipe(Effect.andThen(llmEgress?.closeAll ?? Effect.void))
+        let modelSettled = false
+        let llmSettled = false
+        yield* Effect.addFinalizer(() =>
+          closeTransports.pipe(
+            Effect.andThen(
+              modelTransport === undefined || modelSettled
+                ? Effect.void
+                : modelTransport.settle().pipe(Effect.ignore),
+            ),
+            Effect.andThen(
+              llmEgress === undefined || llmSettled
+                ? Effect.void
+                : llmEgress.settle.pipe(Effect.ignore),
+            ),
+          ),
+        )
         const route = (
           rpc: RunnerHostRpcRequest,
           stream: RunnerHostRpcStreamEmitter,
@@ -3701,7 +3793,7 @@ function openHeldHarnessSession(
         signInUnreadable = undefined
         signInWatch.unreadableSince = undefined
         liveTurn = ref
-        workerModelRoute = (rpc, stream) =>
+        const modelRoute: WorkerModelTransport = (rpc, stream) =>
           route(
             {
               ...rpc,
@@ -3720,13 +3812,21 @@ function openHeldHarnessSession(
             ),
             Effect.provide(hostRpcContext),
           )
-        const modelRoute = workerModelRoute
-        workerPlaceRoute = (rpc, stream) =>
+        const placeRoute: WorkerModelTransport = (rpc, stream) =>
           whileCallPlaceAnswers(
             request.task.taskId,
             attemptId,
             modelRoute(rpc, stream),
           )
+        workerModelRoute = modelRoute
+        workerPlaceRoute = placeRoute
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            if (liveTurn === ref) liveTurn = undefined
+            if (workerModelRoute === modelRoute) workerModelRoute = undefined
+            if (workerPlaceRoute === placeRoute) workerPlaceRoute = undefined
+          }).pipe(Effect.andThen(Deferred.succeed(finished, undefined))),
+        )
         const opened = yield* attachment.execution.worker
           .session({
             configuration,
@@ -3754,13 +3854,28 @@ function openHeldHarnessSession(
         hostRestartsAtTurn = attachment.execution.worker.hostRestarts()
         const turnChannel = yield* attachment.execution.worker.channel(
           (reason) =>
-            reason.code === "runner_scope_closed"
-              ? Effect.void
-              : placeRuntime.invalidate(task.taskId).pipe(Effect.ignore),
+            reason.code === "runner_scope_closed" ? Effect.void : sessionEnded,
           request.opened,
         )
+        const turnScope = yield* Effect.scope
         const placeQuietShown: PlaceQuietShown = { statement: null }
         const summary = { ended: false }
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            summary.ended = true
+          }).pipe(
+            Effect.andThen(
+              placeQuietShown.statement === null
+                ? Effect.void
+                : showPlaceQuiet({
+                    taskId: request.task.taskId,
+                    attemptId,
+                    statement: null,
+                    shown: placeQuietShown,
+                  }).pipe(Effect.ignore),
+            ),
+          ),
+        )
         const showSummary = Effect.gen(function* () {
           for (let tries = 0; tries < SUMMARY_SHOWN_TRIES; tries += 1) {
             if (summary.ended) return
@@ -3815,7 +3930,7 @@ function openHeldHarnessSession(
                   })),
                   Effect.tap(() =>
                     request.compactFirst === true
-                      ? showSummary.pipe(Effect.forkIn(sessionScope))
+                      ? showSummary.pipe(Effect.forkIn(turnScope))
                       : Effect.void,
                   ),
                 ),
@@ -3859,9 +3974,11 @@ function openHeldHarnessSession(
               .pipe(
                 Effect.ensuring(
                   Effect.sync(() => {
-                    liveTurn = undefined
-                    workerModelRoute = undefined
-                    workerPlaceRoute = undefined
+                    if (liveTurn === ref) liveTurn = undefined
+                    if (workerModelRoute === modelRoute)
+                      workerModelRoute = undefined
+                    if (workerPlaceRoute === placeRoute)
+                      workerPlaceRoute = undefined
                   }).pipe(
                     Effect.andThen(Deferred.succeed(finished, undefined)),
                   ),
@@ -3893,10 +4010,28 @@ function openHeldHarnessSession(
         const settlements = [
           ...(modelTransport === undefined
             ? []
-            : [yield* modelTransport.settle().pipe(explained)]),
+            : [
+                yield* modelTransport.settle().pipe(
+                  Effect.tap(() =>
+                    Effect.sync(() => {
+                      modelSettled = true
+                    }),
+                  ),
+                  explained,
+                ),
+              ]),
           ...(llmEgress === undefined
             ? []
-            : [yield* llmEgress.settle.pipe(explained)]),
+            : [
+                yield* llmEgress.settle.pipe(
+                  Effect.tap(() =>
+                    Effect.sync(() => {
+                      llmSettled = true
+                    }),
+                  ),
+                  explained,
+                ),
+              ]),
         ].filter((entry) => entry !== undefined)
         const settlement =
           settlements.length === 0
@@ -4525,7 +4660,33 @@ export const harnessSessionsLayer = Layer.effect(
       )
     const kernelContext = yield* Effect.context<HarnessSessionKernelServices>()
     const placesHere = yield* Effect.serviceOption(TaskPlaces)
+    const handlesHere = yield* Effect.serviceOption(HandleService)
     const commandPlaceServices = yield* Effect.context<PlaceCopyServices>()
+    if (Option.isSome(handlesHere))
+      yield* handlesHere.value.setHostRequests({
+        classify: (asked) =>
+          answerClassifyRequest(asked).pipe(
+            Effect.provide(services.mcpCallServices),
+            Effect.flatMap((answered) =>
+              answered.ok
+                ? Effect.succeed(
+                    Schema.decodeUnknownSync(Schema.Json)(answered.result),
+                  )
+                : Effect.fail(new Error(answered.message)),
+            ),
+          ),
+        pluginData: (asked) =>
+          answerPluginDataRequest(asked).pipe(
+            Effect.provide(services.mcpCallServices),
+            Effect.flatMap((answered) =>
+              answered.ok
+                ? Effect.succeed(
+                    Schema.decodeUnknownSync(Schema.Json)(answered.result),
+                  )
+                : Effect.fail(new Error(answered.message)),
+            ),
+          ),
+      })
     if (Option.isSome(placesHere))
       yield* placesHere.value.wakeServersWith(commandPlaceServices)
     if (Option.isSome(placesHere))

@@ -17,7 +17,7 @@ import {
   type ProcessorHarnessModelEndpointFailureKind as ModelTransportEndpointFailureKind,
 } from "@outer/processor/harness-runtime"
 import { RunnerTransportResourceExhaustedError } from "@outer/invocation-runtime-protocol"
-import { Data, Effect, Exit, Predicate, Schema, Scope } from "effect"
+import { Cause, Data, Effect, Exit, Predicate, Schema, Scope } from "effect"
 import * as Crypto from "@outer/utils/crypto"
 import type { ExecutorPorts } from "@outer/processor/executor"
 import * as Base64 from "effect/encoding/Base64"
@@ -497,9 +497,11 @@ export const holdModelEndpointListenerOn = (
     ? Effect.acquireRelease(startModelEndpointListener, (started) =>
         Effect.promise(() => started.stop()).pipe(
           Effect.catchCause((cause) =>
-            Effect.logWarning("A model endpoint listener did not stop.", {
-              cause,
-            }),
+            Cause.hasInterruptsOnly(cause)
+              ? Effect.interrupt
+              : Effect.logWarning("A model endpoint listener did not stop.", {
+                  cause,
+                }),
           ),
         ),
       )
@@ -566,9 +568,11 @@ export function serveModelTransportEndpoint(input: {
       (yield* Effect.acquireRelease(startModelEndpointListener, (started) =>
         Effect.promise(() => started.stop()).pipe(
           Effect.catchCause((cause) =>
-            Effect.logWarning("A model endpoint listener did not stop.", {
-              cause,
-            }),
+            Cause.hasInterruptsOnly(cause)
+              ? Effect.interrupt
+              : Effect.logWarning("A model endpoint listener did not stop.", {
+                  cause,
+                }),
           ),
         ),
       ))
@@ -620,9 +624,11 @@ export function serveLocalEndpoint(input: {
       (yield* Effect.acquireRelease(startModelEndpointListener, (started) =>
         Effect.promise(() => started.stop()).pipe(
           Effect.catchCause((cause) =>
-            Effect.logWarning("A model endpoint listener did not stop.", {
-              cause,
-            }),
+            Cause.hasInterruptsOnly(cause)
+              ? Effect.interrupt
+              : Effect.logWarning("A model endpoint listener did not stop.", {
+                  cause,
+                }),
           ),
         ),
       ))
@@ -1031,6 +1037,8 @@ export async function relayedHostEndpoint(input: {
     close: async () => {
       closed = true
       polling?.abort()
+      for (const controller of inFlight.values()) controller.abort()
+      inFlight.clear()
       await input.close(served.endpointId)
     },
   }

@@ -1,5 +1,6 @@
 import { leadOwnerId, type LeadOwner } from "@outer/gate/contracts/lead"
 import { SpaceFolderError } from "@outer/gate/contracts/space-folders"
+import { FolderContentError } from "@outer/services/folder-content"
 import { SqliteGatewayDatabase } from "@outer/gate-adapters/sqlite"
 import { FolderBundlePeerRequestSchema } from "@outer/gate/contracts/place-peer"
 import { LocalComputerIdentity } from "#outer/computers/local-computer-identity"
@@ -34,6 +35,12 @@ const contentUnavailable = (message: string, cause?: unknown) =>
   })
 
 const BUNDLE_PIECE_ENCODED = 4 * Math.ceil(BUNDLE_PIECE_BYTES / 3)
+const MAX_UNBOUNDED_CONTENT_BYTES = 1024 * 1024 * 1024
+
+const isValidContentSize = (size: number, expected: number | null) =>
+  Number.isSafeInteger(size) &&
+  size >= 0 &&
+  (expected !== null ? size === expected : size <= MAX_UNBOUNDED_CONTENT_BYTES)
 
 const readBundlePiece = (data: string) =>
   Effect.gen(function* () {
@@ -150,7 +157,10 @@ export const leadFolderContentSourcesLayer = Layer.effect(
                 asLeadFolderContent(client.get({ address, offset, length })),
               )
             })
-          const fetchFromLead = (address: string) =>
+          const fetchFromLead = (
+            address: string,
+            expectedByteLength: number | null,
+          ) =>
             Effect.scoped(
               Effect.gen(function* () {
                 const first = yield* getPiece(address, 0)
@@ -161,6 +171,11 @@ export const leadFolderContentSourcesLayer = Layer.effect(
                       ? "missing"
                       : "unreached"
                   ) satisfies Brought
+                if (
+                  !isValidContentSize(first.size, expectedByteLength) ||
+                  first.bytes.length > first.size
+                )
+                  return "unreached" satisfies Brought
                 const receiving = yield* input.into.receive({
                   contentDigest: address,
                   byteLength: first.size,
@@ -169,7 +184,11 @@ export const leadFolderContentSourcesLayer = Layer.effect(
                 let offset = first.bytes.length
                 while (offset < first.size) {
                   const piece = yield* getPiece(address, offset)
-                  if (piece.outcome !== "content" || piece.bytes.length === 0)
+                  if (
+                    piece.outcome !== "content" ||
+                    piece.bytes.length === 0 ||
+                    offset + piece.bytes.length > first.size
+                  )
                     return "unreached" satisfies Brought
                   yield* receiving.append(piece.bytes)
                   offset += piece.bytes.length
@@ -188,6 +207,7 @@ export const leadFolderContentSourcesLayer = Layer.effect(
             )
           const fetchFromPeers = (
             address: string,
+            expectedByteLength: number | null,
             sources: ReadonlyArray<string>,
           ) =>
             Option.isNone(contentChannels)
@@ -198,29 +218,63 @@ export const leadFolderContentSourcesLayer = Layer.effect(
                     let receiving:
                       | Effect.Success<ReturnType<typeof input.into.receive>>
                       | undefined
+                    let expectedSize: number | undefined
+                    let receivedBytes = 0
                     const got = yield* contentChannels.value.get(owner, {
                       address,
                       offset: 0,
                       sources,
                       sized: (size) =>
-                        input.into
-                          .receive({
-                            contentDigest: address,
-                            byteLength: size,
-                          })
-                          .pipe(
-                            Scope.provide(scope),
-                            Effect.tap((opened) =>
-                              Effect.sync(() => {
-                                receiving = opened
+                        !isValidContentSize(size, expectedByteLength) ||
+                        receiving !== undefined
+                          ? Effect.fail(
+                              new FolderContentError({
+                                code: "content_invalid",
+                                message:
+                                  "The Folder file size from another computer does not match.",
+                                contentDigest: address,
                               }),
-                            ),
-                            Effect.asVoid,
-                          ),
-                      write: (bytes) =>
-                        receiving === undefined
-                          ? Effect.void
-                          : receiving.append(bytes),
+                            )
+                          : input.into
+                              .receive({
+                                contentDigest: address,
+                                byteLength: size,
+                              })
+                              .pipe(
+                                Scope.provide(scope),
+                                Effect.tap((opened) =>
+                                  Effect.sync(() => {
+                                    expectedSize = size
+                                    receiving = opened
+                                  }),
+                                ),
+                                Effect.asVoid,
+                              ),
+                      write: (bytes) => {
+                        if (
+                          receiving === undefined ||
+                          expectedSize === undefined
+                        )
+                          return Effect.fail(
+                            new FolderContentError({
+                              code: "content_invalid",
+                              message:
+                                "Another computer sent Folder file bytes before its size.",
+                              contentDigest: address,
+                            }),
+                          )
+                        if (receivedBytes + bytes.length > expectedSize)
+                          return Effect.fail(
+                            new FolderContentError({
+                              code: "content_invalid",
+                              message:
+                                "Another computer sent more bytes than declared for the Folder file.",
+                              contentDigest: address,
+                            }),
+                          )
+                        receivedBytes += bytes.length
+                        return receiving.append(bytes)
+                      },
                     })
                     if (got.outcome !== "content")
                       return (
@@ -230,7 +284,11 @@ export const leadFolderContentSourcesLayer = Layer.effect(
                           ? "missing"
                           : "unreached"
                       ) satisfies Brought
-                    if (receiving === undefined)
+                    if (
+                      receiving === undefined ||
+                      expectedSize === undefined ||
+                      receivedBytes !== expectedSize
+                    )
                       return "unreached" satisfies Brought
                     yield* receiving.commit
                     yield* remember(address)
@@ -245,7 +303,10 @@ export const leadFolderContentSourcesLayer = Layer.effect(
                   ),
                 )
           const fetch = (
-            objects: ReadonlyArray<{ readonly contentDigest: string }>,
+            objects: ReadonlyArray<{
+              readonly contentDigest: string
+              readonly byteLength: number | null
+            }>,
           ) =>
             Effect.gen(function* () {
               const startedAt = yield* Clock.currentTimeMillis
@@ -289,33 +350,46 @@ export const leadFolderContentSourcesLayer = Layer.effect(
                 }),
               )
               let fromPeers = false
-              const bringOne = (address: string, askPeers: boolean) =>
+              const bringOne = (
+                address: string,
+                expectedByteLength: number | null,
+                askPeers: boolean,
+              ) =>
                 Effect.gen(function* () {
                   const remoteLead = keepsFiles && !here
                   const primary = remoteLead
-                    ? yield* fetchFromLead(address)
+                    ? yield* fetchFromLead(address, expectedByteLength)
                     : yield* adoptHere(address)
                   if (primary === "brought" || !askPeers) return primary
                   if (remoteLead && (yield* adoptHere(address)) === "brought")
                     return "brought"
                   const { sources } = yield* locate
                   if (sources.length === 0) return primary
-                  const peer = yield* fetchFromPeers(address, sources)
+                  const peer = yield* fetchFromPeers(
+                    address,
+                    expectedByteLength,
+                    sources,
+                  )
                   if (peer === "brought") fromPeers = true
                   return keepsFiles && peer !== "brought" ? primary : peer
                 })
               const deadline = yield* FolderArrivalDeadline
               let cutShort = false
               const bring = (
-                wanted: ReadonlyArray<{ readonly contentDigest: string }>,
+                wanted: ReadonlyArray<{
+                  readonly contentDigest: string
+                  readonly byteLength: number | null
+                }>,
                 askPeers = false,
               ) =>
                 Effect.forEach(
                   wanted,
                   (object) =>
-                    bringOne(object.contentDigest, askPeers).pipe(
-                      Effect.map((done) => [object, done] as const),
-                    ),
+                    bringOne(
+                      object.contentDigest,
+                      object.byteLength,
+                      askPeers,
+                    ).pipe(Effect.map((done) => [object, done] as const)),
                   { concurrency: FOLDER_OBJECTS_AT_ONCE },
                 )
               let brought = yield* bring(objects, true)
@@ -426,11 +500,19 @@ export const leadFolderContentSourcesLayer = Layer.effect(
                 asLeadFolderContent(client.get({ address, offset, length })),
               )
             })
-          const fetchAddressFromLead = (address: string) =>
+          const fetchAddressFromLead = (
+            address: string,
+            expectedByteLength: number,
+          ) =>
             Effect.scoped(
               Effect.gen(function* () {
                 const first = yield* getPiece(address, 0)
                 if (first.outcome !== "content") return false
+                if (
+                  !isValidContentSize(first.size, expectedByteLength) ||
+                  first.bytes.length > first.size
+                )
+                  return false
                 const receiving = yield* input.into.receive({
                   contentDigest: address,
                   byteLength: first.size,
@@ -439,7 +521,11 @@ export const leadFolderContentSourcesLayer = Layer.effect(
                 let offset = first.bytes.length
                 while (offset < first.size) {
                   const piece = yield* getPiece(address, offset)
-                  if (piece.outcome !== "content" || piece.bytes.length === 0)
+                  if (
+                    piece.outcome !== "content" ||
+                    piece.bytes.length === 0 ||
+                    offset + piece.bytes.length > first.size
+                  )
                     return false
                   yield* receiving.append(piece.bytes)
                   offset += piece.bytes.length
@@ -450,6 +536,7 @@ export const leadFolderContentSourcesLayer = Layer.effect(
             ).pipe(Effect.orElseSucceed(() => false))
           const fetchAddressFromChannel = (
             address: string,
+            expectedByteLength: number,
             sources: ReadonlyArray<string>,
           ) =>
             Option.isNone(contentChannels)
@@ -460,28 +547,70 @@ export const leadFolderContentSourcesLayer = Layer.effect(
                     let receiving:
                       | Effect.Success<ReturnType<typeof input.into.receive>>
                       | undefined
+                    let expectedSize: number | undefined
+                    let receivedBytes = 0
                     const got = yield* contentChannels.value.get(owner, {
                       address,
                       offset: 0,
                       sources,
                       sized: (size) =>
-                        input.into
-                          .receive({ contentDigest: address, byteLength: size })
-                          .pipe(
-                            Scope.provide(scope),
-                            Effect.tap((opened) =>
-                              Effect.sync(() => {
-                                receiving = opened
+                        !isValidContentSize(size, expectedByteLength) ||
+                        receiving !== undefined
+                          ? Effect.fail(
+                              new FolderContentError({
+                                code: "content_invalid",
+                                message:
+                                  "The Folder bundle size from another computer does not match.",
+                                contentDigest: address,
                               }),
-                            ),
-                            Effect.asVoid,
-                          ),
-                      write: (bytes) =>
-                        receiving === undefined
-                          ? Effect.void
-                          : receiving.append(bytes),
+                            )
+                          : input.into
+                              .receive({
+                                contentDigest: address,
+                                byteLength: size,
+                              })
+                              .pipe(
+                                Scope.provide(scope),
+                                Effect.tap((opened) =>
+                                  Effect.sync(() => {
+                                    expectedSize = size
+                                    receiving = opened
+                                  }),
+                                ),
+                                Effect.asVoid,
+                              ),
+                      write: (bytes) => {
+                        if (
+                          receiving === undefined ||
+                          expectedSize === undefined
+                        )
+                          return Effect.fail(
+                            new FolderContentError({
+                              code: "content_invalid",
+                              message:
+                                "Another computer sent Folder bundle bytes before its size.",
+                              contentDigest: address,
+                            }),
+                          )
+                        if (receivedBytes + bytes.length > expectedSize)
+                          return Effect.fail(
+                            new FolderContentError({
+                              code: "content_invalid",
+                              message:
+                                "Another computer sent more bytes than declared for the Folder bundle.",
+                              contentDigest: address,
+                            }),
+                          )
+                        receivedBytes += bytes.length
+                        return receiving.append(bytes)
+                      },
                     })
-                    if (got.outcome !== "content" || receiving === undefined)
+                    if (
+                      got.outcome !== "content" ||
+                      receiving === undefined ||
+                      expectedSize === undefined ||
+                      receivedBytes !== expectedSize
+                    )
                       return false
                     yield* receiving.commit
                     return true
@@ -538,12 +667,21 @@ export const leadFolderContentSourcesLayer = Layer.effect(
                 if (leadChannelSources.length > 0)
                   ok = yield* fetchAddressFromChannel(
                     address,
+                    step.bundle.byteLength,
                     leadChannelSources,
                   )
-                if (!ok) ok = yield* fetchAddressFromLead(address)
+                if (!ok)
+                  ok = yield* fetchAddressFromLead(
+                    address,
+                    step.bundle.byteLength,
+                  )
               }
               if (!ok && peerSources.length > 0)
-                ok = yield* fetchAddressFromChannel(address, peerSources)
+                ok = yield* fetchAddressFromChannel(
+                  address,
+                  step.bundle.byteLength,
+                  peerSources,
+                )
               if (!ok) return Option.none()
             }
             results.push({

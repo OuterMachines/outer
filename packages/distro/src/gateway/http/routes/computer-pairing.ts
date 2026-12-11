@@ -41,6 +41,12 @@ import type {
   GatewayOperationHandlers,
   GatewayRouteContext,
 } from "#outer/gateway/http/routes/context"
+import { isLoopbackRequest } from "#outer/gateway/http/fields"
+import {
+  acceptFirstAccountSetupCode,
+  FIRST_ACCOUNT_SETUP_CODE_HEADER,
+  retireFirstAccountSetupCode,
+} from "#outer/gateway/http/first-account-setup-code"
 import { localTokenAuthError } from "#outer/gateway/http/routes/core"
 import {
   isComputerPairingError,
@@ -405,13 +411,62 @@ export const computerPairingNonApiRoutes = {
   "computers.pair.join": (context: ComputerPairingRouteContext) =>
     Effect.gen(function* () {
       const service = yield* ComputerPairingService
+      let usedSetupCode = false
+      if (!context.auth && !isLoopbackRequest(context.request)) {
+        const setupCodeAccepted = yield* acceptFirstAccountSetupCode(
+          context.request.headers[FIRST_ACCOUNT_SETUP_CODE_HEADER],
+        )
+        if (!setupCodeAccepted)
+          return unauthorized(
+            context.request,
+            context.options,
+            "Joining a fleet before setup requires loopback access or the setup code shown where Outer started.",
+          )
+        usedSetupCode = true
+      }
       const input = yield* decodeBody(context, ComputerJoinInputSchema)
-      return yield* answerPairing(context, service.join(input), 201)
+      return yield* answerPairing(
+        context,
+        service
+          .join(input)
+          .pipe(
+            Effect.tap((joined) =>
+              usedSetupCode && joined.status === "approved"
+                ? retireFirstAccountSetupCode
+                : Effect.void,
+            ),
+          ),
+        201,
+      )
     }),
   "computers.pair.joinStatus": (context: ComputerPairingRouteContext) =>
     Effect.gen(function* () {
       const service = yield* ComputerPairingService
+      let usedSetupCode = false
+      if (!context.auth && !isLoopbackRequest(context.request)) {
+        const setupCodeAccepted = yield* acceptFirstAccountSetupCode(
+          context.request.headers[FIRST_ACCOUNT_SETUP_CODE_HEADER],
+        )
+        if (!setupCodeAccepted)
+          return unauthorized(
+            context.request,
+            context.options,
+            "Checking join status before setup requires loopback access or the setup code shown where Outer started.",
+          )
+        usedSetupCode = true
+      }
       const input = yield* decodeBody(context, ComputerJoinStatusInputSchema)
-      return yield* answerPairing(context, service.joinStatus(input))
+      return yield* answerPairing(
+        context,
+        service
+          .joinStatus(input)
+          .pipe(
+            Effect.tap((status) =>
+              usedSetupCode && status.status === "approved"
+                ? retireFirstAccountSetupCode
+                : Effect.void,
+            ),
+          ),
+      )
     }),
 } satisfies GatewayNonApiHandlers

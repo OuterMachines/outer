@@ -9,7 +9,30 @@ import {
   PointerMenu,
   type PointerMenuItem,
 } from "#components/popup-menu/popup-menu"
-import { type MouseEvent, type PointerEvent, useRef, useState } from "react"
+import {
+  type MouseEvent,
+  type PointerEvent,
+  useCallback,
+  useRef,
+  useState,
+} from "react"
+import { observeIntersection } from "#internal/observe-intersection"
+import {
+  getKnownMediaDimensions,
+  isMediaImageDecoded,
+  rememberDecodedMediaImage,
+} from "#internal/media-preload-cache"
+
+const EMBED_PRELOAD_MARGIN = "300px 0px"
+const DEFAULT_MEDIA_ASPECT = "16 / 9"
+
+const aspectRatioOf = (
+  width: number | undefined,
+  height: number | undefined,
+): string =>
+  width !== undefined && height !== undefined && width > 0 && height > 0
+    ? `${width} / ${height}`
+    : DEFAULT_MEDIA_ASPECT
 
 export interface MarkdownArtifactPreviewLine {
   readonly kind: "context" | "add" | "del"
@@ -29,6 +52,8 @@ export type MarkdownMediaEmbed =
       readonly alt?: string
       readonly caption?: string
       readonly badge?: string
+      readonly width?: number
+      readonly height?: number
       readonly onOpen?: (thumbnail?: HTMLElement) => void
     }
   | {
@@ -38,6 +63,8 @@ export type MarkdownMediaEmbed =
       readonly durationSeconds?: number
       readonly caption?: string
       readonly name?: string
+      readonly width?: number
+      readonly height?: number
       readonly onOpen?: (thumbnail?: HTMLElement) => void
     }
   | {
@@ -83,6 +110,8 @@ export type MarkdownCompareSide = {
   readonly alt: string
   readonly badge: string
   readonly caption?: string
+  readonly width?: number
+  readonly height?: number
   readonly onOpen?: (thumbnail?: HTMLElement) => void
 }
 
@@ -117,18 +146,84 @@ export function splitCompareLabel(
   return { badge: fallbackBadge, caption: trimmed }
 }
 
+function FramedEmbedImage({
+  src,
+  alt,
+  width,
+  height,
+}: {
+  readonly src: string
+  readonly alt: string
+  readonly width?: number
+  readonly height?: number
+}) {
+  const [loaded, setLoaded] = useState(() => isMediaImageDecoded(src))
+  const known = getKnownMediaDimensions(src)
+  const resolvedWidth = width ?? known?.width
+  const resolvedHeight = height ?? known?.height
+  const bindImage = useCallback(
+    (element: HTMLImageElement | null) => {
+      if (
+        element !== null &&
+        !loaded &&
+        element.complete &&
+        element.naturalWidth > 0
+      ) {
+        rememberDecodedMediaImage(
+          src,
+          element.naturalWidth || resolvedWidth,
+          element.naturalHeight || resolvedHeight,
+        )
+        setLoaded(true)
+      }
+    },
+    [loaded, resolvedHeight, resolvedWidth, src],
+  )
+  return (
+    <img
+      ref={bindImage}
+      {...stylex.props(s0.image, !loaded && s0.imageLoading)}
+      src={src}
+      alt={alt}
+      width={resolvedWidth}
+      height={resolvedHeight}
+      decoding="async"
+      onLoad={(event) => {
+        const element = event.currentTarget
+        rememberDecodedMediaImage(
+          src,
+          element.naturalWidth || resolvedWidth,
+          element.naturalHeight || resolvedHeight,
+        )
+        if (!loaded) setLoaded(true)
+      }}
+      onError={() => setLoaded(true)}
+    />
+  )
+}
+
 export function InlineImageEmbed({
   embed,
 }: {
   readonly embed: Extract<MarkdownMediaEmbed, { readonly kind: "image" }>
 }) {
   const alt = embed.alt ?? embed.caption ?? ""
+  const known = getKnownMediaDimensions(embed.src)
+  const aspectRatio = aspectRatioOf(
+    embed.width ?? known?.width,
+    embed.height ?? known?.height,
+  )
   const image = (
-    <img {...stylex.props(s0.image)} src={embed.src} alt={alt} loading="lazy" />
+    <FramedEmbedImage
+      src={embed.src}
+      alt={alt}
+      width={embed.width}
+      height={embed.height}
+    />
   )
   return (
     <figure {...stylex.props(s0.figure)} data-outer-markdown-embed="image">
-      <div {...stylex.props(s0.mediaStage)}>
+      <div {...stylex.props(s0.mediaStage, s0.mediaStageFramed(aspectRatio))}>
         {embed.onOpen === undefined ? (
           image
         ) : (
@@ -156,21 +251,37 @@ export function InlineVideoEmbed({
 }: {
   readonly embed: Extract<MarkdownMediaEmbed, { readonly kind: "video" }>
 }) {
+  const [preloadMetadata, setPreloadMetadata] = useState(false)
+  const bindVideo = useCallback(
+    (element: HTMLVideoElement | null) => {
+      if (element === null || preloadMetadata) return undefined
+      return observeIntersection(
+        element,
+        (entry) => {
+          if (entry.isIntersecting) setPreloadMetadata(true)
+        },
+        { rootMargin: EMBED_PRELOAD_MARGIN },
+      )
+    },
+    [preloadMetadata],
+  )
   const caption = embed.caption?.trim()
+  const aspectRatio = aspectRatioOf(embed.width, embed.height)
   const duration =
     embed.durationSeconds === undefined
       ? undefined
       : formatDuration(embed.durationSeconds)
   return (
     <figure {...stylex.props(s0.figure)} data-outer-markdown-embed="video">
-      <div {...stylex.props(s0.mediaStage)}>
+      <div {...stylex.props(s0.mediaStage, s0.mediaStageFramed(aspectRatio))}>
         <video
+          ref={bindVideo}
           {...stylex.props(s0.video)}
           src={embed.src}
           poster={embed.poster}
           controls
           playsInline
-          preload="metadata"
+          preload={preloadMetadata ? "metadata" : "none"}
           aria-label={caption || embed.name || "Video"}
         />
         {embed.onOpen === undefined ? null : (
@@ -305,7 +416,15 @@ export function InlineLinkEmbed({
             {...stylex.props(s0.linkImage)}
             src={embed.image}
             alt=""
-            loading="lazy"
+            decoding="async"
+            onLoad={(event) => {
+              const element = event.currentTarget
+              rememberDecodedMediaImage(
+                embed.image!,
+                element.naturalWidth || undefined,
+                element.naturalHeight || undefined,
+              )
+            }}
           />
         </div>
       )}
@@ -602,17 +721,27 @@ export function CompareEmbed({
                 { side: after, isAfter: true },
               ] as const
             ).map(({ side, isAfter }, index) => {
+              const known = getKnownMediaDimensions(side.src)
+              const aspectRatio = aspectRatioOf(
+                side.width ?? known?.width,
+                side.height ?? known?.height,
+              )
               const img = (
-                <img
-                  {...stylex.props(s0.image)}
+                <FramedEmbedImage
                   src={side.src}
                   alt={side.alt}
-                  loading="lazy"
+                  width={side.width}
+                  height={side.height}
                 />
               )
               return (
                 <figure key={index} {...stylex.props(s0.comparePane)}>
-                  <div {...stylex.props(s0.mediaStage)}>
+                  <div
+                    {...stylex.props(
+                      s0.mediaStage,
+                      s0.mediaStageFramed(aspectRatio),
+                    )}
+                  >
                     {side.onOpen === undefined ? (
                       img
                     ) : (
@@ -660,7 +789,15 @@ export function CompareEmbed({
         <div {...stylex.props(s0.compareStageWrap)}>
           <div
             ref={stageRef}
-            {...stylex.props(s0.sliderStage)}
+            {...stylex.props(
+              s0.sliderStage,
+              s0.mediaStageFramed(
+                aspectRatioOf(
+                  after.width ?? before.width,
+                  after.height ?? before.height,
+                ),
+              ),
+            )}
             onPointerDown={onPointerDown}
             onPointerMove={onPointerMove}
             onPointerUp={onPointerUp}
@@ -670,6 +807,7 @@ export function CompareEmbed({
               {...stylex.props(s0.sliderImage)}
               src={after.src}
               alt={after.alt}
+              decoding="async"
               draggable={false}
             />
             <div
@@ -680,6 +818,7 @@ export function CompareEmbed({
                 {...stylex.props(s0.sliderImage)}
                 src={before.src}
                 alt={before.alt}
+                decoding="async"
                 draggable={false}
               />
             </div>

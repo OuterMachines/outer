@@ -1,3 +1,10 @@
+import {
+  HANDLE_META,
+  HandleDeclarationSchema,
+  HandleMetaSchema,
+  type HandleDeclaration,
+  type HandleMeta,
+} from "@outer/gate/contracts/handles"
 import { Schema } from "effect"
 
 const Text = Schema.NonEmptyString
@@ -337,29 +344,10 @@ export const PluginCommandListSchema = Schema.Struct({
     "The commands the plugins a person has on in a Space add to the outer command, each once, with its description: the outer command reads them before it opens a plugin command's socket, and refuses a word none of them names.",
 })
 
-export const PLACE_HANDLE_META = "outer/handle"
+export const PLACE_HANDLE_META = HANDLE_META
 
-export const PlaceHandleMetaSchema = Schema.Struct({
-  id: Text,
-  mode: Schema.optional(
-    Text.annotate({
-      description:
-        "A word the server chooses for how the thing was made, which the Gateway records with the id and says beside it when the place cannot be asked.",
-    }),
-  ),
-}).annotate({
-  identifier: "PlaceHandleMeta",
-  description:
-    "What a place server puts in a tool result's _meta under outer/handle when the call made something later calls address by an id, such as a terminal: the Gateway remembers which place and computer holds that id for the Task, and its mode, so a later call that names it by that id alone goes there.",
-})
-export type PlaceHandleMeta = Schema.Schema.Type<typeof PlaceHandleMetaSchema>
+export const PlaceHandleMetaSchema = HandleMetaSchema
+export type PlaceHandleMeta = HandleMeta
 
-export const PlaceHandlesSchema = Schema.Struct({
-  argument: Text,
-  list: Schema.optional(Text),
-}).annotate({
-  identifier: "PlaceHandles",
-  description:
-    "A place server's declaration that its calls address things by an id it handed out: a call whose argument named argument holds an id the Gateway recorded goes to the place and computer that hold it, and is refused, naming that place, when it names another; the tool named list, called without a place, runs in every place that holds one of the Task's ids and in the Task's place in use, and its answers are joined under each place's name.",
-})
-export type PlaceHandles = Schema.Schema.Type<typeof PlaceHandlesSchema>
+export const PlaceHandlesSchema = HandleDeclarationSchema
+export type PlaceHandles = HandleDeclaration

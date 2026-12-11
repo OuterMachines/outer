@@ -1,6 +1,9 @@
 import { recordPluginInstall } from "#outer/plugins/plugin-install-list"
 import { boundPluginStore } from "#outer/plugins/loaded-plugins-service"
-import { managedLocalFolderDenial } from "@outer/gate/contracts/managed-policy"
+import {
+  managedLocalFolderDenial,
+  managedPluginDenial,
+} from "@outer/gate/contracts/managed-policy"
 import { readSourcePluginManifest } from "@outer/authoring/source-plugin"
 import { personRef } from "@outer/gate/contracts/context-identity"
 import type {
@@ -17,7 +20,10 @@ import {
   changeSpacePins,
   readPluginFolder,
 } from "#outer/plugins/plugin-folders"
-import { productPluginRole } from "#outer/plugins/product-plugin-role"
+import {
+  managedPluginFacts,
+  productPluginRole,
+} from "#outer/plugins/product-plugin-role"
 import { ProductPluginLifecycleService } from "#outer/plugins/product-plugins"
 import { ProductDistributionService } from "#outer/distribution/product-distribution"
 import { PluginArtifactManifestSchema } from "#outer/plugins/artifact-schemas"
@@ -289,6 +295,17 @@ export function localPluginFolderCommand(
       })
       return yield* localPluginFoldersSnapshot(personId)
     }
+    const { policy } =
+      yield* (yield* SpaceRulesStore).managedPolicies.forSpaceOwner(
+        personRef(personId),
+      )
+    const folderDenied =
+      policy === null ? undefined : managedLocalFolderDenial(policy)
+    if (folderDenied !== undefined)
+      return yield* new PluginFolderError({
+        code: "managed_policy",
+        message: folderDenied,
+      })
     const available = yield* scanFolder(folderPath)
     if (!available.some((entry) => entry.entry === command.entry))
       return yield* Effect.fail(
@@ -331,6 +348,21 @@ export function localPluginFolderCommand(
       ...(yield* rules.current(target.id)).file.plugins.map((pin) => pin.id),
     ])
     const distribution = yield* ProductDistributionService
+    const listed = distribution.plugins.find(
+      (plugin) => plugin.pluginJson.id === artifact.manifest.id,
+    )
+    const pluginDenied =
+      policy === null
+        ? undefined
+        : managedPluginDenial(
+            policy,
+            managedPluginFacts(artifact.manifest.id, listed),
+          )
+    if (pluginDenied !== undefined)
+      return yield* new PluginFolderError({
+        code: "managed_policy",
+        message: pluginDenied,
+      })
     const lifecycle = yield* ProductPluginLifecycleService
     for (const dependency of artifact.manifest.requiresPlugins ?? []) {
       if (pinned.has(dependency)) continue

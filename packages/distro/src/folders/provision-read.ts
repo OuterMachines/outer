@@ -20,6 +20,8 @@ export function requireFolderProvisionRead(input: {
       input.folderAuthority.taskId !== input.taskId ||
       input.folderAuthority.attemptId !== input.attemptId ||
       input.folders.length === 0 ||
+      new Set(input.folders.map((folder) => folder.folderId)).size !==
+        input.folders.length ||
       committed.length === 0 ||
       (input.completeFamily === true &&
         committed.length !== input.folders.length) ||

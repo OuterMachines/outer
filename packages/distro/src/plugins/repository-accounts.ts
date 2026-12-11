@@ -139,6 +139,23 @@ function spaceAccountPlugins(spaceId: string) {
   })
 }
 
+const PUBLIC_REPOSITORY_HOST =
+  /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/u
+
+function isAllowedRepositoryHost(host: string): boolean {
+  const normalized = host.trim().toLowerCase()
+  if (!PUBLIC_REPOSITORY_HOST.test(normalized)) return false
+  if (
+    normalized === "localhost" ||
+    normalized.endsWith(".localhost") ||
+    normalized.endsWith(".local") ||
+    normalized.endsWith(".internal") ||
+    normalized.endsWith(".outer")
+  )
+    return false
+  return true
+}
+
 export function spaceRepositoryAccounts(input: {
   readonly spaceId: string
   readonly services: Context.Context<AccountTokenServices>
@@ -148,15 +165,19 @@ export function spaceRepositoryAccounts(input: {
       plugins.flatMap(({ plugin, declared, name, resolved }) => {
         const repositories = declared.repositories
         if (repositories === undefined) return []
+        const normalizedHost = repositories.host.trim().toLowerCase()
+        if (!isAllowedRepositoryHost(normalizedHost)) return []
         const account =
-          resolved.reason === null && resolved.account !== null
+          resolved.reason === null &&
+          resolved.account !== null &&
+          resolved.account.pluginId === plugin.pluginId
             ? resolved.account
             : null
         return [
           {
             pluginId: plugin.pluginId,
             name,
-            host: repositories.host.toLowerCase(),
+            host: normalizedHost,
             username: repositories.username,
             accountId: account?.accountId ?? null,
             reason:

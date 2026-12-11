@@ -1,3 +1,5 @@
+import { OuterUsersRepository } from "#outer/users/repository"
+import { OuterComputerPairingRepository } from "#outer/computers/pairing-repository"
 import { RUNTIME_EVENT_PAYLOAD_SCHEMAS } from "@outer/gate/contracts/runtime-event-payloads"
 import { standingSpaceIdOf } from "#outer/spaces/designations"
 import {
@@ -173,10 +175,13 @@ function serveRuntimeSocket(input: {
       authBinding.auth.authPrincipal === "runtime"
         ? authBinding.auth.tokenId
         : null
+    const usersRepo = yield* OuterUsersRepository
     const leaseIsCurrent = () =>
       leaseTokenId === null
         ? Effect.succeed(true)
-        : runtimeTokenLeaseIsCurrent(leaseTokenId)
+        : runtimeTokenLeaseIsCurrent(leaseTokenId).pipe(
+            Effect.provideService(OuterUsersRepository, usersRepo),
+          )
     if (!(yield* leaseIsCurrent())) {
       return HttpServerResponse.empty({ status: 401 })
     }
@@ -197,7 +202,9 @@ function serveRuntimeSocket(input: {
     const uploads = yield* PairedUploadService
     const eventBus = yield* GatewayEventBus
     const isHostRuntimeSocket =
-      !authBinding.auth.fleetSession && runtimeSocketClientKind === "runtime"
+      authBinding.transportMode === "direct" &&
+      !authBinding.auth.fleetSession &&
+      runtimeSocketClientKind === "runtime"
     if (isHostRuntimeSocket && currentRuntime.runtimeInstanceId) {
       yield* userRuntime
         .reportReady({
@@ -212,8 +219,32 @@ function serveRuntimeSocket(input: {
       currentRuntime.runtimeInstanceId,
     )
     const rebinding = yield* Semaphore.make(1)
+    const pairingRepo = yield* Effect.serviceOption(
+      OuterComputerPairingRepository,
+    )
     const requireCurrentSocketAuth = () =>
       Effect.gen(function* () {
+        if (!(yield* leaseIsCurrent())) {
+          return yield* Effect.fail(
+            new Error("The sign-in this socket was leased under was revoked"),
+          )
+        }
+        if (
+          authBinding.auth.authPrincipal === "computer_token" &&
+          authBinding.auth.computerPairId &&
+          Option.isSome(pairingRepo)
+        ) {
+          const pair = yield* pairingRepo.value
+            .getPairedComputerByPairId(authBinding.auth.computerPairId)
+            .pipe(Effect.orElseSucceed(() => null))
+          if (pair === null || pair.status !== "active") {
+            return yield* Effect.fail(
+              new Error(
+                "The paired computer for this socket is no longer active",
+              ),
+            )
+          }
+        }
         const current: GatewayAuthContext = authBinding.auth.fleetSession
           ? yield* currentFleetRuntimeSocketAuth(authBinding.auth)
           : authBinding.auth
@@ -632,13 +663,36 @@ function serveRuntimeSocket(input: {
         personId: authBinding.auth.personId,
       },
       onOpen(connection) {
-        Effect.runFork(Ref.set(connectionRef, connection))
+        Effect.runSync(Ref.set(connectionRef, connection))
         connection.sendJson(
           serverConnected(
             `${runtimeSocketConnectionId}:server-connected`,
             currentRuntime.runtimeInstanceId,
           ),
         )
+        if (leaseTokenId !== null) {
+          Effect.runFork(
+            leaseIsCurrent().pipe(
+              Effect.tap((current) =>
+                current || connection.closed
+                  ? Effect.void
+                  : Effect.sync(() =>
+                      connection.revoke(
+                        1008,
+                        "authentication_revoked",
+                        jsonRpcNotification("goaway", {
+                          code: "authentication_revoked",
+                          message:
+                            "The sign-in this socket was leased under was revoked",
+                        }),
+                      ),
+                    ),
+              ),
+              Effect.provideContext(disconnectContext),
+              Effect.ignore,
+            ),
+          )
+        }
       },
       handle,
       onClose() {

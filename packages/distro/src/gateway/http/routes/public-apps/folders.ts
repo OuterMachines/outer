@@ -62,7 +62,22 @@ function appFolderRoute(
           Effect.gen(function* () {
             if (!entry.folderId) return []
             const preparation = entry.preparation
-            if (preparation !== undefined && preparation.state !== "cancelled")
+            if (
+              preparation !== undefined &&
+              preparation.state !== "cancelled"
+            ) {
+              const allTargets = entry.attachTo ?? []
+              const visibleSpaceIds = auth.appEverySpace
+                ? allTargets
+                : allTargets.filter((spaceId) =>
+                    auth.appSpaceIds?.includes(spaceId),
+                  )
+              if (
+                !auth.appEverySpace &&
+                allTargets.length > 0 &&
+                visibleSpaceIds.length === 0
+              )
+                return []
               return [
                 {
                   folderId: entry.folderId,
@@ -72,9 +87,7 @@ function appFolderRoute(
                   family: entry.family,
                   owned: entry.owned ?? false,
                   generation: 0,
-                  spaceIds: (entry.attachTo ?? []).filter((spaceId) =>
-                    auth.appSpaceIds?.includes(spaceId),
-                  ),
+                  spaceIds: visibleSpaceIds,
                   preparation:
                     preparation.message === undefined
                       ? { state: preparation.state }
@@ -84,9 +97,24 @@ function appFolderRoute(
                         },
                 },
               ]
+            }
             const folder = yield* folders.get(actor, entry.folderId)
             if (folder.status !== "active") return []
             const sharing = yield* folders.sharing(actor, entry.folderId)
+            const allSpaceIds = sharing.attachments.map(
+              (attachment) => attachment.spaceId,
+            )
+            const visibleSpaceIds = auth.appEverySpace
+              ? allSpaceIds
+              : allSpaceIds.filter((spaceId) =>
+                  auth.appSpaceIds?.includes(spaceId),
+                )
+            if (
+              !auth.appEverySpace &&
+              allSpaceIds.length > 0 &&
+              visibleSpaceIds.length === 0
+            )
+              return []
             const appEntry: Types.Mutable<typeof AppFolderEntrySchema.Encoded> =
               {
                 folderId: entry.folderId,
@@ -96,9 +124,7 @@ function appFolderRoute(
                 family: entry.family,
                 owned: entry.owned ?? false,
                 generation: folder.generation,
-                spaceIds: sharing.attachments
-                  .map((attachment) => attachment.spaceId)
-                  .filter((spaceId) => auth.appSpaceIds?.includes(spaceId)),
+                spaceIds: visibleSpaceIds,
               }
             if (folder.authority !== undefined)
               appEntry.authority = folder.authority
@@ -216,6 +242,24 @@ function appFolderRoute(
         entry.folderId === command.input.folderId &&
         entry.preparation !== undefined,
     )
+    if (!auth.appEverySpace) {
+      const targetSpaces =
+        preparing !== undefined
+          ? (preparing.attachTo ?? [])
+          : (yield* folders.sharing(
+              actor,
+              command.input.folderId,
+            )).attachments.map((attachment) => attachment.spaceId)
+      const allApproved =
+        targetSpaces.length > 0 &&
+        targetSpaces.every((spaceId) => auth.appSpaceIds?.includes(spaceId))
+      if (!allApproved)
+        return forbidden(
+          request,
+          options,
+          "Removing a Folder requires access to every Space it belongs to.",
+        )
+    }
     if (preparing?.preparation !== undefined) {
       const changed = yield* accountSettingsChange({
         personId: auth.personId,

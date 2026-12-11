@@ -1770,6 +1770,29 @@ function makeRuntime(input: {
 
     const baseContentsChecked = new Set<string>()
     const baseContentsMissing = new Set<string>()
+    const clearBaseContentsCache = (
+      key?: FolderBaseKey,
+      versionId?: string,
+    ) => {
+      if (key === undefined) {
+        baseContentsChecked.clear()
+        baseContentsMissing.clear()
+        return
+      }
+      const prefix =
+        versionId === undefined
+          ? `${folderBaseDeclared(key)}\u0000`
+          : `${folderBaseDeclared(key)}\u0000${versionId}`
+      for (const mark of baseContentsChecked) {
+        if (versionId === undefined ? mark.startsWith(prefix) : mark === prefix)
+          baseContentsChecked.delete(mark)
+      }
+      for (const mark of baseContentsMissing) {
+        if (versionId === undefined ? mark.startsWith(prefix) : mark === prefix)
+          baseContentsMissing.delete(mark)
+      }
+    }
+    contentScope.onReclaimed(() => clearBaseContentsCache())
 
     const baseContentsHere = (
       key: FolderBaseKey,
@@ -1899,6 +1922,7 @@ function makeRuntime(input: {
         Effect.gen(function* () {
           const key = execBaseKey(gone)
           yield* removeFolderBase(key, gone.versionId)
+          clearBaseContentsCache(key, gone.versionId)
           yield* Effect.logInfo(
             "A Folder's prewarmed build kept on its place's computer is no longer there, so this computer forgot it and the Task's copy was sent without it; the next prewarm keeps a new one.",
             {
@@ -1912,10 +1936,12 @@ function makeRuntime(input: {
           Effect.provideService(FileSystem, fileSystem),
           Effect.provideService(Path, path),
           Effect.catchCause((cause) =>
-            Effect.logWarning(
-              "A Folder's prewarmed build that its place's computer no longer keeps could not be forgotten here.",
-              { folderId: gone.folderId, cause: Cause.pretty(cause) },
-            ),
+            Cause.hasInterruptsOnly(cause)
+              ? Effect.interrupt
+              : Effect.logWarning(
+                  "A Folder's prewarmed build that its place's computer no longer keeps could not be forgotten here.",
+                  { folderId: gone.folderId, cause: Cause.pretty(cause) },
+                ),
           ),
         )
 
@@ -2038,10 +2064,12 @@ function makeRuntime(input: {
         Effect.provideService(FileSystem, fileSystem),
         Effect.provideService(Path, path),
         Effect.catchCause((cause) =>
-          Effect.logWarning(
-            "A failed prewarm run's next start on a new disk could not be recorded.",
-            { taskId: failed.taskId, cause: Cause.pretty(cause) },
-          ),
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.interrupt
+            : Effect.logWarning(
+                "A failed prewarm run's next start on a new disk could not be recorded.",
+                { taskId: failed.taskId, cause: Cause.pretty(cause) },
+              ),
         ),
       )
 
@@ -2097,6 +2125,7 @@ function makeRuntime(input: {
               !asked.declared.has(folderBaseDeclared(key))
             ) {
               yield* removeFolderBases(key)
+              clearBaseContentsCache(key)
               yield* heldContent.releaseFor(baseHolder(key))
               yield* heldContent.releaseFor(spareHolder(key))
               yield* Effect.logInfo(
@@ -2145,10 +2174,12 @@ function makeRuntime(input: {
             }),
           ),
           Effect.catchCause((cause) =>
-            Effect.logInfo(
-              "The read view of a Folder's new head was not built yet; the next Task's start builds it.",
-              { folderId: change.folderId, cause: Cause.pretty(cause) },
-            ),
+            Cause.hasInterruptsOnly(cause)
+              ? Effect.interrupt
+              : Effect.logInfo(
+                  "The read view of a Folder's new head was not built yet; the next Task's start builds it.",
+                  { folderId: change.folderId, cause: Cause.pretty(cause) },
+                ),
           ),
           Effect.forkIn(background),
         ),

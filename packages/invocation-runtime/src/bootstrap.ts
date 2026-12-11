@@ -1,4 +1,4 @@
-import { Effect } from "effect"
+import { Cause, Effect } from "effect"
 import { makeRuntime } from "#runner-effect-runtime"
 import { RunnerTransportService } from "#runner-channel"
 import { RunnerTransportLayer } from "#runner-services/transport"
@@ -18,9 +18,11 @@ export const main = () =>
       (runtime) =>
         Effect.promise(() => runtime.dispose()).pipe(
           Effect.catchCause((cause) =>
-            Effect.logWarning("The runner's runtime did not dispose.", {
-              cause,
-            }),
+            Cause.hasInterruptsOnly(cause)
+              ? Effect.interrupt
+              : Effect.logWarning("The runner's runtime did not dispose.", {
+                  cause,
+                }),
           ),
         ),
     ),

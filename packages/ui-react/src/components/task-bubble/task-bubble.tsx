@@ -130,7 +130,7 @@ function OutlinedTaskStatusMark({
         />
       </OutlineStatusMark>
     )
-  if (status === "expired")
+  if (status === "expired" || status === "waiting")
     return (
       <OutlineStatusMark size={size} tone="muted" arrived={arrived}>
         <path
@@ -221,6 +221,7 @@ const taskStatusSettled = (status: TaskBubbleStatus) =>
 const taskGroupStatus = (statuses: ReadonlyArray<TaskBubbleStatus>) =>
   statuses.find((status) => status === "failed") ??
   statuses.find(taskStatusWorking) ??
+  statuses.find((status) => status === "waiting") ??
   statuses.find((status) => !taskStatusSettled(status)) ??
   statuses.find(taskStatusDone) ??
   statuses[0] ??
@@ -267,7 +268,7 @@ function TaskStatusMark({
 }) {
   const arrived = useArrivedFromWork(status)
   if (taskStatusWorking(status)) return <WorkingSpinner size={size} />
-  if (outlined)
+  if (outlined || status === "waiting")
     return (
       <OutlinedTaskStatusMark status={status} size={size} arrived={arrived} />
     )

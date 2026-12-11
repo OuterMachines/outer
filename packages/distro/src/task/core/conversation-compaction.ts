@@ -2,7 +2,15 @@ import type { TaskView } from "@outer/gate/contracts/task"
 import { SqliteGatewayDatabase } from "@outer/gate-adapters/sqlite"
 import { and, eq, isNotNull, isNull } from "drizzle-orm"
 import { taskRows } from "#outer/execution-core/task-row-schema"
-import { Clock, Duration, Effect, FiberMap, Option, Stream } from "effect"
+import {
+  Cause,
+  Clock,
+  Duration,
+  Effect,
+  FiberMap,
+  Option,
+  Stream,
+} from "effect"
 import { hasUnreadInputs, liveAttemptOf } from "#outer/execution-core/rows"
 import {
   cacheFacts,
@@ -170,10 +178,12 @@ export const startConversationCompaction = Effect.gen(function* () {
       }
     }).pipe(
       Effect.catchCause((cause) =>
-        Effect.logWarning(
-          "Whether a long conversation should be compacted between turns could not be read; it is looked at again after its next turn.",
-          { taskId, cause },
-        ),
+        Cause.hasInterruptsOnly(cause)
+          ? Effect.interrupt
+          : Effect.logWarning(
+              "Whether a long conversation should be compacted between turns could not be read; it is looked at again after its next turn.",
+              { taskId, cause },
+            ),
       ),
     )
 
@@ -187,10 +197,12 @@ export const startConversationCompaction = Effect.gen(function* () {
       ),
     ),
     Effect.catchCause((cause) =>
-      Effect.logWarning(
-        "The open standing conversations could not be read at start, so each is looked at again after its next turn.",
-        { cause },
-      ),
+      Cause.hasInterruptsOnly(cause)
+        ? Effect.interrupt
+        : Effect.logWarning(
+            "The open standing conversations could not be read at start, so each is looked at again after its next turn.",
+            { cause },
+          ),
     ),
     Effect.forkScoped,
   )

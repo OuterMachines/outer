@@ -167,6 +167,7 @@ const DEFAULT_RATE_LIMIT_POLICIES = {
   "auth-login": { windowMs: 60_000, maxRequests: 10 },
   "auth-management": { windowMs: 60_000, maxRequests: 30 },
   "computer-addresses": { windowMs: 60_000, maxRequests: 30 },
+  "computer-pair-status": { windowMs: 60_000, maxRequests: 60 },
   "local-bootstrap": { windowMs: 60_000, maxRequests: 60 },
   "pair-handover": { windowMs: 60_000, maxRequests: 30 },
   "runtime-lease": { windowMs: 60_000, maxRequests: 60 },
@@ -176,6 +177,7 @@ const DEFAULT_RATE_LIMIT_POLICIES = {
   "shared-space-invite": { windowMs: 60_000, maxRequests: 10 },
   "shared-space-session": { windowMs: 60_000, maxRequests: 120 },
   shutdown: { windowMs: 60_000, maxRequests: 10 },
+  "webhook-ingress": { windowMs: 60_000, maxRequests: 240 },
 } satisfies Record<GatewayRateLimitBucket, RateLimitPolicy>
 
 function envKeyForBucket(
@@ -218,30 +220,15 @@ function redactedGatewayLogPath(path: string): string {
   return `/gateway/v1/webhooks/${match[1] ?? "[endpoint]"}/[secret]`
 }
 
+const SLOW_GATEWAY_REQUEST_MS = 1_000
+
 function shouldLogGatewayRequestAtDebug(input: {
-  readonly method: string
-  readonly path: string
   readonly statusCode: number
+  readonly durationMs: number
 }): boolean {
   if (input.statusCode >= 400) return false
-  if (input.method === "OPTIONS") return true
-  if (
-    input.path.startsWith("/gateway/v1/internal/") &&
-    input.path.endsWith("/status")
-  ) {
-    return true
-  }
-  if (input.method !== "GET") return false
-  if (
-    input.path === "/gateway/health" ||
-    input.path === "/gateway/ready" ||
-    input.path === "/runtime/ready" ||
-    input.path === "/gateway/v1/apps/runtime/ready" ||
-    input.path === "/gateway/v1/internal/users/me/runtime/ready"
-  ) {
-    return true
-  }
-  return false
+  if (input.durationMs >= SLOW_GATEWAY_REQUEST_MS) return false
+  return true
 }
 
 function logGatewayRequest(input: {
@@ -286,6 +273,7 @@ function isSourceGuardedUnauthenticatedRoute(input: {
   readonly method: string
   readonly pathname: string
 }): boolean {
+  if (isLocalTokenRoutePath(input.pathname)) return true
   const method = input.method.toUpperCase()
   return (
     (method === "GET" && input.pathname === "/__outer/web/bootstrap") ||
@@ -338,6 +326,7 @@ function failureAnswer(
   requestId: string,
 ) {
   return (cause: Cause.Cause<unknown>) => {
+    if (Cause.hasInterruptsOnly(cause)) return Effect.interrupt
     const url = requestUrl(request)
     const {
       failureSchemaIssues,

@@ -122,10 +122,25 @@ export const SpaceThreadAttachmentSchema = Schema.Struct({
       durationSeconds: Schema.optional(
         Schema.Number.check(Schema.isGreaterThanOrEqualTo(0)),
       ),
+      width: Schema.optional(
+        Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
+      ),
+      height: Schema.optional(
+        Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
+      ),
     }),
   ),
   preview: Schema.optional(
-    Schema.Struct({ src: NonEmptyString, alt: Schema.String }),
+    Schema.Struct({
+      src: NonEmptyString,
+      alt: Schema.String,
+      width: Schema.optional(
+        Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
+      ),
+      height: Schema.optional(
+        Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
+      ),
+    }),
   ),
   diffSummary: Schema.optional(
     Schema.Struct({

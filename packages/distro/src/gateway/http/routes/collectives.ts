@@ -27,6 +27,7 @@ import {
   type GatewayRouteResult,
   routeParameter,
 } from "#outer/gateway/http/routes/context"
+import { isPersonPrincipal } from "#outer/gateway/http/routes/authorization"
 import { OuterUsersRepository } from "#outer/users/repository"
 
 const COLLECTIVE_CONTEXT_ID = /^col_[a-z2-7]{52}$/u
@@ -227,7 +228,9 @@ export const collectivesOperations = {
             computerId: routeParameter(input, "computerId"),
             enrolled: command.enrolled,
             mayActForThisComputer:
-              login?.role === "admin" && login.status === "active",
+              isPersonPrincipal(input.auth) &&
+              login?.role === "admin" &&
+              login.status === "active",
             commandId: command.commandId,
           }),
         )

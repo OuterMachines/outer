@@ -76,7 +76,8 @@ export function registerRuntimePackOperationBroker(
       handle: (input) =>
         input.operation === "execute" ||
         input.operation === "openSession" ||
-        input.operation === "writeSession"
+        input.operation === "writeSession" ||
+        input.operation === "locate"
           ? validateLaunch.pipe(Effect.andThen(broker.handle(input)))
           : broker.handle(input),
       closeAll: broker.closeAll.pipe(Effect.tap(() => registration.unregister)),

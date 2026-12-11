@@ -518,6 +518,9 @@ export function serveAppSocket(input: {
               ["channels.register"],
               request.method,
             )
+            if (connection.closed) {
+              return yield* Effect.fail(new Error("App socket closed"))
+            }
             const registration = yield* commands.execute({
               action: "channels.register",
               payload: {
@@ -549,6 +552,14 @@ export function serveAppSocket(input: {
                   })
                 }),
             )
+            if (connection.closed) {
+              yield* unregisterChannelEffect({
+                commands,
+                auth: appAuth,
+                channelId: request.params.channelId,
+              }).pipe(Effect.provide(commandContext), Effect.ignore)
+              return yield* Effect.fail(new Error("App socket closed"))
+            }
             registeredChannelIds.add(request.params.channelId)
             yield* receivers.register({
               personId: appConnection.personId,
@@ -623,6 +634,9 @@ export function serveAppSocket(input: {
               ["tools.provide"],
               request.method,
             )
+            if (connection.closed) {
+              return yield* Effect.fail(new Error("App socket closed"))
+            }
             const provider = yield* toolProviders.registerProvider(
               {
                 personId: appConnection.personId,
@@ -659,6 +673,16 @@ export function serveAppSocket(input: {
               },
               request.params,
             )
+            if (connection.closed) {
+              yield* toolProviders
+                .unregisterConnection({
+                  personId: appConnection.personId,
+                  connectionId: appConnection.id,
+                  socketInstanceId,
+                })
+                .pipe(Effect.ignore)
+              return yield* Effect.fail(new Error("App socket closed"))
+            }
             return {
               callableAdmission: provider.callableAdmission,
               providerId: provider.providerId,
@@ -836,27 +860,28 @@ export function serveAppSocket(input: {
       handle: answer,
       onClose(ending) {
         const channelIds = [...registeredChannelIds]
-        for (const channelId of registeredChannelIds) {
-          Effect.runFork(
-            unregisterChannelEffect({
-              commands,
-              auth: appAuth,
-              channelId,
-            }).pipe(Effect.provide(commandContext)),
-          )
-        }
         registeredChannelIds.clear()
-        Effect.runFork(receivers.disconnect(socketInstanceId))
-        Effect.runFork(
-          toolProviders.unregisterConnection({
-            personId: appConnection.personId,
-            connectionId: appConnection.id,
-            socketInstanceId,
-          }),
-        )
         return Effect.gen(function* () {
+          yield* Effect.forEach(
+            channelIds,
+            (channelId) =>
+              unregisterChannelEffect({
+                commands,
+                auth: appAuth,
+                channelId,
+              }).pipe(Effect.provide(commandContext), Effect.ignore),
+            { discard: true },
+          )
+          yield* receivers.disconnect(socketInstanceId).pipe(Effect.ignore)
+          yield* toolProviders
+            .unregisterConnection({
+              personId: appConnection.personId,
+              connectionId: appConnection.id,
+              socketInstanceId,
+            })
+            .pipe(Effect.ignore)
           const closedAt = yield* Clock.currentTimeMillis
-          yield* Effect.logInfo("An app's connection to Outer closed.", {
+          const fields = {
             code: "app_socket_closed",
             appId: appConnection.appId,
             connectionId: appConnection.id,
@@ -865,7 +890,22 @@ export function serveAppSocket(input: {
             closeCode: ending.code,
             closeReason: ending.reason,
             openMs: closedAt - openedAt,
-          })
+          }
+          if (
+            ending.closedBy === "client" &&
+            channelIds.length === 0 &&
+            (ending.code === null ||
+              ending.code === 1000 ||
+              ending.code === 1001 ||
+              ending.code === 1005)
+          ) {
+            yield* Effect.logDebug(
+              "An app's connection to Outer closed.",
+              fields,
+            )
+            return
+          }
+          yield* Effect.logInfo("An app's connection to Outer closed.", fields)
         })
       },
     }).pipe(Effect.provideService(GatewayRequestAuth, appAuth))

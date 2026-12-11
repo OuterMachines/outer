@@ -1,4 +1,12 @@
-import { Clock, Deferred, Duration, Effect, Option, type Scope } from "effect"
+import {
+  Cause,
+  Clock,
+  Deferred,
+  Duration,
+  Effect,
+  Option,
+  type Scope,
+} from "effect"
 import { FileSystem } from "effect/FileSystem"
 import { Path } from "effect/Path"
 import {
@@ -323,14 +331,20 @@ function collectionPass(input: VersionTreeCollection) {
       (aside) =>
         removeSealedTreeAtLowPriority(aside).pipe(
           Effect.catchCause((cause) =>
-            Effect.logWarning(
-              "A version of a folder taken off disk could not be deleted from the staging folder.",
-              { aside, cause },
-            ),
+            Cause.hasInterruptsOnly(cause)
+              ? Effect.interrupt
+              : Effect.logWarning(
+                  "A version of a folder taken off disk could not be deleted from the staging folder.",
+                  { aside, cause },
+                ),
+          ),
+          Effect.tap(() =>
+            Effect.sync(() => {
+              left.delete(aside)
+            }),
           ),
           Effect.ensuring(
             Effect.sync(() => {
-              left.delete(aside)
               keeping.removing.delete(aside)
             }),
           ),
@@ -382,10 +396,12 @@ export function collectVersionTrees(
       }
     }).pipe(
       Effect.catchCause((cause) =>
-        Effect.logWarning(
-          "Old versions of a folder kept on disk were not removed; the next version tries again.",
-          { directory: input.directory, cause },
-        ),
+        Cause.hasInterruptsOnly(cause)
+          ? Effect.interrupt
+          : Effect.logWarning(
+              "Old versions of a folder kept on disk were not removed; the next version tries again.",
+              { directory: input.directory, cause },
+            ),
       ),
       Effect.ensuring(
         Effect.sync(() => input.keeping.collecting.delete(input.directory)),

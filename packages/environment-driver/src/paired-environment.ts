@@ -908,7 +908,8 @@ export function makePairedEnvironment(
             (value.state !== undefined ||
               value.delayMs !== undefined ||
               value.bytesPerSecond !== undefined ||
-              value.freezeAfterBytes !== undefined) &&
+              value.freezeAfterBytes !== undefined ||
+              value.chaos !== undefined) &&
             chosen.some(({ relay }) => relay.option === null)
           )
             return yield* driverError(
@@ -939,6 +940,15 @@ export function makePairedEnvironment(
               ({ relay }) => relay.freezeAfter(freezeAfterBytes),
               { discard: true },
             )
+          const chaos = value.chaos
+          if (chaos !== undefined)
+            yield* Effect.forEach(
+              chosen,
+              ({ relay }) => relay.setChaos(chaos),
+              {
+                discard: true,
+              },
+            )
           const relays = chosen.map(({ gateway: name, relay }) => ({
             gateway: name,
             origin: relay.origin,
@@ -952,6 +962,7 @@ export function makePairedEnvironment(
             refused: relay.refused(),
             hung: relay.hung(),
             unauthorized: relay.unauthorized(),
+            chaos: relay.chaosStats(),
             ...relay.carried(),
           }))
           const answer: LinkAnswer<(typeof relays)[number]> = { relays }
@@ -1035,6 +1046,8 @@ export function makePairedEnvironment(
           type InvariantEvalInput = {
             checks?: (typeof value)["checks"]
             failOnViolation?: boolean
+            knownBugs?: (typeof value)["knownBugs"]
+            masks?: (typeof value)["masks"]
             model: typeof first.shared.model
             nonModelSecrets: typeof first.shared.nonModelSecrets
             gateways: ReadonlyArray<{
@@ -1043,6 +1056,8 @@ export function makePairedEnvironment(
               readonly stopped: boolean
               readonly exitCode: number | null
               readonly signalCode: string | null
+              readonly root?: string | undefined
+              readonly recentLogs?: string | undefined
             }>
           }
           const invariantInput: InvariantEvalInput = {
@@ -1056,6 +1071,9 @@ export function makePairedEnvironment(
           if (value.checks !== undefined) invariantInput.checks = value.checks
           if (value.failOnViolation !== undefined)
             invariantInput.failOnViolation = value.failOnViolation
+          if (value.knownBugs !== undefined)
+            invariantInput.knownBugs = value.knownBugs
+          if (value.masks !== undefined) invariantInput.masks = value.masks
           const report = yield* evaluateInvariants(invariantInput)
           return yield* asJson(report)
         }

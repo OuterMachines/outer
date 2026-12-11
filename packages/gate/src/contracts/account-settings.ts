@@ -180,6 +180,17 @@ export type AccountAgentImages = Schema.Schema.Type<
   typeof AccountAgentImagesSchema
 >
 
+export const AccountAgentClassifierSchema = Schema.Struct({
+  service: Schema.optional(Schema.NullOr(Text)),
+  model: Schema.optional(Text),
+}).annotate({
+  description:
+    "The agent's default classifier: the classifier service plugins use for scoring and routing (null for none, absent for the first available) and the classifier model. Individual plugins may override it in their Space settings.",
+})
+export type AccountAgentClassifier = Schema.Schema.Type<
+  typeof AccountAgentClassifierSchema
+>
+
 export const AccountAgentSchema = Schema.Struct({
   name: Text,
   color: Schema.optional(Text),
@@ -204,6 +215,7 @@ export const AccountAgentSchema = Schema.Struct({
   }),
   dictation: Schema.optional(AccountAgentDictationSchema),
   images: Schema.optional(AccountAgentImagesSchema),
+  classifier: Schema.optional(AccountAgentClassifierSchema),
 }).annotate({
   description:
     "An agent the person made: a name, an accent colour, its harnesses with the account each signs in with, the models it offers (all of its harnesses' models when absent), its default harness, model, thinking level and speed, the model and reviewer plugin that answer approvals for the person, its voice model and the voice it speaks in, its dictation and its images. A Space uses one agent, and its executions follow the agent.",

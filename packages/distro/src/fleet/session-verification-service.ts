@@ -94,6 +94,7 @@ import { FleetRosterCrypto } from "#outer/fleet/roster-crypto"
 import { ComputerKeyService } from "#outer/computers/computer-key"
 import { LocalComputerIdentity } from "#outer/computers/local-computer-identity"
 import { canonicalJson } from "#outer/space-lanes/canonical-json"
+import { compareCanonicalText } from "@outer/utils/canonical-json"
 import * as Crypto from "@outer/utils/crypto"
 import * as Base64Url from "effect/encoding/Base64Url"
 
@@ -377,7 +378,7 @@ function serviceError(
 function canonicalSpaces(spaces: ReadonlyArray<TargetShareSpaceRef>) {
   return [
     ...new Map(spaces.map((space) => [space.spaceId, space])).values(),
-  ].sort((left, right) => left.spaceId.localeCompare(right.spaceId))
+  ].sort((left, right) => compareCanonicalText(left.spaceId, right.spaceId))
 }
 
 function rosterIsFresh(roster: SignedFleetRoster, now: string) {
@@ -656,6 +657,16 @@ export const fleetSessionVerificationServiceLayer = Layer.effect(
     const managedCredentialFence = yield* makePermitsInTurn(1)
     const startupAt = new Date().toISOString()
     yield* sessions.disposeOtherBoots({ bootId, disposedAt: startupAt })
+    yield* secrets.listRefs({ prefix: "fleet-managed-workload/" }).pipe(
+      Effect.flatMap((entries) =>
+        Effect.forEach(
+          entries,
+          (entry) => secrets.remove({ ref: entry.ref }).pipe(Effect.ignore),
+          { discard: true },
+        ),
+      ),
+      Effect.ignore,
+    )
 
     const attemptConnection = (
       grant: AttemptApiGrant,
@@ -914,7 +925,11 @@ export const fleetSessionVerificationServiceLayer = Layer.effect(
           }
           const apiGrant = signed.payload.credential.payload.apiGrant
           const connection = apiGrant
-            ? yield* attemptConnection(apiGrant, input.now)
+            ? yield* attemptConnection(apiGrant, input.now).pipe(
+                Effect.catchTag("AttemptApiAuthorityError", () =>
+                  Effect.succeed(null),
+                ),
+              )
             : yield* apps.getConnectionForGateway(
                 signed.payload.appConnectionId,
               )
@@ -1164,7 +1179,11 @@ export const fleetSessionVerificationServiceLayer = Layer.effect(
         if (apiGrant && input.transportClass !== "http")
           return refusal("scope_denied")
         const connection = apiGrant
-          ? yield* attemptConnection(apiGrant, input.now)
+          ? yield* attemptConnection(apiGrant, input.now).pipe(
+              Effect.catchTag("AttemptApiAuthorityError", () =>
+                Effect.succeed(null),
+              ),
+            )
           : yield* apps.getConnectionForGateway(payload.appConnectionId)
         if (
           !connection ||
@@ -1293,6 +1312,11 @@ export const fleetSessionVerificationServiceLayer = Layer.effect(
                     "An Attempt cannot replace its admitted API grant.",
                   ),
                 )
+              const refs =
+                managedCredentialRefs.get(previous.payload.appConnectionId) ??
+                new Set<string>()
+              refs.add(secretRef)
+              managedCredentialRefs.set(previous.payload.appConnectionId, refs)
               return { credential: previous, secretRef }
             }
             if (
@@ -1516,8 +1540,11 @@ export const fleetSessionVerificationServiceLayer = Layer.effect(
                 FLEET_COMPUTER_LOCAL_SESSION_MAXIMUM_LIFETIME_MS,
             ),
           ).toISOString()
+          if (expiresAt <= input.now) return refusal("expired", true)
           return yield* withSqliteTransaction(
             Effect.gen(function* () {
+              if (yield* connectionRevokedHere(grant.payload.appConnectionId))
+                return yield* Effect.fail(refusal("revoked"))
               const currentRoster = yield* rosters.get(grant.payload.context)
               if (
                 !currentRoster ||
@@ -1639,6 +1666,19 @@ export const fleetSessionVerificationServiceLayer = Layer.effect(
           if (authorization.kind === "refused") return authorization
           const credential = authorization.credential
           const payload = credential.payload
+          const expiresAt = new Date(
+            Math.min(
+              Date.parse(payload.expiresAt),
+              Date.parse(input.now) +
+                MANAGED_WORKLOAD_SESSION_MAXIMUM_LIFETIME_MS,
+            ),
+          ).toISOString()
+          if (expiresAt <= input.now) return refusal("expired", true)
+          const author = {
+            identity: payload.certifiedAuthorFence.certifiedAuthor,
+          } satisfies LocalComputerAuthor
+          if (author.identity.issuedAt > input.now)
+            return refusal("not_yet_valid", true)
           const slotKey = sessionSlotKey({
             computerId: computer.computerId,
             principalKind: "managed_workload",
@@ -1649,19 +1689,10 @@ export const fleetSessionVerificationServiceLayer = Layer.effect(
           const generation = yield* sessions.reserveManagedAdmission({
             slotKey,
             reservedAt: input.now,
+            sourceGeneration: payload.credentialGeneration,
           })
           const tokenUuid = yield* effectCrypto.randomUUIDv4
           const token = `managed_session_${tokenUuid.replaceAll("-", "")}`
-          const expiresAt = new Date(
-            Math.min(
-              Date.parse(payload.expiresAt),
-              Date.parse(input.now) +
-                MANAGED_WORKLOAD_SESSION_MAXIMUM_LIFETIME_MS,
-            ),
-          ).toISOString()
-          const author = {
-            identity: payload.certifiedAuthorFence.certifiedAuthor,
-          } satisfies LocalComputerAuthor
           const sessionUuid = yield* effectCrypto.randomUUIDv4
           const sessionTokenDigest = yield* withVerifier(tokenDigest(token))
           const sessionPayload = decodeManagedWorkloadSessionPayload({
@@ -1716,7 +1747,7 @@ export const fleetSessionVerificationServiceLayer = Layer.effect(
             return refusal("concurrent_replacement", true)
           }
           return { kind: "authorized" as const, token, signedSession }
-        }),
+        }).pipe(managedCredentialFence.withPermit),
       authorizeSession: (input) =>
         Effect.gen(function* () {
           const digest = yield* withVerifier(tokenDigest(input.token))
@@ -1789,7 +1820,12 @@ export const fleetSessionVerificationServiceLayer = Layer.effect(
             disposedAt: input.now,
           })
           yield* secrets.remove({ ref })
-          managedCredentialRefs.get(payload.appConnectionId)?.delete(ref)
+          const refs = managedCredentialRefs.get(payload.appConnectionId)
+          if (refs !== undefined) {
+            refs.delete(ref)
+            if (refs.size === 0)
+              managedCredentialRefs.delete(payload.appConnectionId)
+          }
           return true
         }).pipe(managedCredentialFence.withPermit),
       shutdown: (now) =>

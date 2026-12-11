@@ -391,23 +391,6 @@ const outerTelemetryServiceLayer = Layer.effect(
           const attributes = yield* sanitizeTelemetryProperties(
             rawAttributes,
           ).pipe(Effect.orDie)
-          yield* telemetrySink
-            .record(
-              telemetrySinkRecord({
-                event: parsed.name,
-                level: "debug",
-                rawProperties: rawAttributes,
-                sanitizedProperties: attributes,
-              }),
-            )
-            .pipe(
-              Effect.catch((cause) =>
-                Effect.logWarning(
-                  "A span's telemetry record was not written; the work it covers goes on.",
-                  { span: parsed.name, cause },
-                ),
-              ),
-            )
           return yield* observability.span(parsed.name, effect, {
             attributes,
           })

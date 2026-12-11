@@ -27,6 +27,7 @@ import { ToolProtocol } from "../tool/protocol.js"
 import { ToolUiRendererProtocol } from "../tool-ui/protocol.js"
 import { TranscriptionProtocol } from "../transcription/protocol.js"
 import { ImageProtocol } from "#services/image/protocol"
+import { ClassifierProtocol } from "#services/classifier/protocol"
 import { PasswordSourceProtocol } from "../password-source/protocol.js"
 import { TriggerProtocol } from "../trigger/protocol.js"
 import { WorkspaceStrategyProviderProtocol } from "../workspace/protocol.js"
@@ -49,6 +50,7 @@ export {
   ToolUiRendererProtocol,
   TranscriptionProtocol,
   ImageProtocol,
+  ClassifierProtocol,
   PasswordSourceProtocol,
   TriggerProtocol,
   WorkspaceStrategyProviderProtocol,
@@ -82,6 +84,7 @@ export const allProtocols: ReadonlyArray<AnyProtocolModule> = Object.freeze([
   ToolUiRendererProtocol,
   TranscriptionProtocol,
   ImageProtocol,
+  ClassifierProtocol,
   PasswordSourceProtocol,
   TriggerProtocol,
   WorkspaceStrategyProviderProtocol,

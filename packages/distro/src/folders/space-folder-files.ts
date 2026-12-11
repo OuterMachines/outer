@@ -1,6 +1,8 @@
 import type { JournalAuthorInput } from "#outer/journal/journal-service"
 import {
   decodeSpaceFolderVersion,
+  folderTreeSymbolicLinkRefusal,
+  folderTreeSymbolicLinkRefusalMessage,
   type ManagedFileTreeEntry,
   SPACE_FOLDER_VERSION_SCHEMA_VERSION,
   SpaceFolderError,
@@ -13,6 +15,10 @@ import {
 import { SPACE_RULES_PATH } from "@outer/gate/contracts/space-rules"
 import type { ObjectStoreServiceApi } from "@outer/services/object-store"
 import type { FolderContentStore } from "@outer/services/folder-content"
+import {
+  foldedFolderPath,
+  folderTreeFoldingMessage,
+} from "@outer/services/sandbox"
 import { Effect, Option, Schema } from "effect"
 import { durableIdentityDigest } from "#outer/crypto/hash"
 import {
@@ -293,6 +299,27 @@ export function commitFolderTreeEntries(input: {
           input.folder.folderId,
         ),
       )
+    const linkRefusal = folderTreeSymbolicLinkRefusal(input.entries)
+    if (linkRefusal !== undefined)
+      return yield* Effect.fail(
+        folderError(
+          folderTreeSymbolicLinkRefusalMessage(linkRefusal),
+          input.folder.folderId,
+        ),
+      )
+    const folded = new Map<string, string>()
+    for (const entry of input.entries) {
+      const key = foldedFolderPath(entry.path)
+      const previous = folded.get(key)
+      if (previous !== undefined && previous !== entry.path)
+        return yield* Effect.fail(
+          folderError(
+            folderTreeFoldingMessage([previous, entry.path]),
+            input.folder.folderId,
+          ),
+        )
+      folded.set(key, entry.path)
+    }
     return yield* commitManagedTree({
       objects: input.objects,
       repository: input.repository,

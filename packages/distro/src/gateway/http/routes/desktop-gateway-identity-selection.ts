@@ -22,7 +22,7 @@ function makeDesktopGatewayIdentitySelectionRoute(
   resolve: typeof resolveGatewayPhysicalSessionSelection,
 ): GatewayRouteHandler {
   return (input) => {
-    const denied = localTokenAuthError(input)
+    const denied = localTokenAuthError({ ...input, auth: null })
     if (denied) return Effect.succeed(privateJson({ error: denied }, 401))
     return resolve.pipe(
       Effect.map((selected) => privateJson({ ok: true, data: selected })),

@@ -229,21 +229,26 @@ export const awayHolderOf = (task: TaskView) =>
     const pairs = yield* pairings.listPairedComputers({
       personId: task.identity.personId,
     })
+    const pairFor = (computerId: string) =>
+      pairs.find(
+        (pair) =>
+          pair.peer.computerId === computerId &&
+          pair.status === "active" &&
+          pair.revokedAt === null,
+      ) ?? pairs.findLast((pair) => pair.peer.computerId === computerId)
     const latest = latestOwnAttempt(task)
     if (latest !== undefined && awayGivenUp(latest)) {
       const ranOn =
         latest.placeHost?.computerId ?? latest.place?.host?.computerId
-      const named = pairs.find((pair) => pair.peer.computerId === ranOn)?.peer
-        .displayName
+      const named =
+        ranOn === undefined ? undefined : pairFor(ranOn)?.peer.displayName
       return Option.some({
         computer: named ?? "Its computer",
         statement: `This turn waits for ${named ?? "the computer it ran on"}, which held it when it went away, and goes on when that computer is back. Send this Task a message to start it again sooner.`,
       })
     }
     const database = yield* Effect.serviceOption(SqliteGatewayDatabase)
-    const nameOf = (computerId: string) =>
-      pairs.find((pair) => pair.peer.computerId === computerId)?.peer
-        .displayName
+    const nameOf = (computerId: string) => pairFor(computerId)?.peer.displayName
     const endWaitsUntil = Option.isSome(database)
       ? declaredEndWaitsUntil(database.value, task.taskId)
       : undefined
@@ -341,7 +346,7 @@ export const awayHolderOf = (task: TaskView) =>
       }
       const asked = yield* computers.askWaitsOn(task)
       if (Option.isNone(asked)) return Option.none<TaskAway>()
-      const paired = pairs.find((pair) => pair.peer.computerId === asked.value)
+      const paired = pairFor(asked.value)
       if (paired === undefined) return Option.none<TaskAway>()
       yield* availability.attend(task.taskId, asked.value)
       const computer = paired.peer.displayName
@@ -360,7 +365,7 @@ export const awayHolderOf = (task: TaskView) =>
         readiness: "unreachable",
       })
     }
-    const paired = pairs.find((pair) => pair.peer.computerId === holder.value)
+    const paired = pairFor(holder.value)
     if (paired === undefined) return Option.none<TaskAway>()
     const computer = paired.peer.displayName
     if (paired.status !== "active" || paired.revokedAt !== null)

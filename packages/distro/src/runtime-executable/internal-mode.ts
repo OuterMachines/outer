@@ -272,9 +272,32 @@ function runInternalModule(admission: RuntimeExecutableAdmissionEnvelope) {
         }),
       )
     }
-    const moduleBytes = yield* fileSystem.readFile(
+    const MAX_INTERNAL_MODULE_BYTES = 64 * 1024 * 1024
+    const canonicalModulePath = yield* fileSystem.realPath(
       admission.execution.modulePath,
     )
+    const moduleStat = yield* fileSystem.stat(canonicalModulePath)
+    if (
+      moduleStat.type !== "File" ||
+      Number(moduleStat.size) > MAX_INTERNAL_MODULE_BYTES
+    ) {
+      return yield* Effect.fail(
+        new RuntimeExecutableCliError({
+          code: "malformed_internal_mode",
+          message:
+            "Internal runtime module must be a regular file within the size limit.",
+        }),
+      )
+    }
+    const moduleBytes = yield* fileSystem.readFile(canonicalModulePath)
+    if (moduleBytes.byteLength > MAX_INTERNAL_MODULE_BYTES) {
+      return yield* Effect.fail(
+        new RuntimeExecutableCliError({
+          code: "malformed_internal_mode",
+          message: "Internal runtime module exceeds the size limit.",
+        }),
+      )
+    }
     const contentAddress = `sha256:${new CryptoHasher("sha256")
       .update(moduleBytes)
       .digest("hex")}`
@@ -290,10 +313,10 @@ function runInternalModule(admission: RuntimeExecutableAdmissionEnvelope) {
     applyExecutionEnvironment(admission)
     process.argv = [
       process.argv[0] ?? "outer",
-      admission.execution.modulePath,
+      canonicalModulePath,
       ...admission.execution.args,
     ]
-    const moduleUrl = yield* path.toFileUrl(admission.execution.modulePath)
+    const moduleUrl = yield* path.toFileUrl(canonicalModulePath)
     moduleUrl.hash = admission.execution.moduleContentAddress
     yield* endDescendantsBeforeExit
     yield* Effect.promise(() => import(moduleUrl.href))

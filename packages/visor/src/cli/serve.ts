@@ -29,6 +29,7 @@ import {
 } from "#visor/client/protocol"
 import {
   resolveVisorHome,
+  SERVE_LOG_FILE,
   SERVE_PID_FILE,
   SERVE_SOCKET,
 } from "#visor/shared/home"
@@ -76,6 +77,8 @@ const STATUS = {
 } satisfies Record<VisorErrorCode, number>
 const UNCLAIMED_PROCESS_LIFE = "1 minute"
 const SWEEP_EVERY = "5 seconds"
+const SERVE_LOG_CAP_BYTES = 16 * 1024 * 1024
+const SERVE_LOG_CHECK_EVERY = "1 minute"
 const ID_ALPHABET = "abcdefghijklmnopqrstuvwxyz234567"
 const CLOSE_NOT_FOUND = 4404
 const CLOSE_TAKEN = 4409
@@ -190,6 +193,17 @@ export const serveVisor = (options: { readonly home?: string }) =>
     yield* fs.remove(socketPath, { force: true }).pipe(Effect.ignore)
     const visor = yield* makeVisor({ home })
     const daemonScope = yield* Effect.scope
+    const serveLogPath = path.join(home, SERVE_LOG_FILE)
+    const capServeLog = Effect.gen(function* () {
+      const info = yield* fs.stat(serveLogPath)
+      if (info.type !== "File" || Number(info.size) <= SERVE_LOG_CAP_BYTES)
+        return
+      yield* fs.copyFile(serveLogPath, `${serveLogPath}.1`)
+      yield* fs.truncate(serveLogPath)
+    }).pipe(Effect.ignore)
+    yield* Effect.forever(
+      capServeLog.pipe(Effect.andThen(Effect.sleep(SERVE_LOG_CHECK_EVERY))),
+    ).pipe(Effect.forkIn(daemonScope))
     const context = yield* Effect.context<Services>()
     const runFork = Effect.runForkWith(context)
     const runPromise = Effect.runPromiseWith(context)

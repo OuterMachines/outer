@@ -3,7 +3,7 @@ import {
   type RuntimePackCredentialBindingRef,
 } from "@outer/gate/contracts/runtime-packs"
 import { canonicalJson } from "@outer/utils/canonical-json"
-import { Clock, Context, Data, Effect, Layer, Schema } from "effect"
+import { Clock, Context, Data, Effect, Layer, Schema, Semaphore } from "effect"
 import { sha256Hex } from "#outer/crypto/hash"
 import * as Crypto from "@outer/utils/crypto"
 
@@ -129,6 +129,7 @@ export const runtimePackCredentialCustodyLayer = Layer.effect(
         ),
       )
     const envelopes = new Map<string, Envelope>()
+    const redeemGate = Semaphore.makeUnsafe(1)
     const sweep = (nowMs: number) => {
       for (const [reference, envelope] of envelopes) {
         if (envelope.expiresAtMs <= nowMs || envelope.remainingRedemptions <= 0)
@@ -150,10 +151,25 @@ export const runtimePackCredentialCustodyLayer = Layer.effect(
               ),
             )
           }
+          if (
+            (input.ttlMs !== undefined &&
+              (!Number.isFinite(input.ttlMs) || input.ttlMs <= 0)) ||
+            (input.maximumRedemptions !== undefined &&
+              (!Number.isFinite(input.maximumRedemptions) ||
+                input.maximumRedemptions < 1 ||
+                !Number.isInteger(input.maximumRedemptions)))
+          ) {
+            return yield* Effect.fail(
+              custodyError(
+                "invalid_entries",
+                "Runtime-pack credential custody requires finite positive TTL and redemption limits.",
+              ),
+            )
+          }
           const nowMs = yield* Clock.currentTimeMillis
           sweep(nowMs)
           const ttlMs = Math.min(
-            Math.max(1, input.ttlMs ?? DEFAULT_TTL_MS),
+            Math.max(1, Math.trunc(input.ttlMs ?? DEFAULT_TTL_MS)),
             MAXIMUM_TTL_MS,
           )
           const nonce = yield* crypto.randomUUIDv4.pipe(
@@ -202,31 +218,35 @@ export const runtimePackCredentialCustodyLayer = Layer.effect(
           return binding
         }),
       redeem: (input) =>
-        Effect.gen(function* () {
-          const nowMs = yield* Clock.currentTimeMillis
-          sweep(nowMs)
-          const envelope = yield* admit(input.binding, input.audience, nowMs)
-          return consume(envelope)
-        }),
+        redeemGate.withPermits(1)(
+          Effect.gen(function* () {
+            const nowMs = yield* Clock.currentTimeMillis
+            sweep(nowMs)
+            const envelope = yield* admit(input.binding, input.audience, nowMs)
+            return consume(envelope)
+          }),
+        ),
       redeemAll: (input) =>
-        Effect.gen(function* () {
-          const nowMs = yield* Clock.currentTimeMillis
-          sweep(nowMs)
-          const admitted: Envelope[] = []
-          for (const binding of input.bindings) {
-            const envelope = yield* admit(binding, input.audience, nowMs)
-            if (admitted.includes(envelope)) {
-              return yield* Effect.fail(
-                custodyError(
-                  "exhausted",
-                  "Runtime-pack credential binding is named twice in one redemption.",
-                ),
-              )
+        redeemGate.withPermits(1)(
+          Effect.gen(function* () {
+            const nowMs = yield* Clock.currentTimeMillis
+            sweep(nowMs)
+            const admitted: Envelope[] = []
+            for (const binding of input.bindings) {
+              const envelope = yield* admit(binding, input.audience, nowMs)
+              if (admitted.includes(envelope)) {
+                return yield* Effect.fail(
+                  custodyError(
+                    "exhausted",
+                    "Runtime-pack credential binding is named twice in one redemption.",
+                  ),
+                )
+              }
+              admitted.push(envelope)
             }
-            admitted.push(envelope)
-          }
-          return admitted.map(consume)
-        }),
+            return admitted.map(consume)
+          }),
+        ),
       revoke: (reference) =>
         Effect.sync(() => {
           envelopes.delete(reference)

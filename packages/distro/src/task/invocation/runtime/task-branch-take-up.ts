@@ -8,6 +8,7 @@ import type {
 import { SpaceFolderIdSchema } from "@outer/gate/contracts/space-folders"
 import { SqliteGatewayDatabase } from "@outer/gate-adapters/sqlite"
 import {
+  Cause,
   Clock,
   Duration,
   Effect,
@@ -761,10 +762,12 @@ export function takeUpCarriedTaskCopies(taskId: string) {
       Effect.provide(NodeCrypto.layer),
       Effect.withSpan("task.branches.take_up"),
       Effect.catchCause((cause) =>
-        Effect.logWarning(
-          "The Task's branches another computer left could not be taken up; the Task works here on the files this computer holds.",
-          { taskId, cause },
-        ),
+        Cause.hasInterruptsOnly(cause)
+          ? Effect.interrupt
+          : Effect.logWarning(
+              "The Task's branches another computer left could not be taken up; the Task works here on the files this computer holds.",
+              { taskId, cause },
+            ),
       ),
     ),
   )

@@ -120,6 +120,17 @@ export function resolveTaskResultsTo<E>(input: {
       return yield* new TaskResultsToRefused({
         message: resultsToAnotherPersons(named),
       })
+    if (target.value.identity.spaceId !== input.creator.identity.spaceId)
+      return yield* new TaskResultsToRefused({
+        message: `results_to_refused: Task ${named} is in another Space, so this Task cannot have it woken by its results. Nothing was asked or created.`,
+      })
+    if (
+      target.value.declaration !== undefined &&
+      !isSpaceConversation(target.value)
+    )
+      return yield* new TaskResultsToRefused({
+        message: `results_to_refused: Task ${named} is the Space's own ${target.value.declaration.plugin ?? target.value.declaration.key} Task, not one this Task may wake with its results. Nothing was asked or created.`,
+      })
     return target.value
   })
 }

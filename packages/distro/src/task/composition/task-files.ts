@@ -1261,6 +1261,11 @@ function readFile(
       return yield* refused(
         `${at.shown} is a folder; list it with task_files list.`,
       )
+    const READ_FILE_BYTES_MAX = 32 * 1024 * 1024
+    if (Number(info.size) > READ_FILE_BYTES_MAX)
+      return yield* refused(
+        `${at.shown} is ${Number(info.size)} bytes, above the ${READ_FILE_BYTES_MAX}-byte read limit.`,
+      )
     const bytes = yield* fileSystem
       .readFile(real.value)
       .pipe(Effect.mapError((cause) => new Error(cause.message)))
@@ -1564,7 +1569,7 @@ function searchFolder(view: FilesView, args: TaskFilesInput) {
               {
                 relative: at.relative,
                 type: "file" as const,
-                size: 0,
+                size: Number(start.size),
                 absolute: path.join(where.root.root, where.relative),
               },
             ],
@@ -1594,15 +1599,15 @@ function searchFolder(view: FilesView, args: TaskFilesInput) {
     const files = walked.found.filter(
       (entry) =>
         entry.type === "file" &&
+        entry.size <= SEARCH_FILE_BYTES_MAX &&
         (start.type !== "Directory" ||
-          (entry.size <= SEARCH_FILE_BYTES_MAX &&
-            (matching === undefined ||
-              matching.ignores(
-                entry.relative.slice(
-                  at.relative.length + (at.relative === "" ? 0 : 1),
-                ),
-                false,
-              )))),
+          matching === undefined ||
+          matching.ignores(
+            entry.relative.slice(
+              at.relative.length + (at.relative === "" ? 0 : 1),
+            ),
+            false,
+          )),
     )
     const shownOf = (relative: string) =>
       shownJoin(at.root.folderName, relative)
@@ -1764,10 +1769,28 @@ export function taskFileStartBytes(input: {
       at.shown,
     )
     if (Option.isNone(real)) return null
-    const bytes = yield* fileSystem.readFile(real.value)
+    const info = yield* fileSystem.stat(real.value)
+    const size = Number(info.size)
+    const want = Math.max(0, Math.min(input.length, size))
+    if (want === 0) {
+      return { content: new Uint8Array(0), size }
+    }
+    const content = yield* Effect.scoped(
+      Effect.gen(function* () {
+        const handle = yield* fileSystem.open(real.value, { flag: "r" })
+        const buffer = new Uint8Array(want)
+        let offset = 0
+        while (offset < want) {
+          const read = yield* handle.read(buffer.subarray(offset, want))
+          if (read <= 0) break
+          offset += read
+        }
+        return offset === want ? buffer : buffer.subarray(0, offset)
+      }),
+    )
     return {
-      content: bytes.subarray(0, input.length),
-      size: bytes.byteLength,
+      content,
+      size,
     }
   }).pipe(Effect.provide(BunFileSystem.layer), Effect.provide(BunPath.layer))
 }
@@ -3200,7 +3223,11 @@ export function editTaskFiles(
         candidate.kind === "workspace" &&
         candidate.folderId === at.root.folderId,
     )
-    if (binding?.kind !== "workspace" || binding.access !== "read_write")
+    if (
+      invocation.task.place?.readOnly === true ||
+      binding?.kind !== "workspace" ||
+      binding.access !== "read_write"
+    )
       return yield* refused(
         `${at.shown} is in ${at.root.folderName}, which this Task may only read, so nothing was changed.`,
       )
@@ -3208,10 +3235,10 @@ export function editTaskFiles(
       return yield* refused(
         `${at.root.folderName} is no longer one of this Task's folders (it was ${binding.status}), so nothing was changed.`,
       )
-    const notGranted =
-      view.holder === invocation.task.taskId
-        ? yield* editor.mayEdit({ attemptId, folderId: binding.folderId })
-        : null
+    const notGranted = yield* editor.mayEdit({
+      attemptId,
+      folderId: binding.folderId,
+    })
     if (notGranted !== null)
       return yield* refused(`${notGranted} Nothing was changed.`)
     const folder = at.folder ?? at.root

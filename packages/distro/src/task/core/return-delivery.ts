@@ -564,8 +564,11 @@ export function deliverTaskReturns() {
             database,
             requesterSpace.spaceId,
           )
-          const sender = sourcePlace.owner
-          if (space === undefined || sender.kind !== "context_identity")
+          const senderPersonId =
+            sourcePlace.owner.kind === "context_identity"
+              ? sourcePlace.owner.contextIdentityId
+              : source.value.identity.personId
+          if (space === undefined)
             return yield* Effect.fail(
               new Error(
                 "The Space of the Task the result goes back to is not known on this computer.",
@@ -578,7 +581,7 @@ export function deliverTaskReturns() {
               spaceId: requesterSpace.spaceId,
             },
             taskId: returned.returnTo.taskId,
-            personId: sender.contextIdentityId,
+            personId: senderPersonId,
             author: "runtime",
             sentBy: "runtime",
             commandId: sent.commandId,

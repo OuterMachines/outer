@@ -548,8 +548,16 @@ function makeNativeManagedFolderProvider(input: {
           )
             return
           const tree = path.join(directory, encodeURIComponent(newest))
-          if (!(yield* fileSystem.exists(tree))) return
-          const source = yield* placedTree(tree)
+          const source = yield* keeping.permits.withPermit(
+            directory,
+            Effect.gen(function* () {
+              if (!(yield* fileSystem.exists(tree))) return undefined
+              const placed = yield* placedTree(tree)
+              readingTree(keeping, tree)
+              return placed
+            }),
+          )
+          if (source === undefined) return
           const spare: CopySpare = {
             from: newest,
             path: path.join(
@@ -559,7 +567,6 @@ function makeNativeManagedFolderProvider(input: {
             made: Deferred.makeUnsafe<boolean>(),
           }
           pool.push(spare)
-          readingTree(keeping, tree)
           const made = yield* cloneCheckedWorkspaceDirectory({
             sourcePath: source,
             targetPath: spare.path,
@@ -568,11 +575,13 @@ function makeNativeManagedFolderProvider(input: {
             folderEntries: trees.folderEntries(newest),
           }).pipe(
             Effect.as(true),
-            Effect.catchCause(() =>
-              removeSealedTree(spare.path).pipe(
-                Effect.ignore,
-                Effect.as(false),
-              ),
+            Effect.catchCause((cause) =>
+              Cause.hasInterruptsOnly(cause)
+                ? Effect.interrupt
+                : removeSealedTree(spare.path).pipe(
+                    Effect.ignore,
+                    Effect.as(false),
+                  ),
             ),
             Effect.ensuring(Effect.sync(() => readTree(keeping, tree))),
             Effect.onInterrupt(() =>
@@ -696,15 +705,20 @@ function makeNativeManagedFolderProvider(input: {
       if (newest === undefined) return false
       const tree = path.join(directory, encodeURIComponent(newest))
       const changes = yield* trees.diff(newest, root).pipe(Effect.option)
-      if (
-        Option.isNone(changes) ||
-        changes.value.length > COPY_APPLIED_CHANGES ||
-        !(yield* fileSystem.exists(tree))
-      )
+      if (Option.isNone(changes) || changes.value.length > COPY_APPLIED_CHANGES)
         return false
-      readingTree(keeping, tree)
+      const sourcePath = yield* keeping.permits.withPermit(
+        directory,
+        Effect.gen(function* () {
+          if (!(yield* fileSystem.exists(tree))) return undefined
+          const placed = yield* placedTree(tree)
+          readingTree(keeping, tree)
+          return placed
+        }),
+      )
+      if (sourcePath === undefined) return false
       yield* cloneCheckedWorkspaceDirectory({
-        sourcePath: yield* placedTree(tree),
+        sourcePath,
         targetPath: request.target,
         stagingFolder: path.dirname(request.staging),
         staged: true,
@@ -791,7 +805,16 @@ function makeNativeManagedFolderProvider(input: {
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem
       const path = yield* Path
-      const absolute = path.join(folderPath, ...relative.split("/"))
+      const segments = relative.split("/")
+      let current = folderPath
+      for (const segment of segments.slice(0, -1)) {
+        current = path.join(current, segment)
+        if (
+          Option.isSome(yield* fileSystem.readLink(current).pipe(Effect.option))
+        )
+          return undefined
+      }
+      const absolute = path.join(folderPath, ...segments)
       const link = yield* fileSystem.readLink(absolute).pipe(Effect.option)
       if (link._tag === "Some")
         return {
@@ -1034,10 +1057,9 @@ function makeNativeManagedFolderProvider(input: {
       })
       const copiedAt = yield* Clock.currentTimeMillis
       yield* Effect.sleep(RESUMED_COPY_SETTLES)
-      const changes = (yield* trees.diff(
-        yield* rootOf(request.base),
-        yield* rootOf(request.sealed),
-      )).filter(
+      const baseRoot = yield* rootOf(request.base)
+      const sealedRoot = yield* rootOf(request.sealed)
+      const changes = (yield* trees.diff(baseRoot, sealedRoot)).filter(
         (change) =>
           !leftOut.some(
             (folderPath) =>
@@ -1045,6 +1067,7 @@ function makeNativeManagedFolderProvider(input: {
               change.path.startsWith(`${folderPath}/`),
           ),
       )
+      yield* linksChecked(sealedRoot, changes)
       yield* applyPlaceCopyChanges({
         root: made.path,
         changes: {
@@ -1451,6 +1474,16 @@ function makeNativeManagedFolderProvider(input: {
           const changes = yield* trees
             .diff(base, root)
             .pipe(Effect.withSpan("managed.seal.diff"))
+          yield* linksChecked(root, changes)
+          const folded = yield* trees.foldingPaths(root, changes)
+          if (folded.length > 0)
+            return yield* Effect.fail(
+              new SpaceFolderError({
+                code: "manifest_invalid",
+                message: folderTreeFoldingMessage(folded),
+                folderId: request.context.folderId,
+              }),
+            )
           return Schema.decodeUnknownSync(SealFolderEditCopyResponseSchema)({
             changed: changes.length > 0,
             version: treeVersion(root),
@@ -2171,30 +2204,45 @@ function keepSpareCopy(input: VersionTreeInput, root: string, target: string) {
     })
     input.spares.set(input.directory, spare)
     input.keeping.unpublished.add(spare.path)
-    const clone = cloneCheckedWorkspaceDirectory({
-      sourcePath: yield* placedTree(target),
-      targetPath: spare.path,
-      stagingFolder: input.stagingFolder,
-      staged: true,
-      folderEntries: input.trees.folderEntries(root),
-      readOnlyLinks: input.sealed,
-    }).pipe(
-      Effect.as(true),
-      Effect.catchCause(() =>
-        removeSealedTree(spare.path).pipe(Effect.ignore, Effect.as(false)),
-      ),
-      Effect.withSpan("managed.version_on_disk.spare"),
-    )
     yield* untilQuiet(
       input.activity,
       () => input.spares.get(input.directory) === spare,
     ).pipe(
       Effect.andThen(
-        Effect.suspend(() => {
-          if (input.spares.get(input.directory) !== spare)
-            return Effect.succeed(false)
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem
+          const sourcePath = yield* input.keeping.permits.withPermit(
+            input.directory,
+            Effect.gen(function* () {
+              if (input.spares.get(input.directory) !== spare) return undefined
+              if (!(yield* fileSystem.exists(target))) return undefined
+              const placed = yield* placedTree(target)
+              readingTree(input.keeping, target)
+              return placed
+            }),
+          )
+          if (sourcePath === undefined) return false
           spare.cloning = true
-          return clone
+          return yield* cloneCheckedWorkspaceDirectory({
+            sourcePath,
+            targetPath: spare.path,
+            stagingFolder: input.stagingFolder,
+            staged: true,
+            folderEntries: input.trees.folderEntries(root),
+            readOnlyLinks: input.sealed,
+          }).pipe(
+            Effect.as(true),
+            Effect.catchCause((cause) =>
+              Cause.hasInterruptsOnly(cause)
+                ? Effect.interrupt
+                : removeSealedTree(spare.path).pipe(
+                    Effect.ignore,
+                    Effect.as(false),
+                  ),
+            ),
+            Effect.ensuring(Effect.sync(() => readTree(input.keeping, target))),
+            Effect.withSpan("managed.version_on_disk.spare"),
+          )
         }),
       ),
       Effect.flatMap((made) => Deferred.succeed(spare.ready, made)),

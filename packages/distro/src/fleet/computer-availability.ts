@@ -197,7 +197,6 @@ const makeComputerAvailability = Effect.gen(function* () {
         now - writtenAt < COMPUTER_AVAILABILITY_WRITE_EVERY_MILLIS
       )
         return
-      writtenAt = now
       const taken = [...unwritten].flatMap(([computerId, hours]) =>
         [...hours].map(([hourStartMillis, millis]) => ({
           computerId,
@@ -206,14 +205,38 @@ const makeComputerAvailability = Effect.gen(function* () {
         })),
       )
       unwritten.clear()
-      yield* Effect.forEach(
-        taken,
-        ({ computerId, hourStartMillis, millis }) =>
-          write(computerId, hourStartMillis, millis).pipe(
-            Effect.catchCause(() => add(computerId, hourStartMillis, millis)),
-          ),
-        { discard: true },
-      )
+      let index = 0
+      let hadError = false
+      const restoreRemaining = (fromIndex: number) =>
+        Effect.forEach(
+          taken.slice(fromIndex),
+          (item) => add(item.computerId, item.hourStartMillis, item.millis),
+          { discard: true },
+        )
+      yield* Effect.gen(function* () {
+        for (; index < taken.length; index += 1) {
+          const item = taken[index]!
+          const ok = yield* write(
+            item.computerId,
+            item.hourStartMillis,
+            item.millis,
+          ).pipe(
+            Effect.as(true),
+            Effect.catch(() =>
+              add(item.computerId, item.hourStartMillis, item.millis).pipe(
+                Effect.tap(() =>
+                  Effect.sync(() => {
+                    hadError = true
+                  }),
+                ),
+                Effect.as(false),
+              ),
+            ),
+          )
+          if (!ok) hadError = true
+        }
+      }).pipe(Effect.onInterrupt(() => restoreRemaining(index)))
+      if (!hadError) writtenAt = now
     })
 
   const peerDial = yield* PeerDial
@@ -679,6 +702,9 @@ const makeComputerAvailability = Effect.gen(function* () {
       if (!goneAt.has(computerId)) return
       goneAt.delete(computerId)
       goneInstance.delete(computerId)
+      const at = yield* Clock.currentTimeMillis
+      answeredAt.set(computerId, at)
+      yield* reached(computerId)
       yield* hear(
         computerId,
         {

@@ -141,7 +141,10 @@ export const startEventSubscriptions = Effect.gen(function* () {
     | Effect.Services<ReturnType<typeof recordedTriggerEvents>>
   >()
   const scope = yield* Effect.scope
-  const running = new Map<string, Fiber.Fiber<void>>()
+  const running = new Map<
+    string,
+    { readonly fiber: Fiber.Fiber<void>; readonly signature: string }
+  >()
   const prepared = yield* preparedHostSources.pipe(
     Effect.provideService(Crypto.Crypto, crypto),
   )
@@ -331,7 +334,7 @@ export const startEventSubscriptions = Effect.gen(function* () {
       return { task, trigger }
     })
 
-  const subscription = (subscribed: Subscription) =>
+  const subscription = (subscribed: Subscription, signature: string) =>
     Effect.gen(function* () {
       let cursor: string | null | undefined
       let started = false
@@ -410,7 +413,11 @@ export const startEventSubscriptions = Effect.gen(function* () {
           gap = false
           if (input.cursor !== null) cursor = input.cursor
         })
-      const moved = (next: string | null, truncated: boolean) =>
+      const moved = (
+        next: string | null,
+        truncated: boolean,
+        advanceCursor: boolean,
+      ) =>
         Effect.gen(function* () {
           if (truncated && cursor !== null && cursor !== undefined) {
             gap = true
@@ -420,11 +427,11 @@ export const startEventSubscriptions = Effect.gen(function* () {
                 "The server skipped events it could no longer replay; the next event carries gap: true.",
             })
           }
-          if (next !== null && !started) {
+          if (next !== null && !started && advanceCursor) {
             started = true
             yield* recordStart(subscribed, next)
           }
-          if (next !== null) cursor = next
+          if (next !== null && advanceCursor) cursor = next
         })
       const pollOnce = (ok: {
         readonly task: TaskView
@@ -446,10 +453,25 @@ export const startEventSubscriptions = Effect.gen(function* () {
                   ),
               }),
             )
-          yield* moved(polled.cursor, polled.truncated)
+          yield* moved(
+            polled.cursor,
+            polled.truncated,
+            polled.events.length === 0,
+          )
           yield* listens("poll")
           for (const occurrence of polled.events)
-            yield* heard({ ...ok, occurrence, cursor: polled.cursor })
+            yield* heard({
+              ...ok,
+              occurrence,
+              cursor: occurrence.cursor ?? null,
+            })
+          if (polled.events.length > 0 && polled.cursor !== null) {
+            if (!started) {
+              started = true
+              yield* recordStart(subscribed, polled.cursor)
+            }
+            cursor = polled.cursor
+          }
           return polled.hasMore ? 0 : clampPoll(polled.nextPollMs)
         })
       const streamOnce = (ok: {
@@ -474,7 +496,7 @@ export const startEventSubscriptions = Effect.gen(function* () {
                   if (frame.kind === "active") {
                     if (frame.heartbeatMs !== null)
                       heartbeatMs = frame.heartbeatMs
-                    yield* moved(frame.cursor, frame.truncated)
+                    yield* moved(frame.cursor, frame.truncated, true)
                     yield* listens("push")
                     return
                   }
@@ -607,7 +629,10 @@ export const startEventSubscriptions = Effect.gen(function* () {
       Effect.asVoid,
       Effect.ensuring(
         Effect.sync(() => {
-          running.delete(subscriptionKey(subscribed))
+          const entry = running.get(subscriptionKey(subscribed))
+          if (entry !== undefined && entry.signature === signature) {
+            running.delete(subscriptionKey(subscribed))
+          }
         }),
       ),
       Effect.provideContext(seatContext),
@@ -616,29 +641,35 @@ export const startEventSubscriptions = Effect.gen(function* () {
   const reconcile = (taskId: string) =>
     Effect.gen(function* () {
       const task = yield* readTask(taskId)
-      const wanted = new Set(
+      const wanted = new Map(
         task === undefined || task.settlement?.lifecycle === "terminal"
           ? []
           : (task.triggers ?? [])
               .filter((trigger) => sources.subscribes(trigger))
-              .map((trigger) =>
-                subscriptionKey({ taskId, triggerKey: trigger.key }),
+              .map(
+                (trigger) =>
+                  [
+                    subscriptionKey({ taskId, triggerKey: trigger.key }),
+                    taskTriggerSubscriptionJson(trigger.source),
+                  ] as const,
               ),
       )
-      for (const [key, fiber] of running)
-        if (key.startsWith(`${taskId}\u0000`) && !wanted.has(key)) {
+      for (const [key, entry] of running)
+        if (
+          key.startsWith(`${taskId}\u0000`) &&
+          wanted.get(key) !== entry.signature
+        ) {
           running.delete(key)
-          yield* Fiber.interrupt(fiber)
+          yield* Fiber.interrupt(entry.fiber)
         }
-      for (const key of wanted) {
+      for (const [key, signature] of wanted) {
         if (running.has(key)) continue
         const triggerKey = key.slice(taskId.length + 1)
-        running.set(
-          key,
-          yield* subscription({ taskId, triggerKey }).pipe(
-            Effect.forkIn(scope),
-          ),
-        )
+        const fiber = yield* subscription(
+          { taskId, triggerKey },
+          signature,
+        ).pipe(Effect.forkIn(scope))
+        running.set(key, { fiber, signature })
       }
     }).pipe(
       Effect.catchCause((cause) =>

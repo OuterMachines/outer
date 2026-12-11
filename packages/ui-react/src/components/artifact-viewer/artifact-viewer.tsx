@@ -4,8 +4,15 @@ import {
 } from "#components/document-preview/document-preview-motion"
 import type { DocumentPreviewThread } from "#components/document-preview/document-preview"
 import { styles as previewStyles } from "#components/document-preview/document-preview.stylex"
+import { PreviewThreadBody } from "#components/document-preview/preview-thread-body"
 import { styles as modalSurface } from "#internal/presentation/modal.stylex"
 import { styles as p0 } from "#internal/presentation/primitives.stylex"
+import {
+  frameFindChords,
+  holdFrameFind,
+  withFrameFind,
+  type FrameFindChord,
+} from "#internal/frame-find"
 import { Dialog } from "@astryxdesign/core/Dialog"
 import * as stylex from "@stylexjs/stylex"
 import { useCallback, useId, useRef, useState } from "react"
@@ -37,12 +44,14 @@ export function ArtifactViewer({
   status,
   thread,
   defaultThreadOpen,
+  findShortcuts,
   onClose,
   origin,
 }: {
   readonly name: string
   readonly src?: string
   readonly prepare: ArtifactDocumentPrepare
+  readonly findShortcuts?: ReadonlyArray<FrameFindChord>
   readonly downloadName?: string
   readonly meta?: string
   readonly status?: string
@@ -52,6 +61,8 @@ export function ArtifactViewer({
   readonly origin?: HTMLElement
 }) {
   const title = useId()
+  const findToken = useId()
+  const findChords = frameFindChords(findShortcuts)
   const motion = useRef<DocumentPreviewMotion>(undefined)
   const [loaded, setLoaded] = useState<ArtifactDocumentLoad>({
     kind: "loading",
@@ -61,12 +72,6 @@ export function ArtifactViewer({
     if (typeof window === "undefined") return true
     return window.innerWidth >= 720
   })
-  const scrollThreadToBottom = useCallback((element: HTMLDivElement | null) => {
-    if (element === null) return
-    requestAnimationFrame(() => {
-      element.scrollTop = element.scrollHeight
-    })
-  }, [])
   const attachMotion = useCallback(
     (dialog: HTMLDialogElement | null) => {
       if (dialog === null) return undefined
@@ -85,6 +90,17 @@ export function ArtifactViewer({
       return loadArtifactDocument(element, src, setLoaded)
     },
     [src],
+  )
+  const offerFind = useCallback(
+    (frame: HTMLIFrameElement | null) =>
+      frame === null
+        ? undefined
+        : holdFrameFind(frame, {
+            token: findToken,
+            label: `Find in ${name}`,
+            chords: findChords,
+          }),
+    [findToken, name, findChords],
   )
   const close = () => {
     if (motion.current) motion.current.close(onClose)
@@ -114,7 +130,10 @@ export function ArtifactViewer({
         {...stylex.props(previewStyles.root, modalSurface.landing)}
         data-outer-artifact-viewer=""
       >
-        <div {...stylex.props(previewStyles.documentPane)}>
+        <div
+          {...stylex.props(previewStyles.documentPane)}
+          data-outer-find-frame=""
+        >
           <header {...stylex.props(previewStyles.header)}>
             <div {...stylex.props(previewStyles.heading)}>
               <h2 id={title} {...stylex.props(previewStyles.title)}>
@@ -166,8 +185,12 @@ export function ArtifactViewer({
             <div ref={load} {...stylex.props(s.body)}>
               {ready !== undefined ? (
                 <iframe
+                  ref={offerFind}
                   sandbox={ARTIFACT_FRAME_SANDBOX}
-                  srcDoc={prepare(ready.document, ready.theme, ready.colors)}
+                  srcDoc={withFrameFind(
+                    prepare(ready.document, ready.theme, ready.colors),
+                    findToken,
+                  )}
                   title={name}
                   referrerPolicy="no-referrer"
                   {...stylex.props(s.frame)}
@@ -211,12 +234,9 @@ export function ArtifactViewer({
                     />
                   </div>
                 </header>
-                <div
-                  ref={scrollThreadToBottom}
-                  {...stylex.props(previewStyles.threadBody)}
-                >
+                <PreviewThreadBody title={thread.title}>
                   {thread.content}
-                </div>
+                </PreviewThreadBody>
                 {thread.composer !== undefined ? (
                   <div {...stylex.props(previewStyles.threadComposer)}>
                     {thread.composer}

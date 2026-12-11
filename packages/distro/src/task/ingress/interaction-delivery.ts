@@ -572,7 +572,19 @@ export const taskInteractionServiceLayerBase = Layer.effect(
               ),
             ),
           )
-    const replySemaphore = yield* Semaphore.make(1)
+    const applyLocks = new Map<string, Semaphore.Semaphore>()
+    const withApplyLock = <A, E, R>(
+      requestTaskId: string,
+      effect: Effect.Effect<A, E, R>,
+    ) =>
+      Effect.suspend(() => {
+        let lock = applyLocks.get(requestTaskId)
+        if (lock === undefined) {
+          lock = Semaphore.makeUnsafe(1)
+          applyLocks.set(requestTaskId, lock)
+        }
+        return lock.withPermits(1)(effect)
+      })
     const requestCheckpoint = (checkpoint: InteractionRequestCheckpoint) =>
       Effect.gen(function* () {
         const fault = yield* InteractionRequestFaultContext
@@ -854,131 +866,69 @@ export const taskInteractionServiceLayerBase = Layer.effect(
       requestTaskId,
     ) =>
       provideCrypto(
-        Effect.gen(function* () {
-          const request = yield* getRequiredTask({
-            taskId: requestTaskId,
-            taskQueries,
-          })
-          if (
-            !requestAnswerAwaitsDomain(request) ||
-            request.external?.kind !== "request"
-          )
-            return yield* Effect.void
-          const person = requestPersonOf(request)
-          if (Option.isNone(person)) return yield* Effect.void
-          const interaction = yield* requestRecordOf({
-            database: sqlite,
-            task: request,
-          })
-          const refuse = (message: string) =>
-            requestTasks
-              .recordApplied({
-                requestTaskId,
-                applied: { refusal: { code: "failed", message } },
-              })
-              .pipe(Effect.asVoid)
-          if (!interaction || interaction.status !== "resolved")
-            return yield* refuse(
-              `Request ${request.external.requestId} has no answer to apply.`,
-            )
-          const askingTask = yield* taskQueries.getTask(interaction.taskId)
-          if (Option.isNone(askingTask))
-            return yield* refuse(
-              `Request ${request.external.requestId} has no asking Task to apply its answer to.`,
-            )
-          const asking = askingTask.value
-          yield* authoritativeInteractionScope({
-            task: asking,
-            requested: {
-              taskId: interaction.taskId,
-              attemptId: interaction.attemptId,
-            },
-          })
-          const answeredBy =
-            request.settlement?.externalResult?.kind === "request"
-              ? request.settlement.externalResult.answeredBy
-              : undefined
-          const answerer: RequestAnswerer =
-            answeredBy?.kind === "reviewer"
-              ? {
-                  kind: "reviewer",
-                  taskId: answeredBy.taskId,
-                  attemptId: answeredBy.attemptId,
-                  onBehalfOf: person.value,
-                }
-              : { kind: "person", principal: person.value }
-          const offeredPlaces = yield* prepareSpaceRulesAnswer(
-            interaction,
-          ).pipe(Effect.provide(rulesContext))
-          const authorityRefusal = yield* applyAccountAuthorityAnswer(
-            interaction,
-            answerer,
-          ).pipe(
-            Effect.provide(rulesContext),
-            Effect.as(null),
-            Effect.catch((cause) =>
-              Option.match(domainRefusalOf(cause), {
-                onSome: Effect.succeed,
-                onNone: () => Effect.fail(cause),
-              }),
-            ),
-          )
-          if (authorityRefusal !== null) {
-            yield* requestTasks.recordApplied({
-              requestTaskId,
-              applied: { refusal: authorityRefusal },
+        withApplyLock(
+          requestTaskId,
+          Effect.gen(function* () {
+            const request = yield* getRequiredTask({
+              taskId: requestTaskId,
+              taskQueries,
             })
-            return yield* Effect.void
-          }
-          const triggerRefusal = yield* admitApprovedStandingTriggers(
-            interaction,
-          ).pipe(Effect.provideService(TaskCommandService, kernel))
-          if (Option.isSome(triggerRefusal)) {
-            yield* requestTasks.recordApplied({
-              requestTaskId,
-              applied: { refusal: triggerRefusal.value },
-            })
-            return yield* Effect.void
-          }
-          const delegationAdmits = yield* beforeDelegationAdmits(interaction)
-          const refused = yield* kernel
-            .withTaskTransactions(
-              [interaction.taskId, requestTaskId],
-              delegationAdmits(
-                Effect.gen(function* () {
-                  const current = yield* getRequiredTask({
-                    taskId: requestTaskId,
-                    taskQueries,
-                  })
-                  if (!requestAnswerAwaitsDomain(current))
-                    return yield* Effect.void
-                  const held = yield* requestRecordOf({
-                    database: sqlite,
-                    task: current,
-                  })
-                  if (held === null || held.status !== "resolved")
-                    return yield* new RequestDomainRefusal({
-                      code: "failed",
-                      message: `Request ${interaction.id} has no answer to apply.`,
-                    })
-                  const answer = yield* requestAnswerCitation(current)
-                  const unapplied = yield* applyDomain({
-                    interaction,
-                    requestTaskId,
-                    answer,
-                    answerer,
-                    offeredPlaces,
-                  })
-                  yield* announceTaskCommit(sqlite, interaction.taskId)
-                  yield* requestTasks.recordApplied({
-                    requestTaskId,
-                    applied: { refusal: unapplied },
-                  })
-                  return yield* Effect.void
-                }),
-              ),
+            if (
+              !requestAnswerAwaitsDomain(request) ||
+              request.external?.kind !== "request"
             )
-            .pipe(
+              return yield* Effect.void
+            const person = requestPersonOf(request)
+            if (Option.isNone(person)) return yield* Effect.void
+            const interaction = yield* requestRecordOf({
+              database: sqlite,
+              task: request,
+            })
+            const refuse = (message: string) =>
+              requestTasks
+                .recordApplied({
+                  requestTaskId,
+                  applied: { refusal: { code: "failed", message } },
+                })
+                .pipe(Effect.asVoid)
+            if (!interaction || interaction.status !== "resolved")
+              return yield* refuse(
+                `Request ${request.external.requestId} has no answer to apply.`,
+              )
+            const askingTask = yield* taskQueries.getTask(interaction.taskId)
+            if (Option.isNone(askingTask))
+              return yield* refuse(
+                `Request ${request.external.requestId} has no asking Task to apply its answer to.`,
+              )
+            const asking = askingTask.value
+            yield* authoritativeInteractionScope({
+              task: asking,
+              requested: {
+                taskId: interaction.taskId,
+                attemptId: interaction.attemptId,
+              },
+            })
+            const answeredBy =
+              request.settlement?.externalResult?.kind === "request"
+                ? request.settlement.externalResult.answeredBy
+                : undefined
+            const answerer: RequestAnswerer =
+              answeredBy?.kind === "reviewer"
+                ? {
+                    kind: "reviewer",
+                    taskId: answeredBy.taskId,
+                    attemptId: answeredBy.attemptId,
+                    onBehalfOf: person.value,
+                  }
+                : { kind: "person", principal: person.value }
+            const offeredPlaces = yield* prepareSpaceRulesAnswer(
+              interaction,
+            ).pipe(Effect.provide(rulesContext))
+            const authorityRefusal = yield* applyAccountAuthorityAnswer(
+              interaction,
+              answerer,
+            ).pipe(
+              Effect.provide(rulesContext),
               Effect.as(null),
               Effect.catch((cause) =>
                 Option.match(domainRefusalOf(cause), {
@@ -987,13 +937,78 @@ export const taskInteractionServiceLayerBase = Layer.effect(
                 }),
               ),
             )
-          if (refused === null) return yield* Effect.void
-          yield* requestTasks.recordApplied({
-            requestTaskId,
-            applied: { refusal: refused },
-          })
-          return yield* Effect.void
-        }),
+            if (authorityRefusal !== null) {
+              yield* requestTasks.recordApplied({
+                requestTaskId,
+                applied: { refusal: authorityRefusal },
+              })
+              return yield* Effect.void
+            }
+            const triggerRefusal = yield* admitApprovedStandingTriggers(
+              interaction,
+            ).pipe(Effect.provideService(TaskCommandService, kernel))
+            if (Option.isSome(triggerRefusal)) {
+              yield* requestTasks.recordApplied({
+                requestTaskId,
+                applied: { refusal: triggerRefusal.value },
+              })
+              return yield* Effect.void
+            }
+            const delegationAdmits = yield* beforeDelegationAdmits(interaction)
+            const refused = yield* kernel
+              .withTaskTransactions(
+                [interaction.taskId, requestTaskId],
+                delegationAdmits(
+                  Effect.gen(function* () {
+                    const current = yield* getRequiredTask({
+                      taskId: requestTaskId,
+                      taskQueries,
+                    })
+                    if (!requestAnswerAwaitsDomain(current))
+                      return yield* Effect.void
+                    const held = yield* requestRecordOf({
+                      database: sqlite,
+                      task: current,
+                    })
+                    if (held === null || held.status !== "resolved")
+                      return yield* new RequestDomainRefusal({
+                        code: "failed",
+                        message: `Request ${interaction.id} has no answer to apply.`,
+                      })
+                    const answer = yield* requestAnswerCitation(current)
+                    const unapplied = yield* applyDomain({
+                      interaction,
+                      requestTaskId,
+                      answer,
+                      answerer,
+                      offeredPlaces,
+                    })
+                    yield* announceTaskCommit(sqlite, interaction.taskId)
+                    yield* requestTasks.recordApplied({
+                      requestTaskId,
+                      applied: { refusal: unapplied },
+                    })
+                    return yield* Effect.void
+                  }),
+                ),
+              )
+              .pipe(
+                Effect.as(null),
+                Effect.catch((cause) =>
+                  Option.match(domainRefusalOf(cause), {
+                    onSome: Effect.succeed,
+                    onNone: () => Effect.fail(cause),
+                  }),
+                ),
+              )
+            if (refused === null) return yield* Effect.void
+            yield* requestTasks.recordApplied({
+              requestTaskId,
+              applied: { refusal: refused },
+            })
+            return yield* Effect.void
+          }),
+        ),
       ).pipe(
         Effect.mapError((cause) =>
           taskShellError({
@@ -1222,90 +1237,85 @@ export const taskInteractionServiceLayerBase = Layer.effect(
         ),
       reply: (input) =>
         provideCrypto(
-          Semaphore.withPermit(
-            replySemaphore,
-            Effect.gen(function* () {
-              const repliedAt = input.answeredAt ?? nowIso()
-              const preflight = yield* preflightReplyAt(input, repliedAt)
-              if (
-                preflight.token !== input.preflightToken &&
-                preflight.state !== "resolved_replay"
+          Effect.gen(function* () {
+            const repliedAt = input.answeredAt ?? nowIso()
+            const preflight = yield* preflightReplyAt(input, repliedAt)
+            if (
+              preflight.token !== input.preflightToken &&
+              preflight.state !== "resolved_replay"
+            )
+              return yield* Effect.fail(
+                new Error("The request Task changed after reply preflight."),
               )
-                return yield* Effect.fail(
-                  new Error("The request Task changed after reply preflight."),
+            const scope = preflight.scope
+            const requestTaskId = yield* requestTaskOf(preflight.interaction.id)
+            return yield* kernel.withTaskTransactions(
+              [scope.taskId, requestTaskId],
+              Effect.gen(function* () {
+                const current = preflight.interaction
+                const interaction = yield* requestTasks.settleInteraction({
+                  replyViewer:
+                    input.viewer.kind === "context_identity"
+                      ? input.viewer
+                      : undefined,
+                  personId: current.personId,
+                  spaceId: current.spaceId,
+                  rootId: current.rootId,
+                  taskId: current.taskId,
+                  attemptId: current.attemptId,
+                  requestId: current.id,
+                  status: "resolved",
+                  response: input.response,
+                  settledAt: repliedAt,
+                  ...(input.relayedFrom === undefined
+                    ? {}
+                    : { relayedFrom: input.relayedFrom }),
+                })
+                const answer = yield* requestAnswerCitation(
+                  yield* getRequiredTask({
+                    taskId: requestTaskId,
+                    taskQueries,
+                  }),
                 )
-              const scope = preflight.scope
-              const requestTaskId = yield* requestTaskOf(
-                preflight.interaction.id,
-              )
-              return yield* kernel.withTaskTransactions(
-                [scope.taskId, requestTaskId],
-                Effect.gen(function* () {
-                  const current = preflight.interaction
-                  const interaction = yield* requestTasks.settleInteraction({
-                    replyViewer:
-                      input.viewer.kind === "context_identity"
-                        ? input.viewer
-                        : undefined,
-                    personId: current.personId,
-                    spaceId: current.spaceId,
-                    rootId: current.rootId,
-                    taskId: current.taskId,
-                    attemptId: current.attemptId,
-                    requestId: current.id,
-                    status: "resolved",
-                    response: input.response,
-                    settledAt: repliedAt,
-                    ...(input.relayedFrom === undefined
-                      ? {}
-                      : { relayedFrom: input.relayedFrom }),
-                  })
-                  const answer = yield* requestAnswerCitation(
-                    yield* getRequiredTask({
-                      taskId: requestTaskId,
-                      taskQueries,
-                    }),
-                  )
-                  yield* announceTaskCommit(sqlite, current.taskId)
-                  if (preflight.state !== "resolved_replay") {
-                    const requestTask = requestTaskId
-                    yield* afterSqliteTransactionCommit(
-                      applyAnswer(requestTask).pipe(
-                        Effect.catchCause((cause) =>
-                          Cause.hasInterruptsOnly(cause)
-                            ? Effect.failCause(cause)
-                            : Effect.logError(
-                                "The answered request's domain will apply it when the clock recovers it.",
-                                { requestTask, cause: Cause.pretty(cause) },
-                              ),
-                        ),
+                yield* announceTaskCommit(sqlite, current.taskId)
+                if (preflight.state !== "resolved_replay") {
+                  const requestTask = requestTaskId
+                  yield* afterSqliteTransactionCommit(
+                    applyAnswer(requestTask).pipe(
+                      Effect.catchCause((cause) =>
+                        Cause.hasInterruptsOnly(cause)
+                          ? Effect.interrupt
+                          : Effect.logError(
+                              "The answered request's domain will apply it when the clock recovers it.",
+                              { requestTask, cause: Cause.pretty(cause) },
+                            ),
                       ),
-                      sqlite,
-                      `request-answer-applied:${requestTask}`,
-                    )
-                  }
-                  yield* publishPersonalWake(interaction)
-                  return {
-                    accepted: true,
-                    replied: true,
-                    replayed: preflight.state === "resolved_replay",
-                    interaction,
-                    answerRef: answer.ref,
-                    scope,
-                  } satisfies TaskInteractionReplyResult
-                }),
-              )
-            }).pipe(
-              Effect.mapError((cause) =>
-                taskShellError({
-                  message:
-                    cause instanceof RuntimeInteractionOwnershipError
-                      ? `The request refused the answer: ${cause.message}`
-                      : "The request Task answer could not be committed.",
-                  module: "task.interaction-delivery",
-                  cause,
-                }),
-              ),
+                    ),
+                    sqlite,
+                    `request-answer-applied:${requestTask}`,
+                  )
+                }
+                yield* publishPersonalWake(interaction)
+                return {
+                  accepted: true,
+                  replied: true,
+                  replayed: preflight.state === "resolved_replay",
+                  interaction,
+                  answerRef: answer.ref,
+                  scope,
+                } satisfies TaskInteractionReplyResult
+              }),
+            )
+          }).pipe(
+            Effect.mapError((cause) =>
+              taskShellError({
+                message:
+                  cause instanceof RuntimeInteractionOwnershipError
+                    ? `The request refused the answer: ${cause.message}`
+                    : "The request Task answer could not be committed.",
+                module: "task.interaction-delivery",
+                cause,
+              }),
             ),
           ),
         ),

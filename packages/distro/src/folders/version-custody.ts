@@ -541,21 +541,29 @@ export function makeVersionCustody(deps: {
   ) =>
     Effect.gen(function* () {
       if (held.has(heldKey(request))) return yield* Effect.void
-      const known = copying.get(heldKey(request))
-      if (known !== undefined) return yield* Deferred.await(known)
-      const done = yield* Deferred.make<void, SpaceFolderError>()
-      copying.set(heldKey(request), done)
-      yield* folderCopies
-        .withPermit(request.folderId, copyVersionHere(request, madeElsewhere))
-        .pipe(
-          Effect.exit,
-          Effect.tap((outcome) =>
-            Effect.sync(() => copying.delete(heldKey(request))).pipe(
-              Effect.andThen(Deferred.done(done, outcome)),
-            ),
-          ),
-          Effect.forkIn(deps.background),
-        )
+      const done = yield* Effect.uninterruptible(
+        Effect.gen(function* () {
+          const known = copying.get(heldKey(request))
+          if (known !== undefined) return known
+          const created = yield* Deferred.make<void, SpaceFolderError>()
+          copying.set(heldKey(request), created)
+          yield* folderCopies
+            .withPermit(
+              request.folderId,
+              copyVersionHere(request, madeElsewhere),
+            )
+            .pipe(
+              Effect.exit,
+              Effect.tap((outcome) =>
+                Effect.sync(() => copying.delete(heldKey(request))).pipe(
+                  Effect.andThen(Deferred.done(created, outcome)),
+                ),
+              ),
+              Effect.forkIn(deps.background),
+            )
+          return created
+        }),
+      )
       return yield* Deferred.await(done)
     })
   const copyVersionHere = (
@@ -630,17 +638,14 @@ export function makeVersionCustody(deps: {
               preferPairId: request.preferPairId,
               into: {
                 has: (contentDigest) =>
-                  leadStore
-                    .has(contentDigest)
-                    .pipe(
-                      Effect.flatMap((inLead) =>
-                        inLead
-                          ? Effect.succeed(true)
-                          : hold(contentDigest).pipe(
-                              Effect.andThen(deps.bundles.has(contentDigest)),
-                            ),
-                      ),
+                  hold(contentDigest).pipe(
+                    Effect.andThen(leadStore.has(contentDigest)),
+                    Effect.flatMap((inLead) =>
+                      inLead
+                        ? Effect.succeed(true)
+                        : deps.bundles.has(contentDigest),
                     ),
+                  ),
                 receive: (expected) => leadStore.receive(expected),
                 receiveWhole: (objects) => leadStore.receiveWhole(objects),
               },

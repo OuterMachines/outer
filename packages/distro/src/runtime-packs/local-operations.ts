@@ -174,6 +174,9 @@ const makeRuntimePackLocalOperations = Effect.gen(function* () {
       }
       const closed = yield* Effect.exit(closeOperation(active))
       if (Exit.isFailure(closed)) {
+        if (Cause.hasInterruptsOnly(closed.cause)) {
+          return yield* Effect.failCause(closed.cause)
+        }
         yield* Ref.update(operations, (current) => {
           const next = new Map(current)
           next.set(operationLeaseRef, active)
@@ -440,7 +443,7 @@ const makeRuntimePackLocalOperations = Effect.gen(function* () {
               )
             : Cause.findErrorOption(cause).pipe(
                 Option.filter(
-                  (error) =>
+                  (error): error is RuntimePackOperationAuthorityError =>
                     error instanceof RuntimePackOperationAuthorityError &&
                     error.code === "acquiring",
                 ),

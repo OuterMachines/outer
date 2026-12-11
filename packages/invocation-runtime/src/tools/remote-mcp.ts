@@ -268,38 +268,55 @@ export function remoteMcpServers(input: {
         return yield* outcome(message.value)
       }
       if (response.body === null) return yield* unanswered
-      const reader = response.body
-        .pipeThrough(new TextDecoderStream())
-        .getReader()
-      let buffered = ""
-      for (;;) {
-        const chunk = yield* Effect.tryPromise({
-          try: () => reader.read(),
-          catch: (cause) =>
-            failure(
-              `The remote MCP server ${server.serverId} stopped answering: ${messageOf(cause)}`,
-            ),
-        })
-        if (chunk.done) return yield* unanswered
-        buffered += chunk.value
-        const events = buffered.split(/\r?\n\r?\n/u)
-        buffered = events.pop() ?? ""
-        for (const event of events) {
-          const message = decodeMessage(eventData(event))
-          if (Option.isNone(message)) continue
-          if (message.value.method === undefined) {
-            if (message.value.id !== id) continue
-            yield* Effect.promise(() => reader.cancel())
-            return yield* outcome(message.value)
-          }
-          if (
-            message.value.id !== undefined &&
-            session !== undefined &&
-            answer !== undefined
-          )
-            yield* answerServer(server, message.value, session, answer, signal)
-        }
-      }
+      const MAX_SSE_BUFFER_CHARS = 16 * 1024 * 1024
+      return yield* Effect.acquireUseRelease(
+        Effect.sync(() =>
+          response.body!.pipeThrough(new TextDecoderStream()).getReader(),
+        ),
+        (reader) =>
+          Effect.gen(function* () {
+            let buffered = ""
+            for (;;) {
+              const chunk = yield* Effect.tryPromise({
+                try: () => reader.read(),
+                catch: (cause) =>
+                  failure(
+                    `The remote MCP server ${server.serverId} stopped answering: ${messageOf(cause)}`,
+                  ),
+              })
+              if (chunk.done) return yield* unanswered
+              buffered += chunk.value
+              if (buffered.length > MAX_SSE_BUFFER_CHARS)
+                return yield* failure(
+                  `The remote MCP server ${server.serverId} sent an event larger than the buffer limit.`,
+                )
+              const events = buffered.split(/\r?\n\r?\n/u)
+              buffered = events.pop() ?? ""
+              for (const event of events) {
+                const message = decodeMessage(eventData(event))
+                if (Option.isNone(message)) continue
+                if (message.value.method === undefined) {
+                  if (message.value.id !== id) continue
+                  return yield* outcome(message.value)
+                }
+                if (
+                  message.value.id !== undefined &&
+                  session !== undefined &&
+                  answer !== undefined
+                )
+                  yield* answerServer(
+                    server,
+                    message.value,
+                    session,
+                    answer,
+                    signal,
+                  )
+              }
+            }
+          }),
+        (reader) =>
+          Effect.promise(() => reader.cancel().catch(() => undefined)),
+      )
     })
   const open = (server: RemoteMcpRequest, signal: AbortSignal | undefined) =>
     Effect.gen(function* () {

@@ -381,6 +381,32 @@ const makeFleetSpaceCredentialAuthority = Effect.gen(function* () {
     }
     return selected
   }
+  const matchingEnvelopes = (
+    state: Effect.Success<ReturnType<typeof current>>,
+    computerId: string,
+  ) => {
+    const grant = state.grant
+    const recipient = grant.record.recipients.find(
+      (candidate) => candidate.computer.computerId === computerId,
+    )
+    if (recipient === undefined) return []
+    return state.envelopes.filter((entry) => {
+      const header = entry.record.header
+      return (
+        header.grantFactId === grant.factId &&
+        same(header.recipient, recipient) &&
+        same(header.owner, grant.record.owner) &&
+        header.spaceId === grant.record.spaceId &&
+        header.credentialId === grant.record.credentialId &&
+        header.credentialVersion === grant.record.credentialVersion &&
+        header.revocationGeneration === grant.record.revocationGeneration &&
+        header.issuedAt >= grant.record.issuedAt &&
+        header.expiresAt <= grant.record.expiresAt &&
+        header.expiresAt > state.at &&
+        holds(grant.record.recipients, header.issuer.computerId)
+      )
+    })
+  }
   const ownEnvelope = (
     state: Effect.Success<ReturnType<typeof current>>,
     computerId: string,
@@ -421,11 +447,11 @@ const makeFleetSpaceCredentialAuthority = Effect.gen(function* () {
         )
         .get()
     })
-  const secretRef = (identity: SpaceCredentialIdentity, generation: number) =>
+  const secretRef = (identity: SpaceCredentialIdentity, grantFactId: string) =>
     Effect.gen(function* () {
       const computer = yield* local.current()
       return yield* Schema.decodeUnknownEffect(SecretStoreRefSchema)(
-        `space-credential/${(yield* digest({ owner: identity.owner, spaceId: identity.spaceId, credentialId: identity.credentialId, computer, generation })).slice(7)}`,
+        `space-credential/${(yield* digest({ owner: identity.owner, spaceId: identity.spaceId, credentialId: identity.credentialId, computer, grantFactId })).slice(7)}`,
       )
     })
   const save = (
@@ -434,7 +460,7 @@ const makeFleetSpaceCredentialAuthority = Effect.gen(function* () {
     credential: CustodyCredential,
   ) =>
     Effect.gen(function* () {
-      const ref = yield* secretRef(identity, grant.record.revocationGeneration)
+      const ref = yield* secretRef(identity, grant.factId)
       const existing = yield* secrets.get({
         ref,
         readerContext: { principal: "space-credential-authority" },
@@ -450,7 +476,7 @@ const makeFleetSpaceCredentialAuthority = Effect.gen(function* () {
   const savedFor = (identity: SpaceCredentialIdentity, grant: Grant) =>
     Effect.gen(function* () {
       const saved = yield* secrets.get({
-        ref: yield* secretRef(identity, grant.record.revocationGeneration),
+        ref: yield* secretRef(identity, grant.factId),
         readerContext: { principal: "space-credential-authority" },
       })
       if (saved === null) return null
@@ -603,20 +629,22 @@ const makeFleetSpaceCredentialAuthority = Effect.gen(function* () {
     Effect.gen(function* () {
       const state = yield* current(identity)
       const computer = yield* local.current()
+      const validEnvelopes = matchingEnvelopes(state, computer.computerId)
       const selected = ownEnvelope(state, computer.computerId)
       if (selected === undefined) return yield* refuseFleetCredential()
       const prior = yield* installation(identity, state.grant.factId)
       if (prior !== undefined) {
-        if (
-          prior.envelopeFactId !== selected.factId ||
-          prior.recipientKeyFactId !==
-            selected.record.header.recipient.keyFactId
+        const matched = validEnvelopes.find(
+          (entry) =>
+            entry.factId === prior.envelopeFactId &&
+            entry.record.header.recipient.keyFactId ===
+              prior.recipientKeyFactId,
         )
-          return yield* refuseFleetCredential()
+        if (matched === undefined) return yield* refuseFleetCredential()
         yield* load(identity, state.grant)
         return {
           grantFactId: state.grant.factId,
-          envelopeFactId: selected.factId,
+          envelopeFactId: matched.factId,
           installedAt: prior.installedAt,
         }
       }
@@ -627,19 +655,36 @@ const makeFleetSpaceCredentialAuthority = Effect.gen(function* () {
           if ((yield* current(identity)).grant.factId !== state.grant.factId)
             return yield* refuseFleetCredential()
           const installedAt = yield* now()
+          const values = {
+            ownerId: fleetOwnerRefId(identity.owner),
+            spaceId: identity.spaceId,
+            credentialId: identity.credentialId,
+            computerId: computer.computerId,
+            revocationGeneration: state.grant.record.revocationGeneration,
+            grantFactId: state.grant.factId,
+            envelopeFactId: selected.factId,
+            recipientKeyFactId: selected.record.header.recipient.keyFactId,
+            secretRef: ref,
+            installedAt,
+          }
           yield* database.db
             .insert(outerFleetSpaceCredentialInstallations)
-            .values({
-              ownerId: fleetOwnerRefId(identity.owner),
-              spaceId: identity.spaceId,
-              credentialId: identity.credentialId,
-              computerId: computer.computerId,
-              revocationGeneration: state.grant.record.revocationGeneration,
-              grantFactId: state.grant.factId,
-              envelopeFactId: selected.factId,
-              recipientKeyFactId: selected.record.header.recipient.keyFactId,
-              secretRef: ref,
-              installedAt,
+            .values(values)
+            .onConflictDoUpdate({
+              target: [
+                outerFleetSpaceCredentialInstallations.ownerId,
+                outerFleetSpaceCredentialInstallations.spaceId,
+                outerFleetSpaceCredentialInstallations.credentialId,
+                outerFleetSpaceCredentialInstallations.computerId,
+                outerFleetSpaceCredentialInstallations.revocationGeneration,
+              ],
+              set: {
+                grantFactId: values.grantFactId,
+                envelopeFactId: values.envelopeFactId,
+                recipientKeyFactId: values.recipientKeyFactId,
+                secretRef: values.secretRef,
+                installedAt: values.installedAt,
+              },
             })
             .run()
           yield* noteSpaceCredentialChanged(
@@ -730,13 +775,15 @@ const makeFleetSpaceCredentialAuthority = Effect.gen(function* () {
         return yield* refuseFleetCredential()
       const installed = yield* installation(input, state.grant.factId)
       const computer = yield* local.current()
-      const selected = ownEnvelope(state, computer.computerId)
+      const validEnvelopes = matchingEnvelopes(state, computer.computerId)
       if (
         installed === undefined ||
-        selected === undefined ||
-        installed.envelopeFactId !== selected.factId ||
-        installed.recipientKeyFactId !==
-          selected.record.header.recipient.keyFactId
+        !validEnvelopes.some(
+          (entry) =>
+            entry.factId === installed.envelopeFactId &&
+            entry.record.header.recipient.keyFactId ===
+              installed.recipientKeyFactId,
+        )
       )
         return yield* refuseFleetCredential()
       const credential = yield* load(input, state.grant)

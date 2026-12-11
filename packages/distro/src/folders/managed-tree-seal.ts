@@ -130,7 +130,8 @@ export function sealManagedTree(input: {
         ? { ...was, mode: stat.mode }
         : undefined
     }
-    if (stat.ctime > input.copiedAt) return undefined
+    const CLOCK_GRANULARITY_MS = 50
+    if (stat.ctime >= input.copiedAt - CLOCK_GRANULARITY_MS) return undefined
     if (input.source.kind === "version")
       return was?.kind === "file" && was.byteLength === stat.size
         ? { ...was, mode: stat.mode }
@@ -178,7 +179,7 @@ export function sealManagedTree(input: {
         } satisfies ManagedFileTreeNodeEntry
       }
       const known =
-        stat.ctime <= input.copiedAt && source.kind === "folder"
+        stat.ctime < input.copiedAt - 50 && source.kind === "folder"
           ? source.known(relative)
           : undefined
       const stored =
@@ -239,9 +240,21 @@ export function sealManagedTree(input: {
           !staged.includes(stat) &&
           !(stat.kind !== "directory" && isOwnerFolderMergeStaging(stat.name)),
       )
+      const MAX_IGNORE_FILE_BYTES = 1024 * 1024
+      const ignoreStat =
+        input.source.kind !== "record"
+          ? stats.find(
+              (stat) => stat.name === IGNORE_FILE && stat.kind === "file",
+            )
+          : undefined
+      if (ignoreStat !== undefined && ignoreStat.size > MAX_IGNORE_FILE_BYTES) {
+        return yield* sealError(
+          input.folderId,
+          `The ignore rules file at ${child(prefix, IGNORE_FILE)} is too large (${ignoreStat.size} bytes; limit is ${MAX_IGNORE_FILE_BYTES} bytes).`,
+        )
+      }
       const scope =
-        input.source.kind !== "record" &&
-        stats.some((stat) => stat.name === IGNORE_FILE && stat.kind === "file")
+        ignoreStat !== undefined
           ? inherited.including(
               prefix,
               yield* fileSystem

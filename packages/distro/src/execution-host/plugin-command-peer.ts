@@ -100,17 +100,21 @@ export function askPluginServers(
     const outputs: Array<PluginCommandOutput> = []
     for (const server of instances) {
       const ended = yield* Deferred.make<void>()
-      server.streams.set(input.stream, (params) =>
+      const removeHandler = Effect.sync(() => {
+        if (server.streams.get(input.stream) === handler)
+          server.streams.delete(input.stream)
+      })
+      const handler = (params: Schema.Json | undefined) =>
         Effect.gen(function* () {
           const frame = decodeFrame(params)
           if (Option.isNone(frame)) return
           yield* input.heard(frame.value)
           if (frame.value.end === true) {
-            server.streams.delete(input.stream)
+            yield* removeHandler
             yield* Deferred.succeed(ended, undefined)
           }
-        }),
-      )
+        })
+      server.streams.set(input.stream, handler)
       const asked = yield* server.client
         .request(PLUGIN_COMMAND_MCP_METHOD, {
           argv: [...input.argv],
@@ -119,14 +123,17 @@ export function askPluginServers(
           cols: input.cols,
           rows: input.rows,
         })
-        .pipe(Effect.option)
+        .pipe(
+          Effect.option,
+          Effect.onInterrupt(() => removeHandler),
+        )
       const answer = Option.flatMap(asked, decodeAnswer)
       if (
         Option.isNone(answer) ||
         !answer.value.handled ||
         answer.value.streaming !== true
       )
-        server.streams.delete(input.stream)
+        yield* removeHandler
       if (Option.isNone(answer) || !answer.value.handled) continue
       if (answer.value.streaming === true)
         return {
@@ -142,7 +149,7 @@ export function askPluginServers(
             Effect.gen(function* () {
               while (server.client.alive()) yield* Effect.sleep("1 second")
             }),
-          ),
+          ).pipe(Effect.ensuring(removeHandler)),
         } satisfies PluginCommandOutcome
       outputs.push({
         place: server.place,
@@ -161,6 +168,7 @@ const SWEEP_EVERY = Duration.seconds(5)
 type HostedStream = {
   readonly frames: Array<PluginStreamSend>
   base: number
+  starting: boolean
   ended: boolean
   lastAskedAt: number
   woken: Deferred.Deferred<void>
@@ -173,8 +181,8 @@ type PluginStreamAction = Extract<PlacePeerAction, { kind: "plugin_stream" }>
 export const makeHostedPluginStreams = (scope: Scope.Scope) =>
   Effect.gen(function* () {
     const streams = new Map<string, HostedStream>()
-    const keyOf = (fromComputer: string, stream: string) =>
-      `${fromComputer}\u0000${stream}`
+    const keyOf = (fromComputer: string, personId: string, stream: string) =>
+      `${fromComputer}\u0000${personId}\u0000${stream}`
 
     const wake = (held: HostedStream) =>
       Effect.gen(function* () {
@@ -186,6 +194,7 @@ export const makeHostedPluginStreams = (scope: Scope.Scope) =>
     const sweep = Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis
       for (const [key, held] of streams) {
+        if (held.starting) continue
         if (now - held.lastAskedAt <= UNASKED_ENDS_AFTER_MILLIS) continue
         streams.delete(key)
         if (!held.ended && held.send !== undefined)
@@ -206,10 +215,15 @@ export const makeHostedPluginStreams = (scope: Scope.Scope) =>
       readonly action: PluginCommandAction
     }) =>
       Effect.gen(function* () {
-        const key = keyOf(input.fromComputer, input.action.stream)
+        const key = keyOf(
+          input.fromComputer,
+          input.personId,
+          input.action.stream,
+        )
         const held: HostedStream = {
           frames: [],
           base: 0,
+          starting: true,
           ended: false,
           lastAskedAt: yield* Clock.currentTimeMillis,
           woken: yield* Deferred.make<void>(),
@@ -229,9 +243,17 @@ export const makeHostedPluginStreams = (scope: Scope.Scope) =>
               if (frame.end === true) held.ended = true
               yield* wake(held)
             }),
-        })
+        }).pipe(
+          Effect.onError(() =>
+            Effect.sync(() => {
+              if (streams.get(key) === held) streams.delete(key)
+            }),
+          ),
+        )
+        held.starting = false
+        held.lastAskedAt = yield* Clock.currentTimeMillis
         if (outcome.kind === "outputs") {
-          streams.delete(key)
+          if (streams.get(key) === held) streams.delete(key)
           return {
             kind: "plugin_command" as const,
             outputs: outcome.outputs.map((output) => ({
@@ -261,10 +283,15 @@ export const makeHostedPluginStreams = (scope: Scope.Scope) =>
 
     const step = (input: {
       readonly fromComputer: string
+      readonly personId: string
       readonly action: PluginStreamAction
     }) =>
       Effect.gen(function* () {
-        const key = keyOf(input.fromComputer, input.action.stream)
+        const key = keyOf(
+          input.fromComputer,
+          input.personId,
+          input.action.stream,
+        )
         const held = streams.get(key)
         if (held === undefined)
           return {

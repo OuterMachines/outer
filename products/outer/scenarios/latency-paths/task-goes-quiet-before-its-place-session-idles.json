@@ -221,11 +221,11 @@
         "kind": "log",
         "match": {
           "$concat": [
-            "\"taskId\": \"",
+            "\"taskId\":\"",
             {
               "$binding": "ic-task"
             },
-            "\",\n  \"placeId\": \"local-computer-sandboxed\",\n  \"why\": \"idle\""
+            "\",\"placeId\":\"local-computer-sandboxed\",\"why\":\"idle\""
           ]
         },
         "after": {

@@ -1,6 +1,6 @@
 import { type GatewayAuthContext, GatewayAuthContextSchema } from "@outer/gate"
 import { SqliteGatewayDatabase } from "@outer/gate-adapters/sqlite"
-import { and, eq } from "drizzle-orm"
+import { and, eq, inArray } from "drizzle-orm"
 import { Clock, Effect, Context as EffectContext, Layer, Schema } from "effect"
 import type { PlatformError } from "effect/PlatformError"
 import {
@@ -773,6 +773,16 @@ export const outerUsersRepositoryLayer = Layer.effect(
             .set({ status: "revoked", updatedAt: now, revokedAt: now })
             .where(eq(outerUserAccessTokens.id, tokenId))
             .run()
+          yield* db
+            .update(outerRuntimeAuthTokens)
+            .set({ status: "revoked", updatedAt: now, revokedAt: now })
+            .where(
+              and(
+                eq(outerRuntimeAuthTokens.leasedByTokenId, tokenId),
+                eq(outerRuntimeAuthTokens.status, "active"),
+              ),
+            )
+            .run()
           return true
         }).pipe(Effect.orDie, withOuterUserTables),
       revokeAccessTokensOfLogin: (userId) =>
@@ -788,7 +798,20 @@ export const outerUsersRepositoryLayer = Layer.effect(
               ),
             )
             .returning({ id: outerUserAccessTokens.id })
-          return revoked.map(({ id }) => id)
+          const revokedIds = revoked.map(({ id }) => id)
+          if (revokedIds.length > 0) {
+            yield* db
+              .update(outerRuntimeAuthTokens)
+              .set({ status: "revoked", updatedAt: now, revokedAt: now })
+              .where(
+                and(
+                  inArray(outerRuntimeAuthTokens.leasedByTokenId, revokedIds),
+                  eq(outerRuntimeAuthTokens.status, "active"),
+                ),
+              )
+              .run()
+          }
+          return revokedIds
         }).pipe(Effect.orDie, withOuterUserTables),
       resolveBearerToken: (input) =>
         Effect.gen(function* () {
@@ -811,7 +834,37 @@ export const outerUsersRepositoryLayer = Layer.effect(
               : undefined
           if (runtimeToken) {
             const token = toRuntimeTokenRecord(runtimeToken)
-            const user = yield* loginOfPerson(token.personId)
+            const leaseActive =
+              token.leasedByTokenId === null
+                ? true
+                : yield* Effect.gen(function* () {
+                    const parentRow = yield* db
+                      .select({
+                        userId: outerUserAccessTokens.userId,
+                        expiresAt: outerUserAccessTokens.expiresAt,
+                      })
+                      .from(outerUserAccessTokens)
+                      .where(
+                        and(
+                          eq(outerUserAccessTokens.id, token.leasedByTokenId!),
+                          eq(outerUserAccessTokens.status, "active"),
+                        ),
+                      )
+                      .limit(1)
+                      .get()
+                    if (
+                      !parentRow ||
+                      (parentRow.expiresAt !== null &&
+                        parentRow.expiresAt <= now)
+                    )
+                      return false
+                    return (
+                      (yield* getUser(parentRow.userId))?.status === "active"
+                    )
+                  })
+            const user = leaseActive
+              ? yield* loginOfPerson(token.personId)
+              : null
             if (user?.status === "active") {
               if (
                 input.recordUsage !== false &&
@@ -883,6 +936,17 @@ export const outerUsersRepositoryLayer = Layer.effect(
           if (userToken) {
             const token = toAccessTokenRecord(userToken)
             yield* revokeToken({ kind: "user_access_token", id: token.id })
+            const now = nowIso()
+            yield* db
+              .update(outerRuntimeAuthTokens)
+              .set({ status: "revoked", updatedAt: now, revokedAt: now })
+              .where(
+                and(
+                  eq(outerRuntimeAuthTokens.leasedByTokenId, token.id),
+                  eq(outerRuntimeAuthTokens.status, "active"),
+                ),
+              )
+              .run()
             const personId = yield* personOfLogin(token.userId)
             if (personId === null) return null
             return {
@@ -944,8 +1008,12 @@ export const outerUsersRepositoryLayer = Layer.effect(
         }).pipe(Effect.orDie, withOuterUserTables),
       accessTokenIsActive: (tokenId) =>
         Effect.gen(function* () {
+          const now = new Date(yield* Clock.currentTimeMillis).toISOString()
           const row = yield* db
-            .select({ userId: outerUserAccessTokens.userId })
+            .select({
+              userId: outerUserAccessTokens.userId,
+              expiresAt: outerUserAccessTokens.expiresAt,
+            })
             .from(outerUserAccessTokens)
             .where(
               and(
@@ -956,6 +1024,7 @@ export const outerUsersRepositoryLayer = Layer.effect(
             .limit(1)
             .get()
           if (!row) return false
+          if (row.expiresAt !== null && row.expiresAt <= now) return false
           return (yield* getUser(row.userId))?.status === "active"
         }).pipe(Effect.orDie, withOuterUserTables),
       moveRuntimeTokenLeases: (input) =>

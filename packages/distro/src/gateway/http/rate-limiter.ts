@@ -86,6 +86,34 @@ function validatePolicy(
   )
 }
 
+function sweepBucket(input: {
+  readonly entries: ReadonlyMap<string, BucketEntry>
+  readonly nowMs: number
+  readonly maxEntriesPerBucket: number
+}) {
+  let evicted = 0
+  const activeEntries: Array<[string, BucketEntry]> = []
+  for (const [key, entry] of input.entries.entries()) {
+    if (entry.resetAtMs > input.nowMs) {
+      activeEntries.push([key, entry])
+    } else {
+      evicted += 1
+    }
+  }
+  if (activeEntries.length > input.maxEntriesPerBucket) {
+    activeEntries.sort(
+      ([, left], [, right]) => left.resetAtMs - right.resetAtMs,
+    )
+    const dropCount = activeEntries.length - input.maxEntriesPerBucket
+    evicted += dropCount
+    return {
+      entries: new Map(activeEntries.slice(dropCount)),
+      evicted,
+    }
+  }
+  return { entries: new Map(activeEntries), evicted }
+}
+
 function sweepState(input: {
   readonly state: RateLimiterState
   readonly nowMs: number
@@ -95,21 +123,14 @@ function sweepState(input: {
   const next = new Map<string, ReadonlyMap<string, BucketEntry>>()
 
   for (const [bucket, entries] of input.state.entries()) {
-    const activeEntries = [...entries.entries()]
-      .filter(([, entry]) => {
-        const active = entry.resetAtMs > input.nowMs
-        if (!active) evicted += 1
-        return active
-      })
-      .sort(([, left], [, right]) => left.resetAtMs - right.resetAtMs)
-
-    while (activeEntries.length > input.maxEntriesPerBucket) {
-      activeEntries.shift()
-      evicted += 1
-    }
-
-    if (activeEntries.length > 0) {
-      next.set(bucket, new Map(activeEntries))
+    const swept = sweepBucket({
+      entries,
+      nowMs: input.nowMs,
+      maxEntriesPerBucket: input.maxEntriesPerBucket,
+    })
+    evicted += swept.evicted
+    if (swept.entries.size > 0) {
+      next.set(bucket, swept.entries)
     }
   }
 
@@ -157,14 +178,29 @@ function createRateLimiterService(
         const policy = yield* validatePolicy(input.policy)
         const nowMs = yield* Clock.currentTimeMillis
         return yield* Ref.modify(stateRef, (state) => {
-          const swept = sweepState({
-            state,
-            nowMs,
-            maxEntriesPerBucket:
-              policy.maxEntriesPerBucket ?? DEFAULT_MAX_ENTRIES_PER_BUCKET,
-          })
-          const current = swept.state.get(bucket)?.get(clientKey)
+          const existingBucket = state.get(bucket)
+          const raw = existingBucket?.get(clientKey)
+          const current = raw && raw.resetAtMs > nowMs ? raw : undefined
           const count = current?.count ?? 0
+          if (raw && !current && existingBucket) {
+            const nextEntries = new Map(existingBucket)
+            nextEntries.delete(clientKey)
+            const nextState = new Map(state)
+            if (nextEntries.size > 0) nextState.set(bucket, nextEntries)
+            else nextState.delete(bucket)
+            return [
+              createDecision({
+                allowed: count < policy.maxRequests,
+                bucket,
+                clientKey,
+                limit: policy.maxRequests,
+                count,
+                resetAtMs: nowMs + policy.windowMs,
+                nowMs,
+              }),
+              nextState,
+            ]
+          }
           return [
             createDecision({
               allowed: count < policy.maxRequests,
@@ -175,7 +211,7 @@ function createRateLimiterService(
               resetAtMs: current?.resetAtMs ?? nowMs + policy.windowMs,
               nowMs,
             }),
-            swept.state,
+            state,
           ]
         })
       }),
@@ -185,16 +221,23 @@ function createRateLimiterService(
         const clientKey = yield* validateKey(input.clientKey)
         const policy = yield* validatePolicy(input.policy)
         const nowMs = yield* Clock.currentTimeMillis
+        const maxEntries =
+          policy.maxEntriesPerBucket ?? DEFAULT_MAX_ENTRIES_PER_BUCKET
         return yield* Ref.modify(stateRef, (state) => {
-          const swept = sweepState({
-            state,
-            nowMs,
-            maxEntriesPerBucket:
-              policy.maxEntriesPerBucket ?? DEFAULT_MAX_ENTRIES_PER_BUCKET,
-          })
-          const buckets = new Map(swept.state)
-          const entries = new Map(buckets.get(bucket) ?? new Map())
-          const current = entries.get(clientKey)
+          const buckets = new Map(state)
+          const existingBucket = buckets.get(bucket)
+          const entries =
+            existingBucket === undefined
+              ? new Map<string, BucketEntry>()
+              : existingBucket.size >= maxEntries
+                ? sweepBucket({
+                    entries: existingBucket,
+                    nowMs,
+                    maxEntriesPerBucket: Math.max(1, maxEntries - 1),
+                  }).entries
+                : new Map(existingBucket)
+          const raw = entries.get(clientKey)
+          const current = raw && raw.resetAtMs > nowMs ? raw : undefined
 
           if (!current) {
             const resetAtMs = nowMs + policy.windowMs

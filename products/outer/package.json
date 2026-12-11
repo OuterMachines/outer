@@ -70,6 +70,7 @@
     "@outer/plugin-reminder": "workspace:*",
     "@outer/plugin-github": "workspace:*",
     "@outer/plugin-slack": "workspace:*",
+    "@outer/plugin-swarm": "workspace:*",
     "@outer/plugin-watchdog": "workspace:*",
     "@outer/plugin-search-ranking": "workspace:*",
     "@outer/plugin-tailscale": "workspace:*",

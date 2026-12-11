@@ -75,8 +75,13 @@ function hostedDuplex(input: {
         Effect.mapError(networkError),
         Effect.onError(() => Scope.close(scope, Exit.void)),
       )
+    let resumeRead: (() => void) | null = null
     const duplex = new Duplex({
-      read() {},
+      read() {
+        const wake = resumeRead
+        resumeRead = null
+        wake?.()
+      },
       write(chunk: Uint8Array, _encoding, done) {
         Effect.runPromise(bytes.write(chunk)).then(() => done(), done)
       },
@@ -85,11 +90,25 @@ function hostedDuplex(input: {
       },
     })
     duplex.once("close", () => {
+      const wake = resumeRead
+      resumeRead = null
+      wake?.()
       Effect.runFork(Scope.close(scope, Exit.void))
     })
     Effect.runFork(
       bytes.received.pipe(
-        Stream.runForEach((chunk) => Effect.sync(() => duplex.push(chunk))),
+        Stream.runForEach((chunk) =>
+          Effect.callback<void>((resume) => {
+            if (duplex.destroyed || duplex.push(chunk)) {
+              resume(Effect.void)
+              return undefined
+            }
+            resumeRead = () => resume(Effect.void)
+            return Effect.sync(() => {
+              resumeRead = null
+            })
+          }),
+        ),
         Effect.match({
           onSuccess: () => duplex.push(null),
           onFailure: (failure) => duplex.destroy(new Error(failure.message)),

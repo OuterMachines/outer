@@ -17,12 +17,15 @@ import {
 import {
   decodeSpaceFolderVersion,
   FolderCommitOperationIdSchema,
+  folderTreeSymbolicLinkRefusal,
+  folderTreeSymbolicLinkRefusalMessage,
   SpaceFolderError,
   SpaceFolderIdSchema,
   SpaceFolderReceiptIdSchema,
   SpaceFolderSpaceIdSchema,
   SpaceFolderVersionIdSchema,
 } from "@outer/gate/contracts/space-folders"
+import { folderTreeFoldingMessage } from "@outer/services/sandbox"
 import { SqliteGatewayDatabase } from "@outer/gate-adapters/sqlite"
 import { and, eq, inArray } from "drizzle-orm"
 import { Cause, Clock, Effect, Option, Predicate, Schema, Struct } from "effect"
@@ -215,10 +218,12 @@ export const folderHeadRefusals = Effect.gen(function* () {
   const tellMaker = (input: MakerNotice) =>
     noticeTo(input).pipe(
       Effect.catchCause((cause) =>
-        Effect.logWarning(
-          "Whoever made a Folder change that could not be merged again was not told.",
-          { key: input.key, cause: Cause.pretty(cause) },
-        ),
+        Cause.hasInterruptsOnly(cause)
+          ? Effect.interrupt
+          : Effect.logWarning(
+              "Whoever made a Folder change that could not be merged again was not told.",
+              { key: input.key, cause: Cause.pretty(cause) },
+            ),
       ),
     )
   const toldWith = <A, E, R>(
@@ -230,14 +235,16 @@ export const folderHeadRefusals = Effect.gen(function* () {
       database,
     ).pipe(
       Effect.catchCause((cause) =>
-        withSqliteTransaction(change, database).pipe(
-          Effect.andThen(
-            Effect.logWarning(
-              "Whoever made a change this computer could not send to its lead was not told.",
-              { key: notice.key, cause: Cause.pretty(cause) },
+        Cause.hasInterruptsOnly(cause)
+          ? Effect.interrupt
+          : withSqliteTransaction(change, database).pipe(
+              Effect.andThen(
+                Effect.logWarning(
+                  "Whoever made a change this computer could not send to its lead was not told.",
+                  { key: notice.key, cause: Cause.pretty(cause) },
+                ),
+              ),
             ),
-          ),
-        ),
       ),
     )
   const pairings = yield* Effect.serviceOption(OuterComputerPairingRepository)
@@ -418,10 +425,12 @@ export const folderHeadRefusals = Effect.gen(function* () {
           })
           .pipe(
             Effect.catchCause((cause) =>
-              Effect.logWarning(
-                "A change Outer made to a Space's folder lost at its lead and could not be made again on the version that won; the next change of its sources makes it.",
-                { key: input.key, cause: Cause.pretty(cause) },
-              ),
+              Cause.hasInterruptsOnly(cause)
+                ? Effect.interrupt
+                : Effect.logWarning(
+                    "A change Outer made to a Space's folder lost at its lead and could not be made again on the version that won; the next change of its sources makes it.",
+                    { key: input.key, cause: Cause.pretty(cause) },
+                  ),
             ),
             Effect.forkDetach,
             Effect.asVoid,
@@ -991,6 +1000,36 @@ export const folderHeadRefusals = Effect.gen(function* () {
             ? settingsCombine(store.value.content, clashes)
             : combineManagedFiles(store.value.content),
       })
+      const conflicts = [...merged.conflicts]
+      if (conflicts.length === 0) {
+        const mergedChanges = yield* store.value.trees.diff(
+          canonicalRoot.value,
+          merged.root,
+        )
+        if (
+          mergedChanges.some(
+            (change) =>
+              change.before?.kind === "symlink" ||
+              change.after?.kind === "symlink",
+          )
+        ) {
+          const linkRefusal = folderTreeSymbolicLinkRefusal(
+            yield* store.value.trees.flatten(merged.root),
+          )
+          if (linkRefusal !== undefined) {
+            conflicts.push(linkRefusal.path)
+            clashes.push(folderTreeSymbolicLinkRefusalMessage(linkRefusal))
+          }
+        }
+        const folded = yield* store.value.trees.foldingPaths(
+          merged.root,
+          mergedChanges,
+        )
+        if (folded.length > 0) {
+          for (const path of folded) conflicts.push(path)
+          clashes.push(folderTreeFoldingMessage(folded))
+        }
+      }
       const folder =
         row?.role === "space_folder" && Option.isSome(rowSpace)
           ? ((yield* repository.spaceFolder(rowSpace.value)) ?? undefined)
@@ -999,7 +1038,7 @@ export const folderHeadRefusals = Effect.gen(function* () {
         return yield* abandon(refused, "the Folder is not on this computer")
       const at = new Date(yield* Clock.currentTimeMillis).toISOString()
       const byOuter =
-        merged.conflicts.length > 0 &&
+        conflicts.length > 0 &&
         (yield* outerAdmissionOnly({
           announced: winner.value.entry,
           folderId,
@@ -1015,7 +1054,7 @@ export const folderHeadRefusals = Effect.gen(function* () {
           spaceId: row?.spaceId ?? null,
           localHead,
           head: winnerVersion.ref.versionId,
-          paths: merged.conflicts,
+          paths: conflicts,
         })
       const author = yield* authorOfLineage({
         announced: winner.value.entry,
@@ -1032,7 +1071,7 @@ export const folderHeadRefusals = Effect.gen(function* () {
             )
           yield* takeWinner(owner, refused.key, folderId)
           firstRefusedAt.delete(refused.sent.id)
-          if (merged.conflicts.length > 0) {
+          if (conflicts.length > 0) {
             yield* noticeTo({
               producerTaskId: proposal.producerTaskRef?.taskId,
               spaceId: row?.spaceId ?? null,
@@ -1042,20 +1081,20 @@ export const folderHeadRefusals = Effect.gen(function* () {
                   winnerEntry.value.entry,
                   refused.owner,
                 ),
-                paths: merged.conflicts,
+                paths: conflicts,
                 clashes,
                 kept: localHead,
               }),
               key: `folder-head-clash:${refused.sent.id}`,
             })
             yield* Effect.logWarning(
-              `${HEAD_MOVED_FIRST} The change made here was kept as version ${localHead}, outside the Folder, since it and the version that won changed the same files: ${merged.conflicts.join(", ")}.`,
+              `${HEAD_MOVED_FIRST} The change made here was kept as version ${localHead}, outside the Folder, since it and the version that won changed the same files: ${conflicts.join(", ")}.`,
               {
                 code: "folder_head_conflict",
                 folderId,
                 kept: localHead,
                 head: winnerVersion.ref.versionId,
-                paths: merged.conflicts,
+                paths: conflicts,
               },
             )
             return settled
@@ -1233,10 +1272,12 @@ export const folderHeadRefusals = Effect.gen(function* () {
       })
     }).pipe(
       Effect.catchCause((cause) =>
-        Effect.logWarning(
-          "A Folder change this computer could not send to its lead was not kept apart and told.",
-          { key: dropped.key, cause: Cause.pretty(cause) },
-        ),
+        Cause.hasInterruptsOnly(cause)
+          ? Effect.interrupt
+          : Effect.logWarning(
+              "A Folder change this computer could not send to its lead was not kept apart and told.",
+              { key: dropped.key, cause: Cause.pretty(cause) },
+            ),
       ),
     )
   const dropRulesWrite = (dropped: DroppedHeadWrite) =>

@@ -65,7 +65,10 @@ import {
   UsersAuthService,
 } from "@outer/gate"
 import type { GatewayUnknownValue } from "@outer/gate/contracts/common"
-import { SqliteGatewayDatabase } from "@outer/gate-adapters/sqlite"
+import {
+  SqliteGatewayDatabase,
+  type SqliteGatewayDatabaseService,
+} from "@outer/gate-adapters/sqlite"
 import { RUNTIME_EVENT_ACCESS_TOKEN_REVOKED } from "@outer/gate/contracts/runtime-rpc"
 import { createRuntimeEvent } from "#outer/runtime/events"
 import {
@@ -95,6 +98,7 @@ import {
   joinedWithInvite,
 } from "#outer/users/account-invites"
 import {
+  Cause,
   Clock,
   Context,
   Deferred,
@@ -105,6 +109,7 @@ import {
   Redacted,
   Ref,
   Schema,
+  Semaphore,
 } from "effect"
 import { HttpServerRequest } from "effect/http"
 import { recordMemberAccess } from "#outer/spaces/space-member-access"
@@ -113,6 +118,22 @@ import * as Crypto from "@outer/utils/crypto"
 import * as Hex from "effect/encoding/Hex"
 
 const BEARER_TOKEN_RESOLUTION_CACHE_TTL_MS = 5_000
+const BEARER_TOKEN_CACHE_MAX_ENTRIES = 1_024
+const bootstrapAdminLocks = new WeakMap<
+  SqliteGatewayDatabaseService,
+  Semaphore.Semaphore
+>()
+
+function bootstrapAdminSemaphore(
+  database: SqliteGatewayDatabaseService,
+): Semaphore.Semaphore {
+  let semaphore = bootstrapAdminLocks.get(database)
+  if (semaphore === undefined) {
+    semaphore = Semaphore.makeUnsafe(1)
+    bootstrapAdminLocks.set(database, semaphore)
+  }
+  return semaphore
+}
 
 export class InvalidProviderTokenError extends Schema.TaggedError<InvalidProviderTokenError>()(
   "InvalidProviderTokenError",
@@ -430,7 +451,11 @@ function readEnvironmentBearerToken(token: string) {
     if (!expected || !(yield* internalTokenMatches(expected, token)))
       return Option.none<GatewayAuthContext | null>()
     const user = yield* currentUserRecord().pipe(
-      Effect.catchCause(() => Effect.succeed(null)),
+      Effect.catchCause((cause) =>
+        Cause.hasInterruptsOnly(cause)
+          ? Effect.interrupt
+          : Effect.succeed(null),
+      ),
     )
     if (!user || user.status !== "active") return Option.some(null)
     const personId = yield* (yield* OuterUsersRepository).personOfLogin(user.id)
@@ -607,42 +632,58 @@ function announceAccessTokenRevoked(input: {
 
 export const bootstrapAdmin = (input: AuthBootstrapAdminInput) =>
   Effect.gen(function* () {
-    const users = yield* OuterUsersRepository
-    const settings = yield* users.getServerSettings(yield* serverName())
-    if (settings.setupCompletedAt !== null) {
-      return yield* new AuthRefused({
-        code: "setup_complete",
-        message: "Server setup is already complete",
-      })
-    }
-    const requestedUserId = stringField(input, "userId")
-    const password = yield* requiredStringField(
-      input,
-      "password",
-      "Password is required for setup",
+    const database = yield* SqliteGatewayDatabase
+    return yield* bootstrapAdminSemaphore(database).withPermits(1)(
+      Effect.gen(function* () {
+        const users = yield* OuterUsersRepository
+        const settings = yield* users.getServerSettings(yield* serverName())
+        if (settings.setupCompletedAt !== null) {
+          return yield* new AuthRefused({
+            code: "setup_complete",
+            message: "Server setup is already complete",
+          })
+        }
+        const requestedUserId = stringField(input, "userId")
+        const password = yield* requiredStringField(
+          input,
+          "password",
+          "Password is required for setup",
+        )
+        const provisioned = yield* provisionLocalContextUser({
+          localAuthUserId: requestedUserId || "admin",
+          displayName: inputName(input, requestedUserId || "admin"),
+          role: "admin",
+          password,
+          allowExistingUser: true,
+          beforeTransactionCommit: ({ personId }) =>
+            Effect.gen(function* () {
+              const latestSettings = yield* users.getServerSettings(null)
+              if (latestSettings.setupCompletedAt !== null) {
+                yield* new AuthRefused({
+                  code: "setup_complete",
+                  message: "Server setup is already complete",
+                })
+              } else {
+                yield* users.markServerSetupComplete(personId)
+              }
+            }),
+        })
+        const user = provisioned.user
+        yield* recordKnownSpacePlaces(
+          provisioned.identity.contextIdentityId,
+        ).pipe(Effect.forkDetach({ startImmediately: false }))
+        const created = yield* issueUserAccessToken({
+          userId: user.id,
+          name: inputName(input, "Desktop Session"),
+        })
+        return {
+          user: yield* responseForUser(user),
+          alreadyComplete: false,
+          token: created.token,
+          tokenInfo: created.tokenInfo,
+        }
+      }),
     )
-    const provisioned = yield* provisionLocalContextUser({
-      localAuthUserId: requestedUserId || "admin",
-      displayName: inputName(input, requestedUserId || "admin"),
-      role: "admin",
-      password,
-      allowExistingUser: true,
-    })
-    const user = provisioned.user
-    yield* users.markServerSetupComplete(provisioned.identity.contextIdentityId)
-    yield* recordKnownSpacePlaces(provisioned.identity.contextIdentityId).pipe(
-      Effect.forkDetach({ startImmediately: false }),
-    )
-    const created = yield* issueUserAccessToken({
-      userId: user.id,
-      name: inputName(input, "Desktop Session"),
-    })
-    return {
-      user: yield* responseForUser(user),
-      alreadyComplete: false,
-      token: created.token,
-      tokenInfo: created.tokenInfo,
-    }
   })
 
 export class ProviderAccountUnavailableError extends Schema.TaggedError<ProviderAccountUnavailableError>()(
@@ -798,18 +839,27 @@ export const currentRuntimeToken = (input: {
         message: "Runtime token requires the active runtime instance",
       })
     }
+    const leasedByTokenId =
+      input.leasedBy?.authPrincipal === "user_access_token"
+        ? input.leasedBy.tokenId
+        : input.leasedBy?.authPrincipal === "runtime" && input.leasedBy.tokenId
+          ? ((yield* users.getRuntimeAuthToken(input.leasedBy.tokenId))
+              ?.leasedByTokenId ?? null)
+          : null
+    if (
+      leasedByTokenId !== null &&
+      !(yield* users.accessTokenIsActive(leasedByTokenId))
+    ) {
+      return yield* new AuthRefused({
+        code: "token_inactive",
+        message: "The sign-in leasing this runtime token is no longer active",
+      })
+    }
     return yield* issueRuntimeToken({
       personId,
       name: input.name ?? "Runtime Lease",
       runtimeInstanceId,
-      leasedByTokenId:
-        input.leasedBy?.authPrincipal === "user_access_token"
-          ? input.leasedBy.tokenId
-          : input.leasedBy?.authPrincipal === "runtime" &&
-              input.leasedBy.tokenId
-            ? ((yield* users.getRuntimeAuthToken(input.leasedBy.tokenId))
-                ?.leasedByTokenId ?? null)
-            : null,
+      leasedByTokenId,
     })
   })
 
@@ -1089,7 +1139,10 @@ export const outerUsersAuthServiceLayer = Layer.effectContext(
       }
     >()
 
+    let bearerTokenCacheEpoch = 0
+
     const clearBearerTokenCache = (token: string) => {
+      bearerTokenCacheEpoch += 1
       const trimmed = token.trim()
       if (!trimmed) return
       bearerTokenCache.delete(trimmed)
@@ -1097,6 +1150,7 @@ export const outerUsersAuthServiceLayer = Layer.effectContext(
     }
 
     const clearAllBearerTokenCaches = () => {
+      bearerTokenCacheEpoch += 1
       bearerTokenCache.clear()
       bearerTokenInflight.clear()
     }
@@ -1138,7 +1192,12 @@ export const outerUsersAuthServiceLayer = Layer.effectContext(
         const now = yield* Clock.currentTimeMillis
         const cached = bearerTokenCache.get(trimmed)
         if (cached && cached.expiresAtMs > now) {
+          bearerTokenCache.delete(trimmed)
+          bearerTokenCache.set(trimmed, cached)
           return cached.auth
+        }
+        if (cached) {
+          bearerTokenCache.delete(trimmed)
         }
 
         const inFlight = bearerTokenInflight.get(trimmed)
@@ -1146,6 +1205,7 @@ export const outerUsersAuthServiceLayer = Layer.effectContext(
           return yield* Deferred.await(inFlight.deferred)
         }
 
+        const startEpoch = bearerTokenCacheEpoch
         const deferred = yield* Deferred.make<GatewayAuthContext | null>()
         bearerTokenInflight.set(trimmed, { deferred })
         const exit = yield* Effect.uninterruptible(
@@ -1155,9 +1215,11 @@ export const outerUsersAuthServiceLayer = Layer.effectContext(
               bearerTokenInflight.delete(trimmed)
             }
             const shouldCache =
+              bearerTokenCacheEpoch === startEpoch &&
               Exit.isSuccess(exit) &&
-              exit.value?.authPrincipal !== "runtime" &&
-              exit.value?.authPrincipal !== "app_token" &&
+              exit.value !== null &&
+              exit.value.authPrincipal !== "runtime" &&
+              exit.value.authPrincipal !== "app_token" &&
               !trimmed.startsWith("computer_")
             if (shouldCache) {
               const createdAtMs = yield* Clock.currentTimeMillis
@@ -1171,6 +1233,15 @@ export const outerUsersAuthServiceLayer = Layer.effectContext(
               if (expiresAtMs <= createdAtMs) {
                 yield* Deferred.done(deferred, exit)
                 return exit
+              }
+              if (
+                !bearerTokenCache.has(trimmed) &&
+                bearerTokenCache.size >= BEARER_TOKEN_CACHE_MAX_ENTRIES
+              ) {
+                const oldestKey = bearerTokenCache.keys().next().value
+                if (oldestKey !== undefined) {
+                  bearerTokenCache.delete(oldestKey)
+                }
               }
               bearerTokenCache.set(trimmed, {
                 createdAtMs,

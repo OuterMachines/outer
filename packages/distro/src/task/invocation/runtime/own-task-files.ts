@@ -46,17 +46,33 @@ function skillFiles(skill: OwnSkillFolder) {
   return Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem
     const path = yield* Path.Path
+    const realRoot = yield* fileSystem
+      .realPath(skill.folder)
+      .pipe(Effect.option)
+    if (Option.isNone(realRoot)) return []
     const names = yield* fileSystem
-      .readDirectory(skill.folder, { recursive: true })
+      .readDirectory(realRoot.value, { recursive: true })
       .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []))
     const files: Array<OwnSourceFile> = []
     for (const name of [...names].sort()) {
-      const source = path.join(skill.folder, name)
-      const info = yield* fileSystem.stat(source).pipe(Effect.option)
+      const source = path.join(realRoot.value, name)
+      if (Option.isSome(yield* fileSystem.readLink(source).pipe(Effect.option)))
+        continue
+      const realSource = yield* fileSystem.realPath(source).pipe(Effect.option)
+      if (Option.isNone(realSource)) continue
+      const rel = path.relative(realRoot.value, realSource.value)
+      if (
+        rel === "" ||
+        rel === ".." ||
+        rel.startsWith(`..${path.sep}`) ||
+        path.isAbsolute(rel)
+      )
+        continue
+      const info = yield* fileSystem.stat(realSource.value).pipe(Effect.option)
       if (Option.isNone(info) || info.value.type !== "File") continue
       files.push({
         relative: `${skill.at}/${name}`,
-        source,
+        source: realSource.value,
         sizeBytes: Number(info.value.size),
         executable: (info.value.mode & 0o111) !== 0,
       })

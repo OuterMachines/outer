@@ -65,12 +65,35 @@ export const startRemovedComputerStops = Effect.gen(function* () {
       )
     })
   if (Option.isSome(removals)) {
+    const stopping = new Set<string>()
     const told = yield* PubSub.subscribe(removals.value.removedHere)
     yield* PubSub.take(told).pipe(
       Effect.flatMap((removed) =>
-        stop(removed.personId).pipe(
-          Effect.ensuring(Deferred.succeed(removed.stopped, undefined)),
-        ),
+        Effect.suspend(() => {
+          if (
+            Deferred.isDoneUnsafe(removed.stopped) ||
+            stopping.has(removed.personId)
+          )
+            return Effect.void
+          stopping.add(removed.personId)
+          return stop(removed.personId).pipe(
+            Effect.catchCause((cause) =>
+              Cause.hasInterruptsOnly(cause)
+                ? Effect.failCause(cause)
+                : Effect.logWarning(
+                    "This computer was removed from your computers and could not finish stopping all work for you; it starts no work for you either way.",
+                    { personId: removed.personId, cause: Cause.pretty(cause) },
+                  ),
+            ),
+            Effect.ensuring(
+              Effect.sync(() => {
+                stopping.delete(removed.personId)
+              }).pipe(
+                Effect.andThen(Deferred.succeed(removed.stopped, undefined)),
+              ),
+            ),
+          )
+        }),
       ),
       Effect.forever,
       Effect.forkScoped,

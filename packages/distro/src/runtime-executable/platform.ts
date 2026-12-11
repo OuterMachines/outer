@@ -147,10 +147,26 @@ function runtimeExecutableInternalAliases(
     const canonicalInfoOption = yield* fileSystem
       .stat(canonicalPath)
       .pipe(Effect.option)
-    if (Option.isNone(canonicalInfoOption)) {
-      yield* fileSystem.copyFile(executablePath, canonicalPath)
-      yield* fileSystem.chmod(canonicalPath, executableInfo.mode & 0o777)
-      yield* firstRun(canonicalPath, firstRunArguments)
+    const canonicalValid =
+      Option.isSome(canonicalInfoOption) &&
+      canonicalInfoOption.value.type === "File" &&
+      canonicalInfoOption.value.size === executableInfo.size &&
+      (yield* digestExecutable(canonicalPath)) === executableDigest
+    if (!canonicalValid) {
+      const stagedPath = path.join(
+        aliasRoot,
+        `.runtime.${crypto.randomUUID()}.tmp`,
+      )
+      yield* Effect.gen(function* () {
+        yield* fileSystem.copyFile(executablePath, stagedPath)
+        yield* fileSystem.chmod(stagedPath, executableInfo.mode & 0o777)
+        yield* firstRun(stagedPath, firstRunArguments)
+        yield* fileSystem.rename(stagedPath, canonicalPath)
+      }).pipe(
+        Effect.onError(() =>
+          fileSystem.remove(stagedPath, { force: true }).pipe(Effect.ignore),
+        ),
+      )
     }
     const canonicalInfo = yield* fileSystem.stat(canonicalPath)
     if (
@@ -170,6 +186,18 @@ function runtimeExecutableInternalAliases(
       Option.isSome(info.ino) &&
       Option.isSome(canonicalInfo.ino) &&
       info.ino.value === canonicalInfo.ino.value
+
+    const linkCanonicalAlias = (aliasPath: string) =>
+      fileSystem.link(canonicalPath, aliasPath).pipe(
+        Effect.catch((error) =>
+          fileSystem.stat(aliasPath).pipe(
+            Effect.flatMap((info) =>
+              isCanonicalLink(info) ? Effect.void : Effect.fail(error),
+            ),
+            Effect.catch(() => Effect.fail(error)),
+          ),
+        ),
+      )
 
     const aliases: Partial<Record<RuntimeExecutableInternalMode, string>> = {}
     for (const mode of RuntimeExecutableInternalModeSchema.literals) {
@@ -192,12 +220,12 @@ function runtimeExecutableInternalAliases(
             ),
           )
         }
-        yield* fileSystem.remove(aliasPath)
-        yield* fileSystem.link(canonicalPath, aliasPath)
+        yield* fileSystem.remove(aliasPath, { force: true })
+        yield* linkCanonicalAlias(aliasPath)
         aliases[mode] = aliasPath
         continue
       }
-      yield* fileSystem.link(canonicalPath, aliasPath)
+      yield* linkCanonicalAlias(aliasPath)
       aliases[mode] = aliasPath
     }
     return { aliases, copy: canonicalPath } satisfies ExecutableCopies

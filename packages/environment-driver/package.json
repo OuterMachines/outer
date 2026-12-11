@@ -37,6 +37,31 @@
       "types": "./src/tailnet-helper.ts",
       "development": "./src/tailnet-helper.ts",
       "default": "./dist/tailnet-helper.js"
+    },
+    "./chaos": {
+      "types": "./src/chaos.ts",
+      "development": "./src/chaos.ts",
+      "default": "./dist/chaos.js"
+    },
+    "./masks": {
+      "types": "./src/masks.ts",
+      "development": "./src/masks.ts",
+      "default": "./dist/masks.js"
+    },
+    "./invariants": {
+      "types": "./src/invariants.ts",
+      "development": "./src/invariants.ts",
+      "default": "./dist/invariants.js"
+    },
+    "./shrink": {
+      "types": "./src/shrink.ts",
+      "development": "./src/shrink.ts",
+      "default": "./dist/shrink.js"
+    },
+    "./explore": {
+      "types": "./src/explore.ts",
+      "development": "./src/explore.ts",
+      "default": "./dist/explore.js"
     }
   },
   "scripts": {

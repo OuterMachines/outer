@@ -98,6 +98,7 @@ import {
   SPACE_THREAD_OPEN_MOST,
   SPACE_THREAD_STARTED_FACTS_MOST,
   SPACE_THREAD_TASK_PAGE,
+  SPACE_THREAD_WINDOW_ROWS_MOST,
   SpaceThreadAskAnswerSchema,
   SpaceThreadSnapshotSchema,
   SPACE_THREAD_SCHEMA_VERSION,
@@ -562,6 +563,7 @@ const ReopenedThreadSchema = Schema.Struct({
 })
 const decodeReopenedThread = Schema.decodeUnknownOption(ReopenedThreadSchema)
 const pageSize = 20
+const historyPageSize = SPACE_THREAD_WINDOW_ROWS_MOST
 const SHOWN_CARD_TASKS = 8
 const INDEXED_READ_FIRST = 40
 type SpaceThreadWindow = Schema.Codec.Encoded<typeof SpaceThreadWindowSchema>
@@ -590,6 +592,12 @@ const openingWindow: SpaceThreadWindow = {
 }
 const windowKey = (window: SpaceThreadWindow) => JSON.stringify(window)
 const previewCacheLimit = 256
+const playbackUrlCacheLimit = 1024
+const mediaDimensionsCacheLimit = 2048
+type MediaDimensions = {
+  readonly width: number
+  readonly height: number
+}
 const THREAD_REPLICA_ITEMS_MOST = 600
 const validatedSpaceThreadResults = new WeakSet<object>()
 const documentImageByteLimit = 10 * 1024 * 1024
@@ -1610,6 +1618,7 @@ function projectSpaceThreadActivity(input: {
   readonly now: number
   readonly threads: ReadonlyMap<string, SpaceTaskThread>
   readonly previews: ReadonlyMap<string, string>
+  readonly dimensions?: ReadonlyMap<string, MediaDimensions>
   readonly threadStates: ReadonlyMap<
     string,
     NonNullable<SpaceThreadRoot["thread"]>
@@ -1729,6 +1738,7 @@ function projectSpaceThreadActivity(input: {
               seen: thread?.seenTurns,
               deliveries: thread?.deliveries,
               previews: input.previews,
+              dimensions: input.dimensions,
               reactions: thread?.reactions,
             }),
           ),
@@ -1742,6 +1752,7 @@ function projectSpaceThreadActivity(input: {
             }),
             seen: thread?.seenTurns,
             previews: input.previews,
+            dimensions: input.dimensions,
             reactions: thread?.reactions,
           }),
         ),
@@ -1808,6 +1819,8 @@ function projectSpaceThreadActivity(input: {
           message.id,
           message.attached,
           input.previews,
+          undefined,
+          input.dimensions,
         )
         const spaceLinks = spaceThreadSpaceLinks(message.body, input.spaces)
         const projected: Types.Mutable<
@@ -1917,6 +1930,7 @@ const threadTurn = (input: {
   readonly seen: ReadonlyMap<string, string | undefined> | undefined
   readonly deliveries?: SpaceTaskThread["deliveries"]
   readonly previews: ReadonlyMap<string, string> | undefined
+  readonly dimensions?: ReadonlyMap<string, MediaDimensions>
   readonly reactions:
     | ReadonlyMap<string, ReadonlyArray<SpaceThreadReaction>>
     | undefined
@@ -1925,6 +1939,8 @@ const threadTurn = (input: {
     input.turnId,
     input.submission.parts,
     input.previews,
+    undefined,
+    input.dimensions,
   )
   const body = turnBody(input.submission, attachments)
   if (!body && attachments.length === 0) return []
@@ -2191,7 +2207,7 @@ const previewKind = (mediaType: string) =>
         : undefined
 const playedFromGateway = (mediaType: string | undefined) => {
   const kind = mediaType === undefined ? undefined : previewKind(mediaType)
-  return kind === "video" || kind === "audio"
+  return kind === "image" || kind === "video" || kind === "audio"
 }
 const previewRead = (file: {
   readonly mediaType: string
@@ -2452,6 +2468,7 @@ const fileAttachment = (input: {
   readonly mediaType: string
   readonly sizeBytes: number
   readonly src: string | undefined
+  readonly dimensions?: MediaDimensions | undefined
   readonly stored?: {
     readonly taskId: string
     readonly sha256: string
@@ -2477,8 +2494,25 @@ const fileAttachment = (input: {
   if (isArtifactMediaType(input.mediaType)) attachment.fileKind = "artifact"
   if (input.src === undefined) return attachment
   if (kind === "audio") attachment.audio = { src: input.src }
-  else if (kind === "video") attachment.video = { src: input.src }
-  else attachment.preview = { src: input.src, alt: input.fileName }
+  else if (kind === "video")
+    attachment.video =
+      input.dimensions === undefined
+        ? { src: input.src }
+        : {
+            src: input.src,
+            width: input.dimensions.width,
+            height: input.dimensions.height,
+          }
+  else
+    attachment.preview =
+      input.dimensions === undefined
+        ? { src: input.src, alt: input.fileName }
+        : {
+            src: input.src,
+            alt: input.fileName,
+            width: input.dimensions.width,
+            height: input.dimensions.height,
+          }
   return attachment
 }
 
@@ -2487,6 +2521,7 @@ const turnAttachments = (
   parts: TaskTurn["submission"]["parts"],
   previews: ReadonlyMap<string, string> | undefined,
   taskId?: string,
+  dimensions?: ReadonlyMap<string, MediaDimensions>,
 ): Array<SpaceThreadAttachment> => [
   ...parts.flatMap((part) => {
     const location = currentLocationFromPart(part)
@@ -2502,6 +2537,8 @@ const turnAttachments = (
           mediaType: pairedUpload.mediaType,
           sizeBytes: pairedUpload.sizeBytes,
           src: sha256 === undefined ? undefined : previews?.get(sha256),
+          dimensions:
+            sha256 === undefined ? undefined : dimensions?.get(sha256),
           ...(taskId === undefined || pairedUpload.contentSha256 === undefined
             ? {}
             : { stored: { taskId, sha256: pairedUpload.contentSha256 } }),
@@ -2517,6 +2554,7 @@ const messageAttachments = (
   attached: ReadonlyArray<StoredMessageFile>,
   previews: ReadonlyMap<string, string> | undefined,
   sourceTasks?: ReadonlyMap<string, string>,
+  dimensions?: ReadonlyMap<string, MediaDimensions>,
 ): Array<SpaceThreadAttachment> =>
   attached.map((file) =>
     fileAttachment({
@@ -2536,6 +2574,10 @@ const messageAttachments = (
         previewKind(file.mediaType) === undefined
           ? undefined
           : previews?.get(file.sha256),
+      dimensions:
+        previewKind(file.mediaType) === undefined
+          ? undefined
+          : dimensions?.get(file.sha256),
     }),
   )
 
@@ -2620,6 +2662,7 @@ export const projectSpaceThreadMessages = (input: {
   readonly writers: ReadonlyMap<string, ContextIdentityRef>
   readonly seen: ReadonlyMap<string, string | undefined>
   readonly previews?: ReadonlyMap<string, string>
+  readonly dimensions?: ReadonlyMap<string, MediaDimensions>
   readonly people?: SpaceThreadPeople
 }): ReadonlyArray<SpaceThreadMessage> => {
   const scopeRow = input.rows.some((row) => row.scopeRow)
@@ -2634,6 +2677,7 @@ export const projectSpaceThreadMessages = (input: {
         turn.submission.parts,
         input.previews,
         input.content.taskId,
+        input.dimensions,
       )
       const body = turnBody(turn.submission, attachments)
       if (!body && attachments.length === 0) continue
@@ -2806,6 +2850,7 @@ const conversationMessages = (
   transcript: TaskTranscript,
   spaceSpeaker: SpaceThreadParticipant,
   previews?: ReadonlyMap<string, string>,
+  dimensions?: ReadonlyMap<string, MediaDimensions>,
 ): ReadonlyArray<SpaceThreadMessage> =>
   conversationMessageItems(transcript).map((item) => {
     const message: Types.Mutable<SpaceThreadMessage> = {
@@ -2821,6 +2866,7 @@ const conversationMessages = (
         item.attached,
         previews,
         forwardedFileTaskIds(item.files),
+        dimensions,
       ),
     }
     if (item.request !== null) message.requestTaskId = item.request
@@ -2834,6 +2880,7 @@ const conversationTurnMessages = (
   viewer: OwnerPrincipalRef,
   previews?: ReadonlyMap<string, string>,
   people?: SpaceThreadPeople,
+  dimensions?: ReadonlyMap<string, MediaDimensions>,
 ): ReadonlyArray<SpaceThreadMessage> =>
   transcript.items.flatMap((item): ReadonlyArray<SpaceThreadMessage> => {
     if (
@@ -2871,6 +2918,7 @@ const conversationTurnMessages = (
           item.turn.submission.parts,
           previews,
           item.taskId,
+          dimensions,
         ),
         seen: item.seen,
         seenAt: item.seenAt,
@@ -2944,6 +2992,7 @@ export function projectConversationMessages(input: {
   readonly viewer: OwnerPrincipalRef
   readonly spaceSpeaker: SpaceThreadParticipant
   readonly previews?: ReadonlyMap<string, string>
+  readonly dimensions?: ReadonlyMap<string, MediaDimensions>
   readonly people?: SpaceThreadPeople
 }): ReadonlyArray<SpaceThreadMessage> {
   return projectConversationReplies({
@@ -2956,11 +3005,13 @@ export function projectConversationMessages(input: {
           input.viewer,
           input.previews,
           input.people,
+          input.dimensions,
         ),
         ...conversationMessages(
           input.transcript,
           input.spaceSpeaker,
           input.previews,
+          input.dimensions,
         ),
       ].sort(compareMessages),
       input.viewer,
@@ -3616,6 +3667,7 @@ export const makeSpaceThreadGatewayCommand = (input: {
     }
   >()
   const mediaPreviews = new Map<string, string>()
+  const mediaDimensions = new Map<string, MediaDimensions>()
   const documentImages = new Map<string, string>()
   const remember = <A>(
     cache: Map<string, A>,
@@ -4210,14 +4262,27 @@ export const makeSpaceThreadGatewayCommand = (input: {
         mediaPreviews,
         file.sha256,
         gatewayUrl(playback.value.path),
-        previewCacheLimit,
+        playbackUrlCacheLimit,
       )
       remember(
         playbackRenewAt,
         file.sha256,
         issuedAt + (expiresAt - issuedAt) / 2,
-        previewCacheLimit,
+        playbackUrlCacheLimit,
       )
+      if (
+        playback.value.width !== undefined &&
+        playback.value.height !== undefined
+      )
+        remember(
+          mediaDimensions,
+          file.sha256,
+          {
+            width: playback.value.width,
+            height: playback.value.height,
+          },
+          mediaDimensionsCacheLimit,
+        )
     })
   const readFilePreviews = (
     files: ReadonlyArray<{
@@ -4260,7 +4325,7 @@ export const makeSpaceThreadGatewayCommand = (input: {
                   }),
                 ),
               ),
-        { concurrency: 4, discard: true },
+        { concurrency: 6, discard: true },
       )
       return mediaPreviews
     })
@@ -5159,8 +5224,8 @@ export const makeSpaceThreadGatewayCommand = (input: {
       const window: Types.Mutable<SpaceThreadWindow> =
         command.kind === "history"
           ? cursor?.end === undefined || cursor.end === null
-            ? { rows: pageSize, started: 0 }
-            : { rows: pageSize, before: cursor.end, started: 0 }
+            ? { rows: historyPageSize, started: 0 }
+            : { rows: historyPageSize, before: cursor.end, started: 0 }
           : { ...openingWindow, tasks: tasksWindowOf(command.tasks) }
       if (command.kind === "read" && (command.open ?? []).length > 0)
         window.open = command.open
@@ -5254,7 +5319,10 @@ export const makeSpaceThreadGatewayCommand = (input: {
       )
       const start =
         windowPage === undefined
-          ? Math.max(0, end - pageSize)
+          ? Math.max(
+              0,
+              end - (cursor === undefined ? pageSize : historyPageSize),
+            )
           : windowed?.earlier === true
             ? 1
             : 0
@@ -5548,6 +5616,7 @@ export const makeSpaceThreadGatewayCommand = (input: {
               writers,
               seen,
               previews,
+              dimensions: mediaDimensions,
               people,
             })
             const listed = pageReceipts[index] ?? Option.none()
@@ -5688,7 +5757,12 @@ export const makeSpaceThreadGatewayCommand = (input: {
           [
             ...perTask.flat(),
             ...conversations.flatMap((transcript) =>
-              conversationMessages(transcript, spaceSpeaker, mediaPreviews),
+              conversationMessages(
+                transcript,
+                spaceSpeaker,
+                mediaPreviews,
+                mediaDimensions,
+              ),
             ),
             ...(command.kind !== "read" || startedFolded
               ? []
@@ -6336,6 +6410,7 @@ export const makeSpaceThreadGatewayCommand = (input: {
           now,
           threads: new Map(threads.flat()),
           previews: mediaPreviews,
+          dimensions: mediaDimensions,
           threadStates: new Map(),
           spaces,
           viewer: snapshot.viewer,
@@ -6359,6 +6434,7 @@ export const makeSpaceThreadGatewayCommand = (input: {
         now,
         threads: new Map(threads.flat()),
         previews: mediaPreviews,
+        dimensions: mediaDimensions,
         threadStates,
         spaces,
         viewer: snapshot.viewer,
@@ -6383,6 +6459,7 @@ export const makeSpaceThreadGatewayCommand = (input: {
         now,
         threads: new Map(threads.flat()),
         previews: mediaPreviews,
+        dimensions: mediaDimensions,
         threadStates,
         spaces,
         viewer: snapshot.viewer,
@@ -6416,6 +6493,7 @@ export const makeSpaceThreadGatewayCommand = (input: {
         now,
         threads: new Map(threads.flat()),
         previews: mediaPreviews,
+        dimensions: mediaDimensions,
         threadStates,
         spaces,
         viewer: snapshot.viewer,
@@ -7283,6 +7361,7 @@ export const makeSpaceThreadGatewayCommand = (input: {
             ? new Map()
             : new Map([[command.taskId, thread.value]]),
           previews: mediaPreviews,
+          dimensions: mediaDimensions,
           threadStates: new Map(),
           spaces,
         })

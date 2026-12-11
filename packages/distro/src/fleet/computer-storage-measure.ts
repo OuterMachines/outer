@@ -383,9 +383,18 @@ const storageLayout = Effect.gen(function* () {
   const path = yield* Path
   const database = yield* SqliteGatewayDatabase
   const roots = yield* resolveOuterRuntimeRoots
-  const logRoot = yield* Config.String("OUTER_LOG_DIR").pipe(
+  const configuredLogDir = yield* Config.String("OUTER_LOG_DIR").pipe(
     Config.withDefault(""),
   )
+  const configuredLogStream = yield* Config.String("OUTER_LOG_STREAM_REF").pipe(
+    Config.withDefault(""),
+  )
+  const logRoot =
+    configuredLogDir.trim() !== ""
+      ? configuredLogDir
+      : configuredLogStream.trim() !== ""
+        ? path.dirname(configuredLogStream)
+        : ""
   const foldersRoot = spaceFoldersRoot(path, database.path)
   const taskList = yield* database.db
     .select({

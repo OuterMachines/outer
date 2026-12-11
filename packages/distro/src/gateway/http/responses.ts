@@ -25,7 +25,7 @@ import {
   type PeerCallUnknown,
 } from "@outer/gate/contracts/computer-pairing"
 import { RUNTIME_SOCKET_SEQ_HEADER } from "@outer/gate/contracts/runtime-rpc"
-import { Data, Effect, Option, Schema } from "effect"
+import { ByteSize, Data, Effect, Option, Schema } from "effect"
 import type { GatewayAuthContext } from "@outer/gate"
 import { TaskSpaceViewSchema } from "@outer/gate/contracts/space-view"
 import { withAttemptPhase } from "#outer/execution-core/attempt-phases"
@@ -34,7 +34,7 @@ import { withAwayHolder, withParkedCommands } from "#outer/fleet/away-holder"
 import { withoutLetGoAttempts } from "#outer/task/persistence/task-attempts"
 import { withLiveWebhookStatus } from "#outer/webhooks/task-webhook-live"
 import type { GatewayRecord, GatewayUnknownValue } from "@outer/gate"
-import { type HttpServerRequest, HttpServerResponse } from "effect/http"
+import { HttpServerRequest, HttpServerResponse } from "effect/http"
 import type { GatewayHttpServerOptions } from "#outer/gateway/http/types"
 import { isAcceptedOrigin } from "#outer/gateway/http/accepted-sources"
 import { decodeWellFormedJson } from "#outer/shared/well-formed-json"
@@ -68,19 +68,19 @@ export function headersFor(
       "[gateway] OUTER_GATEWAY_CORS_ORIGINS='*' disables credentialed CORS responses.",
     )
   }
-  const requestOrigin = request.headers.origin
+  const requestOrigin = request.headers.origin?.trim()
   const explicitlyAllowedOrigin =
-    requestOrigin && isAcceptedOrigin(options, requestOrigin)
-  const wildcardAllowedOrigin =
-    requestOrigin && wildcardConfigured && !explicitlyAllowedOrigin
-  const allowOrigin =
-    requestOrigin && (explicitlyAllowedOrigin || wildcardAllowedOrigin)
-      ? requestOrigin
-      : wildcardConfigured
-        ? "*"
-        : ""
+    requestOrigin !== undefined &&
+    requestOrigin !== "" &&
+    requestOrigin !== "null" &&
+    isAcceptedOrigin(options, requestOrigin)
+  const allowOrigin = explicitlyAllowedOrigin
+    ? requestOrigin
+    : wildcardConfigured
+      ? "*"
+      : ""
   const allowCredentials =
-    allowOrigin !== "" && allowOrigin !== "*" && !wildcardAllowedOrigin
+    explicitlyAllowedOrigin && allowOrigin !== "" && allowOrigin !== "*"
   const requestedHeaders =
     request.headers["access-control-request-headers"]?.trim()
   const allowHeaders =
@@ -88,7 +88,7 @@ export function headersFor(
       ? requestedHeaders
       : DEFAULT_ACCESS_CONTROL_ALLOW_HEADERS
   const allowPrivateNetwork =
-    allowOrigin &&
+    explicitlyAllowedOrigin &&
     request.headers["access-control-request-private-network"] === "true"
 
   const headers: CorsHeaders = {
@@ -489,10 +489,16 @@ export function gone(
   )
 }
 
+const MAX_JSON_BODY_BYTES = 16 * 1024 * 1024
+
 export function readJsonBody(
   request: HttpServerRequest.HttpServerRequest,
 ): Effect.Effect<GatewayUnknownValue> {
   return request.text.pipe(
+    Effect.provideService(
+      HttpServerRequest.MaxBodySize,
+      ByteSize.bytes(MAX_JSON_BODY_BYTES),
+    ),
     Effect.flatMap((text) => {
       const decoded = decodeWellFormedJson(text)
       if (Option.isNone(decoded)) return Effect.succeed(undefined)

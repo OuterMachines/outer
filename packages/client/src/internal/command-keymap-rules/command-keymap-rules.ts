@@ -24,6 +24,7 @@ const commands = new Map([
   ["realtime.toggle", "space-thread.call.toggle"],
   ["app-shell.settings.open", "settings.open"],
   ["settings.open", "settings.open"],
+  ["find.open", "find.open"],
   ["space.focus.next", "space.switcher.next"],
   ["space.focus.previous", "space.switcher.previous"],
   ...Array.from({ length: 9 }, (_, index): [string, string] => [

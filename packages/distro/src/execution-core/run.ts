@@ -422,13 +422,19 @@ function onInstance<E1, R1, E2, R2, E3, R3, E4>(input: {
           fromCommit = false
           continue
         }
-        computer.waiting.set(attempt.attemptId, {
-          ...subject,
-          reason: acquired.success.reason,
-          acceptedAt: attempt.startedAt,
-          ...(input.resumes === null ? {} : { resumes: input.resumes }),
-        })
-        yield* placed(acquired.success.reason)
+        const returnExpired =
+          input.resumes !== null &&
+          (yield* Clock.currentTimeMillis) - input.resumes.waitingSince >=
+            Duration.toMillis(PLACE_RETURN_LIMIT)
+        if (!returnExpired) {
+          computer.waiting.set(attempt.attemptId, {
+            ...subject,
+            reason: acquired.success.reason,
+            acceptedAt: attempt.startedAt,
+            ...(input.resumes === null ? {} : { resumes: input.resumes }),
+          })
+          yield* placed(acquired.success.reason)
+        }
         return yield* input.waiting(acquired.success.reason)
       }
       yield* placed(null)
@@ -443,6 +449,9 @@ function onInstance<E1, R1, E2, R2, E3, R3, E4>(input: {
           place: { computerId: acquired.success.computerId, plan },
         }).pipe(Effect.withSpan("execution-core.run.hold")))
       ) {
+        heldInstances.delete(instance.instanceId)
+        yield* places.release(instance.instanceId).pipe(Effect.ignore)
+        yield* dropInstance(instance.instanceId).pipe(Effect.ignore)
         const late: RunResult = { kind: "late", attemptId: attempt.attemptId }
         return late
       }
@@ -957,9 +966,11 @@ function inBackground<E, R>(
       ),
       Effect.ensuring(Effect.sync(() => computer.phases.ended(attemptId))),
       Effect.catchCause((cause) =>
-        diskIsFull(Cause.squash(cause))
-          ? takenOnOnceRecorded(attemptId, cause, cutOff)
-          : outcomeFault(attemptId)(cause),
+        Cause.hasInterruptsOnly(cause)
+          ? Effect.interrupt
+          : diskIsFull(Cause.squash(cause))
+            ? takenOnOnceRecorded(attemptId, cause, cutOff)
+            : outcomeFault(attemptId)(cause),
       ),
       Effect.forkIn(computer.background),
     )
@@ -1089,7 +1100,7 @@ type RecoveredAttempt =
   | { readonly kind: "ran" | "resumed" | "skipped" }
   | { readonly kind: "crashed"; readonly woke: boolean; readonly held: boolean }
 
-function letGo(attempt: AttemptRow) {
+export function letGo(attempt: AttemptRow) {
   return Effect.gen(function* () {
     const store = yield* ExecutionCoreCommit
     const at = yield* nowIso

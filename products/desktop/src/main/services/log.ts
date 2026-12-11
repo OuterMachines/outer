@@ -20,8 +20,14 @@ interface MutableLogMetadata {
   [key: string]: LogMetadataValue
 }
 
+const MAX_LOG_FILE_BYTES = 10 * 1024 * 1024
+
 let minLevel: Level = "INFO"
 let stream: NodeJS.WritableStream = process.stderr
+let activeLogDir: string | null = null
+let activeFileStream: fs.WriteStream | null = null
+let activeFileBytes = 0
+let rotationCounter = 0
 const closedOutput = new Writable({
   write: (_chunk, _encoding, done) => done(),
 })
@@ -50,14 +56,36 @@ export namespace Log {
 
     const logDir = path.join(app.getPath("userData"), "logs")
     fs.mkdirSync(logDir, { recursive: true })
+    activeLogDir = logDir
+    openNextLogFile(logDir)
+  }
 
-    const logFile = path.join(
-      logDir,
-      `${new Date().toISOString().split(".")[0].replace(/:/g, "")}.log`,
-    )
-    stream = fs.createWriteStream(logFile, { flags: "a" })
-
+  function openNextLogFile(logDir: string) {
+    if (activeFileStream !== null) {
+      activeFileStream.end()
+      activeFileStream = null
+    }
+    const stamp = new Date().toISOString().split(".")[0].replace(/:/g, "")
+    let logFile = path.join(logDir, `${stamp}.log`)
+    while (fs.existsSync(logFile)) {
+      rotationCounter += 1
+      logFile = path.join(logDir, `${stamp}-${rotationCounter}.log`)
+    }
+    activeFileStream = fs.createWriteStream(logFile, { flags: "a" })
+    stream = activeFileStream
+    activeFileBytes = 0
     cleanup(logDir)
+  }
+
+  function writeLine(line: string) {
+    if (activeLogDir !== null) {
+      const bytes = Buffer.byteLength(line)
+      if (activeFileBytes > 0 && activeFileBytes + bytes > MAX_LOG_FILE_BYTES) {
+        openNextLogFile(activeLogDir)
+      }
+      activeFileBytes += bytes
+    }
+    stream.write(line)
   }
 
   function cleanup(dir: string) {
@@ -109,7 +137,7 @@ export namespace Log {
 
     function log(level: Level, message: string, extra?: LogMetadata) {
       if (levelPriority[level] >= levelPriority[minLevel]) {
-        stream.write(format(level, loggerTags, message, extra))
+        writeLine(format(level, loggerTags, message, extra))
       }
     }
 

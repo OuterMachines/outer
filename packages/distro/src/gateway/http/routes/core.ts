@@ -253,7 +253,7 @@ function requestShutdownAfterResponse(input: {
 function localTokenRefusal(input: GatewayRouteInput) {
   const originError = localTokenOriginError(input.request)
   if (originError) return forbiddenWithoutCors(originError)
-  const authError = localTokenAuthError(input)
+  const authError = localTokenAuthError({ ...input, auth: null })
   if (authError) return unauthorizedWithoutCors(authError)
   return undefined
 }
@@ -313,7 +313,11 @@ function shutdownGateway(input: GatewayRouteInput) {
       )
     const configuredToken = configuredShutdownToken()
     const suppliedToken = request.headers["x-outer-shutdown-token"]?.trim()
-    if (!configuredToken || suppliedToken !== configuredToken) {
+    if (
+      !configuredToken ||
+      !suppliedToken ||
+      !constantTimeSecretEqual(configuredToken, suppliedToken)
+    ) {
       return unauthorized(request, options, "Invalid shutdown token")
     }
     if (!options.shutdown) {

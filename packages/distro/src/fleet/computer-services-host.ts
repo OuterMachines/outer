@@ -159,7 +159,12 @@ const answerUpdate = (input: {
   readonly request: ComputerUpdatePeerRequest
 }) =>
   Effect.gen(function* () {
-    if (input.request.person.contextIdentityId !== input.personId)
+    if (
+      !(yield* ownerAsks({
+        personId: input.personId,
+        person: input.request.person,
+      }))
+    )
       return {
         kind: "refused",
         message: "A computer updates only for its own person.",

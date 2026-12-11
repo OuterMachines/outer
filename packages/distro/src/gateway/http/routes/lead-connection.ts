@@ -8,7 +8,7 @@ import { personRef } from "@outer/gate/contracts/context-identity"
 import { ComputerAuthContextSchema } from "@outer/gate/contracts/users-auth"
 import { getBearerToken } from "@outer/gate"
 import { GatewaySocketUpgrade } from "@outer/gate/http"
-import { Deferred, Effect, Fiber, Option, Queue, Schema } from "effect"
+import { Deferred, Effect, Option, Queue, Schema } from "effect"
 import { HttpServerResponse } from "effect/http"
 import { Socket } from "effect/socket"
 import { unauthorized } from "#outer/gateway/http/responses"
@@ -117,7 +117,7 @@ function upgradedLeadConnection<R>(
       readonly reason: string
     }) =>
       write(new Socket.CloseEvent(close.code, close.reason)).pipe(Effect.ignore)
-    const connection = yield* Effect.raceAll([
+    yield* Effect.raceAll([
       runSocketRaw(upgraded.socket, (message) => {
         if (typeof message !== "string") return
         const bytes = Buffer.byteLength(message, "utf8")
@@ -165,8 +165,7 @@ function upgradedLeadConnection<R>(
         ended,
         endedWith,
       }),
-    ]).pipe(Effect.forkDetach)
-    yield* Fiber.join(connection)
+    ])
     return HttpServerResponse.empty(socketUpgradeResponse({}))
   })
 }

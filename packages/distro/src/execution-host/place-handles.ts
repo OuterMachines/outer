@@ -1,58 +1,188 @@
 import type { SqliteGatewayDatabaseService } from "@outer/gate-adapters/sqlite"
-import { and, eq, inArray, isNotNull, isNull } from "drizzle-orm"
-import { Effect } from "effect"
 import {
-  outerPlaceHandles,
+  OUTER_JOB_HANDLE_SERVER_ID,
+  OUTER_PORT_HANDLE_SERVER_ID,
+  OUTER_VM_HANDLE_SERVER_ID,
+} from "@outer/gate/contracts/handles"
+import { and, eq, inArray, isNotNull, isNull, notInArray } from "drizzle-orm"
+import { Clock, Effect } from "effect"
+import {
+  outerHandleAttachments,
+  outerHandles,
   outerPlaceServerHolders,
-} from "#outer/database/place-handle-schema"
+} from "#outer/database/handle-schema"
 
-export type PlaceHandleRow = typeof outerPlaceHandles.$inferSelect
+const BUILTIN_PLACE_SERVERS: ReadonlyArray<string> = [
+  OUTER_VM_HANDLE_SERVER_ID,
+  OUTER_PORT_HANDLE_SERVER_ID,
+  OUTER_JOB_HANDLE_SERVER_ID,
+]
+
+export type PlaceHandleRow = {
+  readonly taskId: string
+  readonly spaceId: string
+  readonly serverId: string
+  readonly handleId: string
+  readonly argument: string
+  readonly listTool: string | null
+  readonly wakeTool: string | null
+  readonly placeKey: string
+  readonly vm: string | null
+  readonly mode: string | null
+  readonly recordedAtMillis: number
+  readonly endedReason: string | null
+  readonly endedListed: boolean
+  readonly stopOwedWhy: string | null
+}
+
+function toPlaceHandleRow(row: {
+  readonly handle: typeof outerHandles.$inferSelect
+  readonly attachment: typeof outerHandleAttachments.$inferSelect
+}): PlaceHandleRow | null {
+  if (
+    row.handle.locationKind !== "place" ||
+    row.handle.placeKey === null ||
+    row.handle.argument === null
+  )
+    return null
+  return {
+    taskId: row.attachment.taskId,
+    spaceId: row.handle.spaceId,
+    serverId: row.handle.serverId,
+    handleId: row.handle.handleId,
+    argument: row.handle.argument,
+    listTool: row.handle.listTool,
+    wakeTool: row.handle.wakeTool,
+    placeKey: row.handle.placeKey,
+    vm: row.handle.vm,
+    mode: row.handle.mode,
+    recordedAtMillis: row.attachment.attachedAtMillis,
+    endedReason: row.attachment.detachedReason ?? row.handle.endedReason,
+    endedListed: row.attachment.endedListed,
+    stopOwedWhy: row.attachment.stopOwedWhy,
+  }
+}
 
 export function placeHandlesOfTask(
   database: SqliteGatewayDatabaseService,
   taskId: string,
 ) {
   return database.db
-    .select()
-    .from(outerPlaceHandles)
-    .where(eq(outerPlaceHandles.taskId, taskId))
+    .select({ handle: outerHandles, attachment: outerHandleAttachments })
+    .from(outerHandleAttachments)
+    .innerJoin(
+      outerHandles,
+      and(
+        eq(outerHandles.serverId, outerHandleAttachments.serverId),
+        eq(outerHandles.handleId, outerHandleAttachments.handleId),
+      ),
+    )
+    .where(
+      and(
+        eq(outerHandleAttachments.taskId, taskId),
+        eq(outerHandles.locationKind, "place"),
+        notInArray(outerHandles.serverId, [...BUILTIN_PLACE_SERVERS]),
+      ),
+    )
     .all()
+    .pipe(
+      Effect.map((rows) =>
+        rows.flatMap((row) => {
+          const projected = toPlaceHandleRow(row)
+          return projected === null ? [] : [projected]
+        }),
+      ),
+    )
 }
 
 export function recordPlaceHandle(
   database: SqliteGatewayDatabaseService,
-  row: Omit<PlaceHandleRow, "endedReason" | "endedListed" | "stopOwedWhy">,
+  row: Omit<PlaceHandleRow, "endedReason" | "endedListed" | "stopOwedWhy"> & {
+    readonly personId?: string
+    readonly pluginId?: string | null
+    readonly kind?: string
+    readonly label?: string | null
+    readonly sharing?: "exclusive" | "subtree" | "space_person" | "space"
+    readonly inherit?: "none" | "children"
+    readonly releaseOn?: "attempt_stop" | "task_end"
+    readonly destroyWhen?: "owner_ended" | "no_holders" | "explicit"
+    readonly blocksSettle?: boolean
+    readonly restricted?: boolean
+  },
 ) {
-  return database.db
-    .insert(outerPlaceHandles)
-    .values({
-      ...row,
-      endedReason: null,
-      endedListed: false,
-      stopOwedWhy: null,
-    })
-    .onConflictDoUpdate({
-      target: [
-        outerPlaceHandles.taskId,
-        outerPlaceHandles.serverId,
-        outerPlaceHandles.handleId,
-      ],
-      set: {
+  return Effect.gen(function* () {
+    yield* database.db
+      .insert(outerHandles)
+      .values({
+        serverId: row.serverId,
+        handleId: row.handleId,
+        pluginId: row.pluginId ?? null,
+        kind: row.kind ?? row.argument,
         spaceId: row.spaceId,
+        personId: row.personId ?? "",
+        madeByTaskId: row.taskId,
+        restricted: row.restricted ?? false,
+        locationKind: "place",
+        placeKey: row.placeKey,
+        vm: row.vm,
+        label: row.label ?? null,
+        mode: row.mode,
         argument: row.argument,
         listTool: row.listTool,
         wakeTool: row.wakeTool,
-        placeKey: row.placeKey,
-        vm: row.vm,
-        mode: row.mode,
-        recordedAtMillis: row.recordedAtMillis,
+        sharing: row.sharing ?? "exclusive",
+        destroyWhen: row.destroyWhen ?? "owner_ended",
+        blocksSettle: row.blocksSettle ?? false,
+        metadataJson: null,
+        createdAtMillis: row.recordedAtMillis,
         endedReason: null,
-        endedListed: false,
+        goneAtMillis: null,
+      })
+      .onConflictDoUpdate({
+        target: [outerHandles.serverId, outerHandles.handleId],
+        set: {
+          spaceId: row.spaceId,
+          argument: row.argument,
+          listTool: row.listTool,
+          wakeTool: row.wakeTool,
+          placeKey: row.placeKey,
+          vm: row.vm,
+          mode: row.mode,
+          endedReason: null,
+          goneAtMillis: null,
+        },
+      })
+      .run()
+    yield* database.db
+      .insert(outerHandleAttachments)
+      .values({
+        serverId: row.serverId,
+        handleId: row.handleId,
+        taskId: row.taskId,
+        role: "owner",
+        inherit: row.inherit ?? "none",
+        releaseOn: row.releaseOn ?? "attempt_stop",
+        attachedAtMillis: row.recordedAtMillis,
+        usedAtMillis: row.recordedAtMillis,
+        detachedReason: null,
         stopOwedWhy: null,
-      },
-    })
-    .run()
-    .pipe(Effect.asVoid)
+        endedListed: false,
+      })
+      .onConflictDoUpdate({
+        target: [
+          outerHandleAttachments.serverId,
+          outerHandleAttachments.handleId,
+          outerHandleAttachments.taskId,
+        ],
+        set: {
+          usedAtMillis: row.recordedAtMillis,
+          detachedReason: null,
+          stopOwedWhy: null,
+          endedListed: false,
+        },
+      })
+      .run()
+  })
 }
 
 export function forgetPlaceHandlesIn(
@@ -63,17 +193,53 @@ export function forgetPlaceHandlesIn(
     readonly placeKey: string
   },
 ) {
-  return database.db
-    .delete(outerPlaceHandles)
-    .where(
-      and(
-        eq(outerPlaceHandles.taskId, input.taskId),
-        eq(outerPlaceHandles.serverId, input.serverId),
-        eq(outerPlaceHandles.placeKey, input.placeKey),
-      ),
-    )
-    .run()
-    .pipe(Effect.asVoid)
+  return Effect.gen(function* () {
+    const matched = yield* database.db
+      .select({ handleId: outerHandles.handleId })
+      .from(outerHandles)
+      .where(
+        and(
+          eq(outerHandles.serverId, input.serverId),
+          eq(outerHandles.placeKey, input.placeKey),
+          eq(outerHandles.locationKind, "place"),
+        ),
+      )
+      .all()
+    if (matched.length === 0) return
+    const handleIds = matched.map((row) => row.handleId)
+    yield* database.db
+      .delete(outerHandleAttachments)
+      .where(
+        and(
+          eq(outerHandleAttachments.taskId, input.taskId),
+          eq(outerHandleAttachments.serverId, input.serverId),
+          inArray(outerHandleAttachments.handleId, handleIds),
+        ),
+      )
+      .run()
+    for (const handleId of handleIds) {
+      const remaining = yield* database.db
+        .select({ taskId: outerHandleAttachments.taskId })
+        .from(outerHandleAttachments)
+        .where(
+          and(
+            eq(outerHandleAttachments.serverId, input.serverId),
+            eq(outerHandleAttachments.handleId, handleId),
+          ),
+        )
+        .all()
+      if (remaining.length === 0)
+        yield* database.db
+          .delete(outerHandles)
+          .where(
+            and(
+              eq(outerHandles.serverId, input.serverId),
+              eq(outerHandles.handleId, handleId),
+            ),
+          )
+          .run()
+    }
+  })
 }
 
 export function endPlaceHandlesOfServer(
@@ -86,25 +252,64 @@ export function endPlaceHandlesOfServer(
     readonly reason: string
   },
 ) {
-  return database.db
-    .update(outerPlaceHandles)
-    .set({ endedReason: input.reason, endedListed: false })
-    .where(
-      and(
-        eq(outerPlaceHandles.serverId, input.serverId),
-        eq(outerPlaceHandles.placeKey, input.placeKey),
-        eq(outerPlaceHandles.spaceId, input.spaceId),
-        isNull(outerPlaceHandles.endedReason),
-        ...(input.taskId === undefined
-          ? []
-          : [eq(outerPlaceHandles.taskId, input.taskId)]),
-      ),
-    )
-    .returning({
-      taskId: outerPlaceHandles.taskId,
-      handleId: outerPlaceHandles.handleId,
-    })
-    .all()
+  return Effect.gen(function* () {
+    const now = yield* Clock.currentTimeMillis
+    const matched = yield* database.db
+      .select({
+        taskId: outerHandleAttachments.taskId,
+        handleId: outerHandleAttachments.handleId,
+      })
+      .from(outerHandleAttachments)
+      .innerJoin(
+        outerHandles,
+        and(
+          eq(outerHandles.serverId, outerHandleAttachments.serverId),
+          eq(outerHandles.handleId, outerHandleAttachments.handleId),
+        ),
+      )
+      .where(
+        and(
+          eq(outerHandles.serverId, input.serverId),
+          eq(outerHandles.placeKey, input.placeKey),
+          eq(outerHandles.spaceId, input.spaceId),
+          eq(outerHandles.locationKind, "place"),
+          isNull(outerHandleAttachments.detachedReason),
+          ...(input.taskId === undefined
+            ? []
+            : [eq(outerHandleAttachments.taskId, input.taskId)]),
+        ),
+      )
+      .all()
+    if (matched.length === 0) return []
+    const handleIds = [...new Set(matched.map((row) => row.handleId))]
+    yield* database.db
+      .update(outerHandleAttachments)
+      .set({ detachedReason: input.reason, endedListed: false })
+      .where(
+        and(
+          eq(outerHandleAttachments.serverId, input.serverId),
+          inArray(outerHandleAttachments.handleId, handleIds),
+          isNull(outerHandleAttachments.detachedReason),
+          ...(input.taskId === undefined
+            ? []
+            : [eq(outerHandleAttachments.taskId, input.taskId)]),
+        ),
+      )
+      .run()
+    if (input.taskId === undefined)
+      yield* database.db
+        .update(outerHandles)
+        .set({ endedReason: input.reason, goneAtMillis: now })
+        .where(
+          and(
+            eq(outerHandles.serverId, input.serverId),
+            inArray(outerHandles.handleId, handleIds),
+            isNull(outerHandles.endedReason),
+          ),
+        )
+        .run()
+    return matched
+  })
 }
 
 export function owePlaceHandleStops(
@@ -115,21 +320,48 @@ export function owePlaceHandleStops(
     readonly reason: string
   },
 ) {
-  return database.db
-    .update(outerPlaceHandles)
-    .set({
-      endedReason: input.reason,
-      endedListed: false,
-      stopOwedWhy: input.why,
-    })
-    .where(
-      and(
-        eq(outerPlaceHandles.taskId, input.taskId),
-        isNull(outerPlaceHandles.endedReason),
-      ),
-    )
-    .run()
-    .pipe(Effect.asVoid)
+  return Effect.gen(function* () {
+    const matched = yield* database.db
+      .select({
+        serverId: outerHandleAttachments.serverId,
+        handleId: outerHandleAttachments.handleId,
+      })
+      .from(outerHandleAttachments)
+      .innerJoin(
+        outerHandles,
+        and(
+          eq(outerHandles.serverId, outerHandleAttachments.serverId),
+          eq(outerHandles.handleId, outerHandleAttachments.handleId),
+        ),
+      )
+      .where(
+        and(
+          eq(outerHandleAttachments.taskId, input.taskId),
+          eq(outerHandleAttachments.releaseOn, "attempt_stop"),
+          eq(outerHandles.locationKind, "place"),
+          notInArray(outerHandles.serverId, [...BUILTIN_PLACE_SERVERS]),
+          isNull(outerHandleAttachments.detachedReason),
+        ),
+      )
+      .all()
+    for (const row of matched)
+      yield* database.db
+        .update(outerHandleAttachments)
+        .set({
+          detachedReason: input.reason,
+          endedListed: false,
+          stopOwedWhy: input.why,
+        })
+        .where(
+          and(
+            eq(outerHandleAttachments.taskId, input.taskId),
+            eq(outerHandleAttachments.serverId, row.serverId),
+            eq(outerHandleAttachments.handleId, row.handleId),
+            isNull(outerHandleAttachments.detachedReason),
+          ),
+        )
+        .run()
+  })
 }
 
 export function placeHandleStopsDelivered(
@@ -141,13 +373,13 @@ export function placeHandleStopsDelivered(
   },
 ) {
   return database.db
-    .update(outerPlaceHandles)
+    .update(outerHandleAttachments)
     .set({ stopOwedWhy: null })
     .where(
       and(
-        eq(outerPlaceHandles.taskId, input.taskId),
-        eq(outerPlaceHandles.serverId, input.serverId),
-        inArray(outerPlaceHandles.handleId, [...input.handleIds]),
+        eq(outerHandleAttachments.taskId, input.taskId),
+        eq(outerHandleAttachments.serverId, input.serverId),
+        inArray(outerHandleAttachments.handleId, [...input.handleIds]),
       ),
     )
     .run()
@@ -157,11 +389,24 @@ export function placeHandleStopsDelivered(
 export function owedPlaceHandleStops(database: SqliteGatewayDatabaseService) {
   return database.db
     .selectDistinct({
-      taskId: outerPlaceHandles.taskId,
-      why: outerPlaceHandles.stopOwedWhy,
+      taskId: outerHandleAttachments.taskId,
+      why: outerHandleAttachments.stopOwedWhy,
     })
-    .from(outerPlaceHandles)
-    .where(isNotNull(outerPlaceHandles.stopOwedWhy))
+    .from(outerHandleAttachments)
+    .innerJoin(
+      outerHandles,
+      and(
+        eq(outerHandles.serverId, outerHandleAttachments.serverId),
+        eq(outerHandles.handleId, outerHandleAttachments.handleId),
+      ),
+    )
+    .where(
+      and(
+        isNotNull(outerHandleAttachments.stopOwedWhy),
+        eq(outerHandles.locationKind, "place"),
+        notInArray(outerHandles.serverId, [...BUILTIN_PLACE_SERVERS]),
+      ),
+    )
     .all()
     .pipe(
       Effect.map((rows) =>
@@ -181,14 +426,23 @@ export function livePlaceHandleHolders(
   },
 ) {
   return database.db
-    .selectDistinct({ taskId: outerPlaceHandles.taskId })
-    .from(outerPlaceHandles)
+    .selectDistinct({ taskId: outerHandleAttachments.taskId })
+    .from(outerHandleAttachments)
+    .innerJoin(
+      outerHandles,
+      and(
+        eq(outerHandles.serverId, outerHandleAttachments.serverId),
+        eq(outerHandles.handleId, outerHandleAttachments.handleId),
+      ),
+    )
     .where(
       and(
-        eq(outerPlaceHandles.serverId, input.serverId),
-        eq(outerPlaceHandles.placeKey, input.placeKey),
-        eq(outerPlaceHandles.spaceId, input.spaceId),
-        isNull(outerPlaceHandles.endedReason),
+        eq(outerHandles.serverId, input.serverId),
+        eq(outerHandles.placeKey, input.placeKey),
+        eq(outerHandles.spaceId, input.spaceId),
+        eq(outerHandles.locationKind, "place"),
+        isNull(outerHandleAttachments.detachedReason),
+        isNull(outerHandles.endedReason),
       ),
     )
     .all()
@@ -200,13 +454,13 @@ export function markEndedPlaceHandlesListed(
   input: { readonly taskId: string; readonly serverId: string },
 ) {
   return database.db
-    .update(outerPlaceHandles)
+    .update(outerHandleAttachments)
     .set({ endedListed: true })
     .where(
       and(
-        eq(outerPlaceHandles.taskId, input.taskId),
-        eq(outerPlaceHandles.serverId, input.serverId),
-        isNotNull(outerPlaceHandles.endedReason),
+        eq(outerHandleAttachments.taskId, input.taskId),
+        eq(outerHandleAttachments.serverId, input.serverId),
+        isNotNull(outerHandleAttachments.detachedReason),
       ),
     )
     .run()
@@ -217,8 +471,21 @@ export function taskIdsWithPlaceHandles(
   database: SqliteGatewayDatabaseService,
 ) {
   return database.db
-    .selectDistinct({ taskId: outerPlaceHandles.taskId })
-    .from(outerPlaceHandles)
+    .selectDistinct({ taskId: outerHandleAttachments.taskId })
+    .from(outerHandleAttachments)
+    .innerJoin(
+      outerHandles,
+      and(
+        eq(outerHandles.serverId, outerHandleAttachments.serverId),
+        eq(outerHandles.handleId, outerHandleAttachments.handleId),
+      ),
+    )
+    .where(
+      and(
+        eq(outerHandles.locationKind, "place"),
+        notInArray(outerHandles.serverId, [...BUILTIN_PLACE_SERVERS]),
+      ),
+    )
     .all()
     .pipe(Effect.map((rows) => rows.map((row) => row.taskId)))
 }
@@ -226,20 +493,46 @@ export function taskIdsWithPlaceHandles(
 export function wakeablePlaceHandles(database: SqliteGatewayDatabaseService) {
   return database.db
     .selectDistinct({
-      taskId: outerPlaceHandles.taskId,
-      serverId: outerPlaceHandles.serverId,
-      placeKey: outerPlaceHandles.placeKey,
-      wakeTool: outerPlaceHandles.wakeTool,
+      taskId: outerHandleAttachments.taskId,
+      serverId: outerHandles.serverId,
+      placeKey: outerHandles.placeKey,
+      wakeTool: outerHandles.wakeTool,
     })
-    .from(outerPlaceHandles)
+    .from(outerHandleAttachments)
+    .innerJoin(
+      outerHandles,
+      and(
+        eq(outerHandles.serverId, outerHandleAttachments.serverId),
+        eq(outerHandles.handleId, outerHandleAttachments.handleId),
+      ),
+    )
     .where(
       and(
-        isNull(outerPlaceHandles.endedReason),
-        isNull(outerPlaceHandles.vm),
-        isNotNull(outerPlaceHandles.wakeTool),
+        eq(outerHandles.locationKind, "place"),
+        isNull(outerHandleAttachments.detachedReason),
+        isNull(outerHandles.endedReason),
+        isNull(outerHandles.vm),
+        isNotNull(outerHandles.wakeTool),
+        isNotNull(outerHandles.placeKey),
       ),
     )
     .all()
+    .pipe(
+      Effect.map((rows) =>
+        rows.flatMap((row) =>
+          row.placeKey === null
+            ? []
+            : [
+                {
+                  taskId: row.taskId,
+                  serverId: row.serverId,
+                  placeKey: row.placeKey,
+                  wakeTool: row.wakeTool,
+                },
+              ],
+        ),
+      ),
+    )
 }
 
 export type PlaceServerHolderRow = typeof outerPlaceServerHolders.$inferSelect
@@ -332,17 +625,34 @@ export function liveHandlesNamed(
   },
 ) {
   return database.db
-    .select()
-    .from(outerPlaceHandles)
+    .select({ handle: outerHandles, attachment: outerHandleAttachments })
+    .from(outerHandleAttachments)
+    .innerJoin(
+      outerHandles,
+      and(
+        eq(outerHandles.serverId, outerHandleAttachments.serverId),
+        eq(outerHandles.handleId, outerHandleAttachments.handleId),
+      ),
+    )
     .where(
       and(
-        eq(outerPlaceHandles.serverId, input.serverId),
-        inArray(outerPlaceHandles.handleId, [...input.handleIds]),
-        inArray(outerPlaceHandles.spaceId, [...input.spaceIds]),
-        isNull(outerPlaceHandles.endedReason),
+        eq(outerHandles.serverId, input.serverId),
+        eq(outerHandles.locationKind, "place"),
+        inArray(outerHandles.handleId, [...input.handleIds]),
+        inArray(outerHandles.spaceId, [...input.spaceIds]),
+        isNull(outerHandleAttachments.detachedReason),
+        isNull(outerHandles.endedReason),
       ),
     )
     .all()
+    .pipe(
+      Effect.map((rows) =>
+        rows.flatMap((row) => {
+          const projected = toPlaceHandleRow(row)
+          return projected === null ? [] : [projected]
+        }),
+      ),
+    )
 }
 
 export function liveHandlesOfServerInSpace(
@@ -350,16 +660,33 @@ export function liveHandlesOfServerInSpace(
   input: { readonly spaceId: string; readonly serverId: string },
 ) {
   return database.db
-    .select()
-    .from(outerPlaceHandles)
+    .select({ handle: outerHandles, attachment: outerHandleAttachments })
+    .from(outerHandleAttachments)
+    .innerJoin(
+      outerHandles,
+      and(
+        eq(outerHandles.serverId, outerHandleAttachments.serverId),
+        eq(outerHandles.handleId, outerHandleAttachments.handleId),
+      ),
+    )
     .where(
       and(
-        eq(outerPlaceHandles.spaceId, input.spaceId),
-        eq(outerPlaceHandles.serverId, input.serverId),
-        isNull(outerPlaceHandles.endedReason),
+        eq(outerHandles.spaceId, input.spaceId),
+        eq(outerHandles.serverId, input.serverId),
+        eq(outerHandles.locationKind, "place"),
+        isNull(outerHandleAttachments.detachedReason),
+        isNull(outerHandles.endedReason),
       ),
     )
     .all()
+    .pipe(
+      Effect.map((rows) =>
+        rows.flatMap((row) => {
+          const projected = toPlaceHandleRow(row)
+          return projected === null ? [] : [projected]
+        }),
+      ),
+    )
 }
 
 export function placeServerHoldersOfTaskPlace(

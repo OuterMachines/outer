@@ -2,18 +2,28 @@ import type { HttpServerRequest } from "effect/http"
 import type { GatewayHttpServerOptions } from "#outer/gateway/http/types"
 
 const LOOPBACK_REQUEST_HOSTS = ["localhost", "127.0.0.1", "::1"]
-const LOOPBACK_HTTP_ORIGINS = ["http://localhost:", "http://127.0.0.1:"]
+const LOOPBACK_ORIGIN_HOSTNAMES = new Set(["localhost", "127.0.0.1", "[::1]"])
 const APP_PROTOCOL_ORIGIN_PREFIX = "app://"
 const FILE_PROTOCOL_ORIGIN_PREFIX = "file://"
-const OPAQUE_FILE_ORIGIN = "null"
 const OUTER_GATEWAY_CORS_ORIGINS_ENV = "OUTER_GATEWAY_CORS_ORIGINS"
 const OUTER_GATEWAY_ALLOWED_HOSTS_ENV = "OUTER_GATEWAY_ALLOWED_HOSTS"
 const OUTER_GATEWAY_ALLOWED_ORIGINS_ENV = "OUTER_GATEWAY_ALLOWED_ORIGINS"
 
+function isLoopbackHttpOrigin(origin: string): boolean {
+  if (!URL.canParse(origin)) return false
+  const parsed = new URL(origin)
+  return (
+    parsed.protocol === "http:" &&
+    parsed.origin === origin &&
+    parsed.username === "" &&
+    parsed.password === "" &&
+    LOOPBACK_ORIGIN_HOSTNAMES.has(parsed.hostname.toLowerCase())
+  )
+}
+
 function isDefaultAllowedOrigin(origin: string): boolean {
   return (
-    origin === OPAQUE_FILE_ORIGIN ||
-    LOOPBACK_HTTP_ORIGINS.some((prefix) => origin.startsWith(prefix)) ||
+    isLoopbackHttpOrigin(origin) ||
     origin.startsWith(APP_PROTOCOL_ORIGIN_PREFIX) ||
     origin.startsWith(FILE_PROTOCOL_ORIGIN_PREFIX)
   )

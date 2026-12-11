@@ -17,6 +17,7 @@ import {
 import { eq, lte } from "drizzle-orm"
 import { Data, Effect, Context as EffectContext, Layer } from "effect"
 import { outerVerifiedFleetRosters } from "#outer/database/fleet-roster-schema"
+import { withSqliteTransaction } from "#outer/database/sqlite-transaction"
 import {
   canonicalJson,
   compareCanonicalText,
@@ -132,55 +133,64 @@ export function foldIssuedFleetRoster(
     readonly issuedEntryAt: string
   },
 ) {
-  return Effect.gen(function* () {
-    const roster = input.roster
-    const contextIdentityId = roster.payload.context.contextIdentityId
-    const current = yield* database.db
-      .select({
-        rosterRevision: outerVerifiedFleetRosters.rosterRevision,
-        payloadDigest: outerVerifiedFleetRosters.payloadDigest,
-      })
-      .from(outerVerifiedFleetRosters)
-      .where(eq(outerVerifiedFleetRosters.contextIdentityId, contextIdentityId))
-      .get()
-    if (
-      current !== undefined &&
-      (current.rosterRevision > roster.payload.revision ||
-        (current.rosterRevision === roster.payload.revision &&
-          compareCanonicalText(current.payloadDigest, roster.payloadDigest) >=
-            0))
-    )
-      return
-    const row = {
-      rosterRevision: roster.payload.revision,
-      payloadDigest: roster.payloadDigest,
-      revocationRevision: roster.payload.revocationRevision,
-      membershipFrontierId: roster.payload.membershipFrontier.frontierId,
-      membershipAdmittedSetDigest:
-        roster.payload.membershipFrontier.admittedSetDigest,
-      frontierSourceComputerId:
-        roster.payload.membershipFrontier.sourceComputer.computerId,
-      sourceFingerprint: input.sourceFingerprint,
-      rosterJson: canonicalJson(roster),
-      verifiedAt: input.issuedEntryAt,
-      expiresAt: roster.payload.expiresAt,
-      retainUntil: new Date(
-        Date.parse(roster.payload.expiresAt) + FLEET_ROSTER_STALE_RETENTION_MS,
-      ).toISOString(),
-    }
-    yield* database.db
-      .insert(outerVerifiedFleetRosters)
-      .values({
-        contextIdentityId,
-        schemaVersion: "verified-fleet-roster-cache.v2",
-        ...row,
-      })
-      .onConflictDoUpdate({
-        target: outerVerifiedFleetRosters.contextIdentityId,
-        set: row,
-      })
-      .run()
-  })
+  return withSqliteTransaction(
+    Effect.gen(function* () {
+      const roster = input.roster
+      const contextIdentityId = roster.payload.context.contextIdentityId
+      const current = yield* database.db
+        .select({
+          rosterRevision: outerVerifiedFleetRosters.rosterRevision,
+          revocationRevision: outerVerifiedFleetRosters.revocationRevision,
+          payloadDigest: outerVerifiedFleetRosters.payloadDigest,
+        })
+        .from(outerVerifiedFleetRosters)
+        .where(
+          eq(outerVerifiedFleetRosters.contextIdentityId, contextIdentityId),
+        )
+        .get()
+      if (
+        current !== undefined &&
+        (current.revocationRevision > roster.payload.revocationRevision ||
+          current.rosterRevision > roster.payload.revision ||
+          (current.rosterRevision === roster.payload.revision &&
+            current.revocationRevision === roster.payload.revocationRevision &&
+            compareCanonicalText(current.payloadDigest, roster.payloadDigest) >=
+              0))
+      )
+        return
+      const row = {
+        rosterRevision: roster.payload.revision,
+        payloadDigest: roster.payloadDigest,
+        revocationRevision: roster.payload.revocationRevision,
+        membershipFrontierId: roster.payload.membershipFrontier.frontierId,
+        membershipAdmittedSetDigest:
+          roster.payload.membershipFrontier.admittedSetDigest,
+        frontierSourceComputerId:
+          roster.payload.membershipFrontier.sourceComputer.computerId,
+        sourceFingerprint: input.sourceFingerprint,
+        rosterJson: canonicalJson(roster),
+        verifiedAt: input.issuedEntryAt,
+        expiresAt: roster.payload.expiresAt,
+        retainUntil: new Date(
+          Date.parse(roster.payload.expiresAt) +
+            FLEET_ROSTER_STALE_RETENTION_MS,
+        ).toISOString(),
+      }
+      yield* database.db
+        .insert(outerVerifiedFleetRosters)
+        .values({
+          contextIdentityId,
+          schemaVersion: "verified-fleet-roster-cache.v2",
+          ...row,
+        })
+        .onConflictDoUpdate({
+          target: outerVerifiedFleetRosters.contextIdentityId,
+          set: row,
+        })
+        .run()
+    }),
+    database,
+  )
 }
 
 export function resetIssuedFleetRosters(

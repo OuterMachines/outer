@@ -99,6 +99,7 @@ export const endTaskWaitAsPerson = (input: {
         task: Option.getOrElse(view, () => task),
       }
     }
+    const commands = yield* TaskCommandService
     const endedAt = yield* Clock.currentTimeMillis
     return yield* requestPersonTaskVerb({
       person: input.person,
@@ -110,5 +111,17 @@ export const endTaskWaitAsPerson = (input: {
         commandId: `end-wait:${task.taskId}:${removed.key}:${endedAt}`,
         text: personEndedWaitText(removed.label),
       },
-    })
+    }).pipe(
+      Effect.onError(() =>
+        commands
+          .replaceTriggers({
+            taskId: task.taskId,
+            change: (triggers) =>
+              triggers.some((trigger) => trigger.key === removed.key)
+                ? triggers
+                : [...triggers, removed],
+          })
+          .pipe(Effect.ignore),
+      ),
+    )
   })

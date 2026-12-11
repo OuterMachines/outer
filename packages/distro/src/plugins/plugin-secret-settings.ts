@@ -5,18 +5,29 @@ import { Effect, Option, Redacted, Schema } from "effect"
 import { openNamedSecret } from "#outer/passwords/vault-service"
 import type { PluginArtifact } from "#outer/plugins/artifact-schemas"
 
-const SettingsFormSchema = Schema.Struct({
+const SettingsFieldSchema = Schema.Struct({
+  key: Schema.optional(Schema.String),
+  sensitive: Schema.optional(Schema.Boolean),
+})
+
+const LegacySettingsFormSchema = Schema.Struct({
   user: Schema.Struct({
     form: Schema.Struct({
-      fields: Schema.Array(
-        Schema.Struct({
-          key: Schema.optional(Schema.String),
-          sensitive: Schema.optional(Schema.Boolean),
-        }),
-      ),
+      fields: Schema.Array(SettingsFieldSchema),
     }),
   }),
 })
+
+const CurrentSettingsFormSchema = Schema.Struct({
+  userSettingsForm: Schema.Struct({
+    fields: Schema.Array(SettingsFieldSchema),
+  }),
+})
+
+const SettingsFormSchema = Schema.Union([
+  CurrentSettingsFormSchema,
+  LegacySettingsFormSchema,
+])
 
 export const decodeSettingsForm = Schema.decodeUnknownOption(SettingsFormSchema)
 
@@ -25,7 +36,10 @@ export function sensitiveKeys(
 ) {
   const fields = Option.match(form, {
     onNone: () => [],
-    onSome: (settings) => settings.user.form.fields,
+    onSome: (settings) =>
+      "userSettingsForm" in settings
+        ? settings.userSettingsForm.fields
+        : settings.user.form.fields,
   })
   return new Set(
     fields.flatMap((field) =>
@@ -38,6 +52,41 @@ export function secretSettingKeys(artifact: PluginArtifact) {
   return sensitiveKeys(
     decodeSettingsForm(artifact.contributions.contributes.settings),
   )
+}
+
+function sanitizedPluginSecretSegment(pluginId: string): string {
+  return pluginId.replaceAll(/[^A-Za-z0-9._-]/gu, "-")
+}
+
+export function isOwnedPluginSettingSecret(
+  pluginId: string,
+  secretName: string,
+): boolean {
+  const safeId = sanitizedPluginSecretSegment(pluginId)
+  return secretName.startsWith(`plugin-setting.${safeId}.`)
+}
+
+export function isAllowedPluginSettingSecret(
+  pluginId: string,
+  secretName: string,
+): boolean {
+  const safeId = sanitizedPluginSecretSegment(pluginId)
+  if (secretName.startsWith("plugin-setting.")) {
+    return secretName.startsWith(`plugin-setting.${safeId}.`)
+  }
+  if (secretName.startsWith("plugin-setup.")) {
+    return (
+      secretName === `plugin-setup.${safeId}` ||
+      secretName.startsWith(`plugin-setup.${safeId}.`)
+    )
+  }
+  if (
+    secretName.startsWith("plugin-account.") ||
+    secretName.startsWith("outer.plugin-account.")
+  ) {
+    return false
+  }
+  return true
 }
 
 export function pinSecretRefusals(input: {
@@ -71,6 +120,16 @@ export function resolvedPluginSettings(input: {
     for (const [key, value] of Object.entries(input.settings)) {
       if (!isSecretRef(value)) {
         resolved[key] = value
+        continue
+      }
+      if (!isAllowedPluginSettingSecret(input.pluginId, value.secret)) {
+        yield* Effect.logWarning(
+          "A plugin setting named a reserved secret belonging to another plugin or internal store; the plugin sees it unset.",
+          {
+            pluginId: input.pluginId,
+            setting: key,
+          },
+        )
         continue
       }
       const opened = yield* openNamedSecret({

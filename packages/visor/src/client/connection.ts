@@ -233,7 +233,7 @@ const startDaemon = (home: string) =>
             "/bin/sh",
             [
               "-c",
-              'umask 077; exec "$@" >>"$VISOR_SERVE_LOG" 2>&1 </dev/null',
+              'umask 077; if [ -f "$VISOR_SERVE_LOG" ]; then size=$(wc -c <"$VISOR_SERVE_LOG" 2>/dev/null || echo 0); if [ "$size" -gt 8388608 ] 2>/dev/null; then mv -f "$VISOR_SERVE_LOG" "$VISOR_SERVE_LOG.1" 2>/dev/null || :; fi; fi; exec "$@" >>"$VISOR_SERVE_LOG" 2>&1 </dev/null',
               "visor-serve",
               ...command,
             ],

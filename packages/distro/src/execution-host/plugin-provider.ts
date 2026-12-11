@@ -282,393 +282,471 @@ export function makePluginPlaceProvider(input: {
     operation: "launch" | "launchSuccessor",
     serviceInput: unknown,
   ): Effect.Effect<PlaceResource, PlaceError> {
-    return Effect.gen(function* () {
-      const streamScope = yield* Scope.make()
-      const context = launchHostContext(input.context, request)
-      const opened = yield* input.host
-        .openProviderStream({
-          source: input.source,
-          scopeKey: input.scopeKey,
-          target,
-          operation,
-          serviceInput,
-          context,
-        })
-        .pipe(
-          Effect.mapError((cause) =>
-            hostError({
-              code: "launch_failed",
-              message: "Plugin execution-cell host launch stream failed.",
-              cause,
-            }),
-          ),
-        )
-      const launched = yield* Deferred.make<
-        Schema.Schema.Type<typeof LaunchedFieldsSchema> & {
-          readonly receipt: PhysicalExecutionReceipt | null
-          readonly recoveryHandle: unknown
-        },
-        PlaceError
-      >()
-      const inbound = yield* Queue.unbounded<PlaceFrame, PlaceError>()
-      const inboundSequences = yield* Ref.make(new Map<string, number>())
-      const outboundSequences = yield* Ref.make(new Map<string, number>())
-      const sampleRequests = yield* Ref.make(0)
-      const sampleWaiters = yield* Ref.make(
-        new Map<
-          string,
-          Deferred.Deferred<
-            Schema.Schema.Type<typeof PlaceSampleResultSchema>,
-            PlaceError
-          >
-        >(),
-      )
-      const failSampleWaiters = (error: PlaceError) =>
-        Ref.get(sampleWaiters).pipe(
-          Effect.flatMap((waiters) =>
-            Effect.forEach(
-              waiters.values(),
-              (waiter) => Deferred.fail(waiter, error),
-              { discard: true },
+    return Effect.uninterruptibleMask((restore) =>
+      Effect.gen(function* () {
+        const streamScope = yield* Scope.make()
+        const context = launchHostContext(input.context, request)
+        const opened = yield* restore(
+          input.host
+            .openProviderStream({
+              source: input.source,
+              scopeKey: input.scopeKey,
+              target,
+              operation,
+              serviceInput,
+              context,
+            })
+            .pipe(
+              Effect.mapError((cause) =>
+                hostError({
+                  code: "launch_failed",
+                  message: "Plugin execution-cell host launch stream failed.",
+                  cause,
+                }),
+              ),
             ),
-          ),
-        )
-      yield* Scope.addFinalizer(
-        streamScope,
-        failSampleWaiters(
-          hostError({
-            code: "provider_unavailable",
-            message:
-              "Prepared execution stream closed before resource observation completed",
-          }),
-        ),
-      )
-      const status = yield* Ref.make<
-        "starting" | "ready" | "stopping" | "stopped" | "failed"
-      >("starting")
-      const pump = opened.frames.pipe(
-        Stream.runForEach((frame) =>
-          Effect.gen(function* () {
-            if (frame.event === "error") {
-              yield* Effect.fail(
-                hostError({
-                  code:
-                    frame.error?.code === EXECUTION_CELL_JOIN_UNSUPPORTED
-                      ? EXECUTION_CELL_JOIN_UNSUPPORTED
-                      : "transport_failed",
-                  message:
-                    frame.error?.message ??
-                    "Plugin execution-cell host stream failed.",
-                }),
-              )
-            }
-            const payloadRecord = streamPayload(frame)
-            if (payloadRecord?.type === "resourceSampleResponse") {
-              const response = yield* Schema.decodeUnknownEffect(
-                PlaceSampleResponseSchema,
-              )(frame.payload)
-              const waiter = (yield* Ref.get(sampleWaiters)).get(
-                response.requestId,
-              )
-              if (waiter) yield* Deferred.succeed(waiter, response.result)
-              return
-            }
-            if (frame.event === "complete") {
-              yield* failSampleWaiters(
-                hostError({
-                  code: "provider_unavailable",
-                  message:
-                    "Prepared execution stream completed before resource observation",
-                }),
-              )
-              yield* Deferred.fail(
-                launched,
-                hostError({
-                  code: "validation_failed",
-                  message:
-                    "Plugin execution-cell host completed before emitting its launch receipt.",
-                }),
-              ).pipe(Effect.ignore)
-              yield* Ref.set(status, "stopped")
-              return
-            }
-            if (payloadRecord?.type === "launchReceipt") {
-              const fields = yield* launchedFields(payloadRecord)
-              const decoded = yield* Effect.try({
-                try: () => decodePhysicalExecutionReceipt(payloadRecord.value),
-                catch: (cause) =>
-                  hostError({
-                    code: "validation_failed",
-                    message:
-                      "Plugin execution-cell host emitted an invalid receipt.",
-                    cause,
-                  }),
-              })
-              yield* Ref.set(status, "ready")
-              yield* Deferred.succeed(launched, {
-                ...fields,
-                receipt: decoded,
-                recoveryHandle: payloadRecord.recoveryHandle ?? null,
-              })
-              return
-            }
-            if (payloadRecord?.type === "launchReady") {
-              const fields = yield* launchedFields(payloadRecord)
-              yield* Ref.set(status, "ready")
-              yield* Deferred.succeed(launched, {
-                ...fields,
-                receipt: null,
-                recoveryHandle: payloadRecord.recoveryHandle ?? null,
-              })
-              return
-            }
-            if (payloadRecord?.type === "cellFrame") {
-              const cellFrame = yield* Effect.try({
-                try: () => decodeCellFrame(payloadRecord.value),
-                catch: (cause) =>
-                  hostError({
-                    code: "transport_failed",
-                    message:
-                      "Plugin execution-cell host emitted a malformed frame.",
-                    cause,
-                  }),
-              })
-              const accepted = yield* Ref.modify(
-                inboundSequences,
-                (sequences) => {
-                  const previous = sequences.get(cellFrame.streamId) ?? -1
-                  if (cellFrame.sequence <= previous) {
-                    return [false, sequences] as const
-                  }
-                  const next = new Map(sequences)
-                  next.set(cellFrame.streamId, cellFrame.sequence)
-                  return [true, next] as const
-                },
-              )
-              if (!accepted) {
-                yield* Effect.fail(
-                  hostError({
-                    code: "transport_failed",
-                    message:
-                      "Plugin execution-cell host replayed or reordered a frame.",
-                  }),
-                )
-              }
-              yield* Queue.offer(inbound, cellFrame)
-            }
-          }),
-        ),
-        Effect.mapError((cause) =>
-          cause instanceof PlaceError
-            ? cause
-            : hostError({
-                code: "transport_failed",
-                message: "Plugin execution-cell host stream failed.",
-                cause,
-              }),
-        ),
-        Effect.tapError((error) =>
-          Effect.all(
-            [
-              Deferred.fail(launched, error).pipe(Effect.ignore),
-              Queue.fail(inbound, error).pipe(Effect.ignore),
-              failSampleWaiters(error),
-              Ref.set(status, "failed"),
-            ],
-            { discard: true },
-          ),
-        ),
-      )
-      yield* pump.pipe(Effect.forkIn(streamScope))
-      const launchResult = yield* Deferred.await(launched).pipe(
-        Effect.onError(() => Scope.close(streamScope, Exit.void)),
-      )
-      const close = (reason: PlaceError, options?: PlaceShutdownOptions) =>
-        (options?.handOff || options?.keepForChildren
-          ? callRelease({
-              request,
-              recoveryHandle: launchResult.recoveryHandle,
-              reason,
-              ...options,
-            }).pipe(Effect.orDie)
-          : Effect.void
-        ).pipe(
-          Effect.andThen(
-            Effect.all(
-              [
-                Ref.set(status, "stopping"),
-                input.host.closeProviderStream({
+        ).pipe(Effect.onError(() => Scope.close(streamScope, Exit.void)))
+        const streamClosed = yield* Ref.make(false)
+        const closeProviderStreamOnce = Ref.getAndSet(streamClosed, true).pipe(
+          Effect.flatMap((already) =>
+            already
+              ? Effect.void
+              : input.host.closeProviderStream({
                   source: input.source,
                   scopeKey: input.scopeKey,
                   streamId: opened.streamId,
                   context,
                 }),
-              ],
-              { discard: true },
-            ).pipe(
-              Effect.mapError((cause) =>
-                hostError({
-                  code: "shutdown",
-                  message:
-                    "Plugin execution-cell cleanup was not acknowledged.",
-                  cause,
-                }),
-              ),
-              Effect.onError(() => Ref.set(status, "failed")),
-              Effect.orDie,
-              Effect.ensuring(Scope.close(streamScope, Exit.fail(reason))),
-              Effect.andThen(Ref.set(status, "stopped")),
-            ),
           ),
         )
-      return {
-        request,
-        environmentDigest: launchResult.environmentDigest,
-        ...(launchResult.placeStart === undefined
-          ? {}
-          : { placeStart: launchResult.placeStart }),
-        value: { streamId: opened.streamId },
-        receipt: launchResult.receipt,
-        recoveryHandle: launchResult.recoveryHandle,
-        workspacePathBindings: launchResult.workspacePathBindings,
-        channel: {
-          send: (frame) =>
+        const launched = yield* Deferred.make<
+          Schema.Schema.Type<typeof LaunchedFieldsSchema> & {
+            readonly receipt: PhysicalExecutionReceipt | null
+            readonly recoveryHandle: unknown
+          },
+          PlaceError
+        >()
+        const inbound = yield* Queue.unbounded<PlaceFrame, PlaceError>()
+        const inboundSequences = yield* Ref.make(new Map<string, number>())
+        const outboundSequences = yield* Ref.make(new Map<string, number>())
+        const sampleRequests = yield* Ref.make(0)
+        const sampleWaiters = yield* Ref.make(
+          new Map<
+            string,
+            Deferred.Deferred<
+              Schema.Schema.Type<typeof PlaceSampleResultSchema>,
+              PlaceError
+            >
+          >(),
+        )
+        const failSampleWaiters = (error: PlaceError) =>
+          Ref.get(sampleWaiters).pipe(
+            Effect.flatMap((waiters) =>
+              Effect.forEach(
+                waiters.values(),
+                (waiter) => Deferred.fail(waiter, error),
+                { discard: true },
+              ),
+            ),
+          )
+        const closedError = hostError({
+          code: "shutdown",
+          message: "Prepared execution stream closed.",
+        })
+        yield* Scope.addFinalizer(
+          streamScope,
+          Effect.all(
+            [
+              failSampleWaiters(
+                hostError({
+                  code: "provider_unavailable",
+                  message:
+                    "Prepared execution stream closed before resource observation completed",
+                }),
+              ),
+              Deferred.fail(launched, closedError).pipe(Effect.ignore),
+              Queue.fail(inbound, closedError).pipe(Effect.ignore),
+            ],
+            { discard: true },
+          ),
+        )
+        const status = yield* Ref.make<
+          "starting" | "ready" | "stopping" | "stopped" | "failed"
+        >("starting")
+        const pump = opened.frames.pipe(
+          Stream.runForEach((frame) =>
             Effect.gen(function* () {
-              const encoded = yield* Effect.try({
-                try: () => encodeCellFrame(frame),
-                catch: (cause) =>
+              if (frame.event === "error") {
+                yield* Effect.fail(
                   hostError({
-                    code: "transport_failed",
-                    message: "Execution-cell frame is invalid.",
-                    cause,
-                  }),
-              })
-              const accepted = yield* Ref.modify(
-                outboundSequences,
-                (sequences) => {
-                  const previous = sequences.get(frame.streamId) ?? -1
-                  if (frame.sequence <= previous) {
-                    return [false, sequences] as const
-                  }
-                  const next = new Map(sequences)
-                  next.set(frame.streamId, frame.sequence)
-                  return [true, next] as const
-                },
-              )
-              if (!accepted) {
-                return yield* Effect.fail(
-                  hostError({
-                    code: "transport_failed",
+                    code:
+                      frame.error?.code === EXECUTION_CELL_JOIN_UNSUPPORTED
+                        ? EXECUTION_CELL_JOIN_UNSUPPORTED
+                        : "transport_failed",
                     message:
-                      "Execution-cell frame sequence was replayed or reordered.",
+                      frame.error?.message ??
+                      "Plugin execution-cell host stream failed.",
                   }),
                 )
               }
-              return yield* input.host.sendStreamInput({
+              const payloadRecord = streamPayload(frame)
+              if (payloadRecord?.type === "resourceSampleResponse") {
+                const response = yield* Schema.decodeUnknownEffect(
+                  PlaceSampleResponseSchema,
+                )(frame.payload)
+                const waiter = (yield* Ref.get(sampleWaiters)).get(
+                  response.requestId,
+                )
+                if (waiter) yield* Deferred.succeed(waiter, response.result)
+                return
+              }
+              if (frame.event === "complete") {
+                yield* failSampleWaiters(
+                  hostError({
+                    code: "provider_unavailable",
+                    message:
+                      "Prepared execution stream completed before resource observation",
+                  }),
+                )
+                yield* Deferred.fail(
+                  launched,
+                  hostError({
+                    code: "validation_failed",
+                    message:
+                      "Plugin execution-cell host completed before emitting its launch receipt.",
+                  }),
+                ).pipe(Effect.ignore)
+                yield* Queue.fail(
+                  inbound,
+                  hostError({
+                    code: "shutdown",
+                    message: "Plugin execution-cell host stream completed.",
+                  }),
+                ).pipe(Effect.ignore)
+                yield* Ref.set(status, "stopped")
+                return
+              }
+              if (payloadRecord?.type === "launchReceipt") {
+                const fields = yield* launchedFields(payloadRecord)
+                const decoded = yield* Effect.try({
+                  try: () =>
+                    decodePhysicalExecutionReceipt(payloadRecord.value),
+                  catch: (cause) =>
+                    hostError({
+                      code: "validation_failed",
+                      message:
+                        "Plugin execution-cell host emitted an invalid receipt.",
+                      cause,
+                    }),
+                })
+                yield* Ref.set(status, "ready")
+                yield* Deferred.succeed(launched, {
+                  ...fields,
+                  receipt: decoded,
+                  recoveryHandle: payloadRecord.recoveryHandle ?? null,
+                })
+                return
+              }
+              if (payloadRecord?.type === "launchReady") {
+                const fields = yield* launchedFields(payloadRecord)
+                yield* Ref.set(status, "ready")
+                yield* Deferred.succeed(launched, {
+                  ...fields,
+                  receipt: null,
+                  recoveryHandle: payloadRecord.recoveryHandle ?? null,
+                })
+                return
+              }
+              if (payloadRecord?.type === "cellFrame") {
+                const cellFrame = yield* Effect.try({
+                  try: () => decodeCellFrame(payloadRecord.value),
+                  catch: (cause) =>
+                    hostError({
+                      code: "transport_failed",
+                      message:
+                        "Plugin execution-cell host emitted a malformed frame.",
+                      cause,
+                    }),
+                })
+                const accepted = yield* Ref.modify(
+                  inboundSequences,
+                  (sequences) => {
+                    const previous = sequences.get(cellFrame.streamId) ?? -1
+                    if (cellFrame.sequence <= previous) {
+                      return [false, sequences] as const
+                    }
+                    const next = new Map(sequences)
+                    next.set(cellFrame.streamId, cellFrame.sequence)
+                    return [true, next] as const
+                  },
+                )
+                if (!accepted) {
+                  yield* Effect.fail(
+                    hostError({
+                      code: "transport_failed",
+                      message:
+                        "Plugin execution-cell host replayed or reordered a frame.",
+                    }),
+                  )
+                }
+                yield* Queue.offer(inbound, cellFrame)
+              }
+            }),
+          ),
+          Effect.andThen(
+            Effect.all(
+              [
+                failSampleWaiters(
+                  hostError({
+                    code: "provider_unavailable",
+                    message:
+                      "Prepared execution stream ended before resource observation",
+                  }),
+                ),
+                Deferred.fail(
+                  launched,
+                  hostError({
+                    code: "validation_failed",
+                    message:
+                      "Plugin execution-cell host ended before emitting its launch receipt.",
+                  }),
+                ).pipe(Effect.ignore),
+                Queue.fail(
+                  inbound,
+                  hostError({
+                    code: "shutdown",
+                    message: "Plugin execution-cell host stream ended.",
+                  }),
+                ).pipe(Effect.ignore),
+                Ref.update(status, (current) =>
+                  current === "starting" || current === "ready"
+                    ? "stopped"
+                    : current,
+                ),
+              ],
+              { discard: true },
+            ),
+          ),
+          Effect.mapError((cause) =>
+            cause instanceof PlaceError
+              ? cause
+              : hostError({
+                  code: "transport_failed",
+                  message: "Plugin execution-cell host stream failed.",
+                  cause,
+                }),
+          ),
+          Effect.tapError((error) =>
+            Effect.all(
+              [
+                Deferred.fail(launched, error).pipe(Effect.ignore),
+                Queue.fail(inbound, error).pipe(Effect.ignore),
+                failSampleWaiters(error),
+                Ref.set(status, "failed"),
+              ],
+              { discard: true },
+            ),
+          ),
+        )
+        yield* pump.pipe(Effect.forkIn(streamScope))
+        const launchResult = yield* restore(Deferred.await(launched)).pipe(
+          Effect.onError(() =>
+            closeProviderStreamOnce.pipe(
+              Effect.ignore,
+              Effect.andThen(Scope.close(streamScope, Exit.void)),
+            ),
+          ),
+        )
+        const close = (reason: PlaceError, options?: PlaceShutdownOptions) =>
+          options?.handOff || options?.keepForChildren
+            ? callRelease({
+                request,
+                recoveryHandle: launchResult.recoveryHandle,
+                reason,
+                ...options,
+              }).pipe(
+                Effect.orDie,
+                Effect.ensuring(
+                  Effect.all(
+                    [
+                      Ref.set(status, "stopping"),
+                      closeProviderStreamOnce.pipe(Effect.ignore),
+                    ],
+                    { discard: true },
+                  ).pipe(
+                    Effect.ensuring(
+                      Scope.close(streamScope, Exit.fail(reason)),
+                    ),
+                  ),
+                ),
+                Effect.andThen(Ref.set(status, "stopped")),
+              )
+            : Effect.all(
+                [Ref.set(status, "stopping"), closeProviderStreamOnce],
+                { discard: true },
+              ).pipe(
+                Effect.mapError((cause) =>
+                  hostError({
+                    code: "shutdown",
+                    message:
+                      "Plugin execution-cell cleanup was not acknowledged.",
+                    cause,
+                  }),
+                ),
+                Effect.onError(() => Ref.set(status, "failed")),
+                Effect.orDie,
+                Effect.ensuring(Scope.close(streamScope, Exit.fail(reason))),
+                Effect.andThen(Ref.set(status, "stopped")),
+              )
+        return {
+          request,
+          environmentDigest: launchResult.environmentDigest,
+          ...(launchResult.placeStart === undefined
+            ? {}
+            : { placeStart: launchResult.placeStart }),
+          value: { streamId: opened.streamId },
+          receipt: launchResult.receipt,
+          recoveryHandle: launchResult.recoveryHandle,
+          workspacePathBindings: launchResult.workspacePathBindings,
+          channel: {
+            send: (frame) =>
+              Effect.gen(function* () {
+                const encoded = yield* Effect.try({
+                  try: () => encodeCellFrame(frame),
+                  catch: (cause) =>
+                    hostError({
+                      code: "transport_failed",
+                      message: "Execution-cell frame is invalid.",
+                      cause,
+                    }),
+                })
+                const accepted = yield* Ref.modify(
+                  outboundSequences,
+                  (sequences) => {
+                    const previous = sequences.get(frame.streamId) ?? -1
+                    if (frame.sequence <= previous) {
+                      return [false, sequences] as const
+                    }
+                    const next = new Map(sequences)
+                    next.set(frame.streamId, frame.sequence)
+                    return [true, next] as const
+                  },
+                )
+                if (!accepted) {
+                  return yield* Effect.fail(
+                    hostError({
+                      code: "transport_failed",
+                      message:
+                        "Execution-cell frame sequence was replayed or reordered.",
+                    }),
+                  )
+                }
+                return yield* input.host.sendStreamInput({
+                  source: input.source,
+                  scopeKey: input.scopeKey,
+                  streamId: opened.streamId,
+                  serviceInput: {
+                    type: "cellFrame",
+                    value: encoded,
+                  },
+                  context,
+                })
+              }).pipe(
+                Effect.flatMap((response) =>
+                  response.ok
+                    ? Effect.void
+                    : Effect.fail(
+                        hostError({
+                          code: "transport_failed",
+                          message: response.error.message,
+                        }),
+                      ),
+                ),
+                Effect.mapError((cause) =>
+                  cause instanceof PlaceError
+                    ? cause
+                    : hostError({
+                        code: "transport_failed",
+                        message:
+                          "Execution-cell frame delivery to plugin host failed.",
+                        cause,
+                      }),
+                ),
+              ),
+            receive: Queue.take(inbound),
+            close,
+          },
+          observe: Ref.get(status).pipe(
+            Effect.map((current) => ({
+              status: current,
+              activeStreams: current === "ready" ? 1 : 0,
+              lastHeartbeatAt: null,
+            })),
+          ),
+          sampleResources: Effect.gen(function* () {
+            const requestId = `resource-sample:${opened.streamId}:${String(
+              yield* Ref.updateAndGet(sampleRequests, (count) => count + 1),
+            )}`
+            const waiter = yield* Deferred.make<
+              Schema.Schema.Type<typeof PlaceSampleResultSchema>,
+              PlaceError
+            >()
+            yield* Ref.update(sampleWaiters, (current) =>
+              new Map(current).set(requestId, waiter),
+            )
+            return yield* input.host
+              .sendStreamInput({
                 source: input.source,
                 scopeKey: input.scopeKey,
                 streamId: opened.streamId,
-                serviceInput: {
-                  type: "cellFrame",
-                  value: encoded,
-                },
+                serviceInput: { type: "resourceSampleRequest", requestId },
                 context,
               })
-            }).pipe(
-              Effect.flatMap((response) =>
-                response.ok
-                  ? Effect.void
-                  : Effect.fail(
-                      hostError({
-                        code: "transport_failed",
-                        message: response.error.message,
-                      }),
-                    ),
-              ),
-              Effect.mapError((cause) =>
-                cause instanceof PlaceError
-                  ? cause
-                  : hostError({
-                      code: "transport_failed",
-                      message:
-                        "Execution-cell frame delivery to plugin host failed.",
-                      cause,
-                    }),
-              ),
-            ),
-          receive: Queue.take(inbound),
-          close,
-        },
-        observe: Ref.get(status).pipe(
-          Effect.map((current) => ({
-            status: current,
-            activeStreams: current === "ready" ? 1 : 0,
-            lastHeartbeatAt: null,
-          })),
-        ),
-        sampleResources: Effect.gen(function* () {
-          const requestId = `resource-sample:${opened.streamId}:${String(
-            yield* Ref.updateAndGet(sampleRequests, (count) => count + 1),
-          )}`
-          const waiter = yield* Deferred.make<
-            Schema.Schema.Type<typeof PlaceSampleResultSchema>,
-            PlaceError
-          >()
-          yield* Ref.update(sampleWaiters, (current) =>
-            new Map(current).set(requestId, waiter),
-          )
-          return yield* input.host
-            .sendStreamInput({
-              source: input.source,
-              scopeKey: input.scopeKey,
-              streamId: opened.streamId,
-              serviceInput: { type: "resourceSampleRequest", requestId },
-              context,
-            })
-            .pipe(
-              Effect.flatMap((response) =>
-                response.ok
-                  ? Deferred.await(waiter)
-                  : Effect.fail(
-                      hostError({
+              .pipe(
+                Effect.flatMap((response) =>
+                  response.ok
+                    ? Deferred.await(waiter)
+                    : Effect.fail(
+                        hostError({
+                          code: "provider_unavailable",
+                          message: response.error.message,
+                        }),
+                      ),
+                ),
+                Effect.timeout("5 seconds"),
+                Effect.flatMap((result) =>
+                  result.kind === "sample"
+                    ? Effect.succeed(result.sample)
+                    : Effect.fail(
+                        hostError({
+                          code: "provider_unavailable",
+                          message: result.message,
+                        }),
+                      ),
+                ),
+                Effect.mapError((cause) =>
+                  cause instanceof PlaceError
+                    ? cause
+                    : hostError({
                         code: "provider_unavailable",
-                        message: response.error.message,
+                        message:
+                          "Prepared provider resource observation did not complete",
+                        cause,
                       }),
-                    ),
-              ),
-              Effect.timeout("5 seconds"),
-              Effect.flatMap((result) =>
-                result.kind === "sample"
-                  ? Effect.succeed(result.sample)
-                  : Effect.fail(
-                      hostError({
-                        code: "provider_unavailable",
-                        message: result.message,
-                      }),
-                    ),
-              ),
-              Effect.mapError((cause) =>
-                cause instanceof PlaceError
-                  ? cause
-                  : hostError({
-                      code: "provider_unavailable",
-                      message:
-                        "Prepared provider resource observation did not complete",
-                      cause,
-                    }),
-              ),
-              Effect.ensuring(
-                Ref.update(sampleWaiters, (current) => {
-                  const next = new Map(current)
-                  next.delete(requestId)
-                  return next
-                }),
-              ),
-            )
-        }),
-        shutdown: close,
-      }
-    })
+                ),
+                Effect.ensuring(
+                  Ref.update(sampleWaiters, (current) => {
+                    const next = new Map(current)
+                    next.delete(requestId)
+                    return next
+                  }),
+                ),
+              )
+          }),
+          shutdown: close,
+        }
+      }),
+    )
   }
 
   function callRelease(release: {

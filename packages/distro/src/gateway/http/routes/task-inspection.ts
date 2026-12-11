@@ -11,7 +11,7 @@ import {
   RUNTIME_EVENT_TASK_CHANGED,
   RUNTIME_EVENT_TASK_CONVERSATION_ENTRY,
 } from "@outer/gate/contracts/runtime-rpc"
-import { Effect, Option, Schema, Stream } from "effect"
+import { Cause, Effect, Option, Schema, Stream } from "effect"
 import { HttpServerResponse } from "effect/http"
 import {
   type GatewayOperationHandlers,
@@ -158,18 +158,20 @@ function watchTaskInspection<R>(input: {
     )
     const first: TaskInspectionFrame = { kind: "snapshot", snapshot: initial }
     return Stream.concat(Stream.make(first, coverage), events).pipe(
-      Stream.catchCause(() =>
-        Stream.fromEffect(
-          inspectionTime.pipe(
-            Effect.map(
-              (observedAt): TaskInspectionFrame => ({
-                kind: "gap",
-                reason: "subscription_unavailable",
-                observedAt,
-              }),
+      Stream.catchCause((cause) =>
+        Cause.hasInterruptsOnly(cause)
+          ? Stream.fromEffect(Effect.interrupt)
+          : Stream.fromEffect(
+              inspectionTime.pipe(
+                Effect.map(
+                  (observedAt): TaskInspectionFrame => ({
+                    kind: "gap",
+                    reason: "subscription_unavailable",
+                    observedAt,
+                  }),
+                ),
+              ),
             ),
-          ),
-        ),
       ),
       Stream.provideService(SqliteReadSnapshot, true),
       Stream.provideContext(context),
@@ -233,13 +235,15 @@ function inspectTaskRequest(
                 }),
               ),
         ),
-        Effect.catchCause(() =>
-          Effect.fail(
-            new InspectionRefused({
-              code: "unavailable",
-              message: "Observer authority is unavailable.",
-            }),
-          ),
+        Effect.catchCause((cause) =>
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.interrupt
+            : Effect.fail(
+                new InspectionRefused({
+                  code: "unavailable",
+                  message: "Observer authority is unavailable.",
+                }),
+              ),
         ),
       )
       const stream = yield* watchTaskInspection({ ...selected, authorize })

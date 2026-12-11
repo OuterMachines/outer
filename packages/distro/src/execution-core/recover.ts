@@ -15,7 +15,11 @@ import {
   readsRunning,
   returnCutOffInputs,
 } from "#outer/execution-core/rows"
-import { recoverAttempt, takenOnOnceRecorded } from "#outer/execution-core/run"
+import {
+  letGo,
+  recoverAttempt,
+  takenOnOnceRecorded,
+} from "#outer/execution-core/run"
 import { diskIsFull } from "#outer/database/disk-full"
 
 type Recovered = {
@@ -117,6 +121,7 @@ export function recover() {
     const tasks = yield* ExecutionCoreTasks
     for (const attempt of live) {
       if ((yield* tasks.claimToRecover(attempt.taskId)) === "held_elsewhere") {
+        yield* letGo(attempt)
         givenUp.push(attempt.attemptId)
         continue
       }

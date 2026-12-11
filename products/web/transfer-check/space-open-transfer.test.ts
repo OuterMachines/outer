@@ -247,6 +247,7 @@ const startEnvironment = (scenario: string) =>
         modelOrigins: ["https://api.anthropic.com"],
         onboarded: "pi",
         webApp: true,
+        logLevel: "debug",
       }),
     ])
     const launch: Launch = { repositoryRoot, releaseRoot, root, handle }

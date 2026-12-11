@@ -386,30 +386,35 @@ function makeRepositoryRouteGrantLaunchMinter(deps: {
         }
         const scope = yield* Scope.make()
         const release = Scope.close(scope, Exit.void)
-        if (placeAccounts.length > 0 && Option.isSome(deps.accounts))
-          yield* deps.accounts.value
-            .grant({ taskId: input.taskId, accounts: placeAccounts })
-            .pipe(Scope.provide(scope))
-        const minted = yield* mintRepositoryRouteGrantsForLaunch({
-          binding: input.binding,
-          spaceId: input.spaceId,
-          personId: input.personId,
-          taskId: input.taskId,
-          folders: resolved.folders,
-          accountHosts,
-          expiresAt: input.expiresAt,
+        const minted = yield* Effect.gen(function* () {
+          if (placeAccounts.length > 0 && Option.isSome(deps.accounts))
+            yield* deps.accounts.value
+              .grant({ taskId: input.taskId, accounts: placeAccounts })
+              .pipe(Scope.provide(scope))
+          return yield* mintRepositoryRouteGrantsForLaunch({
+            binding: input.binding,
+            spaceId: input.spaceId,
+            personId: input.personId,
+            taskId: input.taskId,
+            folders: resolved.folders,
+            accountHosts,
+            expiresAt: input.expiresAt,
+          }).pipe(
+            Effect.provideService(RepositoryRouteGrantRepository, deps.routes),
+            Scope.provide(scope),
+            Effect.mapError(
+              (cause) =>
+                new RepositoryRouteGrantLaunchError({
+                  code: "grant_refused",
+                  message: `Attempt ${input.binding.egressAttemptId} could not mint repository route grants for Task ${input.taskId}: ${cause.message}`,
+                  cause,
+                }),
+            ),
+          )
         }).pipe(
-          Effect.provideService(RepositoryRouteGrantRepository, deps.routes),
-          Scope.provide(scope),
-          Effect.mapError(
-            (cause) =>
-              new RepositoryRouteGrantLaunchError({
-                code: "grant_refused",
-                message: `Attempt ${input.binding.egressAttemptId} could not mint repository route grants for Task ${input.taskId}: ${cause.message}`,
-                cause,
-              }),
+          Effect.onExit((exit) =>
+            Exit.isSuccess(exit) ? Effect.void : release,
           ),
-          Effect.onError(() => release),
         )
         return {
           grants: minted.grants,

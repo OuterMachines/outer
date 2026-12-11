@@ -78,6 +78,15 @@ const takeThePersonsPlace = (input: {
     const current = yield* keys.current()
     const computer = yield* (yield* LocalComputerIdentity).named()
     const view = yield* members.view(input.owner)
+    const sourceStanding =
+      input.restoredFrom === undefined
+        ? undefined
+        : view.standings.find(
+            (standing) =>
+              standing.member.kind === "computer" &&
+              standing.member.computerId === input.restoredFrom!.computerId &&
+              standing.key.keyId === input.restoredFrom!.keyId,
+          )
     const source =
       input.restoredFrom === undefined
         ? undefined
@@ -119,32 +128,42 @@ const takeThePersonsPlace = (input: {
       })
       yield* members.admit(input.owner, [{ ...signed, possession }])
     }
-    if (source !== undefined) {
+    const replacedSource = source ?? sourceStanding
+    if (replacedSource !== undefined) {
+      const updatedView = yield* members.view(input.owner)
+      const exclusions =
+        source !== undefined
+          ? yield* members.remove(input.owner, source.key.keyId)
+          : updatedView.applied.filter(
+              (record) =>
+                record.kind === "exclusion" &&
+                record.keyId === replacedSource.key.keyId,
+            )
       const signedMembers = [
-        ...(yield* members.view(input.owner)).applied.filter(
+        ...updatedView.applied.filter(
           (record) =>
             record.kind === "voucher" &&
             record.member.kind === "computer" &&
             record.member.computerId === current.computer.computerId &&
             record.key.keyId === current.computerKey.keyId,
         ),
-        ...(yield* members.remove(input.owner, source.key.keyId)),
+        ...exclusions,
       ]
       const successor = yield* restoredPeer
-      const pairId = `computer-restored:${source.member.kind === "computer" ? source.member.computerId : ""}`
+      const pairId = `computer-restored:${replacedSource.member.kind === "computer" ? replacedSource.member.computerId : ""}`
       const value = yield* computerRemovedKind.encode({
         pairId,
         computer: {
           ...successor.identity,
           computerId:
-            source.member.kind === "computer"
-              ? source.member.computerId
+            replacedSource.member.kind === "computer"
+              ? replacedSource.member.computerId
               : successor.identity.computerId,
-          displayName: source.name,
-          createdAt: source.since,
+          displayName: replacedSource.name,
+          createdAt: replacedSource.since,
           updatedAt: input.at,
         },
-        keyId: source.key.keyId,
+        keyId: replacedSource.key.keyId,
         reason: "replaced",
         members: signedMembers,
       })

@@ -276,6 +276,7 @@ export type GatewayRateLimitBucket =
   | "auth-login"
   | "auth-management"
   | "computer-addresses"
+  | "computer-pair-status"
   | "connectivity-handshake"
   | "local-bootstrap"
   | "pair-handover"
@@ -284,6 +285,7 @@ export type GatewayRateLimitBucket =
   | "shared-space-session"
   | "shutdown"
   | "token-create-refresh"
+  | "webhook-ingress"
 
 const WEB_SESSION_LOGIN_PATTERN =
   /^\/__outer\/web\/client-live\/sessions\/[^/]+\/(?:login|pair)$/
@@ -351,6 +353,15 @@ export function rateLimitBucketForRequest(
   }
   if (method === "POST" && pathname === "/gateway/v1/computers/pair/handover") {
     return "pair-handover"
+  }
+  if (method === "POST" && pathname === "/gateway/v1/computers/pair/status") {
+    return "computer-pair-status"
+  }
+  if (
+    method === "POST" &&
+    /^\/gateway\/v1\/webhooks\/[^/]+(?:\/[^/]+)?$/.test(pathname)
+  ) {
+    return "webhook-ingress"
   }
   if (method === "POST" && pathname === "/gateway/v1/spaces/invites/redeem") {
     return "shared-space-invite"

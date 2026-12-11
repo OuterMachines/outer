@@ -22,6 +22,7 @@ import {
   PubSub,
   Redacted,
   Ref,
+  Semaphore,
   Stream,
   type Types,
 } from "effect"
@@ -390,15 +391,17 @@ export const placeProvisioningLayer = Layer.effect(
         : context
     })
 
-    const publishSoon = Effect.gen(function* () {
-      if (yield* Ref.getAndSet(publishPending, true)) return
-      yield* Effect.sleep(PUBLISH_SPACING).pipe(
-        Effect.andThen(Ref.set(publishPending, false)),
-        Effect.andThen(publish),
-        Effect.provide(yield* outsideTransaction),
-        Effect.forkDetach,
-      )
-    })
+    const publishSoon = Effect.uninterruptible(
+      Effect.gen(function* () {
+        if (yield* Ref.getAndSet(publishPending, true)) return
+        yield* Effect.sleep(PUBLISH_SPACING).pipe(
+          Effect.andThen(Ref.set(publishPending, false)),
+          Effect.andThen(publish),
+          Effect.provide(yield* outsideTransaction),
+          Effect.forkDetach,
+        )
+      }),
+    )
 
     const changedFrom = (
       before: Entry | undefined,
@@ -1019,6 +1022,12 @@ export const placeProvisioningLayer = Layer.effect(
                 updateAvailable: true,
               })
             }
+            const current = (yield* Ref.get(entries)).get(placeId)
+            if (
+              current?.state !== "ready" ||
+              current.part?.updateAvailable !== true
+            )
+              return yield* Effect.void
             return yield* FiberMap.run(
               runs,
               placeId,
@@ -1416,8 +1425,15 @@ export const placeProvisioningLayer = Layer.effect(
         return yield* Effect.void
       })
 
+    const watchedProvisioners = new Map<string, PlaceProvisioner>()
     const watch = (placeId: string, provisioner: PlaceProvisioner) =>
       Effect.gen(function* () {
+        if (
+          watchedProvisioners.get(placeId) === provisioner &&
+          (yield* FiberMap.has(watchers, placeId))
+        )
+          return
+        watchedProvisioners.set(placeId, provisioner)
         const readinessChanges = (
           provisioner.readinessChanges ?? Stream.empty
         ).pipe(Stream.mapEffect(() => rereadPlugin(provisioner.pluginId)))
@@ -1429,7 +1445,20 @@ export const placeProvisioningLayer = Layer.effect(
             Stream.runForEach(() => recheck(placeId, provisioner)),
             Effect.provide(yield* outsideTransaction),
           ),
-          { onlyIfMissing: true },
+        )
+      })
+
+    const placeStarts = new Map<string, Semaphore.Semaphore>()
+    const startGateFor = (placeId: string) =>
+      Effect.suspend(() => {
+        const known = placeStarts.get(placeId)
+        if (known !== undefined) return Effect.succeed(known)
+        return Semaphore.make(1).pipe(
+          Effect.tap((gate) =>
+            Effect.sync(() => {
+              placeStarts.set(placeId, gate)
+            }),
+          ),
         )
       })
 
@@ -1438,21 +1467,30 @@ export const placeProvisioningLayer = Layer.effect(
       onlyIfMissing: boolean,
       updateNow = false,
     ): Effect.Effect<void> =>
-      Effect.gen(function* () {
-        const provisioner = yield* provisionerFor(placeId)
-        if (Option.isNone(provisioner)) return yield* Effect.void
-        yield* watch(placeId, provisioner.value)
-        if (onlyIfMissing && (yield* Ref.get(entries)).has(placeId))
-          return yield* recheck(placeId, provisioner.value)
-        yield* set(placeId, { state: "provisioning", stage: "download" })
-        return yield* FiberMap.run(
-          runs,
-          placeId,
-          run(provisioner.value, updateNow).pipe(
-            Effect.provide(yield* outsideTransaction),
+      startGateFor(placeId).pipe(
+        Effect.flatMap((gate) =>
+          gate.withPermits(1)(
+            Effect.gen(function* () {
+              const provisioner = yield* provisionerFor(placeId)
+              if (Option.isNone(provisioner)) return yield* Effect.void
+              yield* watch(placeId, provisioner.value)
+              if (onlyIfMissing && (yield* Ref.get(entries)).has(placeId))
+                return yield* recheck(placeId, provisioner.value)
+              yield* FiberMap.remove(idleWaits, placeId)
+              yield* FiberMap.remove(accountWaits, placeId)
+              yield* FiberMap.remove(runs, placeId)
+              yield* set(placeId, { state: "provisioning", stage: "download" })
+              return yield* FiberMap.run(
+                runs,
+                placeId,
+                run(provisioner.value, updateNow).pipe(
+                  Effect.provide(yield* outsideTransaction),
+                ),
+              ).pipe(Effect.asVoid)
+            }),
           ),
-        ).pipe(Effect.asVoid)
-      })
+        ),
+      )
 
     const removeLocalBuild = (placeId: string) =>
       Effect.gen(function* () {
@@ -1549,25 +1587,36 @@ export const placeProvisioningLayer = Layer.effect(
       changes: Stream.fromPubSub(changed),
       readinessChanges: Stream.fromPubSub(readinessChanged),
       forget: (placeId) =>
-        FiberMap.remove(runs, placeId).pipe(
-          Effect.andThen(FiberMap.remove(watchers, placeId)),
-          Effect.andThen(FiberMap.remove(accountWaits, placeId)),
-          Effect.andThen(FiberMap.remove(idleWaits, placeId)),
-          Effect.andThen(
-            Ref.modify(entries, (current) => {
-              const next = new Map(current)
-              next.delete(placeId)
-              return [current.get(placeId), next]
-            }),
+        startGateFor(placeId).pipe(
+          Effect.flatMap((gate) =>
+            gate.withPermits(1)(
+              FiberMap.remove(watchers, placeId).pipe(
+                Effect.andThen(
+                  Effect.sync(() => {
+                    watchedProvisioners.delete(placeId)
+                  }),
+                ),
+                Effect.andThen(FiberMap.remove(accountWaits, placeId)),
+                Effect.andThen(FiberMap.remove(idleWaits, placeId)),
+                Effect.andThen(FiberMap.remove(runs, placeId)),
+                Effect.andThen(
+                  Ref.modify(entries, (current) => {
+                    const next = new Map(current)
+                    next.delete(placeId)
+                    return [current.get(placeId), next]
+                  }),
+                ),
+                Effect.flatMap((before) => flipped(before, undefined)),
+                Effect.andThen(announce(true)),
+                Effect.andThen(publishSoon),
+                Effect.andThen(PubSub.publish(changed, undefined)),
+                Effect.andThen(
+                  FiberMap.run(runs, placeId, removeLocalBuild(placeId)),
+                ),
+                Effect.asVoid,
+              ),
+            ),
           ),
-          Effect.flatMap((before) => flipped(before, undefined)),
-          Effect.andThen(announce(true)),
-          Effect.andThen(publishSoon),
-          Effect.andThen(PubSub.publish(changed, undefined)),
-          Effect.andThen(
-            FiberMap.run(runs, placeId, removeLocalBuild(placeId)),
-          ),
-          Effect.asVoid,
         ),
     })
   }),

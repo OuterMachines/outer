@@ -14,7 +14,7 @@ export function runtimeTokenLeaseIsCurrent(runtimeTokenId: string) {
     const token = yield* users.getRuntimeAuthToken(runtimeTokenId)
     if (token === null) return false
     return token.leasedByTokenId === null
-      ? true
+      ? token.status === "active"
       : yield* users.accessTokenIsActive(token.leasedByTokenId)
   })
 }

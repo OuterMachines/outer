@@ -37,6 +37,7 @@ import {
 } from "@outer/services/processor"
 import {
   hookInputOf,
+  hookJsonOf,
   type SandboxProcessorExecution,
   type SandboxRunInput,
   sandboxFolderExecutionHostMounts,
@@ -52,6 +53,7 @@ import {
 import { Data, Effect, Option, Result, Schema } from "effect"
 import {
   afterHooks,
+  appendTrailersToToolResult,
   beforeHooks,
 } from "@outer/invocation-runtime/host/tool-call-hooks"
 
@@ -141,17 +143,21 @@ function sandboxedCommandArgument(
 ): string | ReadonlyArray<string> | undefined {
   if (Schema.is(Schema.String)(value)) return wrap(value) ?? undefined
   const words = Schema.decodeUnknownOption(Schema.Array(Schema.String))(value)
-  if (Option.isNone(words) || words.value.length !== 3) return undefined
-  const [program, flag, command] = words.value
-  if (
-    program === undefined ||
-    command === undefined ||
-    !SHELL_PROGRAMS.includes(program) ||
-    (flag !== "-c" && flag !== "-lc")
-  )
-    return undefined
-  const wrapped = wrap(command)
-  return wrapped === null ? undefined : [program, flag, wrapped]
+  if (Option.isNone(words) || words.value.length === 0) return undefined
+  if (words.value.length === 3) {
+    const [program, flag, command] = words.value
+    if (
+      program !== undefined &&
+      command !== undefined &&
+      SHELL_PROGRAMS.includes(program) &&
+      (flag === "-c" || flag === "-lc")
+    ) {
+      const wrapped = wrap(command)
+      return wrapped === null ? undefined : [program, flag, wrapped]
+    }
+  }
+  const wrapped = wrap(words.value.map(shellWord).join(" "))
+  return wrapped === null ? undefined : ["/bin/sh", "-c", wrapped]
 }
 
 function shellWord(word: string) {
@@ -181,6 +187,8 @@ export function insideWorkspace(
 ) {
   return Effect.gen(function* () {
     if (workspace === undefined || !Schema.is(Schema.String)(file)) return false
+    if (file.length === 0 || file !== file.trim() || file.includes("\0"))
+      return false
     const fs = yield* FileSystem
     const path = yield* Path
     const root = yield* fs.realPath(workspace)
@@ -243,7 +251,9 @@ function patchPaths(patch: string): ReadonlyArray<string> | null {
       header.startsWith(candidate),
     )
     if (marker !== undefined) {
-      paths.push(header.slice(marker.length))
+      const target = header.slice(marker.length).trim()
+      if (target.length === 0) return null
+      paths.push(target)
       mode =
         marker === "*** Add File: "
           ? "add"
@@ -255,7 +265,9 @@ function patchPaths(patch: string): ReadonlyArray<string> | null {
     }
     if (mode === "update") {
       if (!moved && header.startsWith("*** Move to: ")) {
-        paths.push(header.slice("*** Move to: ".length))
+        const target = header.slice("*** Move to: ".length).trim()
+        if (target.length === 0) return null
+        paths.push(target)
         moved = true
         continue
       }
@@ -1224,14 +1236,7 @@ function makeHarnessNativeToolAuthorizer(input: {
       const withoutAsking =
         command === undefined &&
         (readOnlyTool(call.annotations) ||
-          (patched !== null &&
-            patched.length > 0 &&
-            patched.every(
-              (path) =>
-                !path.startsWith("/") &&
-                !path.startsWith("~") &&
-                !path.split("/").includes(".."),
-            )))
+          (yield* patchInsideWorkspace(input.workspaceDirectory, args.patch)))
       if (withoutAsking)
         return {
           decision: "allow" as const,
@@ -1434,26 +1439,62 @@ function makeHarnessNativeToolAuthorizer(input: {
         confines
           ? workspaceWriteSandboxedCommand(shellCommand, input.commandSandbox)
           : environmentSourcedCommand(shellCommand, input.commandSandbox)
-      const wrapsCommand =
+      const wrappedCandidate =
+        command !== undefined &&
+        decoded.value.decidedByHarness !== true &&
+        decoded.value.runsChangedInput === true
+          ? sandboxedCommandArgument(args.command, wrap)
+          : undefined
+      if (
+        confines &&
         command !== undefined &&
         decoded.value.decidedByHarness !== true &&
         decoded.value.runsChangedInput === true &&
-        sandboxedCommandArgument(args.command, wrap) !== undefined
+        wrappedCandidate === undefined
+      ) {
+        if (toolCallId !== undefined)
+          yield* Effect.tryPromise(() => recordResult(toolCallId)).pipe(
+            Effect.ignore,
+          )
+        return deny({
+          harnessId: input.harnessId,
+          toolName,
+          reason: "tool_disabled",
+          message:
+            "This command could not be confined to the workspace sandbox.",
+        })
+      }
+      const wrapsCommand = wrappedCandidate !== undefined
+      const pathTargets = [
+        args.file_path,
+        args.path,
+        args.notebook_path,
+      ].filter((candidate) => candidate !== undefined)
+      const hasPatch = args.patch !== undefined
+      let allTargetsInsideWorkspace =
+        !annotations.openWorldHint && (pathTargets.length > 0 || hasPatch)
+      if (allTargetsInsideWorkspace) {
+        for (const target of pathTargets) {
+          if (!(yield* insideWorkspace(input.workspaceDirectory, target))) {
+            allTargetsInsideWorkspace = false
+            break
+          }
+        }
+      }
+      if (
+        allTargetsInsideWorkspace &&
+        hasPatch &&
+        !(yield* patchInsideWorkspace(input.workspaceDirectory, args.patch))
+      ) {
+        allTargetsInsideWorkspace = false
+      }
       const withoutAsking =
         command === undefined &&
         ((input.ownCodeMode && tool.value.codeMode === true) ||
           (callHints
             ? !toolCallNeedsApproval(annotations)
             : readOnlyTool(annotations)) ||
-          (!annotations.openWorldHint &&
-            ((yield* insideWorkspace(
-              input.workspaceDirectory,
-              args.file_path ?? args.path,
-            )) ||
-              (yield* patchInsideWorkspace(
-                input.workspaceDirectory,
-                args.patch,
-              )))))
+          allTargetsInsideWorkspace)
       if (!withoutAsking) {
         const authorization = yield* Effect.tryPromise({
           try: () =>
@@ -1563,10 +1604,20 @@ function makeHarnessNativeToolAuthorizer(input: {
             })
       if (after?.kind === "failed")
         return { kind: "failed" as const, message: after.message }
-      const changedResult: ProcessorHarnessNativeToolResult =
-        after === null || after.changedBy === null
-          ? { kind: "unchanged" as const }
-          : { kind: "changed" as const, result: after.result }
+      if (after === null) return { kind: "unchanged" as const }
+      const withTrailers = appendTrailersToToolResult(
+        after.result,
+        after.trailers,
+      )
+      const jsonResult =
+        after.changedBy === null && !withTrailers.appended
+          ? Option.none()
+          : hookJsonOf(withTrailers.result)
+      const changedResult: ProcessorHarnessNativeToolResult = Option.isNone(
+        jsonResult,
+      )
+        ? { kind: "unchanged" as const }
+        : { kind: "changed" as const, result: jsonResult.value }
       return changedResult
     }).pipe(Effect.runPromise)
   return { authorize, recordResult, hookResult }

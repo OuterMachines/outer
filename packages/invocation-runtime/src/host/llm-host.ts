@@ -414,6 +414,7 @@ export function createAttemptLlmHost(
         toolCallId: null,
         input: before.input,
         result: answer,
+        acceptTrailers: false,
       })
       if (after.kind === "failed")
         return yield* refusal("llm_failed", after.message)

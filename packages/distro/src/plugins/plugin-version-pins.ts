@@ -426,9 +426,11 @@ export const startPluginVersionPins = Effect.gen(function* () {
   )
   for (const request of yield* approvedRequests.pipe(
     Effect.catchCause((cause) =>
-      Effect.logWarning("plugin.versions_unread", {
-        cause: Cause.pretty(cause),
-      }).pipe(Effect.as([])),
+      Cause.hasInterruptsOnly(cause)
+        ? Effect.interrupt
+        : Effect.logWarning("plugin.versions_unread", {
+            cause: Cause.pretty(cause),
+          }).pipe(Effect.as([])),
     ),
   ))
     yield* quietly(moveApprovedRequest(request), request.version.folderId)

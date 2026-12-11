@@ -63,6 +63,7 @@ import {
   type Types,
 } from "effect"
 import { AttemptApiEgressAuthority } from "#outer/egress/attempt-api-egress"
+import { gatewayIsStopping } from "#outer/runtime/gateway-started"
 import { ComputerServices } from "#outer/private-network/computer-services"
 import { serviceVariables } from "#outer/private-network/service-forwarders"
 import {
@@ -522,6 +523,9 @@ export function attachTaskPlaceEgress(
   })
 }
 
+const KEPT_API_ROUTE_RETRY = Duration.millis(250)
+const KEPT_API_ROUTE_WAIT_TRIES = 20
+
 function placeApiRoute(
   services: TaskPlaceSessionServices,
   instance: Pick<
@@ -534,18 +538,32 @@ function placeApiRoute(
     readonly handle?: HostPlaceApiHandle | null
   },
 ) {
-  return Option.isSome(services.apiAuthority)
-    ? services.apiAuthority.value.openForTask({
-        sessionKey: place.key,
-        taskId: place.taskId,
-        spaceId: instance.spaceId,
-        computerId: instance.computerId,
-        place: instance.binding,
-        ...(place.handle === undefined || place.handle === null
-          ? {}
-          : { handle: place.handle }),
-      })
-    : undefined
+  if (Option.isNone(services.apiAuthority)) return undefined
+  const open = services.apiAuthority.value.openForTask({
+    sessionKey: place.key,
+    taskId: place.taskId,
+    spaceId: instance.spaceId,
+    computerId: instance.computerId,
+    place: instance.binding,
+    ...(place.handle === undefined || place.handle === null
+      ? {}
+      : { handle: place.handle }),
+  })
+  if (place.handle === undefined || place.handle === null) return open
+  return Effect.gen(function* () {
+    let route = yield* open
+    for (
+      let waited = 0;
+      route === undefined &&
+      waited < KEPT_API_ROUTE_WAIT_TRIES &&
+      !(yield* gatewayIsStopping);
+      waited += 1
+    ) {
+      yield* Effect.sleep(KEPT_API_ROUTE_RETRY)
+      route = yield* open
+    }
+    return route
+  })
 }
 
 const HostPlaceApiHandleSchema = Schema.Struct({

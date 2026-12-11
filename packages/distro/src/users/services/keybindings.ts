@@ -74,6 +74,7 @@ const SIDEBAR_TOGGLE_COMMAND = "sidebar.toggle"
 const SIDEBAR_HIDE_TOGGLE_COMMAND = "sidebar.hide.toggle"
 const SPACE_COMMANDS_OPEN_COMMAND = "space.commands.open"
 const PALETTE_OPEN_COMMAND = "palette.open"
+const FIND_OPEN_COMMAND = "find.open"
 const PALETTE_PICKERS_OPEN_COMMAND = "palette.pickers.open"
 const PALETTE_NAVIGATE_BACK_COMMAND = "palette.navigate.back"
 const PALETTE_MOVE_UP_COMMAND = "palette.move.up"
@@ -170,6 +171,11 @@ const DEFAULT_KEYBINDINGS = [
   {
     key: "mod+k",
     command: PALETTE_OPEN_COMMAND,
+  },
+  {
+    key: "mod+f",
+    command: FIND_OPEN_COMMAND,
+    when: APP_SHELL_CONTEXT_KEY,
   },
   {
     key: "mod+p",

@@ -1779,18 +1779,24 @@ export const taskCarryLayer = Layer.effect(
                   }),
               ).pipe(
                 Effect.catchCause((cause) =>
-                  Effect.logWarning(
-                    input.keeps === true
-                      ? "What a Task needs to go on could not be put at the lead at a quiet point; this computer keeps the Task and tries again after a wait."
-                      : "What a Task needs to go on could not be put at the lead before its release.",
-                    { code: "task_carry_failed", taskId: input.taskId, cause },
-                  ).pipe(
-                    Effect.as({
-                      kind: "failed",
-                      why: whyOf(cause),
-                      final: false,
-                    } satisfies CarryReport),
-                  ),
+                  Cause.hasInterruptsOnly(cause)
+                    ? Effect.interrupt
+                    : Effect.logWarning(
+                        input.keeps === true
+                          ? "What a Task needs to go on could not be put at the lead at a quiet point; this computer keeps the Task and tries again after a wait."
+                          : "What a Task needs to go on could not be put at the lead before its release.",
+                        {
+                          code: "task_carry_failed",
+                          taskId: input.taskId,
+                          cause,
+                        },
+                      ).pipe(
+                        Effect.as({
+                          kind: "failed",
+                          why: whyOf(cause),
+                          final: false,
+                        } satisfies CarryReport),
+                      ),
                 ),
               )
           if (carried.kind !== "failed") {
@@ -1888,18 +1894,20 @@ export const taskCarryLayer = Layer.effect(
       ).pipe(
         Effect.provide(context),
         Effect.catchCause((cause) =>
-          Effect.logWarning(
-            input.keeps === true
-              ? "What a Task needs to go on could not be put at the lead at a quiet point; this computer keeps the Task and tries again after a wait."
-              : "What a Task needs to go on could not be put at the lead before its release.",
-            { code: "task_carry_failed", taskId: input.taskId, cause },
-          ).pipe(
-            Effect.as({
-              kind: "failed",
-              why: whyOf(cause),
-              final: false,
-            } satisfies CarryReport),
-          ),
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.interrupt
+            : Effect.logWarning(
+                input.keeps === true
+                  ? "What a Task needs to go on could not be put at the lead at a quiet point; this computer keeps the Task and tries again after a wait."
+                  : "What a Task needs to go on could not be put at the lead before its release.",
+                { code: "task_carry_failed", taskId: input.taskId, cause },
+              ).pipe(
+                Effect.as({
+                  kind: "failed",
+                  why: whyOf(cause),
+                  final: false,
+                } satisfies CarryReport),
+              ),
         ),
       )
     const takeUpNow = (input: {
@@ -2530,6 +2538,10 @@ export const taskCarryLayer = Layer.effect(
             ],
           })
           if (outcome._tag === "Failure") {
+            if (Cause.hasInterruptsOnly(outcome.cause)) {
+              yield* Effect.interrupt
+              return
+            }
             yield* busyWithout
             if (passing(outcome.cause)) {
               if (taken.told !== input.claim) {
@@ -2657,10 +2669,12 @@ export const taskCarryLayer = Layer.effect(
       ).pipe(
         Effect.provide(context),
         Effect.catchCause((cause) =>
-          Effect.logWarning(
-            "This computer could not take up what was put for a Task to go on; it tries again at the Task's next turn.",
-            { code: "task_carry_take_up_failed", taskId, cause },
-          ),
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.interrupt
+            : Effect.logWarning(
+                "This computer could not take up what was put for a Task to go on; it tries again at the Task's next turn.",
+                { code: "task_carry_take_up_failed", taskId, cause },
+              ),
         ),
       )
     const takeUp: TaskCarryApi["takeUp"] = (taskId) =>

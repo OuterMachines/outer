@@ -1140,6 +1140,16 @@ export function makeRepositoryBindings(scope: RepositoryRegistrationsScope) {
       const task =
         held === undefined ? undefined : yield* parseTask(database, held.row)
       if (keepsStanding && task?.standing === true) return
+      yield* db
+        .update(outerFolderWriterLeases)
+        .set({ releasedAt: now, status: "released" })
+        .where(
+          and(
+            eq(outerFolderWriterLeases.taskId, taskId),
+            eq(outerFolderWriterLeases.status, "active"),
+          ),
+        )
+        .pipe(Effect.orDie)
       yield* releasedBindingRows(taskId, now)
       if (
         task === undefined ||
@@ -1161,6 +1171,17 @@ export function makeRepositoryBindings(scope: RepositoryRegistrationsScope) {
         Effect.gen(function* () {
           if (folderIds.length === 0) return
           const now = new Date().toISOString()
+          yield* db
+            .update(outerFolderWriterLeases)
+            .set({ releasedAt: now, status: "released" })
+            .where(
+              and(
+                eq(outerFolderWriterLeases.taskId, taskId),
+                eq(outerFolderWriterLeases.status, "active"),
+                inArray(outerFolderWriterLeases.folderId, [...folderIds]),
+              ),
+            )
+            .pipe(Effect.orDie)
           yield* db
             .update(outerTaskFolderBindings)
             .set({ releasedAt: now, status: "released" })

@@ -35,6 +35,7 @@ import {
   type DiffFileSummary,
 } from "#components/document-preview/document-diff"
 import { styles as s } from "#components/document-preview/document-preview.stylex"
+import { PreviewThreadBody } from "#components/document-preview/preview-thread-body"
 
 const OfficeDocumentPreview = lazy(
   () => import("#components/document-preview/office/office-preview"),
@@ -169,6 +170,7 @@ function DocumentBody({
       {...stylex.props(s.body, framed && s.pdfBody, scrollEdgeFade(bodyEdges))}
       tabIndex={0}
       aria-label={`${name} content`}
+      data-outer-find-root=""
     >
       {children}
     </div>
@@ -420,12 +422,6 @@ export function DocumentPreview({
     },
     [origin],
   )
-  const scrollThreadToBottom = useCallback((element: HTMLDivElement | null) => {
-    if (element === null) return
-    requestAnimationFrame(() => {
-      element.scrollTop = element.scrollHeight
-    })
-  }, [])
   const noteDiffFiles = useCallback(
     (files: ReadonlyArray<DiffFileSummary>) => {
       if (text !== undefined) setDiffFiles({ text, files })
@@ -710,9 +706,9 @@ export function DocumentPreview({
                     />
                   </div>
                 </header>
-                <div ref={scrollThreadToBottom} {...stylex.props(s.threadBody)}>
+                <PreviewThreadBody title={thread.title}>
                   {thread.content}
-                </div>
+                </PreviewThreadBody>
                 {thread.composer !== undefined ? (
                   <div {...stylex.props(s.threadComposer)}>
                     {thread.composer}

@@ -54,10 +54,7 @@ export interface OuterClientRoutePresentation {
    * resolved address into it; composition regions read it.
    */
   readonly route: OuterClientRouteProjection
-  readonly attach: (
-    container: HTMLElement | null,
-    backgroundSpace?: string,
-  ) => void
+  readonly attach: (container: HTMLElement | null) => void
 }
 
 const shellSnapshot = (
@@ -103,7 +100,6 @@ export const makeOuterClientRoutePresentation =
         overlayMountBed.dataset.outerRouteOverlayMountBed = ""
         let overlayOutlet: HTMLElement | undefined
         let outlet: HTMLElement | undefined
-        let backgroundSpace: string | undefined
         let mode: "initial" | "surface" | OuterClientRouteShellReason =
           "initial"
         let generation = 0
@@ -208,8 +204,7 @@ export const makeOuterClientRoutePresentation =
               ),
             )
           }),
-          attach: (next: HTMLElement | null, space?: string) => {
-            backgroundSpace = space
+          attach: (next: HTMLElement | null) => {
             if (released) return
             if (next === null) {
               if (outlet !== undefined) {
@@ -260,7 +255,11 @@ export const makeOuterClientRoutePresentation =
           currentOutlet: () =>
             released || outlet === undefined
               ? undefined
-              : { container: mountBed, generation, backgroundSpace },
+              : {
+                  container: mountBed,
+                  generation,
+                  backgroundSpace: outlet.dataset.outerBackgroundSpace,
+                },
           hasAttachedOutlet: () => !released && outlet !== undefined,
         })
       }),
@@ -304,8 +303,9 @@ export function OuterClientRoutePresentationOutlet(props: {
     <section
       aria-label="Route catalog"
       data-testid="client-route-catalog-shell"
+      data-outer-background-space={props.backgroundSpace}
       hidden={props.hidden}
-      ref={(element) => presentation?.attach(element, props.backgroundSpace)}
+      ref={presentation?.attach}
     >
       {reason === undefined ? null : props.shell}
     </section>

@@ -456,6 +456,15 @@ function changeUserPluginAccounts(
         context.options,
         "An accounts change names its action and the account or kind it acts on.",
       )
+    if (
+      body.value.action === "choose_for_space" &&
+      !(yield* reachesPluginSpace(context, body.value.space))
+    )
+      return forbidden(
+        context.request,
+        context.options,
+        "This connection cannot access that Space.",
+      )
     const plugin = yield* pluginForChange({
       personId: auth.personId,
       pluginId,

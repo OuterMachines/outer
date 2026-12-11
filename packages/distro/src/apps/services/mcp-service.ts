@@ -53,6 +53,7 @@ import type { PluginRuntimePackLocator } from "#outer/runtime-packs/plugin-runti
 import type { GatewayPluginArtifactRuntimeSource } from "#outer/plugins/runtime-source-schema"
 import { type McpCaller, mcpCallerOf } from "#outer/apps/mcp-caller"
 import { callAppPlaceTool } from "#outer/app-places/app-places"
+import { HandleService } from "#outer/handles/service"
 import type {
   RunnerHostMcpListedPayload,
   RunnerHostMcpListedResult,
@@ -86,7 +87,9 @@ import {
 } from "#outer/egress/mcp-server-secrets"
 import { PLUGIN_DATA_MCP_METHOD } from "@outer/gate/contracts/plugin-data"
 import { TRANSCRIPTION_MCP_METHOD } from "@outer/gate/contracts/dictation-transcription"
+import { CLASSIFIER_MCP_METHOD } from "@outer/gate/contracts/classifier"
 import { IMAGE_MCP_METHOD } from "@outer/gate/contracts/images"
+import { answerClassifyRequest } from "#outer/apps/services/classifier-service"
 import { answerImageRequest } from "#outer/apps/services/image-service"
 import { answerTranscriptionRequest } from "#outer/apps/services/transcription-service"
 import { answerPluginDataRequest } from "#outer/plugins/plugin-data"
@@ -716,6 +719,24 @@ export function callMcpTool(input: McpToolCallInput, place?: McpInThePlace) {
       })
       .pipe(Effect.flatMap(normalize))
     const callServer = Effect.gen(function* () {
+      const handleService = yield* Effect.serviceOption(HandleService)
+      if (Option.isSome(handleService)) {
+        const handled = yield* handleService.value.callGatewayHandleTool({
+          personId,
+          spaceId,
+          taskId,
+          attemptId,
+          serverId,
+          toolName,
+          args,
+          toolCallId,
+        })
+        if (Option.isSome(handled))
+          return yield* normalize({
+            content: handled.value.content,
+            isError: handled.value.isError,
+          })
+      }
       const performed = yield* fromPlace(
         place,
         {
@@ -1120,6 +1141,13 @@ export function answerPlaceMcpRequest(
         callId: input.callId,
         params: input.params,
       })
+    if (input.method === CLASSIFIER_MCP_METHOD)
+      return yield* answerClassifyRequest({
+        personId,
+        spaceId: caller.spaceId,
+        callId: input.callId,
+        params: input.params,
+      })
     const hostRequests = yield* Effect.serviceOption(McpServerHostRequests)
     if (Option.isNone(hostRequests)) {
       const missing: RunnerHostMcpRequestResult = {
@@ -1404,6 +1432,7 @@ export function taskPlaceMcpServers(input: {
       : false
     for (const server of servers) {
       const place = server.place
+      if (place?.handles?.scope === "gateway") continue
       if (place?.runsIn === "space-vms" && !inSpaceVm) continue
       if (off.has(server.serverId)) {
         if (place?.screenLook !== true)

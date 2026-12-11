@@ -335,7 +335,14 @@ export function savePluginUserSettings(input: {
       yield* changePersonPluginSetting({
         personId: input.personId,
         pluginId: input.plugin.pluginId,
-        change: (setting) => ({ ...setting, options: next }),
+        change: (setting) => {
+          const merged: GatewayRecord = { ...setting.options }
+          for (const key of Object.keys(input.values)) {
+            if (key in next) merged[key] = next[key]
+            else delete merged[key]
+          }
+          return { ...setting, options: merged }
+        },
       })
     else
       yield* changeSpacePins({

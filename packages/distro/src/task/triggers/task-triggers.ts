@@ -1161,7 +1161,12 @@ const fireDueTaskSchedulesHere = (input: {
       return "membership_checking" satisfies DueTaskSchedules
     if (yield* expireDueTriggers({ task, nowAt }))
       return "fired" satisfies DueTaskSchedules
-    for (const trigger of task.triggers ?? []) {
+    const activeTask = (yield* readTask(taskId)).pipe(
+      Option.getOrElse(() => task),
+    )
+    if (activeTask.settlement?.lifecycle === "terminal")
+      return "fired" satisfies DueTaskSchedules
+    for (const trigger of activeTask.triggers ?? []) {
       const source = trigger.source
       const slot = trigger.nextAt
       if (
@@ -1226,21 +1231,37 @@ const fireDueTaskSchedulesHere = (input: {
         !dropped &&
         (yield* pluginRunDueBeforeSetup({ task: current, dueAt: latest }))
       const paced = `${taskId}:${run}`
+      const needsPacing = !dropped && !beforeSetup
       if (
-        !dropped &&
-        !beforeSetup &&
+        needsPacing &&
         !(yield* pacing.mayStart({ key: paced, taskId, nextAt: next }))
       )
         return "paced" satisfies DueTaskSchedules
-      const accepted =
-        dropped || beforeSetup
-          ? "dropped"
-          : (yield* acceptTriggered(triggered)).kind
-      yield* pacing.settled({
-        key: paced,
-        taskId,
-        started: accepted === "started",
-      })
+      let acceptedKind:
+        | "started"
+        | "queued"
+        | "dropped"
+        | "refused"
+        | "replayed" = "dropped"
+      const accepted = yield* needsPacing
+        ? acceptTriggered(triggered).pipe(
+            Effect.tap((outcome) =>
+              Effect.sync(() => {
+                acceptedKind = outcome.kind
+              }),
+            ),
+            Effect.map((outcome) => outcome.kind),
+            Effect.ensuring(
+              Effect.suspend(() =>
+                pacing.settled({
+                  key: paced,
+                  taskId,
+                  started: acceptedKind === "started",
+                }),
+              ),
+            ),
+          )
+        : Effect.succeed("dropped" as const)
       if (accepted === "dropped" || accepted === "refused")
         yield* commitTriggered({ ...triggered, outcome: "dropped" })
       if (triggered.closes === true && taskHoldsWait(current)) break

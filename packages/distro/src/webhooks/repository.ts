@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto"
 import { SqliteGatewayDatabase } from "@outer/gate-adapters/sqlite"
-import { and, eq } from "drizzle-orm"
+import { and, desc, eq, gt, inArray, sql } from "drizzle-orm"
 import { Effect, Context as EffectContext, Layer, Option, Schema } from "effect"
 import {
   assertWebhookTables,
@@ -358,16 +358,6 @@ function uniqueSourceAddresses(
   ].sort()
 }
 
-function failureIsInCurrentStreak(input: {
-  readonly failure: WebhookSecurityFailure
-  readonly endpoint: OuterWebhookEndpoint | null
-}) {
-  return (
-    !input.endpoint?.lastTriggeredAt ||
-    input.failure.occurredAt > input.endpoint.lastTriggeredAt
-  )
-}
-
 export function publicWebhookEndpoint(
   endpoint: OuterWebhookEndpoint,
 ): OuterWebhookEndpointPublic {
@@ -705,8 +695,9 @@ export const outerWebhookRepositoryLayer = Layer.effect(
             })
             .run()
 
-          const failureRows = yield* db
-            .select()
+          const MAX_RETAINED_FAILURES_PER_BUCKET = 100
+          const overflowIds = yield* db
+            .select({ id: outerWebhookDeliveryFailures.id })
             .from(outerWebhookDeliveryFailures)
             .where(
               and(
@@ -714,12 +705,21 @@ export const outerWebhookRepositoryLayer = Layer.effect(
                 eq(outerWebhookDeliveryFailures.reason, record.reason),
               ),
             )
+            .orderBy(desc(outerWebhookDeliveryFailures.occurredAt))
+            .offset(MAX_RETAINED_FAILURES_PER_BUCKET)
             .all()
-          const failures = failureRows
-            .map(toSecurityFailure)
-            .sort((left, right) =>
-              left.occurredAt.localeCompare(right.occurredAt),
-            )
+          if (overflowIds.length > 0) {
+            yield* db
+              .delete(outerWebhookDeliveryFailures)
+              .where(
+                inArray(
+                  outerWebhookDeliveryFailures.id,
+                  overflowIds.map((row) => row.id),
+                ),
+              )
+              .run()
+          }
+
           const endpointRow = yield* db
             .select()
             .from(outerWebhookEndpoints)
@@ -727,9 +727,47 @@ export const outerWebhookRepositoryLayer = Layer.effect(
             .limit(1)
             .get()
           const endpoint = endpointRow ? toEndpoint(endpointRow) : null
-          const currentStreakFailures = failures.filter((failure) =>
-            failureIsInCurrentStreak({ failure, endpoint }),
-          )
+          const totalCountRow = yield* db
+            .select({ count: sql<number>`count(*)` })
+            .from(outerWebhookDeliveryFailures)
+            .where(
+              and(
+                eq(outerWebhookDeliveryFailures.endpointId, record.endpointId),
+                eq(outerWebhookDeliveryFailures.reason, record.reason),
+              ),
+            )
+            .get()
+          const totalCount = totalCountRow?.count ?? 0
+          const streakCondition =
+            endpoint?.lastTriggeredAt != null
+              ? and(
+                  eq(
+                    outerWebhookDeliveryFailures.endpointId,
+                    record.endpointId,
+                  ),
+                  eq(outerWebhookDeliveryFailures.reason, record.reason),
+                  gt(
+                    outerWebhookDeliveryFailures.occurredAt,
+                    endpoint.lastTriggeredAt,
+                  ),
+                )
+              : and(
+                  eq(
+                    outerWebhookDeliveryFailures.endpointId,
+                    record.endpointId,
+                  ),
+                  eq(outerWebhookDeliveryFailures.reason, record.reason),
+                )
+          const streakRows = yield* db
+            .select()
+            .from(outerWebhookDeliveryFailures)
+            .where(streakCondition)
+            .orderBy(desc(outerWebhookDeliveryFailures.occurredAt))
+            .limit(MAX_RETAINED_FAILURES_PER_BUCKET)
+            .all()
+          const currentStreakFailures = streakRows
+            .map(toSecurityFailure)
+            .reverse()
           const sourceAddresses = uniqueSourceAddresses(currentStreakFailures)
           const alertThreshold = Math.max(
             1,
@@ -738,7 +776,7 @@ export const outerWebhookRepositoryLayer = Layer.effect(
           if (currentStreakFailures.length < alertThreshold) {
             return {
               record,
-              totalCount: failures.length,
+              totalCount,
               streakCount: currentStreakFailures.length,
               sourceAddresses,
               alertCreated: false,
@@ -779,7 +817,7 @@ export const outerWebhookRepositoryLayer = Layer.effect(
 
           return {
             record,
-            totalCount: failures.length,
+            totalCount,
             streakCount: currentStreakFailures.length,
             sourceAddresses,
             alertCreated: inserted.length > 0,

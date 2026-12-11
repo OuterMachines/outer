@@ -498,9 +498,10 @@ function makeExecutionCellResourcePolicy(input: {
             const activationReservations = new Map(
               metrics.activationReservations,
             )
+            const latest = activationReservations.get(group)
             activationReservations.set(group, {
-              ...existing,
-              claimants: existing.claimants + 1,
+              ownerKey: latest?.ownerKey ?? existing.ownerKey,
+              claimants: (latest?.claimants ?? 0) + 1,
             })
             return { ...metrics, activationReservations }
           })
@@ -565,9 +566,10 @@ function makeExecutionCellResourcePolicy(input: {
           }
           yield* Ref.update(state, (current) => {
             const prewarmReservations = new Map(current.prewarmReservations)
+            const latest = prewarmReservations.get(group)
             prewarmReservations.set(group, {
-              ...existingReservation,
-              claimants: existingReservation.claimants + 1,
+              ownerKey: latest?.ownerKey ?? existingReservation.ownerKey,
+              claimants: (latest?.claimants ?? 0) + 1,
             })
             return { ...current, prewarmReservations }
           })
@@ -606,6 +608,26 @@ function makeExecutionCellResourcePolicy(input: {
       readonly demand?: ExecutionCellPrewarmDemand
     }) => {
       let acquiredLease: ExecutionCellLease | undefined
+      let activationReserved = false
+      let prewarmReserved = false
+      const releaseReservations = Effect.gen(function* () {
+        if (activationReserved) {
+          activationReserved = false
+          yield* releaseReservation({
+            field: "activationReservations",
+            replacementGroupFingerprint:
+              acquireInput.candidate.descriptor.replacementGroupFingerprint,
+          })
+        }
+        if (prewarmReserved) {
+          prewarmReserved = false
+          yield* releaseReservation({
+            field: "prewarmReservations",
+            replacementGroupFingerprint:
+              acquireInput.candidate.descriptor.replacementGroupFingerprint,
+          })
+        }
+      })
       return Effect.gen(function* () {
         const preflight = yield* Effect.gen(function* () {
           yield* validateCandidate(acquireInput.candidate)
@@ -632,114 +654,57 @@ function makeExecutionCellResourcePolicy(input: {
           }
           return yield* acquisitionPermit.withPermits(1)(
             Effect.gen(function* () {
-              let activationReserved = false
-              let prewarmReserved = false
-              return yield* Effect.gen(function* () {
-                const existing = (yield* input.manager.snapshot).some(
-                  (snapshot) =>
-                    snapshot.principalFingerprint ===
-                    descriptor.principalFingerprint,
-                )
-                if (!existing) {
-                  yield* reserveActivation(acquireInput.candidate)
-                  activationReserved = true
-                }
-                if (acquireInput.prewarm) {
-                  prewarmReserved = yield* reservePrewarm(
-                    acquireInput.candidate,
-                  )
-                }
-                return {
-                  descriptor,
-                  existing,
-                  activationReserved,
-                  prewarmReserved,
-                  startedAt: yield* Clock.currentTimeMillis,
-                }
-              }).pipe(
-                Effect.onError(() =>
-                  Effect.all(
-                    [
-                      ...(activationReserved
-                        ? [
-                            releaseReservation({
-                              field: "activationReservations",
-                              replacementGroupFingerprint:
-                                descriptor.replacementGroupFingerprint,
-                            }),
-                          ]
-                        : []),
-                      ...(prewarmReserved
-                        ? [
-                            releaseReservation({
-                              field: "prewarmReservations",
-                              replacementGroupFingerprint:
-                                descriptor.replacementGroupFingerprint,
-                            }),
-                          ]
-                        : []),
-                    ],
-                    { discard: true },
-                  ),
-                ),
+              const existing = (yield* input.manager.snapshot).some(
+                (snapshot) =>
+                  snapshot.principalFingerprint ===
+                  descriptor.principalFingerprint,
               )
+              if (!existing) {
+                yield* reserveActivation(acquireInput.candidate)
+                activationReserved = true
+              }
+              if (acquireInput.prewarm) {
+                prewarmReserved = yield* reservePrewarm(acquireInput.candidate)
+              }
+              return {
+                descriptor,
+                existing,
+                startedAt: yield* Clock.currentTimeMillis,
+              }
             }),
           )
         }).pipe(
-          Effect.tapError(() =>
-            acquireInput.candidate.releaseCandidate.pipe(Effect.ignore),
+          Effect.onExit((exit) =>
+            Exit.isFailure(exit)
+              ? acquireInput.candidate.releaseCandidate.pipe(Effect.ignore)
+              : Effect.void,
           ),
         )
-        const releaseReservations = Effect.all(
-          [
-            ...(preflight.activationReserved
-              ? [
-                  releaseReservation({
-                    field: "activationReservations",
-                    replacementGroupFingerprint:
-                      preflight.descriptor.replacementGroupFingerprint,
-                  }),
-                ]
-              : []),
-            ...(preflight.prewarmReserved
-              ? [
-                  releaseReservation({
-                    field: "prewarmReservations",
-                    replacementGroupFingerprint:
-                      preflight.descriptor.replacementGroupFingerprint,
-                  }),
-                ]
-              : []),
-          ],
-          { discard: true },
-        )
-        return yield* Effect.gen(function* () {
-          const lease = yield* input.manager.acquireLease(
-            acquireInput.candidate,
+        const lease = yield* input.manager.acquireLease(acquireInput.candidate)
+        acquiredLease = lease
+        const completedAt = yield* Clock.currentTimeMillis
+        const now = completedAt
+        if (acquireInput.prewarm && acquireInput.demand) {
+          yield* Ref.update(state, (current) => {
+            const prewarmed = new Map(current.prewarmed)
+            prewarmed.set(preflight.descriptor.principalFingerprint, {
+              demand: acquireInput.demand!,
+              warmedAt: now,
+            })
+            return { ...current, prewarmed }
+          })
+        } else {
+          const wasPrewarmed = (yield* Ref.get(state)).prewarmed.has(
+            preflight.descriptor.principalFingerprint,
           )
-          acquiredLease = lease
-          const completedAt = yield* Clock.currentTimeMillis
-          const now = completedAt
-          if (acquireInput.prewarm && acquireInput.demand) {
+          if (wasPrewarmed) {
             yield* Ref.update(state, (current) => {
               const prewarmed = new Map(current.prewarmed)
-              prewarmed.set(preflight.descriptor.principalFingerprint, {
-                demand: acquireInput.demand!,
-                warmedAt: now,
-              })
+              prewarmed.delete(preflight.descriptor.principalFingerprint)
               return { ...current, prewarmed }
             })
-          } else {
-            const wasPrewarmed = (yield* Ref.get(state)).prewarmed.has(
-              preflight.descriptor.principalFingerprint,
-            )
-            if (wasPrewarmed) {
-              yield* Ref.update(state, (current) => {
-                const prewarmed = new Map(current.prewarmed)
-                prewarmed.delete(preflight.descriptor.principalFingerprint)
-                return { ...current, prewarmed }
-              })
-            }
+          }
+          if (wasPrewarmed || !preflight.existing) {
             yield* emit({
               event: "execution_cell.prewarm",
               properties: {
@@ -752,6 +717,8 @@ function makeExecutionCellResourcePolicy(input: {
               },
             })
           }
+        }
+        if (acquireInput.prewarm || !preflight.existing) {
           yield* emit({
             event: "execution_cell.lifecycle",
             properties: {
@@ -764,16 +731,19 @@ function makeExecutionCellResourcePolicy(input: {
                 preflight.descriptor.resourcePolicy.policyRevision,
               memberCount: preflight.descriptor.memberPluginKeys.length,
               durationMs: completedAt - preflight.startedAt,
-              status: acquireInput.prewarm
-                ? "prewarmed"
-                : preflight.existing
-                  ? "reused"
-                  : "ready",
+              status: acquireInput.prewarm ? "prewarmed" : "ready",
             },
           })
-          return lease
-        }).pipe(Effect.ensuring(releaseReservations))
-      }).pipe(Effect.tapError(() => acquiredLease?.release ?? Effect.void))
+        }
+        return lease
+      }).pipe(
+        Effect.ensuring(releaseReservations),
+        Effect.onExit((exit) =>
+          Exit.isFailure(exit)
+            ? (acquiredLease?.release ?? Effect.void)
+            : Effect.void,
+        ),
+      )
     }
 
     const recordFailure: ExecutionCellResourcePolicyApi["recordFailure"] = (
@@ -789,18 +759,17 @@ function makeExecutionCellResourcePolicy(input: {
         if (!descriptor) return []
         const key = circuitKey(descriptor.imageFingerprint, descriptor.scopeKey)
         const now = yield* Clock.currentTimeMillis
-        const metrics = yield* Ref.get(state)
-        const recent = [
-          ...(metrics.failures.get(key) ?? []).filter(
-            (observedAt) =>
-              now - observedAt <= input.config.circuitBreaker.failureWindowMs,
-          ),
-          now,
-        ]
-        const circuitOpened =
-          failure.forceQuarantine === true ||
-          recent.length >= input.config.circuitBreaker.failureThreshold
-        yield* Ref.update(state, (current) => {
+        const circuitOpened = yield* Ref.modify(state, (current) => {
+          const recent = [
+            ...(current.failures.get(key) ?? []).filter(
+              (observedAt) =>
+                now - observedAt <= input.config.circuitBreaker.failureWindowMs,
+            ),
+            now,
+          ]
+          const opened =
+            failure.forceQuarantine === true ||
+            recent.length >= input.config.circuitBreaker.failureThreshold
           const failures = new Map(current.failures)
           failures.set(key, recent)
           const lastFailureMessages = new Map(current.lastFailureMessages)
@@ -808,7 +777,7 @@ function makeExecutionCellResourcePolicy(input: {
           const prewarmed = new Map(current.prewarmed)
           prewarmed.delete(descriptor.principalFingerprint)
           const circuits = new Map(current.circuits)
-          if (circuitOpened) {
+          if (opened) {
             circuits.set(key, {
               imageFingerprint: descriptor.imageFingerprint,
               scopeKey: descriptor.scopeKey,
@@ -820,13 +789,16 @@ function makeExecutionCellResourcePolicy(input: {
               autoReset: failure.forceQuarantine !== true,
             })
           }
-          return {
-            ...current,
-            failures,
-            lastFailureMessages,
-            prewarmed,
-            circuits,
-          }
+          return [
+            opened,
+            {
+              ...current,
+              failures,
+              lastFailureMessages,
+              prewarmed,
+              circuits,
+            },
+          ] as const
         })
         let affected: ReadonlyArray<string>
         if (cell && circuitOpened && failure.fallbackCandidates?.length) {
@@ -1040,45 +1012,57 @@ function makeExecutionCellResourcePolicy(input: {
             cells.map((cell) => cell.descriptor.principalFingerprint),
           )
           yield* cleanPolicyState(livePrincipals)
-          const observations = yield* Effect.forEach(
+          const sampledEntries = yield* Effect.forEach(
             cells,
             (cell) =>
               sampleCell(cell).pipe(
+                Effect.map((observation) => ({ cell, observation })),
                 Effect.catch((cause) =>
-                  recordFailure({
-                    principalFingerprint: cell.descriptor.principalFingerprint,
-                    failureKind: "observation_failed",
-                    reason:
-                      cause instanceof Error
-                        ? cause
-                        : new Error(
-                            "Execution-cell resource sampling failed.",
-                            {
-                              cause,
-                            },
-                          ),
-                  }).pipe(Effect.as(null)),
+                  input.manager.list.pipe(
+                    Effect.flatMap((liveNow) =>
+                      liveNow.includes(cell)
+                        ? recordFailure({
+                            principalFingerprint:
+                              cell.descriptor.principalFingerprint,
+                            failureKind: "observation_failed",
+                            reason:
+                              cause instanceof Error
+                                ? cause
+                                : new Error(
+                                    "Execution-cell resource sampling failed.",
+                                    {
+                                      cause,
+                                    },
+                                  ),
+                          })
+                        : Effect.void,
+                    ),
+                    Effect.as(null),
+                  ),
                 ),
               ),
             { concurrency: "unbounded" },
           ).pipe(
             Effect.map((entries) =>
               entries.filter(
-                (entry): entry is ExecutionCellResourceObservation =>
-                  entry !== null,
+                (
+                  entry,
+                ): entry is {
+                  readonly cell: ManagedExecutionCell
+                  readonly observation: ExecutionCellResourceObservation
+                } => entry !== null,
               ),
             ),
+          )
+          const observations = sampledEntries.map(
+            ({ observation }) => observation,
           )
           if (observations.length > 0) yield* summarizeEvery(observations)
 
           const sampledCells = yield* input.manager.list
-          for (const observation of observations) {
-            const ceilings = sampledCells.find(
-              (cell) =>
-                cell.descriptor.principalFingerprint ===
-                observation.principalFingerprint,
-            )?.descriptor.resourcePolicy.ceilings
-            if (!ceilings) continue
+          for (const { cell, observation } of sampledEntries) {
+            if (!sampledCells.includes(cell)) continue
+            const ceilings = cell.descriptor.resourcePolicy.ceilings
             if (
               hardLimitExceeded(observation.sample.rssBytes, ceilings.rssBytes)
             ) {

@@ -54,6 +54,7 @@ import {
   makeCanonicalJsonEncoder,
 } from "@outer/utils/canonical-json"
 import {
+  Cause,
   Effect,
   Context as EffectContext,
   Layer,
@@ -263,10 +264,12 @@ export const conversationJournalLayer = Layer.effect(
               })
             }).pipe(
               Effect.catchCause((cause) =>
-                Effect.logWarning(
-                  `Conversation entry ${input.entry.entryId} was committed but its live update was not published.`,
-                  cause,
-                ),
+                Cause.hasInterruptsOnly(cause)
+                  ? Effect.interrupt
+                  : Effect.logWarning(
+                      `Conversation entry ${input.entry.entryId} was committed but its live update was not published.`,
+                      cause,
+                    ),
               ),
             ),
             database,

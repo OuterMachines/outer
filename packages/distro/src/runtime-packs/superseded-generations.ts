@@ -14,6 +14,7 @@ type SupersededGenerationRepository = Pick<
   | "awaitHoldRelease"
   | "generationsAwaitingRelease"
   | "forgetAwaitingRelease"
+  | "withSupplyMutation"
 >
 
 export const collectSupersededRuntimePackGenerations = (input: {
@@ -34,18 +35,22 @@ export const collectSupersededRuntimePackGenerations = (input: {
       )
       .flatMap((entry) => entry.previousContentAddresses)
     if (superseded.length === 0) return
-    const held = new Set(
-      yield* input.repository.managedGcRoots(input.selectedComputerId),
+    yield* input.repository.withSupplyMutation(
+      Effect.gen(function* () {
+        const held = new Set(
+          yield* input.repository.managedGcRoots(input.selectedComputerId),
+        )
+        yield* input.repository.awaitHoldRelease({
+          selectedComputerId: input.selectedComputerId,
+          contentAddresses: superseded.filter((address) => held.has(address)),
+        })
+        yield* input.store.collectGarbage({
+          retainPrevious: 0,
+          protectedContentAddresses: [...held],
+          onlyContentAddresses: superseded,
+        })
+      }),
     )
-    yield* input.repository.awaitHoldRelease({
-      selectedComputerId: input.selectedComputerId,
-      contentAddresses: superseded.filter((address) => held.has(address)),
-    })
-    yield* input.store.collectGarbage({
-      retainPrevious: 0,
-      protectedContentAddresses: [...held],
-      onlyContentAddresses: superseded,
-    })
   }).pipe(
     Effect.catch((cause) =>
       Effect.logWarning(
@@ -59,34 +64,39 @@ export const collectReleasedRuntimePackGenerations = (input: {
   readonly store: SupersededGenerationStore
   readonly repository: SupersededGenerationRepository
 }) =>
-  Effect.gen(function* () {
-    const awaiting = yield* input.repository.generationsAwaitingRelease
-    for (const selectedComputerId of new Set(
-      awaiting.map((entry) => entry.selectedComputerId),
-    )) {
-      const held = new Set(
-        yield* input.repository.managedGcRoots(selectedComputerId),
-      )
-      const released = awaiting
-        .filter(
-          (entry) =>
-            entry.selectedComputerId === selectedComputerId &&
-            !held.has(entry.contentAddress),
-        )
-        .map((entry) => entry.contentAddress)
-      if (released.length === 0) continue
-      yield* input.store.collectGarbage({
-        retainPrevious: 0,
-        protectedContentAddresses: [...held],
-        onlyContentAddresses: released,
-      })
-      yield* input.repository.forgetAwaitingRelease(released)
-    }
-  }).pipe(
-    Effect.catch((cause) =>
-      Effect.logWarning(
-        "A runtime pack's older version could not be removed once nothing held it.",
-        { cause: cause.message },
+  input.repository
+    .withSupplyMutation(
+      Effect.gen(function* () {
+        const awaiting = yield* input.repository.generationsAwaitingRelease
+        for (const selectedComputerId of new Set(
+          awaiting.map((entry) => entry.selectedComputerId),
+        )) {
+          const held = new Set(
+            yield* input.repository.managedGcRoots(selectedComputerId),
+          )
+          const released = awaiting
+            .filter(
+              (entry) =>
+                entry.selectedComputerId === selectedComputerId &&
+                !held.has(entry.contentAddress),
+            )
+            .map((entry) => entry.contentAddress)
+          if (released.length === 0) continue
+          const removed = yield* input.store.collectGarbage({
+            retainPrevious: 0,
+            protectedContentAddresses: [...held],
+            onlyContentAddresses: released,
+          })
+          if (removed.length > 0)
+            yield* input.repository.forgetAwaitingRelease(removed)
+        }
+      }),
+    )
+    .pipe(
+      Effect.catch((cause) =>
+        Effect.logWarning(
+          "A runtime pack's older version could not be removed once nothing held it.",
+          { cause: cause.message },
+        ),
       ),
-    ),
-  )
+    )

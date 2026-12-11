@@ -5,6 +5,8 @@ import {
   type DocumentPreviewThread,
 } from "@outer/ui-react"
 import { artifactDocumentInTheme } from "@outer/gate/contracts/artifact"
+import { useOuterClientCommandChords } from "#internal/command-shortcut-presentation"
+import { FindOpenCommand } from "#internal/find-command"
 import type { SpaceThreadAttachment } from "#internal/space-thread-contract"
 import { SpaceThreadMessageFileResource } from "#internal/space-thread"
 
@@ -31,12 +33,14 @@ function StoredArtifactViewerHost({
     taskId: stored.taskId,
     sha256: stored.sha256,
   })
+  const findShortcuts = useOuterClientCommandChords(FindOpenCommand.id)
   const ready = file.status === "ready" || file.status === "refreshing"
   return (
     <ArtifactViewer
       name={titleOf(name)}
       {...(ready ? { src: file.value.src } : {})}
       prepare={artifactDocumentInTheme}
+      findShortcuts={findShortcuts}
       downloadName={name}
       meta={meta}
       thread={thread}
@@ -65,6 +69,7 @@ export function ArtifactViewerHost({
   readonly onClose: () => void
   readonly origin?: HTMLElement
 }) {
+  const findShortcuts = useOuterClientCommandChords(FindOpenCommand.id)
   return attachment.document === undefined &&
     attachment.stored !== undefined ? (
     <StoredArtifactViewerHost
@@ -83,6 +88,7 @@ export function ArtifactViewerHost({
         ? { status: "The contents of this page are not available yet." }
         : { src: attachment.document.src })}
       prepare={artifactDocumentInTheme}
+      findShortcuts={findShortcuts}
       downloadName={attachment.name}
       meta={meta}
       thread={thread}

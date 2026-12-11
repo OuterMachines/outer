@@ -204,16 +204,18 @@ const reconcileRuntimePacks = (input: RuntimePackReconciliation) =>
             : effect,
       ),
     Effect.catchCause((cause) =>
-      cause.reasons.some(
-        (reason) =>
-          Cause.isDieReason(reason) &&
-          reason.defect instanceof RuntimePackSupplyLockOrderDefect,
-      )
-        ? Effect.failCause(cause)
-        : Effect.logWarning("plugin.runtime_packs_unreconciled", {
-            pluginId: input.pluginId,
-            cause,
-          }).pipe(Effect.as(false)),
+      Cause.hasInterruptsOnly(cause)
+        ? Effect.interrupt
+        : cause.reasons.some(
+              (reason) =>
+                Cause.isDieReason(reason) &&
+                reason.defect instanceof RuntimePackSupplyLockOrderDefect,
+            )
+          ? Effect.failCause(cause)
+          : Effect.logWarning("plugin.runtime_packs_unreconciled", {
+              pluginId: input.pluginId,
+              cause,
+            }).pipe(Effect.as(false)),
     ),
   )
 
@@ -428,10 +430,12 @@ const ensureModelGraphsOf = (plugins: ReadonlyArray<LoadedPlugin>) =>
     }
   }).pipe(
     Effect.catchCause((cause) =>
-      Effect.logWarning("plugin.model_graphs_unrefreshed", {
-        pluginIds: plugins.map((plugin) => plugin.pluginId),
-        cause,
-      }),
+      Cause.hasInterruptsOnly(cause)
+        ? Effect.interrupt
+        : Effect.logWarning("plugin.model_graphs_unrefreshed", {
+            pluginIds: plugins.map((plugin) => plugin.pluginId),
+            cause,
+          }),
     ),
   )
 
@@ -568,10 +572,12 @@ export const startPluginActivation = Effect.gen(function* () {
     { discard: true },
   ).pipe(
     Effect.catchCause((cause) =>
-      Effect.logError(
-        "The plugins' Runtime Packs could not be reconciled at startup; the next plugin change does.",
-        { cause: Cause.pretty(cause) },
-      ),
+      Cause.hasInterruptsOnly(cause)
+        ? Effect.interrupt
+        : Effect.logError(
+            "The plugins' Runtime Packs could not be reconciled at startup; the next plugin change does.",
+            { cause: Cause.pretty(cause) },
+          ),
     ),
     Effect.ensuring(markPluginsActivated),
     afterGatewayStarted,
@@ -593,9 +599,11 @@ export const startPluginActivation = Effect.gen(function* () {
         retrySoon ? Clock.currentTimeMillis : Effect.succeed(NO_DUE_TIME),
       ),
       Effect.catchCause((cause) =>
-        Effect.logWarning("plugin.pins_unread", { cause }).pipe(
-          Effect.andThen(Clock.currentTimeMillis),
-        ),
+        Cause.hasInterruptsOnly(cause)
+          ? Effect.interrupt
+          : Effect.logWarning("plugin.pins_unread", { cause }).pipe(
+              Effect.andThen(Clock.currentTimeMillis),
+            ),
       ),
     ),
     spacingMillis: PLUGIN_PLACEMENT_SPACING_MILLIS,

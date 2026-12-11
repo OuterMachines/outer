@@ -9,7 +9,7 @@ import {
   type ProviderStorageKvListEntry,
 } from "@outer/services/provider-storage"
 import { BunFileSystem, BunPath } from "@effect/platform-bun"
-import { and, asc, eq, like } from "drizzle-orm"
+import { and, asc, eq, sql } from "drizzle-orm"
 import { Data, Effect, Context as EffectContext, Layer, Schema } from "effect"
 import { Path } from "effect/Path"
 import { outerTaskProviderStorageKv as providerStorageKv } from "#outer/database/task-service-local-schema"
@@ -471,7 +471,7 @@ export const taskProviderStorageServiceLayer = Layer.effect(
                 ? baseWhere
                 : and(
                     baseWhere,
-                    like(providerStorageKv.key, `${request.prefix}%`),
+                    sql`substr(${providerStorageKv.key}, 1, ${request.prefix.length}) = ${request.prefix}`,
                   )
             const rows = yield* db
               .select({
