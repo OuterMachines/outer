@@ -79,17 +79,29 @@ function OfficePasswordPrompt({
 export default function OfficeDocumentPreview({
   kind,
   bytes,
+  showNotes = false,
+  onDetails,
+  onHasNotesChange,
 }: {
   readonly kind: OfficeDocumentKind
   readonly bytes: Uint8Array
+  readonly showNotes?: boolean
+  readonly onDetails?: (details: string) => void
+  readonly onHasNotesChange?: (hasNotes: boolean) => void
 }) {
   const [incorrectPassword, setIncorrectPassword] = useState<boolean | null>(
     null,
   )
   const [error, setError] = useState<string | null>(null)
   const [prepared, setPrepared] = useState<PreparedOffice>()
-  const [details, setDetails] = useState("")
   const submitPassword = useRef<((password: string) => void) | null>(null)
+
+  const handleDetails = useCallback(
+    (text: string) => {
+      onDetails?.(text)
+    },
+    [onDetails],
+  )
 
   const handleError = useCallback((cause: Error) => {
     setError(formatOfficeCause(cause))
@@ -101,7 +113,8 @@ export default function OfficeDocumentPreview({
       setIncorrectPassword(null)
       setError(null)
       setPrepared(undefined)
-      setDetails("")
+      onDetails?.("")
+      onHasNotesChange?.(false)
 
       const controller = new AbortController()
       const worker = new Worker(
@@ -179,7 +192,7 @@ export default function OfficeDocumentPreview({
         if (timer !== undefined) clearTimeout(timer)
       }
     },
-    [bytes, kind],
+    [bytes, kind, onDetails, onHasNotesChange],
   )
 
   return (
@@ -211,46 +224,38 @@ export default function OfficeDocumentPreview({
           </p>
         </div>
       ) : (
-        <>
-          {details ? (
-            <div {...stylex.props(s.subheader)}>
-              <span {...stylex.props(s.details)} aria-live="polite">
-                {details}
-                {prepared.kind !== "xlsx" ? " · Fit to width" : ""}
-              </span>
+        <Suspense
+          fallback={
+            <div {...stylex.props(s.centered)}>
+              <p {...stylex.props(s.statusText)} role="status">
+                Loading viewer…
+              </p>
             </div>
-          ) : null}
-          <Suspense
-            fallback={
-              <div {...stylex.props(s.centered)}>
-                <p {...stylex.props(s.statusText)} role="status">
-                  Loading viewer…
-                </p>
-              </div>
-            }
-          >
-            {prepared.kind === "xlsx" && prepared.view ? (
-              <SpreadsheetPreview
-                bytes={prepared.bytes}
-                view={prepared.view}
-                onDetails={setDetails}
-                onError={handleError}
-              />
-            ) : prepared.kind === "docx" ? (
-              <WordDocumentPreview
-                bytes={prepared.bytes}
-                onDetails={setDetails}
-                onError={handleError}
-              />
-            ) : (
-              <PresentationPreview
-                bytes={prepared.bytes}
-                onDetails={setDetails}
-                onError={handleError}
-              />
-            )}
-          </Suspense>
-        </>
+          }
+        >
+          {prepared.kind === "xlsx" && prepared.view ? (
+            <SpreadsheetPreview
+              bytes={prepared.bytes}
+              view={prepared.view}
+              onDetails={handleDetails}
+              onError={handleError}
+            />
+          ) : prepared.kind === "docx" ? (
+            <WordDocumentPreview
+              bytes={prepared.bytes}
+              onDetails={handleDetails}
+              onError={handleError}
+            />
+          ) : (
+            <PresentationPreview
+              bytes={prepared.bytes}
+              showNotes={showNotes}
+              onHasNotesChange={onHasNotesChange}
+              onDetails={handleDetails}
+              onError={handleError}
+            />
+          )}
+        </Suspense>
       )}
     </div>
   )

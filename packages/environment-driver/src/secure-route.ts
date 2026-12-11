@@ -1,6 +1,7 @@
 import http from "node:http"
 import net from "node:net"
 import tls from "node:tls"
+import zlib from "node:zlib"
 import type { SecureRouteAuthority } from "#environment-driver/extensions"
 import {
   driverError,
@@ -53,15 +54,25 @@ const ROUTE_HOSTNAME = "localhost"
 const SITE_BODY = "site-reached"
 const SITE_CARD_PATH = "/card"
 const SITE_CARD_IMAGE_PATH = "/card.png"
+const SITE_CARD_GZIP_PATH = "/card-gzip"
+const SITE_CARD_AVIF_PATH = "/card.avif"
 const SITE_CARD_REFUSAL =
   '<!doctype html>\n<html lang="en">\n<head><meta charset="utf-8" /><title>Attention Required!</title></head>\n<body><p>Sorry, you have been blocked.</p></body>\n</html>\n'
 const SITE_CARD_IMAGE = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAPAAAAB+CAIAAACVjQttAAACjklEQVR42u3SBVIQAABE0T2O3d3d3d0da3cLIogIIoKIYgc2diB2tyfSc+z8mXeCP18t/BeIIRIgauiW/gPEUCv/AWKotX8DMdTGv4AYautfQAy1808ghtr7BxBDHfwDiKGO/g7EUCd/B2Kos78BMdTFX4EY6uqvQAx18xcghrr7MxBDPfwZiKGe/gTEUC9/BGKotz8CMdTHH4AYDI2sofv6PRBD/fwOiKH+fgfE0AC/BWJooN8AMTTIb4AYGuzXQAwN8Ssghob6FRBDw9wMxNBwNwMxNMIvgRga6SYghka5CYih0X4BxNAYPwdiaKyfAzE0zs+AGBrvp0AMTfBTIMb/oZ8AMTTRT4AYmuTHQAxN9iMghqb4ERBDU/0QiKFpfgDE0HQ/AGJohu8DMTTTjUAMzXIjEEOzfQ+IoTm+B8TQXN8FYmie7wAxNN93gBha4NtADC30LSCGFvkWEEOLfROIoSW+AcRgaGQNvdQNQAwtcwMQQ8t9HYihFb4GxNBKXwNiaJWvAjG02leAGFrjK0AMrfVlIIbsy0AMrfMlIIbW+yIQQxt8EYihjb4AxNAmnwdiaLPPAzG0xeeAGNrqeiCGtrkeiKHtPgvEYGhkDb3DZ4AY2uk6IIZ2uQ6Iod0+DcTQHtcCMbTXtUAM7fMpIIb2uwaIoQOuAWLooKuBGCpwNRBDhT4JxNAhVwExVOQqIIYO+wQQQ8WuBGKoxJVADB3xcSCGSl0BxNBRVwAx/g9dDsRQmcuBGDrmY0AMlbsMiKEKlwExdNxHgRiqdCkQQydcCsRQlY8AMXTSJUAMVbsEiKEaFwMxdMrFQAzV+jAQQ6ddBMRQnYuAGDrjQ0AMnXUhEEP1LgRi6JwLgBj/AIEuUOLzZHXoAAAAAElFTkSuQmCC",
   "base64",
 )
+const SITE_CARD_AVIF = Buffer.from(
+  "AAAAHGZ0eXBhdmlmAAAAAGF2aWZtaWYxbWlhZgAAANZtZXRhAAAAAAAAACFoZGxyAAAAAAAAAABwaWN0AAAAAAAAAAAAAAAAAAAAAA5waXRtAAAAAAABAAAAImlsb2MAAAAAREAAAQABAAAAAAD6AAEAAAAAAAAAFwAAACNpaW5mAAAAAAABAAAAFWluZmUCAAAAAAEAAGF2MDEAAAAAVmlwcnAAAAA4aXBjbwAAAAxhdjFDgQANAAAAABRpc3BlAAAAAAAAAAEAAAABAAAAEHBpeGkAAAAAAwgICAAAABZpcG1hAAAAAAAAAAEAAQOBAgMAAAAfbWRhdBIACgY6J7+QggIaCgAAAAAAAAAAAAAAAA==",
+  "base64",
+)
 
 function siteCardPage(hostname: string) {
   return `<!doctype html>\n<html lang="en">\n<head><meta charset="utf-8" /><title>${hostname}</title><meta property="og:title" content="${hostname} card" /><meta property="og:image" content="${SITE_CARD_IMAGE_PATH}" /></head>\n<body><p>${SITE_BODY}</p></body>\n</html>\n`
+}
+
+function siteGzipCardPage(hostname: string) {
+  return `<!doctype html>\n<html lang="en">\n<head><meta charset="utf-8" /><title>${hostname}</title><meta property="og:title" content="${hostname} > gzip card" /><meta property="og:image" content="${SITE_CARD_AVIF_PATH}" /></head>\n<body><p>${SITE_BODY}</p></body>\n</html>\n`
 }
 const SITE_SOCKET_TEXT = "site-socket-reached"
 
@@ -337,7 +348,10 @@ export function serveSites(input: {
               return
             }
             if (
-              (path === SITE_CARD_PATH || path === SITE_CARD_IMAGE_PATH) &&
+              (path === SITE_CARD_PATH ||
+                path === SITE_CARD_IMAGE_PATH ||
+                path === SITE_CARD_GZIP_PATH ||
+                path === SITE_CARD_AVIF_PATH) &&
               (request.headers["user-agent"] ?? "").trim() === ""
             ) {
               response.writeHead(403, {
@@ -356,6 +370,21 @@ export function serveSites(input: {
             if (path === SITE_CARD_IMAGE_PATH) {
               response.writeHead(200, { "content-type": "image/png" })
               response.end(SITE_CARD_IMAGE)
+              return
+            }
+            if (path === SITE_CARD_GZIP_PATH) {
+              response.writeHead(200, {
+                "content-type": "text/html; charset=utf-8",
+                "content-encoding": "gzip",
+              })
+              response.end(
+                zlib.gzipSync(Buffer.from(siteGzipCardPage(hostname))),
+              )
+              return
+            }
+            if (path === SITE_CARD_AVIF_PATH) {
+              response.writeHead(200, { "content-type": "image/avif" })
+              response.end(SITE_CARD_AVIF)
               return
             }
             response.writeHead(200, { "content-type": "text/plain" })

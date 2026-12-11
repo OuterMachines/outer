@@ -1,5 +1,6 @@
 import { styles as s0 } from "#components/link-card/link-card.stylex"
 import { Button } from "#components/button/button"
+import { IconButton } from "#components/icon-button/icon-button"
 import {
   type PointerMenuItem,
   PointerMenu,
@@ -17,8 +18,11 @@ import {
 export type LinkCardAction =
   | {
       readonly kind: "open"
-      readonly onOpen: () => void
+      readonly onOpen: (origin?: HTMLElement) => void
       readonly opening?: boolean | undefined
+      readonly onOpenExternal?: (() => void) | undefined
+      readonly externalLabel?: string | undefined
+      readonly openingExternal?: boolean | undefined
     }
   | {
       readonly kind: "copy"
@@ -55,16 +59,34 @@ function LinkGlobe() {
   )
 }
 
-function LinkCardButton({ action }: { readonly action: LinkCardAction }) {
+function LinkCardButton({
+  action,
+  cardRef,
+}: {
+  readonly action: LinkCardAction
+  readonly cardRef: RefObject<HTMLDivElement | null>
+}) {
   return action.kind === "open" ? (
-    <Button
-      variant="outline"
-      onPress={action.onOpen}
-      loading={action.opening === true}
-      loadingLabel="Opening"
-    >
-      Open
-    </Button>
+    <>
+      <Button
+        variant="outline"
+        onPress={() => action.onOpen(cardRef.current ?? undefined)}
+        loading={action.opening === true}
+        loadingLabel="Opening"
+      >
+        Open
+      </Button>
+      {action.onOpenExternal === undefined ? null : (
+        <IconButton
+          icon="external"
+          label={action.externalLabel ?? "Open in external browser"}
+          native
+          size="compact"
+          disabled={action.openingExternal === true}
+          onPress={action.onOpenExternal}
+        />
+      )}
+    </>
   ) : (
     <Button variant="outline" onPress={action.onCopy}>
       {action.copied === true ? "Copied" : "Copy"}
@@ -85,7 +107,10 @@ const stopWaiting = (
   timer.current = undefined
 }
 
-function useCardOpening(onOpen: (() => void) | undefined) {
+function useCardOpening(
+  onOpen: ((origin?: HTMLElement) => void) | undefined,
+  cardRef: RefObject<HTMLDivElement | null>,
+) {
   const textElement = useRef<HTMLDivElement | null>(null)
   const selectionAtPress = useRef("")
   const waitingForDoubleClick = useRef<ReturnType<typeof setTimeout>>(undefined)
@@ -116,13 +141,14 @@ function useCardOpening(onOpen: (() => void) | undefined) {
       if (target instanceof Element && target.closest(CONTROLS) !== null) return
       const selectedBefore = selectionAtPress.current
       if (pressSelectedText(selectedBefore)) return
+      const origin = cardRef.current ?? undefined
       if (textElement.current?.contains(target) !== true) {
-        onOpen()
+        onOpen(origin)
         return
       }
       waitingForDoubleClick.current = setTimeout(() => {
         waitingForDoubleClick.current = undefined
-        if (!pressSelectedText(selectedBefore)) onOpen()
+        if (!pressSelectedText(selectedBefore)) onOpen(origin)
       }, DOUBLE_CLICK_WAIT_MS)
     },
   }
@@ -136,11 +162,13 @@ function LinkCardBody({
   note,
   action,
 }: Omit<LinkCardProps, "menu">) {
+  const cardRef = useRef<HTMLDivElement | null>(null)
   const open = action?.kind === "open" && !closed ? action : undefined
   const busy = open?.opening === true
-  const opening = useCardOpening(busy ? undefined : open?.onOpen)
+  const opening = useCardOpening(busy ? undefined : open?.onOpen, cardRef)
   return (
     <div
+      ref={cardRef}
       {...stylex.props(
         s0.card,
         open !== undefined && (busy ? s0.cardOpening : s0.cardOpenable),
@@ -167,7 +195,7 @@ function LinkCardBody({
         </div>
         {action === undefined || closed ? null : (
           <div {...stylex.props(s0.action)}>
-            <LinkCardButton action={action} />
+            <LinkCardButton action={action} cardRef={cardRef} />
           </div>
         )}
       </div>

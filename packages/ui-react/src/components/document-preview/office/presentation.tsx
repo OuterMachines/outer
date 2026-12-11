@@ -1,7 +1,6 @@
 // Adapted from opencode (MIT). Copyright (c) 2025 opencode. See LICENSE.opencode.
 import * as stylex from "@stylexjs/stylex"
 import { useCallback, useRef, useState } from "react"
-import { IconButton } from "#components/icon-button/icon-button"
 import {
   OfficePages,
   type PaintPage,
@@ -21,10 +20,14 @@ type Opened = {
 
 export default function PresentationPreview({
   bytes,
+  showNotes = false,
+  onHasNotesChange,
   onDetails,
   onError,
 }: {
   readonly bytes: ArrayBuffer
+  readonly showNotes?: boolean
+  readonly onHasNotesChange?: (hasNotes: boolean) => void
   readonly onDetails: (text: string) => void
   readonly onError: (cause: Error) => void
 }) {
@@ -112,6 +115,7 @@ export default function PresentationPreview({
             )
           }
           setOpened({ slides, paint })
+          onHasNotesChange?.(slides.some((slide) => Boolean(slide.notes)))
           onDetails(
             slides.length === 1 ? "1 slide" : `${String(slides.length)} slides`,
           )
@@ -125,7 +129,7 @@ export default function PresentationPreview({
         engine.close()
       }
     },
-    [bytes, onDetails, onError],
+    [bytes, onDetails, onError, onHasNotesChange],
   )
 
   const select = (index: number) => {
@@ -160,66 +164,50 @@ export default function PresentationPreview({
           </p>
         </div>
       ) : (
-        <>
-          <div {...stylex.props(s.subheader)}>
-            <IconButton
-              icon="back"
-              label="Previous slide"
-              size="compact"
-              disabled={page === 0}
-              onPress={() => select(page - 1)}
-            />
-            <span {...stylex.props(s.navLabel)} aria-live="polite">
-              {`Slide ${String(page + 1)} of ${String(opened.slides.length)}`}
-            </span>
-            <IconButton
-              icon="chevron"
-              label="Next slide"
-              size="compact"
-              disabled={page + 1 >= opened.slides.length}
-              onPress={() => select(page + 1)}
-            />
-          </div>
-          <OfficePages
-            pages={opened.slides}
-            paint={opened.paint}
-            kind="slide"
-            scrollRef={scroll}
-            onPageChange={setPage}
-            onError={onError}
-            overlay={(index) => (
+        <OfficePages
+          pages={opened.slides}
+          paint={opened.paint}
+          kind="slide"
+          scrollRef={scroll}
+          onPageChange={setPage}
+          onError={onError}
+          overlay={(index) => {
+            const slide = opened.slides[index]
+            return (
               <>
-                {opened.slides[index]?.hidden ? (
-                  <div {...stylex.props(s.hiddenMask)} />
-                ) : null}
+                {slide?.hidden ? <div {...stylex.props(s.hiddenMask)} /> : null}
                 {failed[index] ? (
                   <p role="status" {...stylex.props(s.failedOverlay)}>
                     This slide could not be drawn.
                   </p>
                 ) : null}
-              </>
-            )}
-            footer={(index) => {
-              const slide = opened.slides[index]
-              return slide?.notes || slide?.hidden ? (
-                <div {...stylex.props(s.slideFooter)}>
-                  {slide.hidden ? (
-                    <p {...stylex.props(s.slideNote)}>Hidden slide</p>
+                <div {...stylex.props(s.pageBadgeGroup)}>
+                  {slide?.hidden ? (
+                    <span {...stylex.props(s.pageBadge)}>Hidden</span>
                   ) : null}
-                  {slide.notes ? (
-                    <p
-                      role="note"
-                      aria-label="Speaker notes"
-                      {...stylex.props(s.slideNote)}
-                    >
-                      {slide.notes}
-                    </p>
-                  ) : null}
+                  <span {...stylex.props(s.pageBadge)}>
+                    {`${String(index + 1)} / ${String(opened.slides.length)}`}
+                  </span>
                 </div>
-              ) : null
-            }}
-          />
-        </>
+              </>
+            )
+          }}
+          footer={(index) => {
+            if (!showNotes) return null
+            const slide = opened.slides[index]
+            return slide?.notes ? (
+              <div {...stylex.props(s.slideFooter)}>
+                <p
+                  role="note"
+                  aria-label="Speaker notes"
+                  {...stylex.props(s.slideNote)}
+                >
+                  {slide.notes}
+                </p>
+              </div>
+            ) : null
+          }}
+        />
       )}
     </div>
   )

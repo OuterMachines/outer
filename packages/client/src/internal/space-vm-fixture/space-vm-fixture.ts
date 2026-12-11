@@ -439,16 +439,24 @@ const fixtureFolders = (space: OuterName): ReadonlyArray<SpaceThreadFolder> =>
     ? [
         {
           id: "space_folder:outer-folder",
-          name: "Outer",
-          handle: "outer",
+          name: "Space folder",
+          handle: "folder",
           kind: "Managed folder",
           family: "materializable_file_tree",
+          ownFolder: true,
         },
         {
           id: "space_folder:outer-repository",
           name: "outer",
           handle: "outer",
           kind: "Git repository",
+          family: "materializable_file_tree",
+        },
+        {
+          id: "folder:product-assets",
+          name: "Q4 Launch Assets",
+          handle: "q4-launch-assets",
+          kind: "Managed folder",
           family: "materializable_file_tree",
         },
       ]

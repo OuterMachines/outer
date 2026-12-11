@@ -230,6 +230,9 @@ export const GATEWAY_API_OPERATION_IDS = [
   "spaceFolders.detach",
   "spaceFolders.fetch.advertise",
   "spaceFolders.fetch.uploadPack",
+  "spaceFolders.files.content",
+  "spaceFolders.files.list",
+  "spaceFolders.files.mutate",
   "spaceFolders.get",
   "spaceFolders.getDiffArtifact",
   "spaceFolders.getVersion",
@@ -3366,6 +3369,54 @@ export const GATEWAY_API_OPERATION_INVENTORY = [
     },
     response: {
       kind: "none",
+    },
+  },
+  {
+    operationId: "spaceFolders.files.content",
+    method: "GET",
+    path: "/gateway/v1/internal/space-folders/{folderId}/files/content",
+    pathParameters: ["folderId"],
+    family: "space-folders",
+    consequenceClass: "read",
+    receipt: "none",
+    request: {
+      kind: "none",
+    },
+    response: {
+      kind: "none",
+    },
+  },
+  {
+    operationId: "spaceFolders.files.list",
+    method: "GET",
+    path: "/gateway/v1/internal/space-folders/{folderId}/files",
+    pathParameters: ["folderId"],
+    family: "space-folders",
+    consequenceClass: "read",
+    receipt: "none",
+    request: {
+      kind: "none",
+    },
+    response: {
+      kind: "component",
+      component: "InternalFolderFilesListResponse",
+    },
+  },
+  {
+    operationId: "spaceFolders.files.mutate",
+    method: "POST",
+    path: "/gateway/v1/internal/space-folders/{folderId}/files/mutate",
+    pathParameters: ["folderId"],
+    family: "space-folders",
+    consequenceClass: "mutation",
+    receipt: "domain",
+    request: {
+      kind: "component",
+      component: "FolderFilesMutateInput",
+    },
+    response: {
+      kind: "component",
+      component: "InternalFolderFilesMutateResponse",
     },
   },
   {

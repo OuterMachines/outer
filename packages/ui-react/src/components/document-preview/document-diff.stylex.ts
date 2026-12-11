@@ -1,17 +1,38 @@
 import * as stylex from "@stylexjs/stylex"
 import { themeVars as t } from "#theme-vars.stylex"
 
-const modalSurface = `color-mix(in srgb, ${t.surfaceRaisedFallback} 93%, ${t.foregroundBase} 7%)`
+const stageSurface = `light-dark(color-mix(in srgb, ${t.foregroundBase} 3%, ${t.surfaceCanvas}), color-mix(in srgb, ${t.workspaceCanvasContent} 82%, ${t.surfaceSunkenFallback}))`
 const hairline = `color-mix(in srgb, ${t.foregroundBase} 9%, transparent)`
 const addedText = `color-mix(in oklab, ${t.positiveSolid} 76%, ${t.foregroundBase})`
 const removedText = `color-mix(in oklab, ${t.criticalSolid} 76%, ${t.foregroundBase})`
 const modifiedText = `color-mix(in oklab, ${t.attentionSolid} 76%, ${t.foregroundBase})`
+const overlayScrollbar = {
+  "::-webkit-scrollbar": { width: 5, height: 5 },
+  "::-webkit-scrollbar-track": { backgroundColor: "transparent" },
+  "::-webkit-scrollbar-thumb": {
+    backgroundColor: `color-mix(in srgb, ${t.foregroundBase} 22%, transparent)`,
+    borderRadius: 999,
+  },
+  "::-webkit-scrollbar-thumb:hover": {
+    backgroundColor: `color-mix(in srgb, ${t.foregroundBase} 36%, transparent)`,
+  },
+} as const
 
 export const styles = stylex.create({
+  host: {
+    display: "flex",
+    flex: 1,
+    width: "100%",
+    minWidth: 0,
+    minHeight: 0,
+  },
   layout: {
     display: "flex",
     flex: 1,
+    width: "100%",
+    minWidth: 0,
     minHeight: 0,
+    containerType: "inline-size",
     fontFamily: t.fontUiFamily,
   },
   scroller: {
@@ -21,6 +42,7 @@ export const styles = stylex.create({
     overflowY: "auto",
     overscrollBehavior: "contain",
     outline: "none",
+    ...overlayScrollbar,
   },
   fadeAbove: {
     maskImage: "linear-gradient(to bottom, transparent, black 12px)",
@@ -35,11 +57,11 @@ export const styles = stylex.create({
     gap: 12,
     paddingTop: 12,
     paddingBottom: 20,
-    paddingInlineStart: 20,
+    paddingInlineStart: 16,
     paddingInlineEnd: 16,
   },
   filesBesideTree: {
-    paddingInlineEnd: { default: 8, "@media (max-width: 720px)": 16 },
+    paddingInlineStart: 14,
   },
   file: {
     minWidth: 0,
@@ -51,14 +73,16 @@ export const styles = stylex.create({
     zIndex: 1,
     marginTop: -12,
     paddingTop: 12,
-    backgroundColor: modalSurface,
+    backgroundColor: stageSurface,
   },
   fileHeader: {
     boxSizing: "border-box",
     display: "flex",
     alignItems: "center",
     gap: 8,
+    width: "100%",
     minHeight: 36,
+    paddingBlock: 0,
     paddingInline: 12,
     borderWidth: 1,
     borderStyle: "solid",
@@ -66,8 +90,36 @@ export const styles = stylex.create({
     borderStartStartRadius: 10,
     borderStartEndRadius: 10,
     backgroundColor: `color-mix(in srgb, ${t.foregroundBase} 5%, transparent)`,
+    color: t.foregroundBase,
+    font: "inherit",
+    textAlign: "start",
+  },
+  fileHeaderToggle: {
+    appearance: "none",
+    cursor: "pointer",
+    backgroundColor: {
+      default: `color-mix(in srgb, ${t.foregroundBase} 5%, transparent)`,
+      ":hover": `color-mix(in srgb, ${t.foregroundBase} 8%, transparent)`,
+      ":active": `color-mix(in srgb, ${t.foregroundBase} 11%, transparent)`,
+    },
+    outline: { default: "none", ":focus-visible": "2px solid" },
+    outlineColor: { default: "transparent", ":focus-visible": t.focusRing },
+    outlineOffset: -2,
+    transitionProperty: "background-color, border-radius",
+    transitionDuration: "120ms",
   },
   fileHeaderAlone: { borderRadius: 10 },
+  fileChevron: {
+    display: "inline-flex",
+    justifyContent: "center",
+    flexShrink: 0,
+    width: 14,
+    color: t.foregroundSubtle,
+    transform: "rotate(0deg)",
+    transitionProperty: "transform",
+    transitionDuration: "120ms",
+  },
+  fileChevronOpen: { transform: "rotate(90deg)" },
   path: {
     display: "flex",
     alignItems: "center",
@@ -151,17 +203,40 @@ export const styles = stylex.create({
     "--diffs-bg-deletion-emphasis-override": `color-mix(in srgb, ${t.criticalSolid} 24%, transparent)`,
     "--diffs-bg-separator-override": `color-mix(in srgb, ${t.foregroundBase} 3%, transparent)`,
   },
+  treeTrack: {
+    display: "flex",
+    flexShrink: 0,
+    width: "clamp(200px, 26cqi, 248px)",
+    minHeight: 0,
+    overflow: "hidden",
+    opacity: 1,
+    transitionProperty: "width, opacity",
+    transitionDuration: {
+      default: "220ms",
+      "@media (prefers-reduced-motion: reduce)": "0s",
+    },
+    transitionTimingFunction: "cubic-bezier(0.2, 0, 0, 1)",
+  },
+  treeTrackCollapsed: {
+    width: 0,
+    opacity: 0,
+    pointerEvents: "none",
+  },
   tree: {
-    display: { default: "flex", "@media (max-width: 720px)": "none" },
+    display: "flex",
     flexDirection: "column",
     flexShrink: 0,
     gap: 8,
     boxSizing: "border-box",
-    width: 264,
+    width: "clamp(200px, 26cqi, 248px)",
     minHeight: 0,
     paddingTop: 12,
-    paddingInlineStart: 8,
-    paddingInlineEnd: 16,
+    paddingInlineStart: 12,
+    paddingInlineEnd: 10,
+    borderInlineEndWidth: 1,
+    borderInlineEndStyle: "solid",
+    borderInlineEndColor: hairline,
+    backgroundColor: `color-mix(in srgb, ${t.foregroundBase} 2%, transparent)`,
     fontSize: 13,
     lineHeight: "18px",
   },
@@ -171,6 +246,7 @@ export const styles = stylex.create({
     overflowY: "auto",
     overscrollBehavior: "contain",
     paddingBottom: 20,
+    ...overlayScrollbar,
   },
   treeEmpty: {
     margin: 0,

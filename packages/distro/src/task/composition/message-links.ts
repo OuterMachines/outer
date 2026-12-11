@@ -111,6 +111,7 @@ export function resolveMessageLinks(input: {
   readonly taskQueries: Pick<TaskQueryApi, "getTask">
   readonly sender: StoredTask
   readonly attemptId: string
+  readonly toolCallId?: string
   readonly links: ReadonlyArray<MessageLink>
 }) {
   return Effect.forEach(
@@ -125,6 +126,9 @@ export function resolveMessageLinks(input: {
         : fetchLinkPreview({
             taskId: input.sender.taskId,
             attemptId: input.attemptId,
+            ...(input.toolCallId === undefined
+              ? {}
+              : { toolCallId: input.toolCallId }),
             spaceId: input.sender.identity.spaceId,
             url: link.url,
             index,
@@ -142,7 +146,7 @@ export function resolveMessageLinks(input: {
   )
 }
 
-function linksAsText(links: ReadonlyArray<MessageSentLink>) {
+export function linksAsText(links: ReadonlyArray<MessageSentLink>) {
   return Effect.forEach(links, (link) =>
     link.kind === "web"
       ? Effect.succeed(

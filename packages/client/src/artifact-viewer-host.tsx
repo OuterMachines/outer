@@ -1,5 +1,9 @@
 import { useResource } from "@outer/constellation/react-dom"
-import { ArtifactCard, ArtifactViewer } from "@outer/ui-react"
+import {
+  ArtifactCard,
+  ArtifactViewer,
+  type DocumentPreviewThread,
+} from "@outer/ui-react"
 import { artifactDocumentInTheme } from "@outer/gate/contracts/artifact"
 import type { SpaceThreadAttachment } from "#internal/space-thread-contract"
 import { SpaceThreadMessageFileResource } from "#internal/space-thread"
@@ -9,11 +13,17 @@ const titleOf = (name: string) => name.replace(/\.html$/u, "")
 function StoredArtifactViewerHost({
   name,
   stored,
+  meta,
+  thread,
+  defaultThreadOpen,
   onClose,
   origin,
 }: {
   readonly name: string
   readonly stored: NonNullable<SpaceThreadAttachment["stored"]>
+  readonly meta?: string
+  readonly thread?: DocumentPreviewThread
+  readonly defaultThreadOpen?: boolean
   readonly onClose: () => void
   readonly origin?: HTMLElement
 }) {
@@ -28,6 +38,9 @@ function StoredArtifactViewerHost({
       {...(ready ? { src: file.value.src } : {})}
       prepare={artifactDocumentInTheme}
       downloadName={name}
+      meta={meta}
+      thread={thread}
+      defaultThreadOpen={defaultThreadOpen}
       {...(file.status === "failed"
         ? { status: "This page could not be loaded. Try again." }
         : {})}
@@ -39,10 +52,16 @@ function StoredArtifactViewerHost({
 
 export function ArtifactViewerHost({
   attachment,
+  meta,
+  thread,
+  defaultThreadOpen,
   onClose,
   origin,
 }: {
   readonly attachment: SpaceThreadAttachment
+  readonly meta?: string
+  readonly thread?: DocumentPreviewThread
+  readonly defaultThreadOpen?: boolean
   readonly onClose: () => void
   readonly origin?: HTMLElement
 }) {
@@ -51,6 +70,9 @@ export function ArtifactViewerHost({
     <StoredArtifactViewerHost
       name={attachment.name}
       stored={attachment.stored}
+      meta={meta}
+      thread={thread}
+      defaultThreadOpen={defaultThreadOpen}
       onClose={onClose}
       {...(origin === undefined ? {} : { origin })}
     />
@@ -62,6 +84,9 @@ export function ArtifactViewerHost({
         : { src: attachment.document.src })}
       prepare={artifactDocumentInTheme}
       downloadName={attachment.name}
+      meta={meta}
+      thread={thread}
+      defaultThreadOpen={defaultThreadOpen}
       onClose={onClose}
       {...(origin === undefined ? {} : { origin })}
     />

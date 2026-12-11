@@ -119,20 +119,86 @@ export const makeAppSettingsFixtureLayer = (
           yield* publishRecord()
         }),
       runUpdate: ({ step }) =>
-        Effect.suspend(() => {
-          if (record.updates === undefined) return Effect.void
-          record = {
-            ...record,
-            updates:
-              step === "check"
-                ? {
-                    ...record.updates,
-                    status: "available",
-                    availableVersion: "0.43.0",
-                  }
-                : { ...record.updates, status: "downloaded" },
+        Effect.gen(function* () {
+          if (record.updates === undefined) return
+          if (step === "check") {
+            record = {
+              ...record,
+              updates: {
+                ...record.updates,
+                status: "available",
+                availableVersion: "0.43.0",
+              },
+            }
+            yield* publishRecord()
+            return
           }
-          return publishRecord()
+          if (
+            record.updates.status === "available" ||
+            record.updates.status === "download-failed"
+          ) {
+            record = {
+              ...record,
+              updates: {
+                ...record.updates,
+                status: "downloading",
+                downloadPercent: 14,
+              },
+            }
+            yield* publishRecord()
+            yield* Effect.gen(function* () {
+              for (const percent of [42, 74, 100]) {
+                yield* Effect.sleep("450 millis")
+                if (record.updates === undefined) return
+                record = {
+                  ...record,
+                  updates: {
+                    ...record.updates,
+                    status: "downloading",
+                    downloadPercent: percent,
+                  },
+                }
+                yield* publishRecord()
+              }
+              yield* Effect.sleep("450 millis")
+              if (record.updates === undefined) return
+              record = {
+                ...record,
+                updates: {
+                  currentVersion: record.updates.currentVersion,
+                  status: "downloaded",
+                  ...(record.updates.availableVersion === undefined
+                    ? {}
+                    : { availableVersion: record.updates.availableVersion }),
+                },
+              }
+              yield* publishRecord()
+            }).pipe(Effect.forkDetach)
+            return
+          }
+          if (
+            record.updates.status === "downloaded" ||
+            record.updates.status === "install-failed"
+          ) {
+            const nextVersion =
+              record.updates.availableVersion ?? record.updates.currentVersion
+            record = {
+              ...record,
+              updates: { ...record.updates, restarting: true },
+            }
+            yield* publishRecord()
+            yield* Effect.gen(function* () {
+              yield* Effect.sleep("900 millis")
+              record = {
+                ...record,
+                updates: {
+                  currentVersion: nextVersion,
+                  status: "up-to-date",
+                },
+              }
+              yield* publishRecord()
+            }).pipe(Effect.forkDetach)
+          }
         }),
       changeCommandLine: ({ step }) =>
         Effect.suspend(() => {

@@ -106,11 +106,11 @@ const BASIC_CREDENTIAL = /^(basic)\s+([A-Za-z0-9+/]+={0,2})\s*$/iu
 
 const UNSWAPPED_HEADERS = new Set(["host", "proxy-authorization"])
 
-const headerValues = (headers: IncomingHttpHeaders) =>
+const headerLists = (headers: IncomingHttpHeaders) =>
   Object.entries(headers).flatMap(([name, value]) =>
-    value === undefined || UNSWAPPED_HEADERS.has(name)
+    value === undefined || UNSWAPPED_HEADERS.has(name.toLowerCase())
       ? []
-      : [[name, Array.isArray(value) ? value.join(", ") : value] as const],
+      : [[name, Array.isArray(value) ? value : [value]] as const],
   )
 
 const basicCredential = (value: string) => {
@@ -130,10 +130,9 @@ const requestTexts = (input: CarriedInput) => [
   input.url.hostname,
   input.url.pathname,
   input.url.search,
-  ...headerValues(input.headers).flatMap(([, value]) => [
-    value,
-    basicCredential(value)?.decoded ?? "",
-  ]),
+  ...headerLists(input.headers).flatMap(([, values]) =>
+    values.flatMap((value) => [value, basicCredential(value)?.decoded ?? ""]),
+  ),
   input.body?.toString("utf8") ?? "",
 ]
 
@@ -194,17 +193,19 @@ export const swappedHeaders = (
       text,
     )
   return Object.fromEntries(
-    headerValues(headers).flatMap(([name, value]) => {
-      const basic = basicCredential(value)
-      if (basic !== undefined && swapped(basic.decoded) !== basic.decoded)
-        return [
-          [
-            name,
-            `${basic.scheme} ${Buffer.from(swapped(basic.decoded), "utf8").toString("base64")}`,
-          ],
-        ]
-      const next = swapped(value)
-      return next === value ? [] : [[name, next]]
+    headerLists(headers).flatMap(([name, values]) => {
+      let changed = false
+      const replaced = values.map((value) => {
+        const basic = basicCredential(value)
+        if (basic !== undefined && swapped(basic.decoded) !== basic.decoded) {
+          changed = true
+          return `${basic.scheme} ${Buffer.from(swapped(basic.decoded), "utf8").toString("base64")}`
+        }
+        const next = swapped(value)
+        if (next !== value) changed = true
+        return next
+      })
+      return changed ? [[name, replaced.join(", ")]] : []
     }),
   )
 }
@@ -279,7 +280,7 @@ export const swapRequestHeaders = (input: {
   const signed = signAwsSigV4({
     method: input.method,
     url: input.url,
-    headers: input.headers,
+    headers: { ...input.headers, ...baseHeaders },
     body: input.body,
     auth: parsed,
     credentials: {

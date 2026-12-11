@@ -642,4 +642,105 @@ describe("cryo end-to-end", () => {
       answer: "resumed-ok",
     })
   })
+
+  it("blocks AsyncGeneratorFunction dynamic code eval and host prototype pollution", async () => {
+    const evalEscape = await Cryo.run(
+      `
+        const AGF = Object.getPrototypeOf(async function* () {}).constructor;
+        const fn = AGF("yield 1337;");
+        return (await fn().next()).value;
+      `,
+      { allowEval: false },
+    )
+    expect(evalEscape.status).toBe("error")
+    if (evalEscape.status !== "error") throw new Error("expected error")
+    expect(evalEscape.error.name).toBe("EvalError")
+
+    const hostStore: CryoStore = {}
+    const protoWrite = await Cryo.run(
+      `
+        store("__proto__", { pollutedBySandbox: true });
+        store("safe", 123);
+        return "ok";
+      `,
+      { store: hostStore },
+    )
+    expect(protoWrite.status).toBe("completed")
+    expect(hostStore.safe).toBe(123)
+    expect("pollutedBySandbox" in hostStore).toBe(false)
+    expect(Object.getPrototypeOf(hostStore)).toBe(Object.prototype)
+  })
+
+  it("returns aborted results on pre-aborted run/resume and does not settle aborted durable calls in the journal", async () => {
+    const preAborted = new AbortController()
+    preAborted.abort()
+
+    const runRes = await Cryo.run(`return 1 + 1;`, {
+      signal: preAborted.signal,
+    })
+    expect(runRes.status).toBe("error")
+    if (runRes.status !== "error") throw new Error("expected error")
+    expect(runRes.error.code).toBe("aborted")
+
+    const paused = await Cryo.run(`return await pause("hold");`)
+    expect(paused.status).toBe("paused")
+    if (paused.status !== "paused") throw new Error("expected paused")
+
+    const resumeRes = await Cryo.resume(paused.snapshot, {
+      pauseAnswer: "go",
+      signal: preAborted.signal,
+    })
+    expect(resumeRes.status).toBe("error")
+    if (resumeRes.status !== "error") throw new Error("expected error")
+    expect(resumeRes.error.code).toBe("aborted")
+
+    const journal = createMemoryJournal()
+    const midAbort = new AbortController()
+    let beforeSnap: Uint8Array | null = null
+    const abortedMidDurable = await Cryo.run(
+      `return await tools.charge({ amount: 50 });`,
+      {
+        journal,
+        signal: midAbort.signal,
+        onCheckpoint: (snap, info) => {
+          if (info.reason === "before_durable_call") {
+            beforeSnap = snap
+            setTimeout(() => midAbort.abort(), 15)
+          }
+        },
+        host: {
+          charge: Host.durableFn({
+            description: "Abortable durable charge",
+            call: async (_input: { amount: number }, ctx) => {
+              await new Promise<void>((resolve, reject) => {
+                const onAbort = () => {
+                  clearTimeout(timer)
+                  const err = new Error("Aborted")
+                  err.name = "AbortError"
+                  reject(err)
+                }
+                if (ctx.signal.aborted) {
+                  onAbort()
+                  return
+                }
+                ctx.signal.addEventListener("abort", onAbort, { once: true })
+                const timer = setTimeout(() => {
+                  ctx.signal.removeEventListener("abort", onAbort)
+                  resolve()
+                }, 300)
+              })
+              return { charged: true }
+            },
+          }),
+        },
+      },
+    )
+    expect(abortedMidDurable.status).toBe("error")
+    if (abortedMidDurable.status !== "error") throw new Error("expected error")
+    expect(abortedMidDurable.error.code).toBe("aborted")
+    expect(beforeSnap).not.toBeNull()
+    const entries = journal.entries()
+    expect(entries).toHaveLength(1)
+    expect(entries[0]?.outcome).toBeUndefined()
+  })
 })

@@ -89,6 +89,7 @@ export function CreateFolderDialog({
   readonly spaces: ReadonlyArray<{
     readonly id: string
     readonly label: string
+    readonly avatar?: string
   }>
   readonly folderKinds: ReadonlyArray<CreateFolderKind>
   readonly computers: ReadonlyArray<{
@@ -469,6 +470,7 @@ export function CreateFolderDialog({
             id: space.id,
             title: space.label,
             icon: "spaces",
+            avatar: { src: space.avatar },
             enabled: spaceIds.includes(space.id),
           }))}
           pending={busy || sending}

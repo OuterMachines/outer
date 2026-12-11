@@ -148,6 +148,14 @@ export type SpacesOnce = ReturnType<typeof spacesOnce>
 type SpaceListing = {
   readonly digests: ReadonlyMap<string, string>
   readonly taskTrees: ReadonlyMap<string, string>
+  shortIds?: ReadonlyMap<string, string>
+}
+
+function cachedShortIds(space: SpaceListing): ReadonlyMap<string, string> {
+  if (space.shortIds === undefined) {
+    space.shortIds = shortIdsOf(space.digests)
+  }
+  return space.shortIds
 }
 
 type SpaceListings = {
@@ -282,7 +290,7 @@ export const makeTaskShortIds = Effect.gen(function* () {
       Effect.map((bySpace) => {
         const candidates = new Map<string, TaskShortIdCandidate>()
         for (const [spaceId, space] of bySpace)
-          for (const [taskId, shortId] of shortIdsOf(space.digests))
+          for (const [taskId, shortId] of cachedShortIds(space))
             candidates.set(taskId, {
               taskId,
               rootId: space.taskTrees.get(taskId) ?? taskId,
@@ -303,6 +311,10 @@ export const makeTaskShortIds = Effect.gen(function* () {
               const space = (yield* listSpaces([input.spaceId])).get(
                 input.spaceId,
               )
+              const known = space
+                ? cachedShortIds(space).get(input.task.taskId)
+                : undefined
+              if (known !== undefined) return known
               const digest =
                 space?.digests.get(input.task.taskId) ??
                 (yield* digestOf(input.task.taskId))

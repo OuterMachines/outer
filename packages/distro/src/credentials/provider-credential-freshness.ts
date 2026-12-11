@@ -4,6 +4,7 @@ import {
   Data,
   Deferred,
   Effect,
+  Fiber,
   FileSystem,
   Layer,
   Option,
@@ -203,13 +204,15 @@ function credentialRefreshKey(record: GatewayProviderAuthRecord) {
   ])
 }
 
-const inflight = new Map<
-  string,
-  Deferred.Deferred<
+type InflightFlight = {
+  readonly deferred: Deferred.Deferred<
     CredentialRefreshResult | null,
     ProviderCredentialFreshnessError
   >
->()
+  waiters: number
+  fiber: Fiber.Fiber<void> | null
+  done: boolean
+}
 
 function makeProviderCredentialFreshness(input: {
   readonly port: ProviderCredentialRefreshPortApi
@@ -217,6 +220,7 @@ function makeProviderCredentialFreshness(input: {
 }): ProviderCredentialFreshnessApi {
   const refreshWindowMs =
     input.refreshWindowMs ?? PROVIDER_CREDENTIAL_REFRESH_WINDOW_MS
+  const inflight = new Map<string, InflightFlight>()
 
   const singleFlight = (
     key: string,
@@ -226,19 +230,45 @@ function makeProviderCredentialFreshness(input: {
     >,
   ) =>
     Effect.uninterruptibleMask((restore) =>
-      Effect.suspend(() => {
-        const current = inflight.get(key)
-        if (current) return restore(Deferred.await(current))
-        const leader = Deferred.makeUnsafe<
-          CredentialRefreshResult | null,
-          ProviderCredentialFreshnessError
-        >()
-        inflight.set(key, leader)
-        return restore(effect).pipe(
-          Effect.onExit((exit) =>
-            Effect.sync(() => inflight.delete(key)).pipe(
-              Effect.andThen(Deferred.done(leader, exit)),
+      Effect.gen(function* () {
+        let flight = inflight.get(key)
+        if (flight === undefined) {
+          const created: InflightFlight = {
+            deferred: Deferred.makeUnsafe(),
+            waiters: 1,
+            fiber: null,
+            done: false,
+          }
+          inflight.set(key, created)
+          const runner = effect.pipe(
+            Effect.onExit((exit) =>
+              Effect.sync(() => {
+                created.done = true
+                if (inflight.get(key) === created) inflight.delete(key)
+              }).pipe(Effect.andThen(Deferred.done(created.deferred, exit))),
             ),
+            Effect.ignore,
+          )
+          created.fiber = yield* Effect.forkDetach(runner)
+          flight = created
+        } else {
+          flight.waiters += 1
+        }
+        const current = flight
+        return yield* restore(Deferred.await(current.deferred)).pipe(
+          Effect.onInterrupt(() =>
+            Effect.suspend(() => {
+              current.waiters -= 1
+              if (
+                current.waiters <= 0 &&
+                !current.done &&
+                current.fiber !== null
+              ) {
+                if (inflight.get(key) === current) inflight.delete(key)
+                return Fiber.interrupt(current.fiber)
+              }
+              return Effect.void
+            }),
           ),
         )
       }),
@@ -285,6 +315,63 @@ function makeProviderCredentialFreshness(input: {
       let outcome: ProviderCredentialFreshnessOutcome = "unchanged"
       for (let attempt = 0; attempt < 4; attempt += 1) {
         const snapshot = yield* readOAuth(request)
+        const snapshotNow = yield* Clock.currentTimeMillis
+        if (request.reason.kind === "expiring") {
+          if (snapshot.credential.type !== "oauth") return outcome
+          if (!expiring(snapshot.credential, snapshotNow)) return outcome
+          if (
+            snapshot.record.lentBy !== undefined &&
+            !expired(snapshot.credential, snapshotNow)
+          ) {
+            const key = credentialRefreshKey(snapshot.record)
+            if (!inflight.has(key)) {
+              yield* singleFlight(
+                key,
+                Effect.gen(function* () {
+                  const { record, credential } = yield* readOAuth(request)
+                  if (
+                    credentialRefreshKey(record) !== key ||
+                    !equivalentCredential(snapshot.credential, credential)
+                  )
+                    return null
+                  if (
+                    credential.type !== "oauth" ||
+                    record.lentBy === undefined
+                  )
+                    return {
+                      record,
+                      credential,
+                      outcome: "unchanged" as const,
+                    }
+                  const now = yield* Clock.currentTimeMillis
+                  const borrowed = yield* input.port
+                    .borrow({ record, rejectedAccess: null })
+                    .pipe(Effect.option)
+                  if (Option.isNone(borrowed))
+                    return {
+                      record,
+                      credential,
+                      outcome: "unchanged" as const,
+                    }
+                  yield* input.port.store({
+                    record,
+                    credential: borrowed.value,
+                    refreshedAt: now,
+                  })
+                  return {
+                    record,
+                    credential: borrowed.value,
+                    outcome:
+                      borrowed.value.access === credential.access
+                        ? ("unchanged" as const)
+                        : ("refreshed" as const),
+                  }
+                }),
+              ).pipe(Effect.ignore, Effect.forkDetach)
+            }
+            return outcome
+          }
+        }
         const key = credentialRefreshKey(snapshot.record)
         const result = yield* singleFlight(
           key,
@@ -455,15 +542,22 @@ function makeProviderCredentialFreshness(input: {
           outcome = result.outcome
         const current = yield* readOAuth(request)
         const now = yield* Clock.currentTimeMillis
+        const needsUnauthorizedRefresh =
+          request.reason.kind === "unauthorized" &&
+          result.outcome === "unchanged" &&
+          current.credential.type === "oauth" &&
+          current.credential.access === request.reason.rejectedAccess
         if (
           current.record.connectionId === result.record.connectionId &&
           current.record.accountId === result.record.accountId &&
           equivalentCredential(current.credential, result.credential) &&
+          !needsUnauthorizedRefresh &&
           (current.credential.type !== "oauth" ||
             !expired(current.credential, now))
         )
           return outcome
-        if (outcome === "unchanged") outcome = "already_refreshed"
+        if (outcome === "unchanged" && !needsUnauthorizedRefresh)
+          outcome = "already_refreshed"
       }
       return yield* freshnessError(
         "credential_unavailable",
@@ -490,9 +584,8 @@ function makeProviderCredentialFreshness(input: {
   }
 }
 
-const borrowingAhead = new Set<string>()
-
 const providerCredentialRefreshPort = Effect.gen(function* () {
+  const borrowingAhead = new Set<string>()
   const users = yield* OuterUsersRepository
   const importedLogins = yield* ImportedLoginSources
   const distribution = yield* ProductDistributionService

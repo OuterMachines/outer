@@ -11,6 +11,7 @@ import {
 import { PlaceRegistry } from "#outer/execution-host/registry"
 import { ComputerAvailability } from "#outer/fleet/computer-availability"
 import { openOwnPlaceChanges } from "#outer/execution-host/space-own-places"
+import { LeadConnections } from "#outer/lead/lead-connections"
 
 export const startOfferedPlacesAnnouncements = Effect.gen(function* () {
   const registry = yield* PlaceRegistry
@@ -38,6 +39,15 @@ export const startOfferedPlacesAnnouncements = Effect.gen(function* () {
       Stream.runForEach((computerId) =>
         PubSub.publish(anotherComputers, computerId),
       ),
+      Effect.forkScoped,
+    )
+  const connections = yield* Effect.serviceOption(LeadConnections)
+  if (Option.isSome(connections))
+    yield* PubSub.take(yield* connections.value.standings).pipe(
+      Effect.flatMap((change) =>
+        PubSub.publish(anotherComputers, change.lead ?? "lead"),
+      ),
+      Effect.forever,
       Effect.forkScoped,
     )
   const arrived = new Set<string>()

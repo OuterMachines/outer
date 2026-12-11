@@ -32,6 +32,7 @@ import {
   nowIso,
   queueInput,
   readAttempt,
+  unconsumedInputs,
   type AcceptRead,
 } from "#outer/execution-core/rows"
 import { interrupted, runInBackground } from "#outer/execution-core/run"
@@ -521,9 +522,12 @@ export function steerUntaken(input: {
   return Effect.gen(function* () {
     if (input.inputs.length === 0) return
     const store = yield* ExecutionCoreCommit
+    const tasks = yield* ExecutionCoreTasks
     yield* store.commit(
       [input.taskId],
       Effect.gen(function* () {
+        const admission = yield* tasks.admits(input.taskId)
+        if (admission === null || admission.closed) return
         const attempt = yield* readAttempt(input.attemptId)
         if (Option.isSome(attempt) && attempt.value.outcome === "stopped")
           yield* queueUnrecorded(input)
@@ -541,15 +545,23 @@ export function steerRefused(input: {
 }) {
   return Effect.gen(function* () {
     const store = yield* ExecutionCoreCommit
+    const tasks = yield* ExecutionCoreTasks
     const at = yield* nowIso
     const committed = yield* store.commit(
       [input.taskId],
       Effect.gen(function* () {
+        const admission = yield* tasks.admits(input.taskId)
+        if (admission === null || admission.closed) return null
         const [live] = yield* liveAttemptsOf([input.taskId])
         if (live?.attemptId !== input.attemptId) {
           yield* queueUnrecorded(input)
           return null
         }
+        const pending = yield* unconsumedInputs({
+          taskId: input.taskId,
+          inputs: input.inputs,
+        })
+        if (input.inputs.length > 0 && pending.length === 0) return null
         const ended = yield* endTasksWithin({
           taskIds: [input.taskId],
           writes: [input.taskId],
@@ -560,7 +572,7 @@ export function steerRefused(input: {
         })
         const started = yield* startWithin({
           taskId: input.taskId,
-          inputs: input.inputs,
+          inputs: pending,
           at,
         })
         return {

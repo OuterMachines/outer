@@ -28,7 +28,7 @@ export function publishRuntimeConfigurationUpdated(input: {
     if (input.reason) properties.reason = input.reason
     if (input.spaceSlug) properties.spaceSlug = input.spaceSlug
 
-    yield* eventBus.value.publish(
+    yield* (eventBus.value.publishTransient ?? eventBus.value.publish)(
       createRuntimeEvent({
         personId: input.personId,
         type: "runtime.configuration.updated",

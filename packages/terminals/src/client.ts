@@ -80,6 +80,8 @@ type Answered = {
 
 type Connection = {
   readonly channel: LineChannel
+  readonly waiting: Map<string, (message: Answered) => void>
+  readonly sinks: Map<string, AttachSinkIn>
   closedWith: string | null
 }
 
@@ -95,28 +97,26 @@ const decodedAs = <A>(schema: Schema.Codec<A>, value: Schema.Json) =>
   )
 
 export function linkOver(target: LinkTarget): HostLink {
-  const waiting = new Map<string, (message: Answered) => void>()
-  const sinks = new Map<string, AttachSinkIn>()
   const connecting = Semaphore.makeUnsafe(1)
   let next = 0
   let live: Connection | null = null
   let shut = false
 
-  const heard = (line: string) => {
+  const heard = (connection: Connection, line: string) => {
     const decoded = decodeHostMessage(line)
     if (Option.isNone(decoded)) return
     const message = decoded.value
     if (message.id !== undefined) {
-      const found = waiting.get(message.id)
-      waiting.delete(message.id)
+      const found = connection.waiting.get(message.id)
+      connection.waiting.delete(message.id)
       found?.(message)
       return
     }
     if (message.stream === undefined) return
-    const sink = sinks.get(message.stream)
+    const sink = connection.sinks.get(message.stream)
     if (sink === undefined) return
     if (message.end === true) {
-      sinks.delete(message.stream)
+      connection.sinks.delete(message.stream)
       sink.end(message.message ?? "")
       return
     }
@@ -132,29 +132,53 @@ export function linkOver(target: LinkTarget): HostLink {
         })
       if (live !== null && live.closedWith === null) return live
       const channel = yield* target.connect
-      const connection: Connection = { channel, closedWith: null }
-      channel.onLine(heard)
+      if (shut) {
+        channel.close()
+        return yield* new LinkError({
+          message: `The link to ${target.name} is closed.`,
+        })
+      }
+      const connection: Connection = {
+        channel,
+        waiting: new Map(),
+        sinks: new Map(),
+        closedWith: null,
+      }
+      channel.onLine((line) => heard(connection, line))
       channel.onClose((reason) => {
+        if (connection.closedWith !== null) return
         connection.closedWith = reason
-        for (const resolve of waiting.values()) resolve({ lost: reason })
-        waiting.clear()
-        for (const sink of sinks.values()) sink.end(reason)
-        sinks.clear()
+        if (live === connection) live = null
+        for (const resolve of connection.waiting.values())
+          resolve({ lost: reason })
+        connection.waiting.clear()
+        for (const sink of connection.sinks.values()) sink.end(reason)
+        connection.sinks.clear()
       })
       live = connection
       return connection
     }),
   )
 
-  const request = (call: HostRequest["call"]) =>
+  const requestOn = (connection: Connection, call: HostRequest["call"]) =>
     Effect.gen(function* () {
-      const connection = yield* connected
+      if (connection.closedWith !== null)
+        return yield* new LinkError({
+          message: `${target.name}: ${connection.closedWith}`,
+        })
       next += 1
       const id = `c-${String(next)}`
       const answered = yield* Effect.callback<Answered>((resume) => {
-        waiting.set(id, (message) => resume(Effect.succeed(message)))
+        if (connection.closedWith !== null) {
+          resume(Effect.succeed({ lost: connection.closedWith }))
+          return Effect.void
+        }
+        connection.waiting.set(id, (message) => resume(Effect.succeed(message)))
         const sent: HostRequest = { id, call }
         connection.channel.send(JSON.stringify(sent))
+        return Effect.sync(() => {
+          connection.waiting.delete(id)
+        })
       })
       if (answered.lost !== undefined)
         return yield* new LinkError({
@@ -164,6 +188,9 @@ export function linkOver(target: LinkTarget): HostLink {
         return yield* new ToolRefusal({ message: answered.error.message })
       return answered.result ?? null
     })
+
+  const request = (call: HostRequest["call"]) =>
+    Effect.flatMap(connected, (connection) => requestOn(connection, call))
 
   return {
     name: target.name,
@@ -188,11 +215,15 @@ export function linkOver(target: LinkTarget): HostLink {
         const connection = yield* connected
         next += 1
         const stream = `s-${String(next)}`
-        sinks.set(stream, sink)
-        yield* request({
+        connection.sinks.set(stream, sink)
+        yield* requestOn(connection, {
           method: "attach",
           params: { ...params, stream },
-        }).pipe(Effect.tapError(() => Effect.sync(() => sinks.delete(stream))))
+        }).pipe(
+          Effect.tapError(() =>
+            Effect.sync(() => connection.sinks.delete(stream)),
+          ),
+        )
         const sendFrame = (frame: ClientFrame) =>
           connection.channel.send(JSON.stringify(frame))
         const attachment: Attachment = {
@@ -200,7 +231,7 @@ export function linkOver(target: LinkTarget): HostLink {
             sendFrame({ stream, data: Buffer.from(bytes).toString("base64") }),
           resize: (cols, rows) => sendFrame({ stream, cols, rows }),
           detach: () => {
-            sinks.delete(stream)
+            connection.sinks.delete(stream)
             sendFrame({ stream, end: true })
           },
         }

@@ -94,19 +94,27 @@ export function OfficePages({
     pendingScroll.current = undefined
   }
 
+  const horizontalInset = kind === "slide" ? 24 : 48
+  const maxScale = kind === "slide" ? 2 : 1.15
+
   const scrollToRow = useCallback(
     (row: HTMLDivElement, page: PageSize, y: number) => {
       const root = scrollerRef.current
       if (!root) return
       const before = root.scrollTop
       const pageScale =
-        page.width > 0 ? Math.min(1, Math.max(0, width - 48) / page.width) : 1
-      root.scrollTo({ top: Math.max(0, row.offsetTop + y * pageScale - 24) })
+        page.width > 0
+          ? Math.min(
+              maxScale,
+              Math.max(0, width - horizontalInset) / page.width,
+            )
+          : 1
+      root.scrollTo({ top: Math.max(0, row.offsetTop + y * pageScale - 16) })
       if (root.scrollTop !== before) {
         programmaticScrollTop.current = root.scrollTop
       }
     },
-    [width],
+    [horizontalInset, maxScale, width],
   )
 
   useImperativeHandle(
@@ -160,17 +168,24 @@ export function OfficePages({
         }
       }}
     >
-      <div ref={scheduleMorePages} {...stylex.props(s.pagesColumn)}>
+      <div
+        ref={scheduleMorePages}
+        {...stylex.props(kind === "slide" ? s.slidesColumn : s.pagesColumn)}
+      >
         {pages.slice(0, mounted).map((page, index) => {
           const scale =
             page.width > 0
-              ? Math.min(1, Math.max(0, width - 48) / page.width)
+              ? Math.min(
+                  maxScale,
+                  Math.max(0, width - horizontalInset) / page.width,
+                )
               : 0
           const rasterScale =
             page.width > 0
               ? Math.min(
-                  1,
-                  Math.max(0, (settledWidth || width) - 48) / page.width,
+                  maxScale,
+                  Math.max(0, (settledWidth || width) - horizontalInset) /
+                    page.width,
                 )
               : 0
           return (

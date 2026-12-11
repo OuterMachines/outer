@@ -632,6 +632,86 @@ export type FolderMirrorsListResult = Schema.Schema.Type<
   typeof FolderMirrorsListResultSchema
 >
 
+export const FolderFileEntrySchema = Schema.Struct({
+  path: Schema.String,
+  name: Schema.String,
+  kind: Schema.Literals(["dir", "file"]),
+  sizeBytes: NonNegativeIntegerSchema,
+  modifiedAt: IsoTimestampSchema,
+  mediaType: Schema.optional(Schema.String),
+  itemCount: Schema.optional(NonNegativeIntegerSchema),
+  producerTaskId: Schema.optional(GatewayNonEmptyStringSchema),
+}).annotate({ identifier: "FolderFileEntry" })
+export type FolderFileEntry = Schema.Schema.Type<typeof FolderFileEntrySchema>
+
+export const FolderFilesListResultSchema = Schema.Struct({
+  folderId: SpaceFolderIdSchema,
+  path: Schema.String,
+  writable: Schema.Boolean,
+  offlineComputer: Schema.optional(GatewayNonEmptyStringSchema),
+  truncated: Schema.Boolean,
+  entries: Schema.Array(FolderFileEntrySchema),
+}).annotate({ identifier: "FolderFilesListResult" })
+export type FolderFilesListResult = Schema.Schema.Type<
+  typeof FolderFilesListResultSchema
+>
+
+export const FolderFilesUploadItemSchema = Schema.Struct({
+  relativePath: GatewayNonEmptyStringSchema,
+  dataBase64: Schema.String,
+}).annotate({ identifier: "FolderFilesUploadItem" })
+export type FolderFilesUploadItem = Schema.Schema.Type<
+  typeof FolderFilesUploadItemSchema
+>
+
+export const FolderFilesMutateInputSchema = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("mkdir"),
+    path: GatewayNonEmptyStringSchema,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("rename"),
+    path: GatewayNonEmptyStringSchema,
+    newName: GatewayNonEmptyStringSchema,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("move"),
+    path: GatewayNonEmptyStringSchema,
+    targetDir: Schema.String,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("delete"),
+    path: GatewayNonEmptyStringSchema,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("upload"),
+    targetDir: Schema.String,
+    files: Schema.Array(FolderFilesUploadItemSchema).check(
+      Schema.isMinLength(1),
+      Schema.isMaxLength(100),
+    ),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("copy_from_message_file"),
+    targetDir: Schema.String,
+    taskId: GatewayNonEmptyStringSchema,
+    sha256: GatewayNonEmptyStringSchema,
+    name: GatewayNonEmptyStringSchema,
+  }),
+]).annotate({ identifier: "FolderFilesMutateInput" })
+export type FolderFilesMutateInput = Schema.Schema.Type<
+  typeof FolderFilesMutateInputSchema
+>
+
+export const FolderFilesMutateResultSchema = Schema.Struct({
+  folderId: SpaceFolderIdSchema,
+  versionId: Schema.optional(SpaceFolderVersionIdSchema),
+  paths: Schema.Array(Schema.String),
+}).annotate({ identifier: "FolderFilesMutateResult" })
+export type FolderFilesMutateResult = Schema.Schema.Type<
+  typeof FolderFilesMutateResultSchema
+>
+
 export const SpaceFolderRoleSchema = Schema.Literals([
   "space_folder",
   "owner_folder",

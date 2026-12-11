@@ -41,6 +41,7 @@ const COMPUTERS_FIXTURE_RECORD: ComputersRecord = decodeRecord({
       removable: false,
       update: {
         version: "0.42.0",
+        currentVersion: "0.42.0",
         status: "current",
         detail: "Runs Outer 0.42.0, the newest.",
       },
@@ -59,6 +60,7 @@ const COMPUTERS_FIXTURE_RECORD: ComputersRecord = decodeRecord({
       removable: true,
       update: {
         version: "0.42.0",
+        currentVersion: "0.41.2",
         status: "available",
         detail: "Runs Outer 0.41.2. Outer 0.42.0 is available.",
       },
@@ -76,6 +78,7 @@ const COMPUTERS_FIXTURE_RECORD: ComputersRecord = decodeRecord({
       removable: true,
       update: {
         version: "0.42.0",
+        currentVersion: "0.40.0",
         status: "available",
         detail: "Runs Outer 0.40.0. Outer 0.42.0 is available.",
       },
@@ -169,9 +172,82 @@ const updating = (computer: ComputerRecord): ComputerRecord =>
         update: {
           ...computer.update,
           status: "running",
+          phase: "requested",
           detail: `Updating to Outer ${computer.update.version}.`,
         },
       }
+
+const downloadingAt = (
+  computer: ComputerRecord,
+  percent: number,
+): ComputerRecord =>
+  computer.update === undefined
+    ? computer
+    : {
+        ...computer,
+        update: {
+          ...computer.update,
+          status: "running",
+          phase: "downloading",
+          downloadPercent: percent,
+          detail: `Downloading Outer ${computer.update.version}, ${percent}%.`,
+        },
+      }
+
+const restartingUpdate = (computer: ComputerRecord): ComputerRecord =>
+  computer.update === undefined
+    ? computer
+    : {
+        ...computer,
+        readiness: "updating",
+        update: {
+          ...computer.update,
+          status: "running",
+          phase: "downloaded",
+          downloadPercent: 100,
+          detail: `Restarting into Outer ${computer.update.version}.`,
+        },
+      }
+
+const finishedUpdate = (computer: ComputerRecord): ComputerRecord => {
+  if (computer.update === undefined) return computer
+  const { readiness: _, ...rest } = computer
+  return {
+    ...rest,
+    update: {
+      version: computer.update.version,
+      currentVersion: computer.update.version,
+      status: "current",
+      detail: `Runs Outer ${computer.update.version}, the newest.`,
+    },
+  }
+}
+
+const targetedIds = (
+  record: ComputersRecord,
+  command: ComputersPairingCommand,
+): ReadonlyArray<string> => {
+  if (command._tag === "update-outer") {
+    const found = record.computers.find(
+      (computer) =>
+        computer.id === command.computerId &&
+        (computer.update?.status === "available" ||
+          computer.update?.status === "failed"),
+    )
+    return found === undefined ? [] : [found.id]
+  }
+  if (command._tag === "update-outer-all") {
+    return record.computers
+      .filter(
+        (computer) =>
+          (computer.removable || command.includeThisComputer) &&
+          (computer.update?.status === "available" ||
+            computer.update?.status === "failed"),
+      )
+      .map((computer) => computer.id)
+  }
+  return []
+}
 
 const pairFixture = (
   record: ComputersRecord,
@@ -211,7 +287,25 @@ const pairFixture = (
         ),
       }
     case "check-outer-all":
-      return record
+      return {
+        ...record,
+        computers: record.computers.map((computer) =>
+          computer.status === "offline" || computer.update === undefined
+            ? computer
+            : computer.update.version === "0.43.0" &&
+                computer.update.status === "current"
+              ? computer
+              : {
+                  ...computer,
+                  update: {
+                    ...computer.update,
+                    version: "0.43.0",
+                    status: "available",
+                    detail: `Runs Outer ${computer.update.currentVersion ?? computer.update.version}. Outer 0.43.0 is available.`,
+                  },
+                },
+        ),
+      }
     case "remove-client":
       return {
         ...record,
@@ -314,9 +408,39 @@ export const makeComputersFixtureLayer = (
           return publishRecord()
         }),
       pair: (command: ComputersPairingCommand) =>
-        Effect.suspend(() => {
+        Effect.gen(function* () {
+          const started = targetedIds(record, command)
           record = pairFixture(record, command)
-          return publishRecord()
+          yield* publishRecord()
+          if (started.length === 0) return
+          const advance = (
+            computerId: string,
+            step: (computer: ComputerRecord) => ComputerRecord,
+          ) =>
+            Effect.suspend(() => {
+              record = {
+                ...record,
+                computers: record.computers.map((computer) =>
+                  computer.id === computerId ? step(computer) : computer,
+                ),
+              }
+              return publishRecord()
+            })
+          for (const [index, computerId] of started.entries()) {
+            const pace = 350 + index * 140
+            yield* Effect.gen(function* () {
+              yield* Effect.sleep(`${pace} millis`)
+              for (const percent of [18, 46, 77, 94]) {
+                yield* advance(computerId, (computer) =>
+                  downloadingAt(computer, percent),
+                )
+                yield* Effect.sleep(`${pace} millis`)
+              }
+              yield* advance(computerId, restartingUpdate)
+              yield* Effect.sleep("900 millis")
+              yield* advance(computerId, finishedUpdate)
+            }).pipe(Effect.forkDetach)
+          }
         }),
       makePairing: (kind) =>
         Effect.sync(() => {

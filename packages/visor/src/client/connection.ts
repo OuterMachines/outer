@@ -75,6 +75,17 @@ const exchange = (input: {
     { readonly status: number; readonly text: string },
     VisorError
   >((resume) => {
+    let settled = false
+    const finish = (
+      result: Effect.Effect<
+        { readonly status: number; readonly text: string },
+        VisorError
+      >,
+    ) => {
+      if (settled) return
+      settled = true
+      resume(result)
+    }
     const request = Http.request(
       {
         socketPath: input.socketPath,
@@ -92,22 +103,32 @@ const exchange = (input: {
         const chunks: Array<Buffer> = []
         response.on("data", (chunk: Buffer) => chunks.push(chunk))
         response.on("error", (cause) =>
-          resume(
+          finish(
             Effect.fail(transport("visor serve stopped answering.", cause)),
           ),
         )
         response.on("end", () =>
-          resume(
+          finish(
             Effect.succeed({
               status: response.statusCode ?? 0,
               text: Buffer.concat(chunks).toString("utf8"),
             }),
           ),
         )
+        response.on("close", () => {
+          if (!response.complete)
+            finish(
+              Effect.fail(
+                transport(
+                  "visor serve closed the response before it finished.",
+                ),
+              ),
+            )
+        })
       },
     )
     request.on("error", (cause) =>
-      resume(
+      finish(
         Effect.fail(
           transport(
             `visor serve does not answer on ${input.socketPath}: ${cause.message}`,
@@ -308,6 +329,9 @@ const openSocket = (socketPath: string, id: string) =>
             resume(
               Effect.fail(transport(`visor serve has no stream for ${id}.`)),
             )
+        })
+        return Effect.sync(() => {
+          if (!ready) opened.close()
         })
       }),
       (opened) => Effect.sync(() => opened.close()),

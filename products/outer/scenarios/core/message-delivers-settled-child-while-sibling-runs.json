@@ -1,0 +1,400 @@
+{
+  "id": "message-delivers-settled-child-while-sibling-runs",
+  "lane": "L2",
+  "budgetMs": 250000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "core",
+    "shows": "A wake-all Task waits on two children; the first finishes while the second is still running, so the Task stays waiting; a person message wakes the Task and delivers the first child's already-settled result alongside the message, and when the second child finishes later only the second child's result is delivered",
+    "redOnBase": "On 4ca68f95ad acceptTurn starts the Attempt with only the turn input and omits already-settled dependency results: the unit fails at md-note-carries-child-a"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "md-parent",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "md-parent",
+            "space": { "$binding": "space" },
+            "roots": true,
+            "trees": [
+              {
+                "key": "md-parent",
+                "goal": {
+                  "statement": "Delegate two pieces of work and report both results. [md-seam]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [{ "pointer": "", "expect": { "present": true } }]
+    },
+    {
+      "id": "md-first",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "md-parent" },
+        "match": {
+          "messageIncludes": ["[md-seam]"],
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "md-create-children",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "md-first" },
+        "actions": [
+          {
+            "tool": "create_task",
+            "input": {
+              "nodes": [
+                {
+                  "key": "child-a",
+                  "goal": {
+                    "statement": "Finish first child work. [md-child-a]",
+                    "details": null
+                  },
+                  "executionSelection": {
+                    "$binding": "harness",
+                    "pointer": "/selection"
+                  },
+                  "place": "local-computer-sandboxed"
+                },
+                {
+                  "key": "child-b",
+                  "goal": {
+                    "statement": "Finish second child work. [md-child-b]",
+                    "details": null
+                  },
+                  "executionSelection": {
+                    "$binding": "harness",
+                    "pointer": "/selection"
+                  },
+                  "place": "local-computer-sandboxed"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "md-after-create",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "md-parent" },
+        "match": {
+          "messageIncludes": ["[md-seam]"],
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "md-running",
+      "operation": "inspect",
+      "input": { "taskId": { "$binding": "md-parent" } },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": { "equals": "local-computer-sandboxed" }
+        },
+        { "pointer": "/attempt/number", "expect": { "equals": 1 } },
+        { "pointer": "/dependencies/taskIds", "expect": { "length": 2 } }
+      ]
+    },
+    {
+      "id": "md-ends-turn",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "md-after-create" },
+        "actions": [{ "say": "Waiting for both children." }]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "md-attempt1-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": { "$binding": "md-parent" },
+        "attemptId": {
+          "$binding": "md-running",
+          "pointer": "/attempt/attemptId"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        { "pointer": "/attempt/endedAt", "expect": { "present": true } },
+        { "pointer": "/task/outcome", "expect": { "present": false } }
+      ]
+    },
+    {
+      "id": "md-child-a-req",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["[md-child-a]"],
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
+        },
+        "timeoutMs": 25000
+      },
+      "retain": "/0/requestId",
+      "capture": [{ "as": "md-child-a-id", "pointer": "/0/taskId" }],
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "md-child-b-req",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["[md-child-b]"],
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
+        },
+        "timeoutMs": 25000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "md-child-a-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "md-child-a-req" },
+        "actions": [{ "say": "child-a-finished-marker-md" }]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "md-child-a-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": { "$binding": "md-child-a-id" },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        { "pointer": "/task/lifecycle", "expect": { "equals": "done" } }
+      ]
+    },
+    {
+      "id": "md-parent-still-waiting",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": { "path": { "taskId": { "$binding": "md-parent" } } },
+        "select": "/data/task"
+      },
+      "retain": "/status",
+      "assert": [
+        { "pointer": "/status", "expect": { "equals": "waiting" } },
+        { "pointer": "/attempts", "expect": { "length": 1 } }
+      ]
+    },
+    {
+      "id": "md-person-note",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "turns.submit",
+        "input": {
+          "body": {
+            "idempotencyKey": "md-person-note",
+            "to": { "kind": "task", "taskId": { "$binding": "md-parent" } },
+            "submission": {
+              "kind": "prompt",
+              "parts": [{ "kind": "text", "text": "md-how-are-we-doing" }]
+            },
+            "requestedAt": "2026-12-10T16:00:00.000Z"
+          }
+        },
+        "select": "/data/outcome"
+      },
+      "assert": [{ "pointer": "/kind", "expect": { "equals": "task_steered" } }]
+    },
+    {
+      "id": "md-note-read",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "md-parent" },
+        "match": {
+          "messageIncludes": ["md-how-are-we-doing"],
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "md-attempt2",
+      "operation": "inspect",
+      "input": { "taskId": { "$binding": "md-parent" } },
+      "assert": [
+        { "pointer": "/attempt/number", "expect": { "equals": 2 } },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": { "equals": "local-computer-sandboxed" }
+        }
+      ]
+    },
+    {
+      "id": "md-note-carries-child-a",
+      "operation": "model.requests",
+      "input": {
+        "taskId": { "$binding": "md-parent" },
+        "match": {
+          "messageIncludes": ["md-how-are-we-doing"],
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
+        },
+        "occurrencesOf": ["md-how-are-we-doing", "child-a-finished-marker-md"]
+      },
+      "retain": "/count",
+      "assert": [
+        { "pointer": "/count", "expect": { "equals": 1 } },
+        {
+          "pointer": "/requests/0/occurrences/0/count",
+          "expect": { "equals": 1 }
+        },
+        {
+          "pointer": "/requests/0/occurrences/1/count",
+          "expect": { "equals": 1 }
+        }
+      ]
+    },
+    {
+      "id": "md-attempt2-recorded-dep",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": { "path": { "taskId": { "$binding": "md-parent" } } },
+        "select": "/data/task"
+      },
+      "retain": "/status",
+      "assert": [
+        { "pointer": "/attempts", "expect": { "length": 2 } },
+        {
+          "pointer": "/attempts/1/dependencyResults",
+          "expect": { "length": 1 }
+        }
+      ]
+    },
+    {
+      "id": "md-note-reply",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "md-note-read" },
+        "actions": [{ "say": "Child A finished; still waiting on Child B." }]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "md-attempt2-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": { "$binding": "md-parent" },
+        "attemptId": {
+          "$binding": "md-attempt2",
+          "pointer": "/attempt/attemptId"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        { "pointer": "/attempt/endedAt", "expect": { "present": true } },
+        { "pointer": "/task/outcome", "expect": { "present": false } }
+      ]
+    },
+    {
+      "id": "md-child-b-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "md-child-b-req" },
+        "actions": [{ "say": "child-b-finished-marker-md" }]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "md-child-b-read",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "md-parent" },
+        "match": {
+          "messageIncludes": ["child-b-finished-marker-md"],
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
+        },
+        "timeoutMs": 25000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "md-attempt3-deps",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": { "path": { "taskId": { "$binding": "md-parent" } } },
+        "select": "/data/task"
+      },
+      "retain": "/status",
+      "assert": [
+        { "pointer": "/attempts", "expect": { "length": 3 } },
+        {
+          "pointer": "/attempts/1/dependencyResults",
+          "expect": { "length": 1 }
+        },
+        {
+          "pointer": "/attempts/2/dependencyResults",
+          "expect": { "length": 1 }
+        }
+      ]
+    },
+    {
+      "id": "md-final",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "md-child-b-read" },
+        "actions": [{ "say": "Both children finished." }]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "md-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": { "$binding": "md-parent" },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        { "pointer": "/task/lifecycle", "expect": { "equals": "done" } }
+      ]
+    }
+  ]
+}

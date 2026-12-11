@@ -75,6 +75,22 @@ type StateCodec<
   Failure extends ContextFreeCodec,
 > = ReturnType<typeof ResourceStateSchema<Value, Failure>>
 
+const isValidatedResourceValueState = <
+  Value extends ContextFreeCodec,
+  Failure extends ContextFreeCodec,
+>(
+  state: unknown,
+  value: Value["Type"],
+): state is StateCodec<Value, Failure>["Type"] =>
+  Predicate.isObject(state) &&
+  "status" in state &&
+  "value" in state &&
+  "freshness" in state &&
+  state.value === value &&
+  ((state.status === "ready" &&
+    (state.freshness === "fresh" || state.freshness === "stale")) ||
+    (state.status === "refreshing" && state.freshness === "stale"))
+
 interface OwnerMutableState<
   Value extends ContextFreeCodec,
   Requires extends ServiceTags,
@@ -804,12 +820,14 @@ export class ResourceOwner<
           },
         )
         const nextPhase = operation === "live" ? "live" : "replaying"
-        yield* this.#commitState(
-          {
-            status: operation === "live" ? "ready" : "refreshing",
-            value,
-            freshness: operation === "live" ? "fresh" : "stale",
-          },
+        yield* this.#commitValidatedValueState(
+          operation === "live"
+            ? { status: "ready" as const, value, freshness: "fresh" as const }
+            : {
+                status: "refreshing" as const,
+                value,
+                freshness: "stale" as const,
+              },
           () => {
             this.#state.lastValue = value
             this.#state.observerPhase = nextPhase
@@ -831,8 +849,12 @@ export class ResourceOwner<
           yield* Effect.die(new ResourceObserverProtocolDefect("drain"))
         }
         const value = this.#state.lastValue
-        yield* this.#commitState(
-          { status: "ready", value, freshness: "fresh" },
+        if (value === NoValue) {
+          yield* Effect.die(new ResourceObserverProtocolDefect("drain"))
+          return
+        }
+        yield* this.#commitValidatedValueState(
+          { status: "ready" as const, value, freshness: "fresh" as const },
           () => {
             this.#state.observerPhase = "live"
           },
@@ -850,8 +872,8 @@ export class ResourceOwner<
           return
         }
         const value = this.#state.lastValue
-        yield* this.#commitState(
-          { status: "refreshing", value, freshness: "stale" },
+        yield* this.#commitValidatedValueState(
+          { status: "refreshing" as const, value, freshness: "stale" as const },
           () => {
             this.#state.observerPhase = "replaying"
           },
@@ -918,22 +940,31 @@ export class ResourceOwner<
     return this.#permit.withPermit(this.#commitState(state, () => {}))
   }
 
-  // oxlint-disable-next-line typescript-eslint/no-unnecessary-type-parameters -- The generic preserves the precise state variant until the owner round-trips it through its exact ResourceState Schema.
-  #commitState<State>(state: State, onCommit: () => void): Effect.Effect<void> {
+  #commitValidatedValueState(
+    state:
+      | {
+          readonly status: "ready"
+          readonly value: Value["Type"]
+          readonly freshness: "fresh" | "stale"
+        }
+      | {
+          readonly status: "refreshing"
+          readonly value: Value["Type"]
+          readonly freshness: "stale"
+        },
+    onCommit: () => void,
+  ): Effect.Effect<void> {
+    if (!isValidatedResourceValueState<Value, Failure>(state, state.value)) {
+      return Effect.die(new Error("Invalid validated Resource state."))
+    }
+    return this.#commitValidatedState(state, onCommit)
+  }
+
+  #commitValidatedState(
+    decoded: ReturnType<typeof ResourceStateSchema<Value, Failure>>["Type"],
+    onCommit: () => void,
+  ): Effect.Effect<void> {
     return Effect.gen({ self: this }, function* () {
-      const stateSchema = ResourceStateSchema(
-        this.#definition.value,
-        this.#definition.failure,
-      )
-      const encoded = Schema.encodeUnknownSync(stateSchema)(state, {
-        onExcessProperty: "error",
-      })
-      const decoded = Schema.decodeUnknownSync(stateSchema)(encoded, {
-        onExcessProperty: "error",
-      })
-      const reencoded = Schema.encodeSync(stateSchema)(decoded, {
-        onExcessProperty: "error",
-      })
       const graphValue =
         Predicate.isObject(decoded) &&
         "status" in decoded &&
@@ -952,7 +983,7 @@ export class ResourceOwner<
       }
       const before = this.projection.getSnapshot()
       const exit = yield* Effect.exit(
-        this.#binding.publisher.publish(reencoded),
+        this.#binding.publisher.publishDecoded(decoded),
       )
       const after = this.projection.getSnapshot()
       if (after !== before) onCommit()
@@ -975,6 +1006,23 @@ export class ResourceOwner<
         }
       }
       return yield* Effect.void
+    })
+  }
+
+  // oxlint-disable-next-line typescript-eslint/no-unnecessary-type-parameters -- The generic preserves the precise state variant until the owner round-trips it through its exact ResourceState Schema.
+  #commitState<State>(state: State, onCommit: () => void): Effect.Effect<void> {
+    return Effect.gen({ self: this }, function* () {
+      const stateSchema = ResourceStateSchema(
+        this.#definition.value,
+        this.#definition.failure,
+      )
+      const encoded = Schema.encodeUnknownSync(stateSchema)(state, {
+        onExcessProperty: "error",
+      })
+      const decoded = Schema.decodeUnknownSync(stateSchema)(encoded, {
+        onExcessProperty: "error",
+      })
+      return yield* this.#commitValidatedState(decoded, onCommit)
     })
   }
 

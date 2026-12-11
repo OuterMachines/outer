@@ -1849,6 +1849,45 @@
       "receipt": "domain"
     },
     {
+      "operationId": "spaceFolders.files.list",
+      "method": "GET",
+      "path": "/gateway/v1/internal/space-folders/{folderId}/files",
+      "family": "space-folders",
+      "openApiTag": "space folders",
+      "requestSchema": null,
+      "requestSchemaKind": "none",
+      "responseSchema": "InternalFolderFilesListResponse",
+      "responseSchemaKind": "component",
+      "consequenceClass": "read",
+      "receipt": "none"
+    },
+    {
+      "operationId": "spaceFolders.files.content",
+      "method": "GET",
+      "path": "/gateway/v1/internal/space-folders/{folderId}/files/content",
+      "family": "space-folders",
+      "openApiTag": "space folders",
+      "requestSchema": null,
+      "requestSchemaKind": "none",
+      "responseSchema": null,
+      "responseSchemaKind": "none",
+      "consequenceClass": "read",
+      "receipt": "none"
+    },
+    {
+      "operationId": "spaceFolders.files.mutate",
+      "method": "POST",
+      "path": "/gateway/v1/internal/space-folders/{folderId}/files/mutate",
+      "family": "space-folders",
+      "openApiTag": "space folders",
+      "requestSchema": "FolderFilesMutateInput",
+      "requestSchemaKind": "component",
+      "responseSchema": "InternalFolderFilesMutateResponse",
+      "responseSchemaKind": "component",
+      "consequenceClass": "mutation",
+      "receipt": "domain"
+    },
+    {
       "operationId": "spaceFolders.revoke",
       "method": "POST",
       "path": "/gateway/v1/internal/space-folders/revoke",

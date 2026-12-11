@@ -37,6 +37,7 @@ export type ComputerStatus = typeof ComputerStatusSchema.Type
 
 const ComputerOuterUpdateSchema = Schema.Struct({
   version: NonEmptyString,
+  currentVersion: Schema.optional(NonEmptyString),
   status: Schema.Literals([
     "available",
     "checking",
@@ -45,6 +46,10 @@ const ComputerOuterUpdateSchema = Schema.Struct({
     "current",
     "unknown",
   ]),
+  phase: Schema.optional(
+    Schema.Literals(["requested", "downloading", "downloaded"]),
+  ),
+  downloadPercent: Schema.optional(Schema.Number),
   detail: Schema.String,
 })
 export type ComputerOuterUpdate = typeof ComputerOuterUpdateSchema.Type

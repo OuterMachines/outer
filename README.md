@@ -2,13 +2,7 @@
 
 <p align="center"><strong>Outer</strong> puts persistent agents to work on computers you own.</p>
 
-<p align="center">
-  
-
-https://github.com/user-attachments/assets/30ec2679-96e7-4530-b96b-3a79b7d424d8
-
-
-</p>
+https://github.com/user-attachments/assets/e1152e4b-5ce0-4c9b-96da-be70863c8731
 
 Give everything its own agent: one for your site, one for your inbox, one for
 the trip. Each keeps its own memory, tools and computers, works while you're

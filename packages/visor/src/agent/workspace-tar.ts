@@ -260,14 +260,24 @@ export const encodeWorkspaceTarHeader = (
   return bytes
 }
 
+const decodeUtf8 = (bytes: Uint8Array): string | null => {
+  try {
+    return decoder.decode(bytes)
+  } catch {
+    return null
+  }
+}
+
 const cString = (block: Uint8Array, offset: number, size: number) => {
   const field = block.subarray(offset, offset + size)
   const end = field.indexOf(0)
-  return decoder.decode(end === -1 ? field : field.subarray(0, end))
+  return decodeUtf8(end === -1 ? field : field.subarray(0, end))
 }
 
 const octal = (block: Uint8Array, offset: number, size: number) => {
-  const text = cString(block, offset, size).replaceAll(" ", "")
+  const decoded = cString(block, offset, size)
+  if (decoded === null) return null
+  const text = decoded.replaceAll(" ", "")
   if (!/^[0-7]*$/u.test(text)) return null
   const value = text === "" ? 0 : Number.parseInt(text, 8)
   return Number.isSafeInteger(value) ? value : null
@@ -279,11 +289,19 @@ const parsePaxRecords = (bytes: Uint8Array) => {
   while (offset < bytes.byteLength) {
     const space = bytes.indexOf(0x20, offset)
     if (space === -1) return null
-    const length = Number(decoder.decode(bytes.subarray(offset, space)))
-    if (!Number.isSafeInteger(length) || length <= 0) return null
+    const lengthText = decodeUtf8(bytes.subarray(offset, space))
+    if (lengthText === null || !/^\d+$/u.test(lengthText)) return null
+    const length = Number(lengthText)
+    if (
+      !Number.isSafeInteger(length) ||
+      length <= space - offset + 1 ||
+      offset + length > bytes.byteLength
+    )
+      return null
     const record = bytes.subarray(space + 1, offset + length)
     if (record.at(-1) !== 0x0a) return null
-    const text = decoder.decode(record.subarray(0, record.byteLength - 1))
+    const text = decodeUtf8(record.subarray(0, record.byteLength - 1))
+    if (text === null) return null
     const separator = text.indexOf("=")
     if (separator <= 0) return null
     records.set(text.slice(0, separator), text.slice(separator + 1))
@@ -336,10 +354,18 @@ export const makeWorkspaceTarDecoder = () => {
     pax = null
     const prefix = cString(block, 345, 155)
     const name = cString(block, 0, 100)
+    if (prefix === null || name === null)
+      return invalid("Workspace archive header contains invalid UTF-8.")
     const path = (
       records.get("path") ?? (prefix === "" ? name : `${prefix}/${name}`)
     ).replace(/\/$/u, "")
-    const declared = records.has("size") ? Number(records.get("size")) : size
+    const rawDeclared = records.get("size")
+    const declared =
+      rawDeclared === undefined
+        ? size
+        : /^\d+$/u.test(rawDeclared)
+          ? Number(rawDeclared)
+          : Number.NaN
     if (!Number.isSafeInteger(declared) || declared < 0)
       return invalid("Workspace archive entry has an invalid size.")
     if (typeflag === "5") {
@@ -350,13 +376,18 @@ export const makeWorkspaceTarDecoder = () => {
       }
     }
     if (typeflag === "2") {
+      const target = records.get("linkpath") ?? cString(block, 157, 100)
+      if (target === null)
+        return invalid(
+          "Workspace archive symlink target contains invalid UTF-8.",
+        )
       state = { mode: "skip", remaining: declared + padded(declared) }
       return {
         kind: "header",
         header: {
           kind: "symlink",
           path,
-          target: records.get("linkpath") ?? cString(block, 157, 100),
+          target,
         },
       }
     }
@@ -367,9 +398,13 @@ export const makeWorkspaceTarDecoder = () => {
       return { kind: "header", header: { kind: "removed", path } }
     }
     if (typeflag === "0" || typeflag === "\u0000") {
-      const rememberedBytes = records.has(WORKSPACE_TAR_SIZE_RECORD)
-        ? Number(records.get(WORKSPACE_TAR_SIZE_RECORD))
-        : null
+      const rawRemembered = records.get(WORKSPACE_TAR_SIZE_RECORD)
+      const rememberedBytes =
+        rawRemembered === undefined
+          ? null
+          : /^\d+$/u.test(rawRemembered)
+            ? Number(rawRemembered)
+            : Number.NaN
       if (
         rememberedBytes !== null &&
         (!Number.isSafeInteger(rememberedBytes) ||

@@ -7,6 +7,104 @@ import * as stylex from "@stylexjs/stylex"
 import { Icon } from "#components/icon/icon"
 import { IconButton } from "#components/icon-button/icon-button"
 import { type AttachmentPresentation } from "#components/attachment/attachment"
+import { usePopover } from "@astryxdesign/core/Popover"
+
+const INLINE_LIMIT = 3
+
+function AttachmentOverflowGroup({
+  attachments,
+  overflowCount,
+  onRemove,
+  onOpen,
+}: {
+  readonly attachments: readonly AttachmentPresentation[]
+  readonly overflowCount: number
+  readonly onRemove: (id: string) => void
+  readonly onOpen: (id: string, thumbnail?: HTMLElement) => void
+}) {
+  const popover = usePopover({
+    role: "dialog",
+    hasCloseButton: false,
+    hasSurface: false,
+    xstyle: [s2.floatingCard, s0.popoverSurface],
+  })
+
+  return (
+    <>
+      <button
+        ref={popover.triggerRef}
+        type="button"
+        aria-haspopup="dialog"
+        aria-expanded={popover.isOpen}
+        aria-controls={popover.id}
+        aria-label={`Show all ${String(attachments.length)} attachments`}
+        onClick={popover.toggle}
+        {...stylex.props(s0.overflowTile)}
+      >
+        <span {...stylex.props(s0.overflowCount)}>
+          {`+${String(overflowCount)}`}
+        </span>
+        <span {...stylex.props(s0.overflowLabel)}>more</span>
+      </button>
+      {popover.render(
+        <div {...stylex.props(s0.popoverBody)} aria-label="Attachments">
+          <div {...stylex.props(s0.popoverHeader)}>
+            <span {...stylex.props(s0.popoverTitle)}>Attachments</span>
+            <span {...stylex.props(s0.popoverCount)}>{attachments.length}</span>
+            <button
+              type="button"
+              onClick={() => {
+                popover.hide()
+                for (const item of attachments) onRemove(item.id)
+              }}
+              {...stylex.props(s0.popoverClear)}
+            >
+              Clear
+            </button>
+          </div>
+          <div {...stylex.props(s0.popoverList)}>
+            {attachments.map((attachment) => (
+              <div key={attachment.id} {...stylex.props(s0.popoverRow)}>
+                <button
+                  type="button"
+                  onClick={(event) => {
+                    popover.hide()
+                    onOpen(attachment.id, event.currentTarget)
+                  }}
+                  {...stylex.props(s0.popoverOpenButton)}
+                >
+                  <span {...stylex.props(s0.popoverThumb)}>
+                    {attachment.preview !== undefined ? (
+                      <img
+                        src={attachment.preview.src}
+                        alt=""
+                        {...stylex.props(s0.popoverThumbImage)}
+                      />
+                    ) : (
+                      <Icon
+                        name={attachment.video ? "image" : "file"}
+                        size={16}
+                        tone="inherit"
+                      />
+                    )}
+                  </span>
+                  <span {...stylex.props(s2.truncate)}>{attachment.name}</span>
+                </button>
+                <IconButton
+                  icon="close"
+                  size="compact"
+                  label={`Remove ${attachment.name}`}
+                  onPress={() => onRemove(attachment.id)}
+                />
+              </div>
+            ))}
+          </div>
+        </div>,
+        { placement: "above" },
+      )}
+    </>
+  )
+}
 
 export function AttachmentTray({
   attachments,
@@ -17,6 +115,10 @@ export function AttachmentTray({
   readonly onRemove: (id: string) => void
   readonly onOpen: (id: string, thumbnail?: HTMLElement) => void
 }) {
+  const grouped = attachments.length > INLINE_LIMIT
+  const visible = grouped ? attachments.slice(0, INLINE_LIMIT - 1) : attachments
+  const overflowCount = attachments.length - visible.length
+
   return (
     <div
       {...stylex.props(s0.tray)}
@@ -24,7 +126,7 @@ export function AttachmentTray({
       aria-label={`${attachments.length} attachments`}
       tabIndex={0}
     >
-      {attachments.map((attachment) =>
+      {visible.map((attachment) =>
         attachment.location ? (
           <div key={attachment.id} {...stylex.props(locationStyles.preview)}>
             <LocationAttachment location={attachment.location} />
@@ -108,6 +210,14 @@ export function AttachmentTray({
           </div>
         ),
       )}
+      {grouped ? (
+        <AttachmentOverflowGroup
+          attachments={attachments}
+          overflowCount={overflowCount}
+          onRemove={onRemove}
+          onOpen={onOpen}
+        />
+      ) : null}
     </div>
   )
 }

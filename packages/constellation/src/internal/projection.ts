@@ -28,6 +28,7 @@ export interface ProjectionPublisher<Value extends ContextFreeCodec> {
   readonly publish: (
     encoded: Schema.Codec.Encoded<Value>,
   ) => Effect.Effect<void>
+  readonly publishDecoded: (value: Value["Type"]) => Effect.Effect<void>
 }
 
 export interface ProjectionBinding<Value extends ContextFreeCodec> {
@@ -317,8 +318,8 @@ export const makeProjection = <Value extends ContextFreeCodec>(input: {
       )
     }
 
-    const publish = (
-      encoded: Schema.Codec.Encoded<Value>,
+    const commitValue = (
+      resolveValue: () => Value["Type"],
     ): Effect.Effect<void> => {
       const calledFromListener = listenerStackDepth > 0
 
@@ -336,9 +337,7 @@ export const makeProjection = <Value extends ContextFreeCodec>(input: {
             if (retired) {
               return yield* Effect.die(new Error(`Projection ${id} is retired`))
             }
-            const value = Schema.decodeUnknownSync(input.schema)(encoded, {
-              onExcessProperty: "error",
-            })
+            const value = resolveValue()
             const version = yield* incrementProjectionVersion(currentVersion)
             const next = frozenSnapshot<Value>(version, value)
 
@@ -404,6 +403,18 @@ export const makeProjection = <Value extends ContextFreeCodec>(input: {
       })
     }
 
+    const publish = (
+      encoded: Schema.Codec.Encoded<Value>,
+    ): Effect.Effect<void> =>
+      commitValue(() =>
+        Schema.decodeUnknownSync(input.schema)(encoded, {
+          onExcessProperty: "error",
+        }),
+      )
+
+    const publishDecoded = (value: Value["Type"]): Effect.Effect<void> =>
+      commitValue(() => value)
+
     const retire = publicationPermit.withPermit(
       Effect.gen(function* () {
         if (retired || retiring) {
@@ -453,7 +464,7 @@ export const makeProjection = <Value extends ContextFreeCodec>(input: {
 
     return Object.freeze({
       projection,
-      publisher: Object.freeze({ publish }),
+      publisher: Object.freeze({ publish, publishDecoded }),
       retire,
     })
   })

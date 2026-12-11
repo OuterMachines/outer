@@ -672,7 +672,8 @@ function rootRouteScope(input: GatewayRouteInput, action: RootRouteAction) {
     const subtreeAction =
       action === "snapshot" ||
       action === "command" ||
-      action === "goal-revisions"
+      action === "goal-revisions" ||
+      action === "reactions"
     const named = yield* routeNamedTask({
       named: subtreeAction ? "task" : "root",
       text: routeParameter(input, "taskId"),
@@ -820,7 +821,7 @@ function reactionHolderName(input: {
 
 function relayReactionToHolder(input: {
   readonly context: GatewayRouteContext
-  readonly rootId: string
+  readonly taskId: string
   readonly spaceId: string
   readonly personId: string
   readonly reaction: typeof ConversationReactionInputSchema.Type
@@ -839,7 +840,7 @@ function relayReactionToHolder(input: {
         message: gap,
       })
     const relayed = yield* relayConversationReaction({
-      rootId: input.rootId,
+      taskId: input.taskId,
       spaceId: input.spaceId,
       person: personRef(input.personId),
       reaction: input.reaction,
@@ -865,7 +866,7 @@ function relayReactionToHolder(input: {
       request,
       options,
       yield* taskTranscript({
-        taskId: input.rootId,
+        taskId: input.taskId,
         reader: { kind: "person", personId: input.personId },
       }),
       relayed.success.kind === "awaiting" ? 202 : 200,
@@ -875,16 +876,16 @@ function relayReactionToHolder(input: {
 
 export function answerConversationReaction(input: {
   readonly context: GatewayRouteContext
-  readonly rootId: string
+  readonly taskId: string
   readonly personId: string
   readonly reaction: typeof ConversationReactionInputSchema.Type
 }) {
   const { request, options } = input.context
   return Effect.gen(function* () {
-    const place = yield* readTaskPlace(input.rootId)
+    const place = yield* readTaskPlace(input.taskId)
     if (place !== undefined) {
       const route = yield* taskSeatRoute({
-        taskId: input.rootId,
+        taskId: input.taskId,
         spaceId: place.spaceId,
       })
       if (route.kind === "remote")
@@ -895,7 +896,7 @@ export function answerConversationReaction(input: {
         })
     }
     const reacted = yield* reactToConversationMessage({
-      rootId: input.rootId,
+      taskId: input.taskId,
       personId: input.personId,
       reaction: input.reaction,
     })
@@ -1084,7 +1085,7 @@ function reactToRoot(input: GatewayRouteInput, scope: RootRouteScope) {
       )
     return yield* answerConversationReaction({
       context: input,
-      rootId: scope.taskTree.root.rootId,
+      taskId: scope.subjectId,
       personId: scope.personId,
       reaction: reaction.value,
     })

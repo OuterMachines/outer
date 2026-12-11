@@ -487,6 +487,25 @@ export const styles = stylex.create({
     flexShrink: 0,
   },
   quoteAt: (top: number, left: number) => ({ top, left }),
+  selectionQuoteLayer: {
+    position: "absolute",
+    inset: 0,
+    zIndex: 3,
+    pointerEvents: "none",
+  },
+  selectionQuoteButton: {
+    pointerEvents: "auto",
+    animationName: {
+      default: stylex.keyframes({
+        from: { opacity: 0, transform: "translateY(4px) scale(0.96)" },
+        to: { opacity: 1, transform: "none" },
+      }),
+      [REDUCED_MOTION]: "none",
+    },
+    animationDuration: "140ms",
+    animationTimingFunction: "cubic-bezier(0.2, 0, 0, 1)",
+    animationFillMode: "both",
+  },
   callButton: {
     position: "relative",
     display: "inline-flex",

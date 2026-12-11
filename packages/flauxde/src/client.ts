@@ -48,6 +48,18 @@ const RequestsSchema = Schema.Struct({
 const PendingSchema = Schema.Struct({
   pending: Schema.Array(PendingRequestSchema),
 })
+const OpenStreamSchema = Schema.Struct({
+  requestId: Schema.String,
+  api: Schema.String,
+  totalEvents: Schema.Int,
+  sentEvents: Schema.Int,
+  remainingEvents: Schema.Int,
+  closed: Schema.Boolean,
+})
+export type FlauxdeOpenStream = typeof OpenStreamSchema.Type
+const StreamsSchema = Schema.Struct({
+  streams: Schema.Array(OpenStreamSchema),
+})
 
 export class FlauxdeError extends Data.TaggedError("FlauxdeError")<{
   readonly message: string
@@ -83,6 +95,21 @@ export type FlauxdeControl = {
     options?: { readonly silent?: boolean },
   ) => Promise<void>
   readonly respond: (requestId: string, script?: Script) => Promise<void>
+  readonly streams: () => Promise<ReadonlyArray<FlauxdeOpenStream>>
+  readonly streamOpen: (
+    requestId: string,
+    script?: Script,
+    options?: { readonly emit?: number },
+  ) => Promise<FlauxdeOpenStream>
+  readonly streamNext: (
+    requestId: string,
+    count?: number,
+  ) => Promise<FlauxdeOpenStream>
+  readonly streamFinish: (requestId: string) => Promise<FlauxdeOpenStream>
+  readonly streamCut: (
+    requestId: string,
+    options?: { readonly error?: boolean },
+  ) => Promise<FlauxdeOpenStream>
   readonly release: () => Promise<void>
   readonly waitForRequest: (
     options?: WaitOptions<FlauxdeRequest>,
@@ -165,14 +192,19 @@ const read = <S extends Schema.Top & { readonly DecodingServices: never }>(
     ),
   )
 
+type MutableControlBody = {
+  requestId: string
+  actions?: ReadonlyArray<ScriptAction>
+  emit?: number
+  count?: number
+  error?: boolean
+}
+
 type ControlBody =
   | { readonly actions: ReadonlyArray<ScriptAction> }
   | { readonly rules: ScriptRules }
   | { readonly enabled: boolean; readonly silent: boolean }
-  | {
-      readonly requestId: string
-      readonly actions?: ReadonlyArray<ScriptAction>
-    }
+  | MutableControlBody
 
 const write = (baseUrl: string, path: string, body: ControlBody) =>
   send(`${baseUrl}${CONTROL_PATH}/${path}`, {
@@ -180,6 +212,35 @@ const write = (baseUrl: string, path: string, body: ControlBody) =>
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
   }).pipe(Effect.asVoid)
+
+const writeJson = <S extends Schema.Top & { readonly DecodingServices: never }>(
+  baseUrl: string,
+  path: string,
+  body: ControlBody,
+  schema: S,
+) =>
+  send(`${baseUrl}${CONTROL_PATH}/${path}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  }).pipe(
+    Effect.flatMap((response) =>
+      Effect.tryPromise({
+        try: () => response.json(),
+        catch: (cause) =>
+          failure(`flauxde sent ${path} that is not JSON: ${describe(cause)}`),
+      }),
+    ),
+    Effect.flatMap((json) =>
+      Schema.decodeUnknownEffect(schema)(json).pipe(
+        Effect.mapError((cause) =>
+          failure(
+            `flauxde sent ${path} this client cannot read: ${cause.message}`,
+          ),
+        ),
+      ),
+    ),
+  )
 
 const waitFor = <A>(
   list: Effect.Effect<ReadonlyArray<A>, FlauxdeError>,
@@ -212,10 +273,15 @@ const control = (baseUrl: string): FlauxdeControl => {
     read(baseUrl, "pending", PendingSchema),
     (body) => body.pending,
   )
+  const streams = Effect.map(
+    read(baseUrl, "streams", StreamsSchema),
+    (body) => body.streams,
+  )
   return {
     url: baseUrl,
     requests: () => Effect.runPromise(requests),
     pending: () => Effect.runPromise(pending),
+    streams: () => Effect.runPromise(streams),
     script: (script) =>
       Effect.runPromise(
         Effect.flatMap(actionsOf(script), (actions) =>
@@ -235,6 +301,44 @@ const control = (baseUrl: string): FlauxdeControl => {
               write(baseUrl, "respond", { requestId, actions }),
             ),
       ),
+    streamOpen: (requestId, script, options) => {
+      const openBody = (actions?: ReadonlyArray<ScriptAction>): ControlBody => {
+        const body: MutableControlBody = { requestId }
+        if (actions !== undefined) body.actions = actions
+        if (options?.emit !== undefined) body.emit = options.emit
+        return body
+      }
+      return Effect.runPromise(
+        script === undefined
+          ? writeJson(baseUrl, "stream/open", openBody(), OpenStreamSchema)
+          : Effect.flatMap(actionsOf(script), (actions) =>
+              writeJson(
+                baseUrl,
+                "stream/open",
+                openBody(actions),
+                OpenStreamSchema,
+              ),
+            ),
+      )
+    },
+    streamNext: (requestId, count) => {
+      const body: MutableControlBody = { requestId }
+      if (count !== undefined) body.count = count
+      return Effect.runPromise(
+        writeJson(baseUrl, "stream/next", body, OpenStreamSchema),
+      )
+    },
+    streamFinish: (requestId) =>
+      Effect.runPromise(
+        writeJson(baseUrl, "stream/finish", { requestId }, OpenStreamSchema),
+      ),
+    streamCut: (requestId, options) => {
+      const body: MutableControlBody = { requestId }
+      if (options?.error !== undefined) body.error = options.error
+      return Effect.runPromise(
+        writeJson(baseUrl, "stream/cut", body, OpenStreamSchema),
+      )
+    },
     release: () =>
       Effect.runPromise(
         send(`${baseUrl}${CONTROL_PATH}/release`, { method: "POST" }).pipe(

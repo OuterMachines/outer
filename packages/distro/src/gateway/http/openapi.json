@@ -18620,6 +18620,384 @@
         }
       }
     },
+    "/gateway/v1/internal/space-folders/{folderId}/files": {
+      "get": {
+        "tags": [
+          "space folders"
+        ],
+        "operationId": "spaceFolders.files.list",
+        "summary": "List files and directories inside a Space Folder",
+        "parameters": [
+          {
+            "name": "folderId",
+            "in": "path",
+            "required": true,
+            "description": "Space Folder id.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "required": false,
+            "description": "Optional relative directory path.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "query",
+            "in": "query",
+            "required": false,
+            "description": "Optional recursive filename search.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Optional maximum number of entries to return.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Directory listing for the Folder",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InternalFolderFilesListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request"
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/OuterUnauthorizedError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/OuterRefusedResult"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/OuterForbiddenError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/OuterRefusedResult"
+                    },
+                    {
+                      "$ref": "#/components/schemas/OuterCodedRefusal"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OuterConflictError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "OuterContractRevisionRefused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OuterContractRevisionRefused"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error"
+          },
+          "503": {
+            "description": "Service unavailable"
+          }
+        }
+      }
+    },
+    "/gateway/v1/internal/space-folders/{folderId}/files/content": {
+      "get": {
+        "tags": [
+          "space folders"
+        ],
+        "operationId": "spaceFolders.files.content",
+        "summary": "Stream a file's bytes from inside a Space Folder",
+        "parameters": [
+          {
+            "name": "folderId",
+            "in": "path",
+            "required": true,
+            "description": "Space Folder id.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "required": false,
+            "description": "Relative path to the file.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "download",
+            "in": "query",
+            "required": false,
+            "description": "Set to 1 to return an attachment Content-Disposition header.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The file's bytes streamed for preview or download.",
+            "headers": {
+              "Content-Disposition": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Content-Length": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "X-Content-Type-Options": {
+                "schema": {
+                  "type": "string",
+                  "const": "nosniff"
+                }
+              }
+            },
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request"
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/OuterUnauthorizedError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/OuterRefusedResult"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/OuterForbiddenError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/OuterRefusedResult"
+                    },
+                    {
+                      "$ref": "#/components/schemas/OuterCodedRefusal"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OuterConflictError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "OuterContractRevisionRefused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OuterContractRevisionRefused"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error"
+          },
+          "503": {
+            "description": "Service unavailable"
+          }
+        }
+      }
+    },
+    "/gateway/v1/internal/space-folders/{folderId}/files/mutate": {
+      "post": {
+        "tags": [
+          "space folders"
+        ],
+        "operationId": "spaceFolders.files.mutate",
+        "summary": "Create, rename, move, delete, upload, or copy files in a Managed Folder",
+        "parameters": [
+          {
+            "name": "folderId",
+            "in": "path",
+            "required": true,
+            "description": "Space Folder id.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FolderFilesMutateInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated Folder version and affected paths",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InternalFolderFilesMutateResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request"
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/OuterUnauthorizedError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/OuterRefusedResult"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/OuterForbiddenError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/OuterRefusedResult"
+                    },
+                    {
+                      "$ref": "#/components/schemas/OuterCodedRefusal"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OuterConflictError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "OuterContractRevisionRefused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OuterContractRevisionRefused"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error"
+          },
+          "503": {
+            "description": "Service unavailable"
+          }
+        }
+      }
+    },
     "/gateway/v1/internal/space-folders/attach": {
       "post": {
         "tags": [
@@ -30725,13 +31103,13 @@
           "task"
         ],
         "operationId": "task.react",
-        "summary": "Add or remove the authenticated person's reaction to a conversation message",
+        "summary": "Add or remove the authenticated person's reaction to a message in a Task's thread",
         "parameters": [
           {
             "name": "taskId",
             "in": "path",
             "required": true,
-            "description": "Id of a Task with no parent.",
+            "description": "Id of the Task whose thread holds the message: a root Task for its conversation, or any Task below it for that Task's own thread.",
             "schema": {
               "type": "string"
             }
@@ -99964,6 +100342,44 @@
         ],
         "additionalProperties": true
       },
+      "InternalFolderFilesListResponse": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          },
+          "data": {
+            "$ref": "#/components/schemas/FolderFilesListResult"
+          }
+        },
+        "required": [
+          "ok",
+          "data"
+        ],
+        "additionalProperties": true
+      },
+      "InternalFolderFilesMutateResponse": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          },
+          "data": {
+            "$ref": "#/components/schemas/FolderFilesMutateResult"
+          }
+        },
+        "required": [
+          "ok",
+          "data"
+        ],
+        "additionalProperties": true
+      },
       "InternalFolderMirrorInspectResponse": {
         "type": "object",
         "properties": {
@@ -115449,6 +115865,153 @@
           "authority"
         ],
         "additionalProperties": true
+      },
+      "FolderFilesMutateInput": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "mkdir"
+                ]
+              },
+              "path": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "path"
+            ],
+            "additionalProperties": true
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "rename"
+                ]
+              },
+              "path": {
+                "type": "string"
+              },
+              "newName": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "path",
+              "newName"
+            ],
+            "additionalProperties": true
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "move"
+                ]
+              },
+              "path": {
+                "type": "string"
+              },
+              "targetDir": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "path",
+              "targetDir"
+            ],
+            "additionalProperties": true
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "delete"
+                ]
+              },
+              "path": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "path"
+            ],
+            "additionalProperties": true
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "upload"
+                ]
+              },
+              "targetDir": {
+                "type": "string"
+              },
+              "files": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/FolderFilesUploadItem"
+                },
+                "minItems": 1,
+                "maxItems": 100
+              }
+            },
+            "required": [
+              "kind",
+              "targetDir",
+              "files"
+            ],
+            "additionalProperties": true
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "copy_from_message_file"
+                ]
+              },
+              "targetDir": {
+                "type": "string"
+              },
+              "taskId": {
+                "type": "string"
+              },
+              "sha256": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "targetDir",
+              "taskId",
+              "sha256",
+              "name"
+            ],
+            "additionalProperties": true
+          }
+        ]
       },
       "FolderMirrorInspectInput": {
         "type": "object",
@@ -139039,6 +139602,107 @@
         ],
         "additionalProperties": true
       },
+      "FolderFileEntry": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "dir",
+              "file"
+            ]
+          },
+          "sizeBytes": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "modifiedAt": {
+            "type": "string"
+          },
+          "mediaType": {
+            "type": "string"
+          },
+          "itemCount": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "producerTaskId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "name",
+          "kind",
+          "sizeBytes",
+          "modifiedAt"
+        ],
+        "additionalProperties": true
+      },
+      "FolderFilesListResult": {
+        "type": "object",
+        "properties": {
+          "folderId": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "writable": {
+            "type": "boolean"
+          },
+          "offlineComputer": {
+            "type": "string"
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FolderFileEntry"
+            }
+          }
+        },
+        "required": [
+          "folderId",
+          "path",
+          "writable",
+          "truncated",
+          "entries"
+        ],
+        "additionalProperties": true
+      },
+      "FolderFilesMutateResult": {
+        "type": "object",
+        "properties": {
+          "folderId": {
+            "type": "string"
+          },
+          "versionId": {
+            "type": "string"
+          },
+          "paths": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "folderId",
+          "paths"
+        ],
+        "additionalProperties": true
+      },
       "FolderMirrorInspectResult": {
         "type": "object",
         "properties": {
@@ -141585,6 +142249,22 @@
           "ref",
           "username",
           "schemes"
+        ],
+        "additionalProperties": true
+      },
+      "FolderFilesUploadItem": {
+        "type": "object",
+        "properties": {
+          "relativePath": {
+            "type": "string"
+          },
+          "dataBase64": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "relativePath",
+          "dataBase64"
         ],
         "additionalProperties": true
       },

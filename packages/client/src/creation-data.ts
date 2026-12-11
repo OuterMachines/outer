@@ -55,6 +55,9 @@ import {
   FolderAuthoritySchema,
   FolderAuthoritySetResultSchema,
   FolderCaptureSourceSchema,
+  FolderFilesListResultSchema,
+  FolderFilesMutateInputSchema,
+  FolderFilesMutateResultSchema,
   FolderLocalMirrorSchema,
   FolderMirrorInspectResultSchema,
   FolderMirrorsListResultSchema,
@@ -270,6 +273,33 @@ export const FolderAuthoritySetRequestSchema = Schema.Struct({
 export type FolderAuthoritySetRequest =
   typeof FolderAuthoritySetRequestSchema.Type
 
+export const FolderFilesListQuerySchema = Schema.Struct({
+  folderId: Text,
+  path: Schema.String,
+  query: Schema.optional(Schema.String),
+  refreshKey: Schema.optional(Schema.Int),
+})
+export type FolderFilesListQuery = typeof FolderFilesListQuerySchema.Type
+
+export const FolderFileReadRequestSchema = Schema.Struct({
+  folderId: Text,
+  path: Text,
+})
+export type FolderFileReadRequest = typeof FolderFileReadRequestSchema.Type
+
+export const FolderFileReadResultSchema = Schema.Struct({
+  src: Schema.NonEmptyString,
+  mediaType: Schema.String,
+})
+export type FolderFileReadResult = typeof FolderFileReadResultSchema.Type
+
+export const FolderFilesMutateRequestSchema = Schema.Struct({
+  folderId: Text,
+  mutation: FolderFilesMutateInputSchema,
+})
+export type FolderFilesMutateRequest =
+  typeof FolderFilesMutateRequestSchema.Type
+
 export const SpaceDeleteInputSchema = Schema.Struct({ slug: Text })
 export type SpaceDeleteInput = typeof SpaceDeleteInputSchema.Type
 
@@ -319,6 +349,20 @@ export const CreationCommandSchema = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("set-folder-authority"),
     ...FolderAuthoritySetRequestSchema.fields,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("list-folder-files"),
+    folderId: Text,
+    path: Schema.String,
+    query: Schema.optional(Schema.String),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("read-folder-file"),
+    ...FolderFileReadRequestSchema.fields,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("mutate-folder-files"),
+    ...FolderFilesMutateRequestSchema.fields,
   }),
   Schema.Struct({
     kind: Schema.Literal("delete-space"),
@@ -398,6 +442,18 @@ export const CreationResultSchema = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("folder-authority-set"),
     result: FolderAuthoritySetResultSchema,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("folder-files-list"),
+    result: FolderFilesListResultSchema,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("folder-file-read"),
+    result: FolderFileReadResultSchema,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("folder-files-mutated"),
+    result: FolderFilesMutateResultSchema,
   }),
   Schema.Struct({
     kind: Schema.Literal("space-deleted"),
@@ -489,6 +545,23 @@ export class OuterClientCreation extends Context.Service<
       input: FolderAuthoritySetRequest,
     ) => Effect.Effect<
       typeof FolderAuthoritySetResultSchema.Type,
+      CreationFailure
+    >
+    readonly listFolderFiles: (input: {
+      readonly folderId: string
+      readonly path: string
+      readonly query?: string | undefined
+    }) => Effect.Effect<
+      typeof FolderFilesListResultSchema.Type,
+      CreationFailure
+    >
+    readonly readFolderFile: (
+      input: FolderFileReadRequest,
+    ) => Effect.Effect<FolderFileReadResult, CreationFailure>
+    readonly mutateFolderFiles: (
+      input: FolderFilesMutateRequest,
+    ) => Effect.Effect<
+      typeof FolderFilesMutateResultSchema.Type,
       CreationFailure
     >
     readonly deleteSpace: (
@@ -1274,6 +1347,83 @@ export const FolderAuthoritySetAction = Action.define({
     ),
 })
 
+export const FolderFilesListResource = Resource.define({
+  id: "outer.folder.files.list",
+  input: FolderFilesListQuerySchema,
+  value: FolderFilesListResultSchema,
+  failure: CreationFailureSchema,
+  requires: [OuterClientCreation] as const,
+  key: {
+    codec: Schema.String,
+    select: (input: FolderFilesListQuery) =>
+      `${input.folderId}\u0000${input.path}\u0000${input.query ?? ""}\u0000${input.refreshKey ?? 0}`,
+  },
+  mode: "request",
+  refreshOn: "none",
+  acquire: ({
+    input,
+  }: {
+    readonly input: FolderFilesListQuery
+    readonly key: string
+  }): Effect.Effect<
+    typeof FolderFilesListResultSchema.Type,
+    CreationFailure,
+    OuterClientCreation | Scope.Scope
+  > =>
+    Effect.gen(function* () {
+      yield* Scope.Scope
+      const creation = yield* OuterClientCreation
+      return yield* creation.listFolderFiles({
+        folderId: input.folderId,
+        path: input.path,
+        query: input.query,
+      })
+    }),
+})
+
+export const FolderFileReadAction = Action.define({
+  id: "workspace.folder.files.read",
+  input: FolderFileReadRequestSchema,
+  success: FolderFileReadResultSchema,
+  failure: CreationFailureSchema,
+  requires: [OuterClientCreation],
+  concurrency: { policy: "parallel" },
+  diagnostics: {
+    codec: Schema.Struct({ redacted: Schema.Literal(true) }),
+    map: () => ({ redacted: true }),
+  },
+  failurePresentation: {
+    codec: Schema.Struct({ label: Schema.String }),
+    map: (failure) => ({ label: failure.message }),
+  },
+  run: ({ input }) =>
+    Effect.flatMap(OuterClientCreation, (creation) =>
+      creation.readFolderFile(input),
+    ),
+})
+
+export const FolderFilesMutateAction = Action.define({
+  id: "workspace.folder.files.mutate",
+  input: FolderFilesMutateRequestSchema,
+  success: FolderFilesMutateResultSchema,
+  failure: CreationFailureSchema,
+  requires: [OuterClientCreation],
+  concurrency: { policy: "serialize" },
+  outcomeFacts: foldersChangedFacts,
+  diagnostics: {
+    codec: Schema.Struct({ redacted: Schema.Literal(true) }),
+    map: () => ({ redacted: true }),
+  },
+  failurePresentation: {
+    codec: Schema.Struct({ label: Schema.String }),
+    map: (failure) => ({ label: failure.message }),
+  },
+  run: ({ input }) =>
+    Effect.flatMap(OuterClientCreation, (creation) =>
+      creation.mutateFolderFiles(input),
+    ),
+})
+
 export interface CreationLiveSource extends SocketReadsSource {
   readonly subscribe: (
     listener: (event: {
@@ -1552,6 +1702,36 @@ export const makeCreationLayer = (
                   ),
             ),
           ),
+        listFolderFiles: (input) =>
+          request({ kind: "list-folder-files", ...input }).pipe(
+            Effect.flatMap((result) =>
+              result.kind === "folder-files-list"
+                ? Effect.succeed(result.result)
+                : Effect.fail(
+                    creationFailure("Folder contents could not be loaded."),
+                  ),
+            ),
+          ),
+        readFolderFile: (input) =>
+          request({ kind: "read-folder-file", ...input }).pipe(
+            Effect.flatMap((result) =>
+              result.kind === "folder-file-read"
+                ? Effect.succeed(result.result)
+                : Effect.fail(
+                    creationFailure("This file could not be loaded."),
+                  ),
+            ),
+          ),
+        mutateFolderFiles: (input) =>
+          request({ kind: "mutate-folder-files", ...input }).pipe(
+            Effect.flatMap((result) =>
+              result.kind === "folder-files-mutated"
+                ? Effect.succeed(result.result)
+                : Effect.fail(
+                    creationFailure("The folder could not be updated."),
+                  ),
+            ),
+          ),
         deleteSpace: (input) =>
           semaphore.withPermit(
             Effect.gen(function* () {
@@ -1618,6 +1798,8 @@ export type CreationGatewayRequest = (input: {
   readonly method: "GET" | "POST" | "PUT"
   readonly path: string
   readonly body?: unknown
+  readonly signal?: AbortSignal
+  readonly as?: "blob"
 }) => Promise<{ readonly status: number; readonly body: unknown }>
 
 interface Descriptor {
@@ -2253,6 +2435,64 @@ export const makeCreationGatewayCommand = ({
             "/gateway/v1/internal/space-folders/authority",
             FolderAuthoritySetResultSchema,
             body,
+            "5 minutes",
+          ),
+        }
+      }
+      if (command.kind === "list-folder-files") {
+        const params = new URLSearchParams()
+        if (command.path !== "") params.set("path", command.path)
+        if (command.query !== undefined && command.query.trim() !== "")
+          params.set("query", command.query.trim())
+        const qs = params.toString()
+        return {
+          kind: "folder-files-list",
+          result: yield* call(
+            "GET",
+            `/gateway/v1/internal/space-folders/${encodeURIComponent(command.folderId)}/files${qs === "" ? "" : `?${qs}`}`,
+            FolderFilesListResultSchema,
+          ),
+        }
+      }
+      if (command.kind === "read-folder-file") {
+        const response = yield* Effect.tryPromise((signal) =>
+          request({
+            method: "GET",
+            path: `/gateway/v1/internal/space-folders/${encodeURIComponent(command.folderId)}/files/content?path=${encodeURIComponent(command.path)}`,
+            signal,
+            as: "blob",
+          }),
+        ).pipe(
+          Effect.timeout("3 minutes"),
+          Effect.mapError(() =>
+            creationFailure("This file could not be loaded."),
+          ),
+        )
+        if (
+          response.status < 200 ||
+          response.status >= 300 ||
+          !(response.body instanceof Blob)
+        ) {
+          return yield* Effect.fail(
+            creationFailure("This file could not be loaded."),
+          )
+        }
+        return {
+          kind: "folder-file-read",
+          result: {
+            src: URL.createObjectURL(response.body),
+            mediaType: response.body.type || "application/octet-stream",
+          },
+        }
+      }
+      if (command.kind === "mutate-folder-files") {
+        return {
+          kind: "folder-files-mutated",
+          result: yield* call(
+            "POST",
+            `/gateway/v1/internal/space-folders/${encodeURIComponent(command.folderId)}/files/mutate`,
+            FolderFilesMutateResultSchema,
+            command.mutation,
             "5 minutes",
           ),
         }

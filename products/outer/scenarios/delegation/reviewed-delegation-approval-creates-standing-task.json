@@ -1,0 +1,333 @@
+{
+  "id": "reviewed-delegation-approval-creates-standing-task",
+  "lane": "L2",
+  "budgetMs": 180000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "delegation",
+    "shows": "When Auto Approve grants a delegated standing root Task with a schedule trigger, Outer applies the approval and creates the standing root Task without putting a card in front of the person",
+    "redOnMainBefore": "the fix for Auto Approve–reviewed delegation approvals"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "rda-main",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "gateway.internal.bots.designate",
+        "input": {
+          "path": { "spaceSlug": "scenarios" },
+          "body": {
+            "look": {
+              "agentName": "Scenarios",
+              "avatar": null,
+              "color": null
+            },
+            "main": true
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [{ "pointer": "", "expect": { "equals": 200 } }]
+    },
+    {
+      "id": "rda-defaults",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": { "spaceSlug": "scenarios" },
+          "body": {
+            "kind": "set_defaults",
+            "defaults": {
+              "schemaVersion": "space-execution-defaults.v1",
+              "processorSelection": { "mode": "all" },
+              "default": { "$binding": "harness", "pointer": "/selection" },
+              "permission": { "$binding": "harness", "pointer": "/selection" },
+              "permissionReviewer": "auto-approve"
+            }
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [{ "pointer": "", "expect": { "equals": 200 } }]
+    },
+    {
+      "id": "rda-approve-for-me",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": { "spaceSlug": "scenarios" },
+          "body": {
+            "kind": "configure_place_permissions",
+            "placeId": "local-computer-sandboxed",
+            "choice": "approve_for_me",
+            "commandRules": []
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [{ "pointer": "", "expect": { "equals": 200 } }]
+    },
+    {
+      "id": "rda-message",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "turns.submit",
+        "input": {
+          "body": {
+            "idempotencyKey": "rda-message",
+            "to": {
+              "kind": "space",
+              "spaceId": { "$binding": "space" }
+            },
+            "submission": {
+              "kind": "prompt",
+              "parts": [
+                {
+                  "kind": "text",
+                  "text": "Set up a daily security watch routine. [rda-watch]"
+                }
+              ]
+            },
+            "requestedAt": "2026-12-10T12:00:00.000Z"
+          }
+        },
+        "select": "/data/outcome"
+      },
+      "retain": "",
+      "assert": [
+        { "pointer": "/kind", "expect": { "equals": "task_steered" } },
+        { "pointer": "/rootId", "expect": { "present": true } }
+      ]
+    },
+    {
+      "id": "rda-conv-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "rda-message", "pointer": "/rootId" },
+        "match": {
+          "messageIncludes": ["[rda-watch]"],
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "rda-create",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "rda-conv-request" },
+        "actions": [
+          {
+            "tool": "create_task",
+            "input": {
+              "key": "daily-security-watch",
+              "roots": true,
+              "nodes": [
+                {
+                  "key": "watch",
+                  "title": "Daily security watch",
+                  "goal": {
+                    "statement": "Check commits every morning for security fixes. [rda-routine]",
+                    "details": null
+                  },
+                  "place": "local-computer-sandboxed",
+                  "standing": true,
+                  "triggers": [
+                    {
+                      "key": "daily-6am",
+                      "source": {
+                        "kind": "schedule",
+                        "schedule": {
+                          "kind": "cron",
+                          "expression": "0 6 * * *"
+                        },
+                        "timezone": "UTC"
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "rda-conv-told-pending",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "rda-message", "pointer": "/rootId" },
+        "match": {
+          "messageIncludes": ["[rda-watch]"],
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "rda-conv-ends-first",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "rda-conv-told-pending" },
+        "actions": [
+          { "say": "Requested approval for the daily security watch." }
+        ]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "rda-review",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": [
+            "Review this request before it reaches the person",
+            "[rda-routine]"
+          ]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "rda-reviewer-grants",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "rda-review" },
+        "actions": [
+          {
+            "say": "{\"risk_level\":\"low\",\"user_authorization\":\"high\",\"outcome\":\"allow\",\"rationale\":\"The author explicitly asked for this daily security watch.\"}"
+          }
+        ]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "rda-watch-created",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.list",
+          "input": { "query": { "spaceSlug": "scenarios" } },
+          "select": "/data/task",
+          "filter": { "pointer": "/triggers/0/key", "equals": "daily-6am" }
+        },
+        "pointer": "/0/taskId",
+        "expect": { "present": true },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/taskId",
+      "assert": [
+        { "pointer": "", "expect": { "length": 1 } },
+        { "pointer": "/0/standing", "expect": { "equals": true } },
+        {
+          "pointer": "/0/title",
+          "expect": { "equals": "Daily security watch" }
+        },
+        { "pointer": "/0/triggers/0/nextAt", "expect": { "present": true } }
+      ]
+    },
+    {
+      "id": "rda-conv-woken",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "rda-message", "pointer": "/rootId" },
+        "match": {
+          "messageIncludes": ["[rda-watch]"],
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "rda-conv-done",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "rda-conv-woken" },
+        "actions": [{ "say": "The daily security watch is live." }]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "rda-nothing-for-person",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.authorizations",
+        "input": {
+          "path": {
+            "taskId": { "$binding": "rda-message", "pointer": "/rootId" }
+          }
+        },
+        "select": "/data"
+      },
+      "assert": [{ "pointer": "/pendingCount", "expect": { "equals": 0 } }]
+    },
+    {
+      "id": "rda-quiet",
+      "operation": "model.pending",
+      "input": {
+        "taskId": { "$binding": "rda-message", "pointer": "/rootId" },
+        "match": {
+          "messageIncludes": ["[rda-watch]"]
+        }
+      },
+      "assert": [{ "pointer": "/count", "expect": { "equals": 0 } }]
+    },
+    {
+      "id": "rda-asks-again",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": { "spaceSlug": "scenarios" },
+          "body": {
+            "kind": "configure_place_permissions",
+            "placeId": "local-computer-sandboxed",
+            "choice": "ask_for_approval",
+            "commandRules": []
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [{ "pointer": "", "expect": { "equals": 200 } }]
+    },
+    {
+      "id": "rda-defaults-restored",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": { "spaceSlug": "scenarios" },
+          "body": {
+            "kind": "set_defaults",
+            "defaults": {
+              "schemaVersion": "space-execution-defaults.v1",
+              "processorSelection": { "mode": "all" },
+              "default": { "$binding": "harness", "pointer": "/selection" }
+            }
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [{ "pointer": "", "expect": { "equals": 200 } }]
+    }
+  ]
+}

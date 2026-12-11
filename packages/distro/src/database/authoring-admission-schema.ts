@@ -164,6 +164,10 @@ export const outerAdmissionReceipts = sqliteTable(
     uniqueIndex("outer_admission_receipts_idempotency_uidx").on(
       table.idempotencyKey,
     ),
+    index("outer_admission_receipts_task_idx").on(table.taskId),
+    index("outer_admission_receipts_dedicated_task_idx").on(
+      table.dedicatedTaskId,
+    ),
     foreignKey({
       name: "outer_admission_receipts_source_root_fk",
       columns: [table.sourceRootId],

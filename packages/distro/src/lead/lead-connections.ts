@@ -568,6 +568,11 @@ export const leadConnectionsLayer = Layer.effectContext(
         const moved =
           (change.state !== undefined && change.state !== standing.state) ||
           (change.lead !== undefined && change.lead !== standing.lead)
+        const returnedToLeading =
+          standing.state === "leading" &&
+          standing.movingTo !== null &&
+          change.movingTo === null &&
+          (change.state === undefined || change.state === "leading")
         if (moved) standing.since = now
         const wasLevel = isLevel(standing)
         const wasAccepting = acceptingOf(standing, now)
@@ -616,7 +621,7 @@ export const leadConnectionsLayer = Layer.effectContext(
           Option.isSome(channels)
         )
           yield* channels.value.startedLeading
-        if (moved)
+        if (moved || returnedToLeading)
           yield* PubSub.publish(standingChanges, {
             owner,
             state: standing.state,

@@ -19,6 +19,26 @@ const RespondBodySchema = Schema.Struct({
   requestId: Schema.NonEmptyString,
   actions: Schema.optional(Schema.Array(ScriptActionSchema)),
 })
+const StreamOpenBodySchema = Schema.Struct({
+  requestId: Schema.NonEmptyString,
+  actions: Schema.optional(Schema.Array(ScriptActionSchema)),
+  emit: Schema.optional(
+    Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 1024 })),
+  ),
+})
+const StreamNextBodySchema = Schema.Struct({
+  requestId: Schema.NonEmptyString,
+  count: Schema.optional(
+    Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 1024 })),
+  ),
+})
+const StreamFinishBodySchema = Schema.Struct({
+  requestId: Schema.NonEmptyString,
+})
+const StreamCutBodySchema = Schema.Struct({
+  requestId: Schema.NonEmptyString,
+  error: Schema.optional(Schema.Boolean),
+})
 
 class ControlRefused extends Data.TaggedError("ControlRefused")<{
   readonly status: number
@@ -89,6 +109,25 @@ export function controlRoutes(controls: ScriptedModelControls) {
           body(schema)(request).pipe(Effect.flatMap(run), Effect.as(done)),
         ),
     )
+  const writeJson = <
+    S extends Decodable,
+    E extends { readonly _tag: string; readonly message: string },
+  >(
+    path: string,
+    schema: S,
+    run: (input: S["Type"]) => Effect.Effect<object, E>,
+  ) =>
+    HttpRouter.add(
+      "POST",
+      `${CONTROL_PATH}/${path}`,
+      (request: HttpServerRequest.HttpServerRequest) =>
+        answered(
+          body(schema)(request).pipe(
+            Effect.flatMap(run),
+            Effect.map((json) => HttpServerResponse.jsonUnsafe(json)),
+          ),
+        ),
+    )
   return Layer.mergeAll(
     read("health", Effect.succeed({ ok: true })),
     read(
@@ -110,6 +149,10 @@ export function controlRoutes(controls: ScriptedModelControls) {
       "unanswered",
       Effect.map(controls.unanswered, (unanswered) => ({ unanswered })),
     ),
+    read(
+      "streams",
+      Effect.map(controls.streams, (streams) => ({ streams })),
+    ),
     write("script", ScriptBodySchema, ({ actions }) =>
       controls.script(actions),
     ),
@@ -119,6 +162,18 @@ export function controlRoutes(controls: ScriptedModelControls) {
     ),
     write("cache", CacheControlSchema, (config) => controls.cache(config)),
     write("respond", RespondBodySchema, (input) => controls.respond(input)),
+    writeJson("stream/open", StreamOpenBodySchema, (input) =>
+      controls.streamOpen(input),
+    ),
+    writeJson("stream/next", StreamNextBodySchema, (input) =>
+      controls.streamNext(input),
+    ),
+    writeJson("stream/finish", StreamFinishBodySchema, (input) =>
+      controls.streamFinish(input),
+    ),
+    writeJson("stream/cut", StreamCutBodySchema, (input) =>
+      controls.streamCut(input),
+    ),
     HttpRouter.add("POST", `${CONTROL_PATH}/release`, () =>
       Effect.as(controls.release, done),
     ),

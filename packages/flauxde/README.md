@@ -182,7 +182,12 @@ await flauxde.close()
 | `script(script)` · `rules(rules)` | Replaces the script or the rules |
 | `hold(enabled, { silent })` | Starts or stops holding every request; a held streaming request opens its stream and sends keepalives, unless `silent` |
 | `respond(requestId, script?)` | Answers one held request, with this script or the current one |
-| `release()` | Lets every held request go on with the current script |
+| `streams()` | Open stepped SSE or socket streams and their remaining event counts |
+| `streamOpen(requestId, script?, { emit })` | Releases a held streaming request into a paused stream after emitting `emit` events (default `1`) |
+| `streamNext(requestId, count?)` | Emits `count` more events (default `1`) on an open stream and closes it once finished |
+| `streamFinish(requestId)` | Emits all remaining events on an open stream and closes it cleanly |
+| `streamCut(requestId, { error })` | Aborts an open stream mid-flight (or emits a provider error frame and ends when `error` is true) |
+| `release()` | Lets every held request go on with the current script and finishes open stepped streams |
 | `close()` | Stops the server |
 
 ## Control API
@@ -195,11 +200,16 @@ The client speaks this HTTP API, under `/_flauxde`:
 | `GET /requests` | `{"requests": [...]}`: every request answered |
 | `GET /arrivals` | `{"arrivals": [...], "forgotten": n}`: the newest 10,000 requests that arrived, answered or not, without their bodies, and how many older ones were dropped |
 | `GET /pending` · `GET /unanswered` | The requests held now, and every request not yet answered, held or not |
+| `GET /streams` | Open stepped streams (`requestId`, `api`, `totalEvents`, `sentEvents`, `remainingEvents`, `closed`) |
 | `POST /script` | `{"actions": [...]}` replaces the script |
 | `POST /rules` | `{"rules": [...]}` replaces the rules |
 | `POST /hold` | `{"enabled": true, "silent"?: false}` |
 | `POST /respond` | `{"requestId": "...", "actions"?: [...]}` answers one held request |
-| `POST /release` | Releases every held request |
+| `POST /stream/open` | `{"requestId": "...", "actions"?: [...], "emit"?: 1}` opens a held streaming request in stepped mode |
+| `POST /stream/next` | `{"requestId": "...", "count"?: 1}` emits the next `count` frames on an open stream |
+| `POST /stream/finish` | `{"requestId": "..."}` emits all remaining frames and closes the stream |
+| `POST /stream/cut` | `{"requestId": "...", "error"?: false}` cuts an open stream mid-flight |
+| `POST /release` | Releases every held request and finishes open stepped streams |
 | `POST /cache` | Sets how flauxde accounts for prompt caching in the usage it reports |
 
 ## What It Serves

@@ -94,6 +94,7 @@ export const startTerminals = (options: ServiceOptions) =>
       foreground: options.foreground,
     })
     let attachments = 0
+    const openingLabels = new Set<string>()
 
     const listed = () =>
       core
@@ -119,41 +120,54 @@ export const startTerminals = (options: ServiceOptions) =>
 
     const open = (args: OpenArguments) =>
       Effect.gen(function* () {
-        const label = args.label?.trim()
-        const taken =
-          label === undefined || label === ""
-            ? undefined
-            : listed().find((terminal) => terminal.label === label)
-        if (taken !== undefined)
-          return yield* refuse(
-            `A terminal labelled ${label ?? ""} is already open (${taken.id}); read it, or close it first.`,
-          )
-        const base = process.cwd()
-        const folder =
-          args.folder === undefined || args.folder.trim() === ""
-            ? base
-            : path.resolve(base, args.folder)
-        const exists = yield* fileSystem
-          .exists(folder)
-          .pipe(Effect.orElseSucceed(() => false))
-        if (!exists) return yield* refuse(`${folder} is not a folder here.`)
-        const command =
-          args.command === undefined || args.command.trim() === ""
-            ? null
-            : args.command
-        const terminal = yield* core.open({
-          command,
-          folder,
-          label,
-          base: folder,
-          environment: args.environment ?? options.environment ?? process.env,
-          owner: null,
-          login: (args.shell ?? options.shell ?? "login") === "login",
-          tag: null,
-          note: null,
-          module: options.engine,
-        })
-        return terminal
+        const trimmed = args.label?.trim()
+        const label =
+          trimmed === undefined || trimmed === "" ? undefined : trimmed
+        if (label !== undefined) {
+          const taken = listed().find((terminal) => terminal.label === label)
+          if (taken !== undefined)
+            return yield* refuse(
+              `A terminal labelled ${label} is already open (${taken.id}); read it, or close it first.`,
+            )
+          if (openingLabels.has(label))
+            return yield* refuse(
+              `A terminal labelled ${label} is already opening; wait a moment and read it.`,
+            )
+          openingLabels.add(label)
+        }
+        return yield* Effect.gen(function* () {
+          const base = process.cwd()
+          const folder =
+            args.folder === undefined || args.folder.trim() === ""
+              ? base
+              : path.resolve(base, args.folder)
+          const exists = yield* fileSystem
+            .exists(folder)
+            .pipe(Effect.orElseSucceed(() => false))
+          if (!exists) return yield* refuse(`${folder} is not a folder here.`)
+          const command =
+            args.command === undefined || args.command.trim() === ""
+              ? null
+              : args.command
+          return yield* core.open({
+            command,
+            folder,
+            label,
+            base: folder,
+            environment: args.environment ?? options.environment ?? process.env,
+            owner: null,
+            login: (args.shell ?? options.shell ?? "login") === "login",
+            tag: null,
+            note: null,
+            module: options.engine,
+          })
+        }).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              if (label !== undefined) openingLabels.delete(label)
+            }),
+          ),
+        )
       })
 
     const openAndView = (args: OpenArguments) =>

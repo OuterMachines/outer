@@ -88,6 +88,7 @@ export * from "#components/preview-viewport/preview-viewport"
 export * from "#components/transcript/transcript"
 export * from "#components/message/message"
 export * from "#components/reply-preview/reply-preview"
+export * from "#components/quote-chip/quote-chip"
 export * from "#components/date-separator/date-separator"
 export * from "#components/delegation-report/delegation-report"
 export * from "#components/task-bubble/task-bubble"
@@ -128,6 +129,7 @@ export * from "#components/setup-choice-row/setup-choice-row"
 export * from "#components/plugin-card/plugin-card"
 export * from "#components/folder-card/folder-card"
 export * from "#components/folder-table/folder-table"
+export * from "#components/folder-explorer/folder-explorer"
 export * from "#components/plugin-detail-page/plugin-detail-page"
 export * from "#components/marketplace-section/marketplace-section"
 export * from "#components/marketplace-page/marketplace-page"
@@ -294,6 +296,7 @@ export {
 export { RenameFolderDialog } from "#components/rename-folder-dialog/rename-folder-dialog"
 
 export * from "#components/document-preview/document-preview"
+export * from "#components/document-preview/browser-preview"
 export {
   DiffFileBody,
   DiffFileNote,
@@ -334,3 +337,12 @@ export {
   type FolderSyncState,
   type SyncedComputerFolder,
 } from "#components/folder-sync-dialog/folder-sync-dialog"
+export {
+  OuterUpdatesDialog,
+  OuterUpdatesFleetStrip,
+  OuterUpdatesProgressButton,
+  outerUpdatesAggregatePercent,
+  type OuterUpdateComputerItem,
+  type OuterUpdateComputerKind,
+  type OuterUpdateComputerStatus,
+} from "#components/outer-updates-dialog/outer-updates-dialog"

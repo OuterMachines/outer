@@ -511,6 +511,167 @@ const aJujutsuMergeLandsUnderTheWorkingCopy = Effect.gen(function* () {
   yield* completeScenario(scenario)
 })
 
+const removingACheckedOutFileReadsMissing = Effect.gen(function* () {
+  const scenario = yield* startScenario("checked-out-remove-reads-missing")
+  const repo = yield* personRepository(scenario, {
+    "a.txt": "alpha\n",
+    "sub/c.txt": "charlie\n",
+    "other/d.txt": "delta\n",
+  })
+  const agent = yield* mcpClient(scenario, repo, ["--branch", "rm-check"])
+  yield* scenario.checkpoint(
+    "sparse-checkout-and-remove",
+    Effect.gen(function* () {
+      const checkedOut = yield* agent.call("files", {
+        action: "checkout",
+        folders: ["sub"],
+      })
+      yield* expectThat(
+        !checkedOut.isError,
+        `checkout answered ${checkedOut.text}`,
+      )
+      const removed = yield* agent.call("files", {
+        action: "remove",
+        path: "a.txt",
+      })
+      yield* expectThat(!removed.isError, `remove answered ${removed.text}`)
+      const readRemoved = yield* agent.call("files", {
+        action: "read",
+        path: "a.txt",
+      })
+      yield* expectThat(
+        readRemoved.isError || !readRemoved.text.includes("alpha"),
+        `read after remove returned ${readRemoved.text}`,
+      )
+      const editRemoved = yield* agent.call("files", {
+        action: "edit",
+        path: "a.txt",
+        old: "alpha",
+        new: "resurrected",
+      })
+      yield* expectThat(
+        editRemoved.isError,
+        `edit after remove should fail, got ${editRemoved.text}`,
+      )
+      const readOtherFolder = yield* agent.call("files", {
+        action: "read",
+        path: "other",
+      })
+      yield* expectThat(
+        !readOtherFolder.isError && readOtherFolder.text.includes("d.txt"),
+        `un-checked-out folder read returned ${readOtherFolder.text}`,
+      )
+    }),
+  )
+  yield* completeScenario(scenario)
+})
+
+const concurrentEditsCheckoutAndOpenStayConsistent = Effect.gen(function* () {
+  const scenario = yield* startScenario("concurrent-holo-operations")
+  const repo = yield* personRepository(scenario, {
+    "a.txt": "SLOT1=init\nSLOT2=init\nSLOT3=init\n",
+  })
+  const agent = yield* mcpClient(scenario, repo, ["--branch", "race-edit"])
+  yield* scenario.checkpoint(
+    "parallel-disjoint-edits-keep-both",
+    Effect.gen(function* () {
+      const [first, second] = yield* Effect.all(
+        [
+          agent.call("files", {
+            action: "edit",
+            path: "a.txt",
+            old: "SLOT1=init",
+            new: "SLOT1=one",
+          }),
+          agent.call("files", {
+            action: "edit",
+            path: "a.txt",
+            old: "SLOT2=init",
+            new: "SLOT2=two",
+          }),
+        ],
+        { concurrency: "unbounded" },
+      )
+      yield* expectThat(
+        !first.isError && !second.isError,
+        `edits answered ${first.text} and ${second.text}`,
+      )
+      const shown = yield* agent.call("files", {
+        action: "read",
+        path: "a.txt",
+      })
+      yield* expectThat(
+        shown.text.includes("SLOT1=one") && shown.text.includes("SLOT2=two"),
+        `read after parallel edits returned ${shown.text}`,
+      )
+    }),
+  )
+  yield* scenario.checkpoint(
+    "parallel-checkout-and-write-reach-checkout-disk",
+    Effect.gen(function* () {
+      const writer = yield* mcpClient(scenario, repo, [
+        "--branch",
+        "race-checkout",
+      ])
+      const [checkedOut, written] = yield* Effect.all(
+        [
+          writer.call("files", { action: "checkout", folders: "all" }),
+          writer.call("files", {
+            action: "write",
+            path: "a.txt",
+            text: "written-during-checkout\n",
+          }),
+        ],
+        { concurrency: "unbounded" },
+      )
+      yield* expectThat(
+        !checkedOut.isError && !written.isError,
+        `checkout/write answered ${checkedOut.text} and ${written.text}`,
+      )
+      const dir = yield* checkoutOf(scenario, "race-checkout")
+      yield* expectThat(
+        read(`${dir}/a.txt`) === "written-during-checkout\n",
+        `checkout disk holds ${read(`${dir}/a.txt`)}`,
+      )
+      const shown = yield* writer.call("files", {
+        action: "read",
+        path: "a.txt",
+      })
+      yield* expectThat(
+        shown.text.includes("written-during-checkout"),
+        `read returned ${shown.text}`,
+      )
+    }),
+  )
+  yield* scenario.checkpoint(
+    "parallel-open-keeps-branch-names-unique",
+    Effect.gen(function* () {
+      const [openA, openB] = yield* Effect.all(
+        [
+          holo(scenario, ["checkout", "dup-name", "--from", "race-edit"]),
+          holo(scenario, ["checkout", "dup-name", "--from", "race-edit"]),
+        ],
+        { concurrency: "unbounded" },
+      )
+      yield* expectThat(
+        openA.code === 0 &&
+          openB.code === 0 &&
+          openA.stdout.trim() === openB.stdout.trim(),
+        `parallel checkout answered (${String(openA.code)}: ${openA.stdout}${openA.stderr}) and (${String(openB.code)}: ${openB.stdout}${openB.stderr})`,
+      )
+      const listed = yield* holo(scenario, ["ls"])
+      const matches = listed.stdout
+        .split("\n")
+        .filter((line) => line.includes("dup-name"))
+      yield* expectThat(
+        matches.length === 1,
+        `holo ls listed dup-name ${String(matches.length)} times:\n${listed.stdout}`,
+      )
+    }),
+  )
+  yield* completeScenario(scenario)
+})
+
 describe("developer-flow", () => {
   it.live("an-agent-merges-only-its-changes-and-keeps-the-persons-edit", () =>
     anAgentMergesOnlyItsChangesAndKeepsThePersonsEdit.pipe(
@@ -541,5 +702,13 @@ describe("developer-flow", () => {
   )
   it.live("a-jujutsu-merge-lands-under-the-working-copy", () =>
     aJujutsuMergeLandsUnderTheWorkingCopy.pipe(Effect.ensuring(stopHosts())),
+  )
+  it.live("removing-a-checked-out-file-reads-missing", () =>
+    removingACheckedOutFileReadsMissing.pipe(Effect.ensuring(stopHosts())),
+  )
+  it.live("concurrent-edits-checkout-and-open-stay-consistent", () =>
+    concurrentEditsCheckoutAndOpenStayConsistent.pipe(
+      Effect.ensuring(stopHosts()),
+    ),
   )
 })

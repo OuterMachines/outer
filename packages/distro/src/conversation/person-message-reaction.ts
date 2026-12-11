@@ -19,14 +19,14 @@ import { TurnIntake } from "#outer/task/ingress/turn-intake"
 
 type SaidItem = Extract<ConversationItem, { readonly kind: "turn" | "message" }>
 
-function saidInConversation(
-  rootId: string,
+function saidInThread(
+  taskId: string,
 ): (item: ConversationItem) => item is SaidItem {
   return (item): item is SaidItem =>
     item.kind === "turn" ||
     (item.kind === "message" &&
       item.value.destination.kind === "conversation" &&
-      item.value.destination.taskId === rootId)
+      item.value.destination.taskId === taskId)
 }
 
 function byPerson(personId: string) {
@@ -99,19 +99,19 @@ function wakeAuthor(input: {
 }
 
 export function reactToConversationMessage(input: {
-  readonly rootId: string
+  readonly taskId: string
   readonly personId: string
   readonly reaction: typeof ConversationReactionInputSchema.Type
 }) {
   return Effect.gen(function* () {
     const reader = { kind: "person" as const, personId: input.personId }
     const { items } = yield* (yield* ConversationReader).threadConversation({
-      taskId: input.rootId,
+      taskId: input.taskId,
       reader,
     })
     const messageId =
       journalEntryIdOf(input.reaction.messageId) ?? input.reaction.messageId
-    const said = items.filter(saidInConversation(input.rootId))
+    const said = items.filter(saidInThread(input.taskId))
     const target = said.find(
       (item) =>
         item.entry.entryId === messageId ||
@@ -127,8 +127,8 @@ export function reactToConversationMessage(input: {
     }: typeof ConversationReactionInputSchema.Type) => {
       const value = {
         ...reaction,
-        taskId: input.rootId,
-        destination: { kind: "conversation" as const, taskId: input.rootId },
+        taskId: input.taskId,
+        destination: { kind: "conversation" as const, taskId: input.taskId },
         messageId: target.entry.entryId,
       }
       return journal.commitMessageReacted({
@@ -177,6 +177,6 @@ export function reactToConversationMessage(input: {
         message: target,
         reaction: input.reaction,
       })
-    return Option.some(yield* taskTranscript({ taskId: input.rootId, reader }))
+    return Option.some(yield* taskTranscript({ taskId: input.taskId, reader }))
   })
 }

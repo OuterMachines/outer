@@ -94,6 +94,7 @@ function darwinRow(pid: number): ProcessRow | null {
   const view = new DataView(info.buffer)
   const name = cString(info.subarray(NAME_AT, NAME_AT + NAME_BYTES))
   const status = view.getUint32(STATUS_AT, true)
+  const rawTerminal = view.getInt32(TDEV_AT, true)
   return {
     pid,
     state:
@@ -104,7 +105,7 @@ function darwinRow(pid: number): ProcessRow | null {
           : "running",
     parent: view.getUint32(PPID_AT, true),
     group: view.getUint32(PGID_AT, true),
-    terminal: view.getUint32(TDEV_AT, true),
+    terminal: rawTerminal > 0 ? rawTerminal : 0,
     session: sessionOf(pid),
     foreground: view.getUint32(TPGID_AT, true),
     started: String(
@@ -165,7 +166,7 @@ function linuxRow(pid: number) {
             : "running",
       parent,
       group: Number(fields[2]),
-      terminal: Number(fields[3]),
+      terminal: Number(fields[4]),
       session: Number(fields[3]),
       foreground: Number(fields[5]),
       started: fields[19] ?? "",
@@ -302,10 +303,10 @@ export function sessionMembers(leader: number, leaderStarted: string | null) {
       return []
     if (own !== undefined) members.set(leader, own)
     const sameSession = (row: ProcessRow) =>
-      row.session === leader ||
+      (row.session > 0 && row.session === leader) ||
       (process.platform !== "linux" &&
         own !== undefined &&
-        own.terminal !== 0 &&
+        own.terminal > 0 &&
         row.terminal === own.terminal)
     let grew = true
     while (grew) {

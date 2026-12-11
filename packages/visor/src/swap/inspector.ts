@@ -240,6 +240,7 @@ export function makeSwapInspector(
         }
   const tunnels = new WeakMap<Duplex, SwapTarget>()
   const upstreamSockets = new Set<Duplex>()
+  const upstreamRequests = new Set<http.ClientRequest>()
 
   const refuse = (
     response: ServerResponse,
@@ -359,12 +360,20 @@ export function makeSwapInspector(
       released = true
       budget.close()
     }
-    const authorized = await options.authorize(
-      `https://${targetAuthority(target)}/`,
-      target,
-      "CONNECT",
-      false,
-    )
+    let authorized: UpstreamAuthorization
+    try {
+      authorized = await options.authorize(
+        `https://${targetAuthority(target)}/`,
+        target,
+        "CONNECT",
+        false,
+      )
+    } catch {
+      release()
+      if (!socket.destroyed)
+        refuseTunnel(502, "authorization_failed", "transport_failed")
+      return
+    }
     if (!authorized.ok) {
       release()
       refuseTunnel(403, authorized.reason, "destination_refused")
@@ -377,8 +386,15 @@ export function makeSwapInspector(
         readonly socket: DialedConnection
         readonly outcome: string | null
       }>((resolve) => {
+        let done = false
+        const finish = (outcome: string | null) => {
+          if (done) return
+          done = true
+          clearTimeout(timer)
+          resolve({ socket: candidate, outcome })
+        }
         const timer = setTimeout(
-          () => resolve({ socket: candidate, outcome: "connect_timeout" }),
+          () => finish("connect_timeout"),
           connectTimeout,
         )
         candidate.once("connect", () => {
@@ -386,18 +402,11 @@ export function makeSwapInspector(
           void authorized
             .acceptPeer(route.observedPeer(candidate.remoteAddress ?? null))
             .then(
-              (outcome) => resolve({ socket: candidate, outcome }),
-              () =>
-                resolve({
-                  socket: candidate,
-                  outcome: "peer_validation_failed",
-                }),
+              (outcome) => finish(outcome),
+              () => finish("peer_validation_failed"),
             )
         })
-        candidate.once("error", () => {
-          clearTimeout(timer)
-          resolve({ socket: candidate, outcome: "connect_failed" })
-        })
+        candidate.on("error", () => finish("connect_failed"))
       })
     }
     let dialed = await dial(authorized.routes[0]!)
@@ -502,161 +511,186 @@ export function makeSwapInspector(
           method,
           forward.credential !== undefined,
         )
-        .then((authorized) => {
-          if (!authorized.ok) {
-            request.resume()
-            refuse(response, 403, authorized.reason)
-            settle({
-              outcome: "destination_refused",
-              refusalReason: authorized.reason,
-            })
-            return
-          }
-          const transport = target.scheme === "https" ? https : http
-          let upstream: http.ClientRequest
-          const fail = (
-            status: number,
-            reason: string,
-            outcome: InspectionOutcome,
-          ) => {
-            upstream.destroy()
-            if (!response.headersSent && !response.destroyed)
-              refuse(response, status, reason)
-            else if (!response.destroyed) response.destroy()
-            settle({ outcome, refusalReason: reason })
-          }
-          const dial = (index: number) => {
-            const route = authorized.routes[index]!
-            let connected = false
-            let abandoned = false
-            const fallback = (
+        .then(
+          (authorized) => {
+            if (!authorized.ok) {
+              request.resume()
+              refuse(response, 403, authorized.reason)
+              settle({
+                outcome: "destination_refused",
+                refusalReason: authorized.reason,
+              })
+              return
+            }
+            const transport = target.scheme === "https" ? https : http
+            let upstream: http.ClientRequest
+            const fail = (
               status: number,
               reason: string,
               outcome: InspectionOutcome,
             ) => {
-              if (abandoned) return
-              if (
-                !connected &&
-                !settled &&
-                index + 1 < authorized.routes.length
-              ) {
-                abandoned = true
-                candidate.destroy()
-                dial(index + 1)
-                return
-              }
-              if (upstream === candidate) fail(status, reason, outcome)
+              upstream.destroy()
+              upstreamRequests.delete(upstream)
+              if (!response.headersSent && !response.destroyed)
+                refuse(response, status, reason)
+              else if (!response.destroyed) response.destroy()
+              settle({ outcome, refusalReason: reason })
             }
-            const routed = requestRoute(route, url, target)
-            const candidate = transport.request({
-              protocol: `${target.scheme}:`,
-              method,
-              headers: {
-                ...upstreamHeaders(request.headers),
-                host: url.host,
-                ...forward.credential?.headers,
-                ...routed.headers,
-              },
-              ...routed.options,
-            })
-            upstream = candidate
-            candidate.on("error", () =>
-              fallback(502, "upstream_transport_failed", "transport_failed"),
-            )
-            candidate.setTimeout(connectTimeout, () =>
-              fallback(504, "upstream_timeout", "transport_failed"),
-            )
-            candidate.once("socket", (socket) => {
-              socket.once("connect", () => {
-                connected = true
+            const dial = (index: number) => {
+              const route = authorized.routes[index]!
+              let connected = false
+              let abandoned = false
+              const fallback = (
+                status: number,
+                reason: string,
+                outcome: InspectionOutcome,
+              ) => {
+                if (abandoned) return
+                if (
+                  !connected &&
+                  !settled &&
+                  index + 1 < authorized.routes.length
+                ) {
+                  abandoned = true
+                  candidate.destroy()
+                  upstreamRequests.delete(candidate)
+                  dial(index + 1)
+                  return
+                }
+                if (upstream === candidate) fail(status, reason, outcome)
+              }
+              const routed = requestRoute(route, url, target)
+              const forwardedHeaders = upstreamHeaders(request.headers)
+              if (forward.credential !== undefined)
+                forwardedHeaders["accept-encoding"] = "identity"
+              const candidate = transport.request({
+                protocol: `${target.scheme}:`,
+                method,
+                headers: {
+                  ...forwardedHeaders,
+                  host: url.host,
+                  ...forward.credential?.headers,
+                  ...routed.headers,
+                },
+                ...routed.options,
               })
-              const validate = () =>
-                void authorized
-                  .acceptPeer(route.observedPeer(socket.remoteAddress ?? null))
-                  .then(
-                    (refusal) => {
-                      if (refusal !== null)
-                        return fail(403, refusal, "destination_refused")
-                      const body = forward.body
-                      if (body !== undefined) {
-                        if (!meter.sent(body))
-                          return fail(413, budget.exceeded, "limit_exceeded")
-                        candidate.end(body)
-                        return
-                      }
-                      request.on("data", (chunk: Buffer) => {
-                        if (!meter.sent(chunk))
-                          fail(413, budget.exceeded, "limit_exceeded")
-                      })
-                      request.pipe(candidate)
-                    },
-                    () =>
-                      fail(
-                        403,
-                        "peer_validation_failed",
-                        "destination_refused",
-                      ),
-                  )
-              if (target.scheme === "https")
-                socket.once("secureConnect", validate)
-              else socket.once("connect", validate)
-            })
-            candidate.once("response", (upstreamResponse) =>
-              relay(upstreamResponse),
-            )
-          }
-          const relay = (upstreamResponse: IncomingMessage) => {
-            const status = upstreamResponse.statusCode ?? 502
-            egressResponse({
-              upstream: upstreamResponse,
-              response,
-              status,
-              headers: Object.fromEntries(
-                Object.entries(upstreamResponse.headers).flatMap(
-                  ([name, value]) =>
-                    value === undefined ||
-                    HOP_BY_HOP_HEADERS.has(name.toLowerCase())
-                      ? []
-                      : [[name, value]],
-                ),
-              ),
-              meter,
-              ...(forward.credential === undefined
-                ? {}
-                : { credential: forward.credential }),
-              finish: (ending) => {
-                if (ending === "complete")
-                  return settle({
-                    outcome: "http_observed",
-                    httpStatus: status,
-                  })
-                if (ending === "limit")
-                  return fail(502, budget.exceeded, "limit_exceeded")
-                if (ending === "upstream_failed")
-                  return fail(
-                    502,
-                    "upstream_transport_failed",
-                    "transport_failed",
-                  )
-                if (!response.headersSent && !response.destroyed)
-                  refuse(
-                    response,
-                    502,
-                    "upstream_credential_reflection_refused",
-                  )
-                else if (!response.destroyed) response.destroy()
-                settle({
-                  outcome: "credential_refused",
-                  refusalReason: "upstream_credential_reflection_refused",
+              upstream = candidate
+              upstreamRequests.add(candidate)
+              candidate.once("close", () => upstreamRequests.delete(candidate))
+              candidate.on("error", () =>
+                fallback(502, "upstream_transport_failed", "transport_failed"),
+              )
+              candidate.setTimeout(connectTimeout, () =>
+                fallback(504, "upstream_timeout", "transport_failed"),
+              )
+              candidate.once("socket", (socket) => {
+                socket.once("connect", () => {
+                  connected = true
                 })
-              },
+                const validate = () =>
+                  void authorized
+                    .acceptPeer(
+                      route.observedPeer(socket.remoteAddress ?? null),
+                    )
+                    .then(
+                      (refusal) => {
+                        if (settled || abandoned) return
+                        if (refusal !== null)
+                          return fail(403, refusal, "destination_refused")
+                        const body = forward.body
+                        if (body !== undefined) {
+                          if (!meter.sent(body))
+                            return fail(413, budget.exceeded, "limit_exceeded")
+                          candidate.end(body)
+                          return
+                        }
+                        request.on("data", (chunk: Buffer) => {
+                          if (!meter.sent(chunk))
+                            fail(413, budget.exceeded, "limit_exceeded")
+                        })
+                        request.pipe(candidate)
+                      },
+                      () => {
+                        if (settled || abandoned) return
+                        fail(
+                          403,
+                          "peer_validation_failed",
+                          "destination_refused",
+                        )
+                      },
+                    )
+                if (target.scheme === "https")
+                  socket.once("secureConnect", validate)
+                else socket.once("connect", validate)
+              })
+              candidate.once("response", (upstreamResponse) =>
+                relay(upstreamResponse),
+              )
+            }
+            const relay = (upstreamResponse: IncomingMessage) => {
+              const status = upstreamResponse.statusCode ?? 502
+              egressResponse({
+                upstream: upstreamResponse,
+                response,
+                status,
+                headers: Object.fromEntries(
+                  Object.entries(upstreamResponse.headers).flatMap(
+                    ([name, value]) =>
+                      value === undefined ||
+                      HOP_BY_HOP_HEADERS.has(name.toLowerCase())
+                        ? []
+                        : [[name, value]],
+                  ),
+                ),
+                meter,
+                ...(forward.credential === undefined
+                  ? {}
+                  : { credential: forward.credential }),
+                finish: (ending) => {
+                  upstreamRequests.delete(upstream)
+                  if (ending === "complete")
+                    return settle({
+                      outcome: "http_observed",
+                      httpStatus: status,
+                    })
+                  if (ending === "limit")
+                    return fail(502, budget.exceeded, "limit_exceeded")
+                  if (ending === "upstream_failed")
+                    return fail(
+                      502,
+                      "upstream_transport_failed",
+                      "transport_failed",
+                    )
+                  if (!response.headersSent && !response.destroyed)
+                    refuse(
+                      response,
+                      502,
+                      "upstream_credential_reflection_refused",
+                    )
+                  else if (!response.destroyed) response.destroy()
+                  settle({
+                    outcome: "credential_refused",
+                    refusalReason: "upstream_credential_reflection_refused",
+                  })
+                },
+              })
+            }
+            dial(0)
+            response.once("close", () => {
+              if (!settled) fail(499, "cell_disconnected", "cancelled")
             })
-          }
-          dial(0)
-          response.once("close", () => {
-            if (!settled) fail(499, "cell_disconnected", "cancelled")
-          })
-        })
+          },
+          () => {
+            request.resume()
+            if (!response.headersSent && !response.destroyed)
+              refuse(response, 502, "authorization_failed")
+            else if (!response.destroyed) response.destroy()
+            settle({
+              outcome: "transport_failed",
+              refusalReason: "authorization_failed",
+            })
+          },
+        )
     })
 
   const forward = async (arrival: InspectedArrival) => {
@@ -951,12 +985,20 @@ export function makeSwapInspector(
       released = true
       budget.close()
     }
-    const authorized = await options.authorize(
-      url.toString(),
-      target,
-      method,
-      credential !== undefined,
-    )
+    let authorized: UpstreamAuthorization
+    try {
+      authorized = await options.authorize(
+        url.toString(),
+        target,
+        method,
+        credential !== undefined,
+      )
+    } catch {
+      release()
+      if (!socket.destroyed)
+        refuseUpgrade(502, "authorization_failed", "transport_failed")
+      return
+    }
     if (!authorized.ok) {
       release()
       return refuseUpgrade(403, authorized.reason, "destination_refused")
@@ -977,8 +1019,15 @@ export function makeSwapInspector(
               })
             : connection
         upstreamSockets.add(upstream)
+        let done = false
+        const finish = (outcome: string | null) => {
+          if (done) return
+          done = true
+          clearTimeout(timer)
+          resolve({ upstream, outcome })
+        }
         const timer = setTimeout(
-          () => resolve({ upstream, outcome: "connect_timeout" }),
+          () => finish("connect_timeout"),
           connectTimeout,
         )
         upstream.once(
@@ -988,15 +1037,14 @@ export function makeSwapInspector(
             void authorized
               .acceptPeer(route.observedPeer(connection.remoteAddress ?? null))
               .then(
-                (outcome) => resolve({ upstream, outcome }),
-                () => resolve({ upstream, outcome: "peer_validation_failed" }),
+                (outcome) => finish(outcome),
+                () => finish("peer_validation_failed"),
               )
           },
         )
-        upstream.once("error", () => {
-          clearTimeout(timer)
-          resolve({ upstream, outcome: "connect_failed" })
-        })
+        connection.on("error", () => finish("connect_failed"))
+        if (upstream !== connection)
+          upstream.on("error", () => finish("connect_failed"))
       })
     let dialed = await dial(authorized.routes[0]!)
     for (const route of authorized.routes.slice(1)) {
@@ -1027,24 +1075,37 @@ export function makeSwapInspector(
         )
       return
     }
+    const credentialHeaders = new Map(
+      Object.entries(credential?.headers ?? {}).map(
+        ([name, value]) => [name.toLowerCase(), { name, value }] as const,
+      ),
+    )
+    const emitted = new Set<string>()
     const forwarded = Object.entries(request.headers).flatMap(
       ([name, value]) => {
         const lower = name.toLowerCase()
         if (
           value === undefined ||
           lower === "host" ||
-          (credential !== undefined && lower === "sec-websocket-extensions") ||
+          (credential !== undefined &&
+            (lower === "sec-websocket-extensions" ||
+              lower === "accept-encoding")) ||
           (HOP_BY_HOP_HEADERS.has(lower) &&
             lower !== "connection" &&
             lower !== "upgrade")
         )
           return []
-        const own = credential?.headers[lower]
+        emitted.add(lower)
+        const own = credentialHeaders.get(lower)?.value
         return (
           own === undefined ? (Array.isArray(value) ? value : [value]) : [own]
         ).map((entry) => `${name}: ${entry}\r\n`)
       },
     )
+    for (const [lower, { name, value }] of credentialHeaders) {
+      if (lower === "host" || emitted.has(lower)) continue
+      forwarded.push(`${name}: ${value}\r\n`)
+    }
     const requestHead = Buffer.from(
       `${method} ${url.pathname}${url.search} HTTP/1.1\r\nhost: ${url.host}\r\n${forwarded.join("")}\r\n`,
       "utf8",
@@ -1114,6 +1175,8 @@ export function makeSwapInspector(
     guard,
     close: () => {
       inner.close()
+      for (const request of upstreamRequests) request.destroy()
+      upstreamRequests.clear()
       for (const socket of upstreamSockets) socket.destroy()
       upstreamSockets.clear()
     },

@@ -35,6 +35,7 @@ export class SpaceSubtreeDelegationApprovalSettlement extends Context.Service<
   {
     readonly settle: (input: {
       readonly interaction: RuntimeInteractionRecord
+      readonly requestTaskId?: string
     }) => Effect.Effect<
       SpaceSubtreeDelegationOutcome,
       SubtreeDelegationApprovalError

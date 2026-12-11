@@ -1,3 +1,4 @@
+import { compareReleaseVersions } from "@outer/gate/contracts/computer-pairing"
 import { managedSummaryDenial } from "@outer/gate/contracts/managed-policy"
 import { ManagedControl, useManagedPolicySummary } from "#managed-control"
 import type { ResourceState } from "@outer/constellation"
@@ -8,6 +9,8 @@ import {
   Icon,
   IconButton,
   OuterThemeRegion,
+  OuterUpdatesProgressButton,
+  ProgressBar,
   RowOrder,
   SectionSidebar,
   SettingsControlSkeleton,
@@ -70,6 +73,10 @@ import {
   AppSettingsCommandLineAction,
   OuterAppSettingsResource,
 } from "#internal/app-settings"
+import {
+  multiComputerUpdateButtonLabel,
+  useOuterUpdatesController,
+} from "#outer-updates"
 
 const COMPUTER_ICON = {
   laptop: "laptop",
@@ -157,12 +164,7 @@ const CommandLineRow = ({
   )
 }
 
-type PairingControl =
-  | "this-computer"
-  | "outer-updates"
-  | "computers"
-  | "host"
-  | "clients"
+type PairingControl = "this-computer" | "computers" | "host" | "clients"
 
 const computerDescription = (computer: ComputerRecord): string =>
   computer.label === undefined
@@ -263,11 +265,8 @@ const RemoveComputer = ({
   />
 )
 
-const needsUpdate = (computer: ComputerRecord) =>
-  computer.update?.status === "available" ||
-  computer.update?.status === "failed"
-
 const outerControl = (
+  computerName: string,
   update: ComputerOuterUpdate,
   busy: boolean,
   onUpdate: () => void,
@@ -290,8 +289,35 @@ const outerControl = (
       }
     case "checking":
       return { kind: "value", value: "Checking" }
-    case "running":
-      return { kind: "value", value: "Updating" }
+    case "running": {
+      const percent = update.downloadPercent
+      if (
+        update.phase === "downloading" &&
+        percent !== undefined &&
+        percent > 0 &&
+        percent < 100
+      ) {
+        return {
+          kind: "custom",
+          node: (
+            <ProgressBar
+              value={percent}
+              width={96}
+              label={`Downloading update on ${computerName}`}
+            />
+          ),
+        }
+      }
+      return {
+        kind: "custom",
+        node: (
+          <StatusBadge
+            signal="running"
+            label={update.phase === "downloaded" ? "Restarting" : "Updating"}
+          />
+        ),
+      }
+    }
     case "current":
       return { kind: "value", value: "Up to date" }
     case "unknown":
@@ -401,8 +427,12 @@ const ComputersGroup = ({
   leadLabel,
   checkNote,
   failure,
+  updatesInProgress,
+  updatesAggregatePercent,
+  updatesButtonLabel,
+  updatesDueCount,
   onUpdate,
-  onUpdateAll,
+  onOpenUpdates,
   onCheckAll,
   onResync,
   onRemove,
@@ -413,8 +443,12 @@ const ComputersGroup = ({
   readonly highlighted: boolean
   readonly checkNote: string | undefined
   readonly failure: string | undefined
+  readonly updatesInProgress: number
+  readonly updatesAggregatePercent: number
+  readonly updatesButtonLabel: string
+  readonly updatesDueCount: number
   readonly onUpdate: (computerId: string) => void
-  readonly onUpdateAll: () => void
+  readonly onOpenUpdates: () => void
   readonly onCheckAll: () => void
   readonly onResync: (computerId: string) => void
   readonly onRemove: (computer: ComputerRecord) => void
@@ -427,7 +461,7 @@ const ComputersGroup = ({
     heldForUpdate ||
     apart > 0 ||
     computers.some((computer) => computer.update !== undefined)
-  const due = computers.filter(needsUpdate).length
+  const due = updatesDueCount
   const checking = computers.some(
     (computer) => computer.update?.status === "checking",
   )
@@ -435,18 +469,20 @@ const ComputersGroup = ({
     checkNote ??
     (heldForUpdate
       ? "Update Outer on this computer to read changes it has saved from your lead."
-      : checking
-        ? "Checking your computers for a newer Outer."
-        : due === 0 && apart === 0
-          ? "Every computer that reports its Outer is up to date."
-          : [
-              due === 0
-                ? undefined
-                : `${due} ${due === 1 ? "computer" : "computers"} can update to a newer Outer.`,
-              apart === 0 ? undefined : computersApartSentence(apart),
-            ]
-              .filter((part) => part !== undefined)
-              .join(" "))
+      : updatesInProgress > 0
+        ? `Updating ${updatesInProgress} ${updatesInProgress === 1 ? "computer" : "computers"} to a newer Outer.`
+        : checking
+          ? "Checking your computers for a newer Outer."
+          : due === 0 && apart === 0
+            ? "Every computer that reports its Outer is up to date."
+            : [
+                due === 0
+                  ? undefined
+                  : `${due} ${due === 1 ? "computer" : "computers"} can update to a newer Outer.`,
+                apart === 0 ? undefined : computersApartSentence(apart),
+              ]
+                .filter((part) => part !== undefined)
+                .join(" "))
   return (
     <SettingsGroup label="Computers" variant="page" alert={failure}>
       {reporting ? (
@@ -463,22 +499,30 @@ const ComputersGroup = ({
               icon="refresh"
               label={checking ? "Checking for updates" : "Check for updates"}
               size="compact"
-              disabled={busy || checking}
+              disabled={busy || checking || updatesInProgress > 0}
               onPress={onCheckAll}
             />
           }
           control={{
             kind: "custom",
-            node: (
-              <Button
-                size="settings"
-                variant="native"
-                disabled={busy || due === 0}
-                onPress={onUpdateAll}
-              >
-                Update all
-              </Button>
-            ),
+            node:
+              updatesInProgress > 0 ? (
+                <OuterUpdatesProgressButton
+                  percent={updatesAggregatePercent}
+                  indeterminate={updatesAggregatePercent <= 8}
+                  label="View update progress"
+                  onPress={onOpenUpdates}
+                />
+              ) : (
+                <Button
+                  size="settings"
+                  variant={due > 0 ? "solid" : "native"}
+                  disabled={busy || due === 0}
+                  onPress={onOpenUpdates}
+                >
+                  {due > 0 ? updatesButtonLabel : "Update all"}
+                </Button>
+              ),
           }}
         />
       ) : null}
@@ -540,8 +584,11 @@ const ComputersGroup = ({
                               kind: "value",
                               value: STATUS_LABEL[computer.status],
                             }
-                          : outerControl(computer.update, busy, () =>
-                              onUpdate(computer.id),
+                          : outerControl(
+                              computer.name,
+                              computer.update,
+                              busy,
+                              () => onUpdate(computer.id),
                             )
           }
         />
@@ -777,6 +824,7 @@ const ConfigureComputers = ({
   const updateComputer = useAction(ComputerUpdateAction)
   const updateScheduling = useAction(ComputersSchedulingUpdateAction)
   const pairing = useAction(ComputersPairingAction)
+  const outerUpdates = useOuterUpdatesController()
   const [seenOutcome, setSeenOutcome] = useState<unknown>(pairing.state.latest)
   const computer = shownComputer(record, selectedComputer)
   const scheduling = record.scheduling
@@ -918,22 +966,44 @@ const ConfigureComputers = ({
         </SettingsGroup>
       )}
       <ComputersGroup
-        computers={record.computers}
-        busy={busy}
+        computers={record.computers.map((entry) => {
+          if (
+            entry.removable ||
+            outerUpdates.updates?.status !== "up-to-date" ||
+            entry.update === undefined
+          )
+            return entry
+          if (
+            compareReleaseVersions(
+              entry.update.version,
+              outerUpdates.updates.currentVersion,
+            ) > 0
+          )
+            return entry
+          return {
+            ...entry,
+            update: {
+              version: outerUpdates.updates.currentVersion,
+              currentVersion: outerUpdates.updates.currentVersion,
+              status: "current" as const,
+              detail: `Runs Outer ${outerUpdates.updates.currentVersion}, the newest.`,
+            },
+          }
+        })}
+        busy={busy || outerUpdates.busy}
         leadLabel={leadLabelOf(record.lead, record.computers)}
         highlighted={field === "outer-updates"}
-        checkNote={failureIn("outer-updates")}
+        checkNote={outerUpdates.error}
         failure={failureIn("computers")}
-        onCheckAll={() => run("outer-updates", { _tag: "check-outer-all" })}
-        onUpdate={(computerId) =>
-          run("outer-updates", { _tag: "update-outer", computerId })
-        }
-        onUpdateAll={() =>
-          run("outer-updates", {
-            _tag: "update-outer-all",
-            includeThisComputer: true,
-          })
-        }
+        updatesInProgress={outerUpdates.summary.inProgressItems.length}
+        updatesAggregatePercent={outerUpdates.summary.aggregatePercent}
+        updatesButtonLabel={multiComputerUpdateButtonLabel(
+          outerUpdates.summary,
+        )}
+        updatesDueCount={outerUpdates.summary.dueItems.length}
+        onCheckAll={outerUpdates.checkAll}
+        onUpdate={(computerId) => outerUpdates.updateComputer(computerId)}
+        onOpenUpdates={outerUpdates.openModal}
         onResync={(computerId) =>
           run("computers", { _tag: "resync", computerId })
         }
@@ -1029,6 +1099,7 @@ const ConfigureComputers = ({
           />
         </SettingsGroup>
       )}
+      {outerUpdates.dialog}
     </SettingsPage>
   )
 }

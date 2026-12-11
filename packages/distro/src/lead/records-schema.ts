@@ -75,6 +75,20 @@ export const outerRecords = sqliteTable(
       table.recordSchemaVersion,
       table.recordRef,
     ),
+    index("outer_records_record_position_idx").on(
+      table.scopeKind,
+      table.scopeIdentityId,
+      table.recordFamily,
+      table.recordSchemaVersion,
+      table.recordRef,
+      table.position,
+    ),
+    index("outer_records_scope_family_version_idx").on(
+      table.scopeKind,
+      table.scopeIdentityId,
+      table.recordFamily,
+      table.recordSchemaVersion,
+    ),
     index("outer_records_command_idx").on(
       table.commandId,
       table.scopeKind,
@@ -101,6 +115,30 @@ export const outerRecords = sqliteTable(
       table.recordFamily,
       table.recordRef,
     ),
+    index("outer_records_family_subject_position_idx").on(
+      table.scopeKind,
+      table.scopeIdentityId,
+      table.recordFamily,
+      table.recordRef,
+      table.position,
+    ),
+    index("outer_records_destination_task_idx")
+      .on(
+        table.scopeKind,
+        table.scopeIdentityId,
+        table.recordFamily,
+        recordJsonValue(
+          sql.identifier(table.recordJson.name),
+          recordEntryValuePath("$.destination.taskId"),
+        ),
+        table.position,
+      )
+      .where(
+        sql`${recordJsonValue(
+          sql.identifier(table.recordJson.name),
+          recordEntryValuePath("$.destination.taskId"),
+        )} IS NOT NULL`,
+      ),
     index("outer_records_claim_idx")
       .on(
         table.scopeKind,

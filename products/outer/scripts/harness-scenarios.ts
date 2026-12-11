@@ -216,6 +216,10 @@ const ConfigureStepsSchema = Schema.Struct({
     }),
   ),
 })
+const UnitStepBindingSchema = Schema.Struct({
+  id: Schema.String,
+  capture: Schema.optional(Schema.Array(Schema.Struct({ as: Schema.String }))),
+})
 const UnitBindingsSchema = Schema.Struct({
   requires: Schema.optional(Schema.Array(Schema.String)),
   steps: Schema.Array(
@@ -224,6 +228,7 @@ const UnitBindingsSchema = Schema.Struct({
       capture: Schema.optional(
         Schema.Array(Schema.Struct({ as: Schema.String })),
       ),
+      parallel: Schema.optional(Schema.Array(UnitStepBindingSchema)),
     }),
   ),
 })
@@ -404,6 +409,10 @@ function unitBindings(record: typeof JsonRecordSchema.Type) {
       : decoded.value.steps.flatMap((step) => [
           step.id,
           ...(step.capture ?? []).map((capture) => capture.as),
+          ...(step.parallel ?? []).flatMap((subStep) => [
+            subStep.id,
+            ...(subStep.capture ?? []).map((capture) => capture.as),
+          ]),
         ]),
   )
   const needed = new Set([

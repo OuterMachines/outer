@@ -22,6 +22,11 @@
       "types": "./dist/account-folders.d.ts",
       "default": "./dist/account-folders.js"
     },
+    "#folder-explorer": {
+      "development": "./src/folder-explorer.tsx",
+      "types": "./dist/folder-explorer.d.ts",
+      "default": "./dist/folder-explorer.js"
+    },
     "#application-root": {
       "development": "./src/application-root.tsx",
       "types": "./dist/application-root.d.ts",
@@ -101,6 +106,11 @@
       "development": "./src/app-settings.tsx",
       "types": "./dist/app-settings.d.ts",
       "default": "./dist/app-settings.js"
+    },
+    "#outer-updates": {
+      "development": "./src/outer-updates.tsx",
+      "types": "./dist/outer-updates.d.ts",
+      "default": "./dist/outer-updates.js"
     },
     "#computers": {
       "development": "./src/computers.tsx",
@@ -367,6 +377,11 @@
       "development": "./src/document-preview-host.tsx",
       "types": "./dist/document-preview-host.d.ts",
       "default": "./dist/document-preview-host.js"
+    },
+    "#browser-preview-host": {
+      "development": "./src/browser-preview-host.tsx",
+      "types": "./dist/browser-preview-host.d.ts",
+      "default": "./dist/browser-preview-host.js"
     },
     "#artifact-viewer-host": {
       "development": "./src/artifact-viewer-host.tsx",

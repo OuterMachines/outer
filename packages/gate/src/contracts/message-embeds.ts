@@ -5,6 +5,14 @@ export interface MessageEmbedFile {
   readonly mediaType?: string
 }
 
+export interface MessageEmbedLink {
+  readonly id?: string
+  readonly kind?: "web" | "port"
+  readonly url?: string
+  readonly port?: number | { readonly port: number }
+  readonly title?: string | null
+}
+
 export type MessageEmbedScheme = "attachment" | "artifact"
 
 export interface MessageEmbedItem<File extends MessageEmbedFile> {
@@ -14,29 +22,46 @@ export interface MessageEmbedItem<File extends MessageEmbedFile> {
   readonly file: File
 }
 
-export type MessageSegment<File extends MessageEmbedFile> =
+export interface MessageLinkEmbedItem<Link extends MessageEmbedLink> {
+  readonly href: string
+  readonly caption: string
+  readonly link: Link
+}
+
+export type MessageSegment<
+  File extends MessageEmbedFile,
+  Link extends MessageEmbedLink = MessageEmbedLink,
+> =
   | { readonly kind: "text"; readonly text: string }
   | { readonly kind: "embed"; readonly item: MessageEmbedItem<File> }
+  | { readonly kind: "link"; readonly item: MessageLinkEmbedItem<Link> }
   | {
       readonly kind: "compare"
       readonly title?: string
       readonly items: ReadonlyArray<MessageEmbedItem<File>>
     }
 
-export interface ParsedMessageEmbeds<File extends MessageEmbedFile> {
-  readonly segments: ReadonlyArray<MessageSegment<File>>
+export interface ParsedMessageEmbeds<
+  File extends MessageEmbedFile,
+  Link extends MessageEmbedLink = MessageEmbedLink,
+> {
+  readonly segments: ReadonlyArray<MessageSegment<File, Link>>
   readonly matchedFiles: ReadonlyArray<File>
   readonly unmatchedFiles: ReadonlyArray<File>
+  readonly matchedLinks: ReadonlyArray<Link>
+  readonly unmatchedLinks: ReadonlyArray<Link>
   readonly hasEmbeds: boolean
 }
 
 const EMBED_SCHEME_RE = /^(attachment|artifact):(.*)$/iu
+const LINK_SCHEME_RE = /^link:(.*)$/iu
 const CODE_FENCE_RE = /^[ ]{0,3}(`{3,}|~{3,})/u
 const COMPARE_OPEN_RE = /^[ ]{0,3}(:{3,})compare(?:\[([^\]]*)\])?[ \t]*$/iu
 const DIRECTIVE_CLOSE_RE = /^[ ]{0,3}(:{3,})[ \t]*$/u
 const STANDALONE_EMBED_RE =
-  /^[ \t]*!\[([^\]\n]*)\]\(([^)\s]+)(?:\s+"[^"\n]*")?\)[ \t]*$/u
-const INLINE_EMBED_RE = /!\[([^\]\n]*)\]\(([^)\s]+)(?:\s+"[^"\n]*")?\)/gu
+  /^[ \t]*!\[([^\]\n]*)\]\((?:<([^>\n]+)>|([^)\s]+))(?:\s+"[^"\n]*")?\)[ \t]*$/u
+const INLINE_EMBED_RE =
+  /!\[([^\]\n]*)\]\((?:<([^>\n]+)>|([^)\s]+))(?:\s+"[^"\n]*")?\)/gu
 
 const decodeHrefTarget = (raw: string): string => {
   try {
@@ -100,6 +125,81 @@ export function resolveMessageEmbedFile<File extends MessageEmbedFile>(
   return found === undefined ? undefined : { scheme, file: found }
 }
 
+const normalizeUrlKey = (value: string): string | undefined => {
+  if (!URL.canParse(value)) return undefined
+  const parsed = new URL(value)
+  const pathname =
+    parsed.pathname.length > 1 && parsed.pathname.endsWith("/")
+      ? parsed.pathname.slice(0, -1)
+      : parsed.pathname
+  return `${parsed.protocol.toLowerCase()}//${parsed.host.toLowerCase()}${pathname}${parsed.search}${parsed.hash}`
+}
+
+const portNumberOf = (link: MessageEmbedLink): number | undefined =>
+  typeof link.port === "number" ? link.port : link.port?.port
+
+/**
+ * Resolves a `link:<ref>` Markdown href against a message's links by id, URL,
+ * served port number, title, or 1-based index.
+ */
+export function resolveMessageEmbedLink<Link extends MessageEmbedLink>(
+  links: ReadonlyArray<Link>,
+  href: string,
+): Link | undefined {
+  if (links.length === 0) return undefined
+  const match = LINK_SCHEME_RE.exec(href.trim())
+  if (match === null) return undefined
+  const rawKey = (match[1] ?? "").trim()
+  if (rawKey.length === 0) return undefined
+  const decodedKey = decodeHrefTarget(rawKey).trim()
+  const lower = decodedKey.toLowerCase()
+  const rawNormalizedUrl = normalizeUrlKey(rawKey)
+  const decodedNormalizedUrl = normalizeUrlKey(decodedKey)
+
+  const byId = links.find(
+    (link) =>
+      link.id !== undefined &&
+      (link.id === rawKey ||
+        link.id === decodedKey ||
+        link.id.toLowerCase() === lower),
+  )
+  if (byId !== undefined) return byId
+
+  const byUrl = links.find((link) => {
+    if (link.url === undefined) return false
+    if (link.url === rawKey || link.url === decodedKey) return true
+    const normalized = normalizeUrlKey(link.url)
+    return (
+      normalized !== undefined &&
+      (normalized === rawNormalizedUrl || normalized === decodedNormalizedUrl)
+    )
+  })
+  if (byUrl !== undefined) return byUrl
+
+  const portMatch = /^(?:port:)?(\d+)$/iu.exec(decodedKey)
+  if (portMatch !== null) {
+    const num = Number.parseInt(portMatch[1] ?? "", 10)
+    const byPort = links.find((link) => portNumberOf(link) === num)
+    if (byPort !== undefined) return byPort
+  }
+
+  const byTitle = links.find(
+    (link) =>
+      typeof link.title === "string" &&
+      link.title.trim().toLowerCase() === lower,
+  )
+  if (byTitle !== undefined) return byTitle
+
+  if (/^\d+$/u.test(decodedKey)) {
+    const oneBased = Number.parseInt(decodedKey, 10)
+    if (oneBased >= 1 && oneBased <= links.length) {
+      return links[oneBased - 1]
+    }
+  }
+
+  return undefined
+}
+
 const normalizeTextBlock = (lines: ReadonlyArray<string>): string =>
   lines
     .join("\n")
@@ -108,27 +208,36 @@ const normalizeTextBlock = (lines: ReadonlyArray<string>): string =>
 
 /**
  * Parses Outer's inline Markdown embed syntax (`![caption](attachment:...)`,
- * `![label](artifact:...)`, and `:::compare[Title] ... :::`) against a
- * message's attached files, producing ordered narrative segments plus matched
- * and unmatched file sets for both in-app Unified Cards and external channels.
+ * `![label](artifact:...)`, `![caption](link:...)`, and
+ * `:::compare[Title] ... :::`) against a message's attached files and links,
+ * producing ordered narrative segments plus matched and unmatched sets for both
+ * in-app Unified Cards and external channels.
  */
-export function parseMessageEmbeds<File extends MessageEmbedFile>(
+export function parseMessageEmbeds<
+  File extends MessageEmbedFile,
+  Link extends MessageEmbedLink = MessageEmbedLink,
+>(
   text: string,
   files: ReadonlyArray<File>,
-): ParsedMessageEmbeds<File> {
-  if (files.length === 0 || text.trim().length === 0) {
+  links: ReadonlyArray<Link> = [],
+): ParsedMessageEmbeds<File, Link> {
+  if ((files.length === 0 && links.length === 0) || text.trim().length === 0) {
     return {
       segments: text.trim().length === 0 ? [] : [{ kind: "text", text }],
       matchedFiles: [],
       unmatchedFiles: [...files],
+      matchedLinks: [],
+      unmatchedLinks: [...links],
       hasEmbeds: false,
     }
   }
 
   const lines = text.replace(/\r\n/gu, "\n").split("\n")
-  const segments: Array<MessageSegment<File>> = []
+  const segments: Array<MessageSegment<File, Link>> = []
   const matchedSet = new Set<File>()
   const matchedFiles: Array<File> = []
+  const matchedLinkSet = new Set<Link>()
+  const matchedLinks: Array<Link> = []
   let textLines: Array<string> = []
   let activeFenceChar: "`" | "~" | undefined
   let activeFenceLen = 0
@@ -137,6 +246,12 @@ export function parseMessageEmbeds<File extends MessageEmbedFile>(
     if (matchedSet.has(file)) return
     matchedSet.add(file)
     matchedFiles.push(file)
+  }
+
+  const markMatchedLink = (link: Link) => {
+    if (matchedLinkSet.has(link)) return
+    matchedLinkSet.add(link)
+    matchedLinks.push(link)
   }
 
   const flushText = () => {
@@ -198,7 +313,7 @@ export function parseMessageEmbeds<File extends MessageEmbedFile>(
         const body = lines.slice(i + 1, closeIndex).join("\n")
         const items: Array<MessageEmbedItem<File>> = []
         for (const match of body.matchAll(INLINE_EMBED_RE)) {
-          const href = (match[2] ?? "").trim()
+          const href = (match[2] ?? match[3] ?? "").trim()
           const resolved = resolveMessageEmbedFile(files, href)
           if (resolved === undefined) continue
           markMatched(resolved.file)
@@ -220,7 +335,7 @@ export function parseMessageEmbeds<File extends MessageEmbedFile>(
 
     const single = STANDALONE_EMBED_RE.exec(line)
     if (single !== null) {
-      const href = (single[2] ?? "").trim()
+      const href = (single[2] ?? single[3] ?? "").trim()
       const resolved = resolveMessageEmbedFile(files, href)
       if (resolved !== undefined) {
         flushText()
@@ -236,6 +351,20 @@ export function parseMessageEmbeds<File extends MessageEmbedFile>(
         })
         continue
       }
+      const resolvedLink = resolveMessageEmbedLink(links, href)
+      if (resolvedLink !== undefined) {
+        flushText()
+        markMatchedLink(resolvedLink)
+        segments.push({
+          kind: "link",
+          item: {
+            href,
+            caption: (single[1] ?? "").trim(),
+            link: resolvedLink,
+          },
+        })
+        continue
+      }
     }
 
     textLines.push(line)
@@ -244,10 +373,13 @@ export function parseMessageEmbeds<File extends MessageEmbedFile>(
   flushText()
 
   const unmatchedFiles = files.filter((file) => !matchedSet.has(file))
+  const unmatchedLinks = links.filter((link) => !matchedLinkSet.has(link))
   return {
     segments,
     matchedFiles,
     unmatchedFiles,
-    hasEmbeds: matchedFiles.length > 0,
+    matchedLinks,
+    unmatchedLinks,
+    hasEmbeds: matchedFiles.length > 0 || matchedLinks.length > 0,
   }
 }

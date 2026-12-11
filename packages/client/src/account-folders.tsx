@@ -28,6 +28,11 @@ import {
 import { SpaceExecutionSettingsResource } from "#internal/space-thread"
 
 import { installedDesktopShellBridge } from "#internal/desktop-shell-bridge"
+import { ArtifactViewerHost } from "#artifact-viewer-host"
+import { DocumentPreviewHost } from "#document-preview-host"
+import { OuterFolderContentsExplorer } from "#folder-explorer"
+import { formatModifiedDate } from "#internal/folder-explorer-store"
+import type { SpaceThreadAttachment } from "#internal/space-thread-contract"
 import {
   AccountFoldersResource,
   ChooseCreationFolderAction,
@@ -239,6 +244,13 @@ export function OuterAccountFolders(props: {
           )
         }
   const [attaching, setAttaching] = useState<string>()
+  const [exploringFolderId, setExploringFolderId] = useState<string>()
+  const [explorerQuery, setExplorerQuery] = useState("")
+  const [previewingFile, setPreviewingFile] = useState<{
+    readonly attachment: SpaceThreadAttachment
+    readonly meta?: string
+    readonly origin?: HTMLElement
+  }>()
   const [syncing, setSyncing] = useState<string>()
   const [confirming, setConfirming] = useState<string>()
   const [renaming, setRenaming] = useState<{
@@ -324,6 +336,10 @@ export function OuterAccountFolders(props: {
     syncing === undefined
       ? undefined
       : folders.find((folder) => folder.folderId === syncing)
+  const exploringFolder =
+    exploringFolderId === undefined
+      ? undefined
+      : folders.find((folder) => folder.folderId === exploringFolderId)
   const kinds = kindsOf(folders)
   const shownKind = kinds.includes(props.kind) ? props.kind : ALL_FOLDER_KINDS
   const needle = query.trim().toLowerCase()
@@ -367,6 +383,52 @@ export function OuterAccountFolders(props: {
       {props.listOpen ? (
         list === undefined && !failed ? (
           <LogoLoader label="Loading folders" cover />
+        ) : exploringFolder !== undefined ? (
+          <MarketplacePage
+            title={exploringFolder.displayName}
+            search={{
+              label: `Search in ${exploringFolder.displayName}`,
+              value: explorerQuery,
+              onValueChange: setExplorerQuery,
+            }}
+            action={
+              <Button
+                variant="native"
+                disabled={pending}
+                onPress={() => openAttach(exploringFolder.folderId)}
+              >
+                Edit Spaces
+              </Button>
+            }
+          >
+            <OuterFolderContentsExplorer
+              key={exploringFolder.folderId}
+              variant="full"
+              rootLabel="Folders"
+              externalQuery={explorerQuery}
+              folder={{
+                id: exploringFolder.folderId,
+                name: exploringFolder.displayName,
+                kind: exploringFolder.kind,
+                writable:
+                  exploringFolder.kind === "Managed folder" &&
+                  exploringFolder.owned &&
+                  exploringFolder.preparation === undefined,
+              }}
+              onBackToRoot={() => {
+                setExplorerQuery("")
+                setExploringFolderId(undefined)
+              }}
+              onOpenFolderSettings={() => setSyncing(exploringFolder.folderId)}
+              onOpenFile={(file, element) =>
+                setPreviewingFile({
+                  attachment: file.attachment,
+                  meta: formatModifiedDate(file.modifiedAt),
+                  origin: element,
+                })
+              }
+            />
+          </MarketplacePage>
         ) : (
           <MarketplacePage
             title={shownKind === ALL_FOLDER_KINDS ? "Folders" : shownKind}
@@ -418,12 +480,25 @@ export function OuterAccountFolders(props: {
               rows={shown.map((folder) => ({
                 id: folder.folderId,
                 name: folder.displayName,
-                icon: "folder",
+                icon:
+                  folder.kind === "Managed folder" ? "folder-filled" : "branch",
                 kind: folder.kind,
                 spaces: spaceSummary(folder, spaces),
                 note: folderRowNote(folder, folders),
-                onOpen: () => openAttach(folder.folderId),
+                onOpen: () => {
+                  setExplorerQuery("")
+                  setExploringFolderId(folder.folderId)
+                },
                 menu: [
+                  {
+                    id: "open",
+                    label: "Open folder",
+                    icon: "folder",
+                    onPress: () => {
+                      setExplorerQuery("")
+                      setExploringFolderId(folder.folderId)
+                    },
+                  },
                   {
                     id: "attach",
                     label: "Edit Spaces",
@@ -533,6 +608,7 @@ export function OuterAccountFolders(props: {
           spaces={(list?.spaces ?? []).map((space) => ({
             id: space.id,
             label: space.displayName,
+            avatar: space.spaceAvatar || undefined,
           }))}
           initialFolderId={attaching}
           includeSpaceId={attachSpace?.id}
@@ -548,6 +624,23 @@ export function OuterAccountFolders(props: {
           }}
           onSubmit={(draft) => attach.execute(draft)}
         />
+      ) : null}
+      {props.listOpen && previewingFile !== undefined ? (
+        previewingFile.attachment.fileKind === "artifact" ? (
+          <ArtifactViewerHost
+            attachment={previewingFile.attachment}
+            meta={previewingFile.meta}
+            origin={previewingFile.origin}
+            onClose={() => setPreviewingFile(undefined)}
+          />
+        ) : (
+          <DocumentPreviewHost
+            attachment={previewingFile.attachment}
+            meta={previewingFile.meta}
+            origin={previewingFile.origin}
+            onClose={() => setPreviewingFile(undefined)}
+          />
+        )
       ) : null}
     </>
   )

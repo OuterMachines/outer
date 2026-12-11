@@ -236,12 +236,21 @@ export default function WordDocumentPreview({
           scrollRef={scroll}
           onError={onError}
           overlay={(index) => (
-            <WordTextLayer
-              engine={opened.engine}
-              index={index}
-              page={opened.pages[index]}
-              follow={follow}
-            />
+            <>
+              <WordTextLayer
+                engine={opened.engine}
+                index={index}
+                page={opened.pages[index]}
+                follow={follow}
+              />
+              {opened.pages.length > 1 ? (
+                <div {...stylex.props(s.pageBadgeGroup)}>
+                  <span {...stylex.props(s.pageBadge)}>
+                    {`${String(index + 1)} / ${String(opened.pages.length)}`}
+                  </span>
+                </div>
+              ) : null}
+            </>
           )}
         />
       )}

@@ -100,6 +100,9 @@ export const styles = stylex.create({
     color: t.foregroundSubtle,
   },
   action: {
+    display: "flex",
+    alignItems: "center",
+    gap: 6,
     flexShrink: 0,
   },
 })

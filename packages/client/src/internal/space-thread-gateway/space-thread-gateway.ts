@@ -589,7 +589,9 @@ const openingWindow: SpaceThreadWindow = {
   tasks: tasksWindowOf(undefined),
 }
 const windowKey = (window: SpaceThreadWindow) => JSON.stringify(window)
-const previewCacheLimit = 64
+const previewCacheLimit = 256
+const THREAD_REPLICA_ITEMS_MOST = 600
+const validatedSpaceThreadResults = new WeakSet<object>()
 const documentImageByteLimit = 10 * 1024 * 1024
 const documentAssetShown = (path: string, contents: ReadonlyArray<string>) => {
   const name = path.split("/").at(-1) ?? path
@@ -1621,6 +1623,12 @@ function projectSpaceThreadActivity(input: {
     input.viewer,
     input.lookup,
   )
+  const taskReadById = new Map(
+    input.tasks.map((candidate) => [
+      candidate.read.task.content.taskId,
+      candidate.read,
+    ]),
+  )
   return input.tasks.flatMap(({ read, status, settledAt, spaceName }) => {
     const { task } = read
     const thread = input.threads.get(task.content.taskId)
@@ -1644,12 +1652,7 @@ function projectSpaceThreadActivity(input: {
     const watchedRead =
       status === "watching"
         ? (task.waitingOn ?? [])
-            .map(
-              (taskId) =>
-                input.tasks.find(
-                  (candidate) => candidate.read.task.content.taskId === taskId,
-                )?.read,
-            )
+            .map((taskId) => taskReadById.get(taskId))
             .find((candidate) => candidate !== undefined)
         : undefined
     const watching =
@@ -1675,28 +1678,32 @@ function projectSpaceThreadActivity(input: {
       latestOutput?.summary ??
       latestTurn?.submission.summary ??
       spaceThreadTaskStatusLabel(status, watching)
+    const isChat = chatTask(task)
     const root: Types.Mutable<SpaceThreadRoot> = {
       id: task.content.taskId,
       ...taskNaming({ task }),
       detail: spaceName === undefined ? detail : `${spaceName} · ${detail}`,
       summary: latestOutput?.body,
-      activity: task.content.outputs
-        .filter(
-          (output) =>
-            !chatTask(task) &&
-            (output.attemptId === undefined ||
-              thread?.answeredByMessage.has(output.attemptId) !== true),
-        )
-        .sort((left, right) => left.recordedAt.localeCompare(right.recordedAt))
-        .map((output) => ({
-          id: output.outputId,
-          title: output.summary,
-          recordedAt: output.recordedAt,
-          status:
-            output.status === "failed"
-              ? ("failed" as const)
-              : ("finished" as const),
-        })),
+      activity: isChat
+        ? []
+        : task.content.outputs
+            .filter(
+              (output) =>
+                output.attemptId === undefined ||
+                thread?.answeredByMessage.has(output.attemptId) !== true,
+            )
+            .sort((left, right) =>
+              left.recordedAt.localeCompare(right.recordedAt),
+            )
+            .map((output) => ({
+              id: output.outputId,
+              title: output.summary,
+              recordedAt: output.recordedAt,
+              status:
+                output.status === "failed"
+                  ? ("failed" as const)
+                  : ("finished" as const),
+            })),
       turns: [
         ...[
           ...(thread !== undefined &&
@@ -1806,13 +1813,20 @@ function projectSpaceThreadActivity(input: {
         const projected: Types.Mutable<
           NonNullable<SpaceThreadRoot["messages"]>[number]
         > = { id: message.id, body: message.body, sentAt: message.sentAt }
-        if (attachments.length > 0) projected.attachments = attachments
+        const reacted = threadTargetReactions(
+          message.id,
+          attachments,
+          thread.reactions,
+        )
+        if (reacted.attachments.length > 0)
+          projected.attachments = reacted.attachments
         const links = messageLinks(message.id, message.links, input.previews)
         if (links.length > 0) projected.links = links
         if (spaceLinks.length > 0) projected.spaceLinks = spaceLinks
-        const reactions = thread.reactions.get(message.id)
-        if (reactions !== undefined && reactions.length > 0)
-          projected.reactions = reactions
+        if (reacted.reactions !== undefined)
+          projected.reactions = reacted.reactions
+        if (reacted.imageReactions !== undefined)
+          projected.imageReactions = reacted.imageReactions
         return projected
       })
     const threadState = input.threadStates.get(task.content.taskId)
@@ -1919,10 +1933,16 @@ const threadTurn = (input: {
     body,
     sentAt: input.sentAt,
     fromPerson: input.fromPerson,
+    ...turnReply(input.submission.parts),
   }
   if (!input.fromPerson && input.writer !== undefined)
     turn.writer = input.writer
-  if (attachments.length > 0) turn.attachments = attachments
+  const reacted = threadTargetReactions(
+    input.turnId,
+    attachments,
+    input.reactions,
+  )
+  if (reacted.attachments.length > 0) turn.attachments = reacted.attachments
   const clientMessageId = input.submission.metadata?.clientMessageId
   if (typeof clientMessageId === "string" && clientMessageId.length > 0)
     turn.clientMessageId = clientMessageId
@@ -1934,13 +1954,42 @@ const threadTurn = (input: {
   const delivery = input.deliveries?.get(input.turnId)
   if (delivery?.state === "sending") turn.pending = true
   if (delivery?.state === "not_sent") turn.notSent = { reason: delivery.reason }
-  const reactions = input.reactions?.get(input.turnId)
-  if (reactions !== undefined && reactions.length > 0)
-    turn.reactions = reactions
+  if (reacted.reactions !== undefined) turn.reactions = reacted.reactions
+  if (reacted.imageReactions !== undefined)
+    turn.imageReactions = reacted.imageReactions
   return [turn]
 }
 
-const threadReactions = (transcript: TaskTranscript) => {
+const heldReactions = (
+  reactions: ReadonlyArray<SpaceThreadReaction> | undefined,
+) => (reactions === undefined || reactions.length === 0 ? undefined : reactions)
+
+const threadTargetReactions = (
+  messageId: string,
+  attachments: ReadonlyArray<SpaceThreadAttachment>,
+  reactions: SpaceTaskThread["reactions"] | undefined,
+) => ({
+  reactions: heldReactions(reactions?.get(spaceThreadTargetKey(messageId))),
+  imageReactions: heldReactions(
+    reactions?.get(spaceThreadTargetKey(messageId, { kind: "images" })),
+  ),
+  attachments: attachments.map((attachment) => {
+    const held = heldReactions(
+      reactions?.get(
+        spaceThreadTargetKey(messageId, {
+          kind: "attachment",
+          attachmentId: attachment.id,
+        }),
+      ),
+    )
+    return held === undefined ? attachment : { ...attachment, reactions: held }
+  }),
+})
+
+const threadReactions = (
+  transcript: TaskTranscript,
+  viewer: OwnerPrincipalRef | undefined,
+) => {
   const targets = new Map<string, string>()
   for (const item of transcript.items) {
     if (item.kind === "turn") {
@@ -1965,8 +2014,9 @@ const threadReactions = (transcript: TaskTranscript) => {
         !transcript.tasks.includes(item.destination.taskId))
     )
       continue
-    const target = targets.get(item.messageId)
-    if (target === undefined) continue
+    const reacted = targets.get(item.messageId)
+    if (reacted === undefined) continue
+    const target = spaceThreadTargetKey(reacted, item.target)
     const byEmoji = actorsByTarget.get(target) ?? new Map<string, Set<string>>()
     const actors = byEmoji.get(item.emoji) ?? new Set<string>()
     const actor =
@@ -1982,14 +2032,27 @@ const threadReactions = (transcript: TaskTranscript) => {
     [...actorsByTarget].map(([target, byEmoji]) => [
       target,
       [...byEmoji].flatMap(([emoji, actors]) =>
-        actors.size === 0 ? [] : [{ emoji, count: actors.size, self: false }],
+        actors.size === 0
+          ? []
+          : [
+              {
+                emoji,
+                count: actors.size,
+                self:
+                  viewer?.kind === "context_identity" &&
+                  actors.has(`person:${viewer.contextIdentityId}`),
+              },
+            ],
       ),
     ]),
   )
 }
 
-const threadOf = (transcript: TaskTranscript): SpaceTaskThread => ({
-  reactions: threadReactions(transcript),
+const threadOf = (
+  transcript: TaskTranscript,
+  viewer: OwnerPrincipalRef | undefined,
+): SpaceTaskThread => ({
+  reactions: threadReactions(transcript, viewer),
   messages: transcript.items.flatMap((item) =>
     item.kind === "message" &&
     (item.destination.kind === "channel" ||
@@ -2394,12 +2457,15 @@ const fileAttachment = (input: {
     readonly sha256: string
     readonly entryId?: string
   }
+  readonly sourceTaskId?: string
 }): SpaceThreadAttachment => {
   const attachment: Types.Mutable<SpaceThreadAttachment> = {
     id: input.id,
     name: input.fileName,
     description: sentFileDescription(input),
   }
+  if (input.sourceTaskId !== undefined)
+    attachment.sourceTaskId = input.sourceTaskId
   const kind = previewKind(input.mediaType)
   if (
     input.stored !== undefined &&
@@ -2450,6 +2516,7 @@ const messageAttachments = (
   messageId: string,
   attached: ReadonlyArray<StoredMessageFile>,
   previews: ReadonlyMap<string, string> | undefined,
+  sourceTasks?: ReadonlyMap<string, string>,
 ): Array<SpaceThreadAttachment> =>
   attached.map((file) =>
     fileAttachment({
@@ -2464,6 +2531,7 @@ const messageAttachments = (
             entryId: messageId.slice("journal:".length),
           }
         : { taskId, sha256: file.sha256 },
+      sourceTaskId: sourceTasks?.get(file.sha256),
       src:
         previewKind(file.mediaType) === undefined
           ? undefined
@@ -2717,6 +2785,23 @@ const conversationMessageItems = (transcript: TaskTranscript) =>
       : [],
   )
 
+const forwardedFileTaskIds = (
+  files: ReadonlyArray<
+    | { readonly task: string; readonly file: string }
+    | { readonly path: string }
+    | { readonly value: string }
+  >,
+): ReadonlyMap<string, string> | undefined => {
+  let map: Map<string, string> | undefined
+  for (const entry of files) {
+    if ("task" in entry) {
+      map ??= new Map()
+      map.set(entry.file, entry.task)
+    }
+  }
+  return map
+}
+
 const conversationMessages = (
   transcript: TaskTranscript,
   spaceSpeaker: SpaceThreadParticipant,
@@ -2735,6 +2820,7 @@ const conversationMessages = (
         item.entryRef.evidenceId,
         item.attached,
         previews,
+        forwardedFileTaskIds(item.files),
       ),
     }
     if (item.request !== null) message.requestTaskId = item.request
@@ -3190,12 +3276,16 @@ const mergedTranscript = (
     )
   }
   const { earlier: _tail, ...since } = delta.transcript
+  const mergedItems = [
+    ...[...held].map(([key, item]) => incoming.get(key) ?? item),
+    ...[...incoming].flatMap(([key, item]) => (held.has(key) ? [] : [item])),
+  ]
   return {
     ...since,
-    items: [
-      ...[...held].map(([key, item]) => incoming.get(key) ?? item),
-      ...[...incoming].flatMap(([key, item]) => (held.has(key) ? [] : [item])),
-    ],
+    items:
+      mergedItems.length > THREAD_REPLICA_ITEMS_MOST
+        ? mergedItems.slice(-THREAD_REPLICA_ITEMS_MOST)
+        : mergedItems,
     threads:
       delta.threads === undefined
         ? base.threads
@@ -3476,13 +3566,25 @@ export const makeSpaceThreadGatewayCommand = (input: {
     {
       readonly replies: number
       readonly forwarded: number
+      readonly transcript: TaskTranscript
       readonly thread: SpaceTaskThread
       readonly nested: TaskTranscript["threads"]
     }
   >()
   const routineThreadReads = new Map<
     string,
-    { readonly updatedAt: string; readonly thread: SpaceTaskThread }
+    {
+      readonly updatedAt: string
+      readonly transcript: TaskTranscript
+      readonly thread: SpaceTaskThread
+    }
+  >()
+  const startedRunsCache = new Map<
+    string,
+    {
+      readonly key: string
+      readonly blocks: (typeof SpaceThreadStartedRunsSchema.Type)["blocks"]
+    }
   >()
   const mediaPreviews = new Map<string, string>()
   const documentImages = new Map<string, string>()
@@ -4060,13 +4162,15 @@ export const makeSpaceThreadGatewayCommand = (input: {
   ) =>
     Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis
-      const wanted = files.filter(
-        (file, index) =>
-          files.findIndex((other) => other.sha256 === file.sha256) === index &&
-          (playedFromGateway(file.mediaType) && input.gatewayUrl !== undefined
-            ? (playbackRenewAt.get(file.sha256) ?? 0) <= now
-            : !mediaPreviews.has(file.sha256)),
-      )
+      const seenSha = new Set<string>()
+      const wanted = files.filter((file) => {
+        if (seenSha.has(file.sha256)) return false
+        seenSha.add(file.sha256)
+        return playedFromGateway(file.mediaType) &&
+          input.gatewayUrl !== undefined
+          ? (playbackRenewAt.get(file.sha256) ?? 0) <= now
+          : !mediaPreviews.has(file.sha256)
+      })
       yield* Effect.forEach(
         wanted,
         (file) =>
@@ -5088,7 +5192,23 @@ export const makeSpaceThreadGatewayCommand = (input: {
             ? 1
             : 0
       const pageRows = windowPage ?? rows.slice(start, end)
-      const pageTaskIds = new Set(pageRows.map((row) => row.taskRef.taskId))
+      // Conversation root rows carry the Space's own person turns; they stay
+      // anchored in `snapshot.rows` even when newer child tasks push them out
+      // of `window.page`, so keep them in the projected set while preserving
+      // `pageRows[0]` for row pagination.
+      const pageRowIds = new Set(pageRows.map((row) => row.rowId))
+      const projectedRows = [
+        ...pageRows,
+        ...rows.filter(
+          (row) =>
+            row.scopeRow &&
+            row.taskRef.taskId === row.rootRef.taskId &&
+            !pageRowIds.has(row.rowId),
+        ),
+      ]
+      const pageTaskIds = new Set(
+        projectedRows.map((row) => row.taskRef.taskId),
+      )
       const scopeChildren =
         command.kind === "read" && windowed === undefined
           ? snapshot.rows
@@ -5282,7 +5402,9 @@ export const makeSpaceThreadGatewayCommand = (input: {
           )
         })
       const pageReads = reads.filter((read) =>
-        pageRows.some((row) => row.taskRef.taskId === read.task.content.taskId),
+        projectedRows.some(
+          (row) => row.taskRef.taskId === read.task.content.taskId,
+        ),
       )
       const receiptsOf = (read: TaskRead) => {
         const taskId = read.task.content.taskId
@@ -5345,7 +5467,7 @@ export const makeSpaceThreadGatewayCommand = (input: {
                     ...read.task.content,
                     turns: conversationPersonTurns(conversation),
                   }
-            const rows = pageRows.filter(
+            const rows = projectedRows.filter(
               (row) => row.taskRef.taskId === content.taskId,
             )
             const previews = rows.some((row) => row.scopeRow)
@@ -5442,7 +5564,9 @@ export const makeSpaceThreadGatewayCommand = (input: {
         const taskId = read.task.content.taskId
         const failure = latestFailedTurn(read)
         return failure !== undefined &&
-          pageRows.some((row) => row.taskRef.taskId === taskId && row.scopeRow)
+          projectedRows.some(
+            (row) => row.taskRef.taskId === taskId && row.scopeRow,
+          )
           ? [
               {
                 taskId,
@@ -5588,23 +5712,41 @@ export const makeSpaceThreadGatewayCommand = (input: {
       )
       const startedBlocks =
         startedFolded && conversationRootRef !== undefined
-          ? yield* request(
-              "/gateway/v1/internal/space-thread/started-runs",
-              SpaceThreadStartedRunsSchema,
-              {
-                scope,
-                since: horizon ?? null,
-                boundaries: withoutAskedCopies(shownMessages, asks)
-                  .filter(
-                    (message) => !spaceThreadMessageOnlyStartsTasks(message),
-                  )
-                  .map((message) => ({
-                    ...spaceThreadMessageOrder(message),
-                    fromSpace: message.sender.id === spaceSpeaker.id,
-                    starts: spaceThreadStartedTasks(message).length > 0,
-                  })),
-              },
-            ).pipe(Effect.map(({ blocks }) => blocks))
+          ? yield* Effect.gen(function* () {
+              const boundaries = withoutAskedCopies(shownMessages, asks)
+                .filter(
+                  (message) => !spaceThreadMessageOnlyStartsTasks(message),
+                )
+                .map((message) => ({
+                  ...spaceThreadMessageOrder(message),
+                  fromSpace: message.sender.id === spaceSpeaker.id,
+                  starts: spaceThreadStartedTasks(message).length > 0,
+                }))
+              const cacheKey = JSON.stringify([
+                space.id,
+                horizon ?? null,
+                windowed?.started ?? 0,
+                boundaries,
+              ])
+              const cached = startedRunsCache.get(space.id)
+              if (cached?.key === cacheKey) return cached.blocks
+              const blocks = yield* request(
+                "/gateway/v1/internal/space-thread/started-runs",
+                SpaceThreadStartedRunsSchema,
+                {
+                  scope,
+                  since: horizon ?? null,
+                  boundaries,
+                },
+              ).pipe(Effect.map(({ blocks: nextBlocks }) => nextBlocks))
+              remember(
+                startedRunsCache,
+                space.id,
+                { key: cacheKey, blocks },
+                16,
+              )
+              return blocks
+            })
           : []
       const messages = [
         ...shownMessages,
@@ -5790,10 +5932,12 @@ export const makeSpaceThreadGatewayCommand = (input: {
         return optionalRead(readTranscript(thread.taskId, true)).pipe(
           Effect.map(
             Option.map((transcript) => {
+              if (remembered?.transcript === transcript) return remembered
               const listed = {
                 replies: thread.replies,
                 forwarded: thread.forwarded.length,
-                thread: threadOf(transcript),
+                transcript,
+                thread: threadOf(transcript, snapshot.viewer),
                 nested: transcript.threads,
               }
               remember(threadLists, thread.taskId, listed)
@@ -5912,8 +6056,14 @@ export const makeSpaceThreadGatewayCommand = (input: {
           return optionalRead(readTranscript(taskId, true)).pipe(
             Effect.map(
               Option.map((transcript) => {
-                const thread = threadOf(transcript)
-                remember(routineThreadReads, taskId, { updatedAt, thread })
+                if (remembered?.transcript === transcript)
+                  return [taskId, remembered.thread] as const
+                const thread = threadOf(transcript, snapshot.viewer)
+                remember(routineThreadReads, taskId, {
+                  updatedAt,
+                  transcript,
+                  thread,
+                })
                 return [taskId, thread] as const
               }),
             ),
@@ -5938,6 +6088,7 @@ export const makeSpaceThreadGatewayCommand = (input: {
                 ? sidebarTaskOfRead(read, spaceNameElsewhere(read))
                 : sidebarTaskOfRead(read),
         })
+      const seenSidebarIds = new Set<string>()
       const sidebarTasks = (
         windowed !== undefined
           ? indexedLater
@@ -5950,13 +6101,12 @@ export const makeSpaceThreadGatewayCommand = (input: {
                 .flatMap(Option.toArray)
                 .flatMap((read) => sidebarTaskOfRead(read)),
             ]
-      ).filter(
-        (entry, index, all) =>
-          all.findIndex(
-            (other) =>
-              other.read.task.content.taskId === entry.read.task.content.taskId,
-          ) === index,
-      )
+      ).filter((entry) => {
+        const id = entry.read.task.content.taskId
+        if (seenSidebarIds.has(id)) return false
+        seenSidebarIds.add(id)
+        return true
+      })
       const sidebarIds = new Set(
         sidebarTasks.map(({ read }) => read.task.content.taskId),
       )
@@ -6131,11 +6281,11 @@ export const makeSpaceThreadGatewayCommand = (input: {
         for (const below of new Set([
           ...(parent === undefined ? [] : [parent]),
           ...(delegatedParents.get(child.id) ?? []),
-        ]))
-          childrenByParent.set(below, [
-            ...(childrenByParent.get(below) ?? []),
-            child,
-          ])
+        ])) {
+          const list = childrenByParent.get(below)
+          if (list === undefined) childrenByParent.set(below, [child])
+          else list.push(child)
+        }
       }
       const taskTrees = projectSpaceThreadActivity({
         tasks: sidebarTasks,
@@ -6546,33 +6696,46 @@ export const makeSpaceThreadGatewayCommand = (input: {
           ? undefined
           : command.target
       const key = spaceThreadTargetKey(command.messageId, target)
-      const current = yield* readVoice({
-        kind: "read",
-        space: command.space,
-        live,
-      })
-      if (current.kind !== "transcript") return yield* Effect.fail(unavailable)
-      const message = current.transcript.messages.find(
-        (item) => item.id === command.messageId,
-      )
       const taskId =
-        message?.taskId ??
-        messageTasks.get(command.messageId) ??
-        (command.messageId.includes(":turn:")
-          ? command.messageId.slice(0, command.messageId.lastIndexOf(":turn:"))
-          : undefined)
+        command.task ??
+        (yield* readVoice({
+          kind: "read",
+          space: command.space,
+          live,
+        }).pipe(
+          Effect.flatMap((current) =>
+            current.kind === "transcript"
+              ? Effect.succeed(
+                  current.transcript.messages.find(
+                    (item) => item.id === command.messageId,
+                  )?.taskId ??
+                    messageTasks.get(command.messageId) ??
+                    (command.messageId.includes(":turn:")
+                      ? command.messageId.slice(
+                          0,
+                          command.messageId.lastIndexOf(":turn:"),
+                        )
+                      : undefined),
+                )
+              : Effect.fail(unavailable),
+          ),
+        ))
       if (taskId === undefined) return yield* Effect.fail(unavailable)
-      const task = yield* readTask(taskId)
-      const rootId = task.task.rootRef?.taskId ?? taskId
-      const path = `/gateway/v1/internal/tasks/${encodeURIComponent(rootId)}`
+      const threadId =
+        command.task ?? (yield* readTask(taskId)).task.rootRef?.taskId ?? taskId
+      const path = `/gateway/v1/internal/tasks/${encodeURIComponent(threadId)}`
       const { tree } = yield* resolve(command.space)
       const viewer = tree.rootRef.treeOwner
+      const reactionsOf = (transcript: TaskTranscript) =>
+        command.task === undefined
+          ? conversationReactions([transcript], viewer)
+          : threadReactions(transcript, viewer)
       const before = yield* request(
         `${path}/transcript?limit=${TASK_TRANSCRIPT_PAGE_MOST}`,
         TaskTranscriptSchema,
       )
       const selected =
-        conversationReactions([before], viewer)
+        reactionsOf(before)
           .get(key)
           ?.some(
             (reaction) => reaction.emoji === command.emoji && reaction.self,
@@ -6586,7 +6749,7 @@ export const makeSpaceThreadGatewayCommand = (input: {
       })
       return {
         kind: "reacted" as const,
-        reactions: conversationReactions([after], viewer).get(key) ?? [],
+        reactions: reactionsOf(after).get(key) ?? [],
       }
     })
   const spaceApps = (
@@ -7040,7 +7203,9 @@ export const makeSpaceThreadGatewayCommand = (input: {
           ],
           { concurrency: 3 },
         )
-        const thread = Option.map(transcript, threadOf)
+        const thread = Option.map(transcript, (held) =>
+          threadOf(held, tree.rootRef.treeOwner),
+        )
         if (Option.isSome(thread))
           yield* readFilePreviews(messageMediaFiles(thread.value.messages))
         const now = yield* Clock.currentTimeMillis
@@ -7119,6 +7284,11 @@ export const makeSpaceThreadGatewayCommand = (input: {
   ): Effect.Effect<SpaceThreadResult> =>
     run(command).pipe(
       Effect.flatMap(Schema.decodeUnknownEffect(SpaceThreadResultSchema)),
+      Effect.tap((validated) =>
+        Effect.sync(() => {
+          validatedSpaceThreadResults.add(validated)
+        }),
+      ),
       Effect.catch((error) =>
         Effect.succeed({
           kind: "failed" as const,
@@ -7151,7 +7321,7 @@ const STARTING_CALL: typeof SpaceThreadCallSchema.Type = {
 
 type SpaceThreadObserverSignal =
   | SpaceThreadLiveSignal
-  | { readonly kind: "local" }
+  | { readonly kind: "local"; readonly fromSend?: true }
 
 const SPACE_ACTIVITY_SETTLE = Duration.seconds(1)
 
@@ -7317,7 +7487,13 @@ export const makeSpaceThreadLayer = (
   const wantedMention = new Map<string, string>()
   const command = (input: SpaceThreadCommand) =>
     Effect.tryPromise(() => invoke(input)).pipe(
-      Effect.flatMap(Schema.decodeUnknownEffect(SpaceThreadResultSchema)),
+      Effect.flatMap((raw) =>
+        typeof raw === "object" &&
+        raw !== null &&
+        validatedSpaceThreadResults.has(raw)
+          ? Effect.succeed(raw)
+          : Schema.decodeUnknownEffect(SpaceThreadResultSchema)(raw),
+      ),
       Effect.mapError(() => unavailable),
       Effect.flatMap((result) =>
         result.kind === "failed"
@@ -7397,10 +7573,13 @@ export const makeSpaceThreadLayer = (
         )
           ? { models: "all" as const }
           : {}
-      const refreshLocally = (space: string) =>
+      const refreshLocally = (space: string, fromSend?: true) =>
         Effect.sync(() => {
           for (const signals of observers.get(space) ?? [])
-            Queue.offerUnsafe(signals, { kind: "local" })
+            Queue.offerUnsafe(
+              signals,
+              fromSend ? { kind: "local", fromSend } : { kind: "local" },
+            )
         })
       const observeSpace = (
         space: OuterName,
@@ -7433,7 +7612,14 @@ export const makeSpaceThreadLayer = (
         transcript: { ...result.transcript, call: callOf(space) },
       })
       const sequence = yield* Ref.make(0)
-      const sendsInOrder = yield* Semaphore.make(1)
+      const sendsInOrderByTarget = new Map<string, Semaphore.Semaphore>()
+      const sendPermitOf = (target: string) => {
+        const held = sendsInOrderByTarget.get(target)
+        if (held !== undefined) return held
+        const created = Semaphore.makeUnsafe(1)
+        sendsInOrderByTarget.set(target, created)
+        return created
+      }
       const requestId = Effect.gen(function* () {
         const sentAt = yield* Clock.currentTimeMillis
         const count = yield* Ref.updateAndGet(sequence, (value) => value + 1)
@@ -7825,11 +8011,12 @@ export const makeSpaceThreadLayer = (
                       Effect.timeoutOption(rereadEvery.value),
                     )
                   : Option.some(yield* Queue.takeAll(signals))
-                const signalledAt = yield* Clock.currentTimeMillis
+                let signalledAt = yield* Clock.currentTimeMillis
                 if (Option.isSome(batch)) {
                   if (!offersChanged(batch.value)) return
                   yield* Effect.sleep(SPACE_ACTIVITY_SETTLE)
-                  offersChanged(yield* Queue.clear(signals))
+                  if (offersChanged(yield* Queue.clear(signals)))
+                    signalledAt = yield* Clock.currentTimeMillis
                 }
                 if (link === "down") return
                 yield* readCurrent(signalledAt).pipe(
@@ -8439,7 +8626,10 @@ export const makeSpaceThreadLayer = (
                     !entryTasks.has(signal.entryTaskId)
                   )
                     continue
-                  if (signal.kind === "local") local = true
+                  if (signal.kind === "local") {
+                    if (signal.fromSend === true && following) continue
+                    local = true
+                  }
                   if (signal.kind === "typing") {
                     const key = replyTypingKey(signal)
                     if (signal.active) composing.set(key, signal)
@@ -8593,14 +8783,19 @@ export const makeSpaceThreadLayer = (
                   if (replyTo !== undefined) sent.reply = replyTo
                   if (task !== undefined) sent.task = task
                   if (reopen !== undefined) sent.reopen = reopen
-                  return command(sent).pipe(Semaphore.withPermit(sendsInOrder))
+                  return command(sent).pipe(
+                    Semaphore.withPermit(
+                      sendPermitOf(`${space}:${task ?? ""}`),
+                    ),
+                  )
                 }),
                 Effect.flatMap((result) =>
                   result.kind === "sent"
                     ? Effect.void
                     : Effect.fail(unavailable),
                 ),
-                Effect.ensuring(refreshLocally(space)),
+                Effect.tap(() => refreshLocally(space, true)),
+                Effect.tapError(() => refreshLocally(space)),
                 Effect.forkDetach({ startImmediately: true }),
                 Effect.flatMap(Fiber.join),
               ),
@@ -8671,28 +8866,35 @@ export const projectConversationLinks = (input: {
   readonly attemptOwners?: ReadonlyMap<string, string>
 }): ReadonlyArray<SpaceThreadMessage> => {
   const forwards = conversationForwards(input.transcripts)
+  const threadsByMessage = new Map<
+    string,
+    Array<{
+      readonly taskId: string
+      readonly replies: number
+      readonly link: SpaceThreadCitation | undefined
+    }>
+  >()
+  for (const transcript of input.transcripts) {
+    for (const thread of transcript.threads) {
+      if (thread.anchor === null) continue
+      const anchorId = turnMessageId(thread.anchor.taskId, thread.anchor.turnId)
+      const entry = {
+        taskId: thread.taskId,
+        replies: thread.replies,
+        link: input.links.get(thread.taskId),
+      }
+      const list = threadsByMessage.get(anchorId)
+      if (list === undefined) threadsByMessage.set(anchorId, [entry])
+      else list.push(entry)
+    }
+  }
+  const emptyOwners = new Map<string, string>()
+  const attemptOwners = input.attemptOwners ?? emptyOwners
   return input.messages.map((message) => ({
     ...message,
-    citations: bodyCitations(
-      message.body,
-      input.links,
-      input.attemptOwners ?? new Map(),
-    ),
+    citations: bodyCitations(message.body, input.links, attemptOwners),
     spaceLinks: input.spaceLinks(message.body),
-    taskThreads: input.transcripts.flatMap((transcript) =>
-      transcript.threads
-        .filter(
-          (thread) =>
-            thread.anchor !== null &&
-            turnMessageId(thread.anchor.taskId, thread.anchor.turnId) ===
-              message.id,
-        )
-        .map((thread) => ({
-          taskId: thread.taskId,
-          replies: thread.replies,
-          link: input.links.get(thread.taskId),
-        })),
-    ),
+    taskThreads: threadsByMessage.get(message.id) ?? [],
     forwardedTo: (forwards.get(message.id) ?? []).flatMap((taskId) => {
       const link = input.links.get(taskId)
       return link ? [link] : []

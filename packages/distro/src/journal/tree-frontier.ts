@@ -56,7 +56,7 @@ type KeptTreeFrontier = {
 const TREE_FRONTIERS_KEPT = 256
 const TREE_FRONTIER_BYTES = 32 * 1024 * 1024
 const TREE_FRONTIER_HEAD_BYTES = 192
-const TREE_FRONTIER_GAP = 65_536
+const TREE_FRONTIER_GAP = 1_000_000
 
 const keptFrontiers = new WeakMap<
   SqliteGatewayDatabaseService["db"],
@@ -261,7 +261,7 @@ const build = (input: TreeFrontierRead) =>
 const appendedSince = (input: TreeFrontierRead, through: number, top: number) =>
   input.database.db
     .all(
-      sql`select record_id as recordId, rowid as position, record_ref as subject, record_schema_version as version, root_id as rootId, stream from ${outerRecords} not indexed where rowid > ${through} and rowid <= ${top} and ${recordsOf(input, sql`${outerRecords}`)} and record_schema_version in ${inList(input.versions)} order by rowid`,
+      sql`select record_id as recordId, rowid as position, record_ref as subject, record_schema_version as version, root_id as rootId, stream from ${outerRecords} indexed by outer_records_scope_family_version_idx where ${recordsOf(input, sql`${outerRecords}`)} and record_schema_version in ${inList(input.versions)} and rowid > ${through} and rowid <= ${top} order by rowid`,
     )
     .pipe(
       Effect.flatMap(decodeAppended),

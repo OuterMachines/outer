@@ -94,44 +94,50 @@ export const openBranch = (
     readonly start: StartAsked
   },
 ): Io<Branch> =>
-  Effect.gen(function* () {
-    const name = yield* checkBranchName(input.name)
-    if ((yield* core.store.branchNamed(repository.id, name)) !== undefined)
-      return yield* refused(
-        "exists",
-        `${repository.path} already has a branch named ${name}.`,
-      )
-    const base = yield* startVersion(core, repository, input.start)
-    const start: Start =
-      input.start.kind === "branch"
-        ? {
-            kind: "branch",
-            branch: (yield* branchByName(core, repository, input.start.branch))
-              .id,
-            saved: input.start.saved,
-          }
-        : input.start
-    const id = core.newId("b")
-    const branch: Branch = {
-      id,
-      repository: repository.id,
-      groupId: input.group ?? id,
-      name,
-      base: base.id,
-      start,
-      checkout: null,
-      state: "open",
-      createdAt: now(),
-    }
-    yield* core.store.putBranch(branch)
-    yield* core.store.log({
-      repository: repository.id,
-      branch: id,
-      operation: "open",
-      detail: { name, start },
-    })
-    return branch
-  })
+  core.locked(
+    repository.id,
+    Effect.gen(function* () {
+      const name = yield* checkBranchName(input.name)
+      if ((yield* core.store.branchNamed(repository.id, name)) !== undefined)
+        return yield* refused(
+          "exists",
+          `${repository.path} already has a branch named ${name}.`,
+        )
+      const base = yield* startVersion(core, repository, input.start)
+      const start: Start =
+        input.start.kind === "branch"
+          ? {
+              kind: "branch",
+              branch: (yield* branchByName(
+                core,
+                repository,
+                input.start.branch,
+              )).id,
+              saved: input.start.saved,
+            }
+          : input.start
+      const id = core.newId("b")
+      const branch: Branch = {
+        id,
+        repository: repository.id,
+        groupId: input.group ?? id,
+        name,
+        base: base.id,
+        start,
+        checkout: null,
+        state: "open",
+        createdAt: now(),
+      }
+      yield* core.store.putBranch(branch)
+      yield* core.store.log({
+        repository: repository.id,
+        branch: id,
+        operation: "open",
+        detail: { name, start },
+      })
+      return branch
+    }),
+  )
 
 export type FileLaid = {
   readonly path: string

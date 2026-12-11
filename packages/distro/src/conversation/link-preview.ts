@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto"
 import {
   EXECUTION_EGRESS_SCHEMA_VERSION,
   ExecutionDestinationPolicySchema,
@@ -20,6 +21,7 @@ const PREVIEW_IMAGE_TYPES: ReadonlyMap<string, string> = new Map([
   ["image/jpeg", "jpg"],
   ["image/gif", "gif"],
   ["image/webp", "webp"],
+  ["image/avif", "avif"],
 ])
 
 const previewPolicy = Schema.decodeUnknownSync(
@@ -84,7 +86,8 @@ function tagAttributes(tag: string) {
 function pageMetadata(html: string) {
   const head = html.slice(0, 512 * 1024)
   const meta = new Map<string, string>()
-  for (const tag of head.match(/<meta\b[^>]*>/giu) ?? []) {
+  for (const tag of head.match(/<meta\b(?:[^>"']|"[^"]*"|'[^']*')*>/giu) ??
+    []) {
     const attributes = tagAttributes(tag)
     const key = (
       attributes.get("property") ?? attributes.get("name")
@@ -97,7 +100,9 @@ function pageMetadata(html: string) {
   const title =
     meta.get("og:title") ??
     meta.get("twitter:title") ??
-    (titleTag === undefined ? undefined : decodeEntities(titleTag).trim())
+    (titleTag === undefined
+      ? undefined
+      : decodeEntities(titleTag).replace(/\s+/gu, " ").trim())
   return {
     title: title === undefined || title === "" ? null : title.slice(0, 300),
     image:
@@ -108,6 +113,37 @@ function pageMetadata(html: string) {
       meta.get("twitter:image:src") ??
       null,
   }
+}
+
+function asciiFourCC(bytes: Uint8Array, offset: number): string {
+  return String.fromCharCode(
+    bytes[offset] ?? 0,
+    bytes[offset + 1] ?? 0,
+    bytes[offset + 2] ?? 0,
+    bytes[offset + 3] ?? 0,
+  )
+}
+
+function isAvifBytes(bytes: Uint8Array): boolean {
+  if (bytes.byteLength < 12) return false
+  if (asciiFourCC(bytes, 4) !== "ftyp") return false
+  const major = asciiFourCC(bytes, 8)
+  if (major === "avif" || major === "avis") return true
+  const rawBoxSize =
+    ((bytes[0] ?? 0) << 24) |
+    ((bytes[1] ?? 0) << 16) |
+    ((bytes[2] ?? 0) << 8) |
+    (bytes[3] ?? 0)
+  const boxEnd = Math.min(
+    bytes.byteLength,
+    rawBoxSize > 16 ? rawBoxSize : 64,
+    256,
+  )
+  for (let at = 16; at + 4 <= boxEnd; at += 4) {
+    const brand = asciiFourCC(bytes, at)
+    if (brand === "avif" || brand === "avis") return true
+  }
+  return false
 }
 
 function imageKind(bytes: Uint8Array): string | undefined {
@@ -124,6 +160,7 @@ function imageKind(bytes: Uint8Array): string | undefined {
     bytes[11] === 0x50
   )
     return "image/webp"
+  if (isAvifBytes(bytes)) return "image/avif"
   return undefined
 }
 
@@ -169,6 +206,7 @@ function webAccessOf(input: {
 export function fetchLinkPreview(input: {
   readonly taskId: string
   readonly attemptId: string
+  readonly toolCallId?: string
   readonly spaceId: string
   readonly url: string
   readonly index: number
@@ -176,7 +214,19 @@ export function fetchLinkPreview(input: {
   return Effect.gen(function* () {
     const http = yield* Effect.serviceOption(HostHttpFetch)
     const store = yield* Effect.serviceOption(MessageFileStore)
-    if (Option.isNone(http) || Option.isNone(store)) return NO_PREVIEW
+    if (Option.isNone(http) || Option.isNone(store)) {
+      yield* Effect.logInfo(
+        "A message's link was sent without its page's preview, since link preview services are unavailable on this computer.",
+        {
+          code: "message_link_preview_skipped",
+          taskId: input.taskId,
+          why: Option.isNone(http)
+            ? "HostHttpFetch is unavailable"
+            : "MessageFileStore is unavailable",
+        },
+      )
+      return NO_PREVIEW
+    }
     const access = yield* webAccessOf(input)
     if (!access.allowed) {
       yield* Effect.logInfo(
@@ -189,21 +239,25 @@ export function fetchLinkPreview(input: {
       )
       return NO_PREVIEW
     }
+    const callPart =
+      input.toolCallId === undefined ? "" : `${input.toolCallId}:`
     const get = (url: string, accept: string, mostBytes: number, at: string) =>
       http.value.fetch({
         taskId: input.taskId,
         attemptId: input.attemptId,
         cellId: `message-link:${input.taskId}`,
-        egressAttemptId: `message-link:${input.attemptId}:${input.index}:${at}`,
+        egressAttemptId: `message-link:${input.attemptId}:${callPart}${input.index}:${at}:${randomUUID()}`,
         url,
         method: "GET",
         headers: {
           accept,
-          "accept-encoding": "identity",
+          "accept-encoding": "gzip, deflate, br",
+          "accept-language": "en-US,en;q=0.9",
           "user-agent": LINK_PREVIEW_USER_AGENT,
         },
         policy: previewPolicy,
         enforcement: "cooperative",
+        allowCompressedResponse: true,
         limits: {
           requestBytes: 64 * 1024,
           responseBytes: mostBytes,
@@ -273,7 +327,7 @@ export function fetchLinkPreview(input: {
       )
     const image = yield* get(
       imageUrl.href,
-      "image/png,image/jpeg,image/gif,image/webp",
+      "image/avif,image/webp,image/png,image/jpeg,image/gif,*/*;q=0.8",
       LINK_IMAGE_MOST_BYTES,
       "image",
     ).pipe(Effect.result)
@@ -284,7 +338,7 @@ export function fetchLinkPreview(input: {
         imageUrl.href,
         image.failure.message,
       )
-    if (image.success.status !== 200)
+    if (image.success.status < 200 || image.success.status >= 300)
       return yield* withoutPreview(
         titledOnly,
         "image",
@@ -299,7 +353,7 @@ export function fetchLinkPreview(input: {
         titledOnly,
         "image",
         imageUrl.href,
-        "the image is not PNG, JPEG, GIF or WebP",
+        "the image is not PNG, JPEG, GIF, WebP or AVIF",
       )
     const stored = yield* store.value.put({
       mediaType,

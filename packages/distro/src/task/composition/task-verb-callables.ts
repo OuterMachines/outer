@@ -135,7 +135,7 @@ const TaskFilesCallable = verbCallable({
 const SearchTasksCallable = verbCallable({
   name: OuterTaskToolNames.searchTasks,
   effects: "read_only",
-  description: `Find tasks: in a Space conversation, the Task of this Space and of every Space mounted beneath it in the author's tree, within the author's visibility; elsewhere, the Task of this Space. To resolve "it" or "that", list this root's Tasks and read the relevant one. With no query it lists them, most recently changed first; parent lists only the tasks created directly under one task. Returns each task's own, root Task and Space references, short id, title (when it has one), status, and pending questions.`,
+  description: `Find tasks: in a Space conversation or a Task created for one of its turns, the Task of this Space and of every Space mounted beneath it in the author's tree, within the author's visibility; elsewhere, the Task of this Space. To resolve "it" or "that", list this root's Tasks and read the relevant one. With no query it lists them, most recently changed first; parent lists only the tasks created directly under one task. Returns each task's own, root Task and Space references, short id, title (when it has one), status, and pending questions.`,
   inputSchema: publishedToolInputJsonSchema(
     OuterTaskToolInputSchemas.search_tasks,
   ),

@@ -50,6 +50,7 @@ export function AttachFolderDialog({
   readonly spaces: ReadonlyArray<{
     readonly id: string
     readonly label: string
+    readonly avatar?: string
   }>
   readonly initialFolderId?: string
   readonly includeSpaceId?: string
@@ -166,6 +167,7 @@ export function AttachFolderDialog({
               id: space.id,
               title: space.label,
               icon: "spaces",
+              avatar: { src: space.avatar },
               enabled: spaceIds.includes(space.id),
             }))}
             pending={pending}

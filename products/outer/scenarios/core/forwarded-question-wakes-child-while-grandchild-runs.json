@@ -1,0 +1,558 @@
+{
+  "id": "forwarded-question-wakes-child-while-grandchild-runs",
+  "lane": "L2",
+  "budgetMs": 290000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "core",
+    "shows": "A child Task with wake all creates a grandchild and asks a question that its parent passes on to the person; answering the forwarded question wakes the child immediately while the grandchild is still running, and when the grandchild finishes later the child consumes the grandchild's result without re-delivering the answer",
+    "redOnBase": "On 4ca68f95ad a settled request Task has wakesOwn false, so answering a child Task's forwarded question does not wake it while a grandchild Task is still running: the unit fails at fq-child-wakes-immediately"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "fq-root",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "fq-root",
+            "space": { "$binding": "space" },
+            "roots": true,
+            "trees": [
+              {
+                "key": "fq-root",
+                "goal": {
+                  "statement": "Delegate simulator work to a child Task, pass on its question, and report back. [fq-wake]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [{ "pointer": "", "expect": { "present": true } }]
+    },
+    {
+      "id": "fq-root-first",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "fq-root" },
+        "match": {
+          "messageIncludes": ["[fq-wake]"],
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "fq-create-child",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "fq-root-first" },
+        "actions": [
+          {
+            "tool": "create_task",
+            "input": {
+              "nodes": [
+                {
+                  "key": "sim",
+                  "goal": {
+                    "statement": "Start a mobile grandchild Task and ask whether to run detached. [fq-child]",
+                    "details": null
+                  },
+                  "executionSelection": {
+                    "$binding": "harness",
+                    "pointer": "/selection"
+                  },
+                  "place": "local-computer-sandboxed"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "fq-root-after-create",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "fq-root" },
+        "match": {
+          "messageIncludes": ["[fq-wake]"],
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "fq-child-id",
+      "operation": "inspect",
+      "input": { "taskId": { "$binding": "fq-root" } },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": { "equals": "local-computer-sandboxed" }
+        },
+        { "pointer": "/dependencies/taskIds", "expect": { "length": 1 } }
+      ]
+    },
+    {
+      "id": "fq-root-waits",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "fq-root-after-create" },
+        "actions": [{ "say": "Waiting for the simulator child." }]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "fq-child-first",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "fq-child-id",
+          "pointer": "/dependencies/taskIds/0"
+        },
+        "match": {
+          "messageIncludes": ["[fq-child]"],
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "fq-child-spawns-and-asks",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "fq-child-first" },
+        "actions": [
+          {
+            "tool": "create_task",
+            "input": {
+              "nodes": [
+                {
+                  "key": "mobile",
+                  "goal": {
+                    "statement": "Run the slow mobile work. [fq-grandchild]",
+                    "details": null
+                  },
+                  "executionSelection": {
+                    "$binding": "harness",
+                    "pointer": "/selection"
+                  },
+                  "place": "local-computer-sandboxed"
+                }
+              ]
+            }
+          },
+          {
+            "tool": "send_message",
+            "input": {
+              "text": "Should I run the dev server detached?",
+              "question": {
+                "prompt": "Run the dev server detached?",
+                "fields": [
+                  {
+                    "kind": "choice",
+                    "id": "mode",
+                    "label": "Mode",
+                    "options": [
+                      { "id": "detached", "label": "Run it detached" },
+                      { "id": "attached", "label": "Keep it attached" }
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "fq-child-after-ask",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "fq-child-id",
+          "pointer": "/dependencies/taskIds/0"
+        },
+        "match": {
+          "messageIncludes": ["[fq-child]"],
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "fq-child-running",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "fq-child-id",
+          "pointer": "/dependencies/taskIds/0"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": { "equals": "local-computer-sandboxed" }
+        },
+        { "pointer": "/attempt/number", "expect": { "equals": 1 } },
+        { "pointer": "/dependencies/taskIds", "expect": { "length": 2 } }
+      ]
+    },
+    {
+      "id": "fq-child-ends-turn",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "fq-child-after-ask" },
+        "actions": [
+          { "say": "Waiting on mobile grandchild and question answer." }
+        ]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "fq-child-attempt1-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "fq-child-id",
+          "pointer": "/dependencies/taskIds/0"
+        },
+        "attemptId": {
+          "$binding": "fq-child-running",
+          "pointer": "/attempt/attemptId"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        { "pointer": "/attempt/endedAt", "expect": { "present": true } }
+      ]
+    },
+    {
+      "id": "fq-grandchild-held",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["[fq-grandchild]"],
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "capture": [{ "as": "fq-grandchild-id", "pointer": "/0/taskId" }],
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "fq-root-sees-question",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "fq-root" },
+        "match": {
+          "messageIncludes": [
+            "asks you a question",
+            "Run the dev server detached?"
+          ],
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "fq-asked",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.authorizations",
+          "input": { "path": { "taskId": { "$binding": "fq-root" } } },
+          "select": "/data"
+        },
+        "pointer": "/pendingCount",
+        "expect": { "equals": 1 },
+        "timeoutMs": 15000
+      },
+      "retain": "/items/0/requestId",
+      "assert": [
+        {
+          "pointer": "/items/0/kind",
+          "expect": { "equals": "pending_question" }
+        }
+      ]
+    },
+    {
+      "id": "fq-root-passes-on",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "fq-root-sees-question" },
+        "actions": [
+          {
+            "tool": "send_message",
+            "input": {
+              "text": "Forwarding the simulator's question.",
+              "question": {
+                "passOn": { "$binding": "fq-asked" }
+              }
+            }
+          }
+        ]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "fq-root-after-pass-on",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "fq-root" },
+        "match": {
+          "messageIncludes": ["showed the person what was asked"],
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
+        },
+        "timeoutMs": 15000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "fq-root-ends-pass-on",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "fq-root-after-pass-on" },
+        "actions": [{ "say": "Passed the question to the person." }]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "fq-person-answers",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "internal.spaceThread.answerAsk",
+        "input": {
+          "body": {
+            "scope": {
+              "kind": "root",
+              "rootRef": {
+                "kind": "task",
+                "taskId": { "$binding": "fq-root" }
+              }
+            },
+            "interactionRequestId": { "$binding": "fq-asked" },
+            "response": {
+              "values": {
+                "mode": ["detached"]
+              }
+            }
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [{ "pointer": "", "expect": { "equals": true } }]
+    },
+    {
+      "id": "fq-child-wakes-immediately",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "fq-child-id",
+          "pointer": "/dependencies/taskIds/0"
+        },
+        "match": {
+          "messageIncludes": ["detached"],
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "fq-child-attempt2",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "fq-child-id",
+          "pointer": "/dependencies/taskIds/0"
+        }
+      },
+      "assert": [
+        { "pointer": "/attempt/number", "expect": { "equals": 2 } },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": { "equals": "local-computer-sandboxed" }
+        }
+      ]
+    },
+    {
+      "id": "fq-grandchild-still-running",
+      "operation": "inspect",
+      "input": {
+        "taskId": { "$binding": "fq-grandchild-id" }
+      },
+      "assert": [
+        { "pointer": "/attempt/endedAt", "expect": { "present": false } },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": { "equals": "local-computer-sandboxed" }
+        }
+      ]
+    },
+    {
+      "id": "fq-child-acts-on-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "fq-child-wakes-immediately" },
+        "actions": [
+          {
+            "say": "Configured detached dev server; still waiting on mobile grandchild."
+          }
+        ]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "fq-child-attempt2-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "fq-child-id",
+          "pointer": "/dependencies/taskIds/0"
+        },
+        "attemptId": {
+          "$binding": "fq-child-attempt2",
+          "pointer": "/attempt/attemptId"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        { "pointer": "/attempt/endedAt", "expect": { "present": true } },
+        { "pointer": "/task/outcome", "expect": { "present": false } }
+      ]
+    },
+    {
+      "id": "fq-grandchild-finishes",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "fq-grandchild-held" },
+        "actions": [{ "say": "fq-grandchild-done-marker" }]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "fq-child-wakes-for-grandchild",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "fq-child-id",
+          "pointer": "/dependencies/taskIds/0"
+        },
+        "match": {
+          "messageIncludes": ["fq-grandchild-done-marker"],
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "fq-child-attempt3-deps",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "fq-child-id",
+              "pointer": "/dependencies/taskIds/0"
+            }
+          }
+        },
+        "select": "/data/task"
+      },
+      "retain": "/status",
+      "assert": [
+        { "pointer": "/attempts", "expect": { "length": 3 } },
+        {
+          "pointer": "/attempts/1/dependencyResults",
+          "expect": { "length": 1 }
+        },
+        {
+          "pointer": "/attempts/2/dependencyResults",
+          "expect": { "length": 1 }
+        }
+      ]
+    },
+    {
+      "id": "fq-child-done",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "fq-child-wakes-for-grandchild" },
+        "actions": [{ "say": "Detached server and mobile work finished." }]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "fq-cancel",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.cancel",
+        "input": {
+          "path": { "taskId": { "$binding": "fq-root" } },
+          "body": {
+            "reason": "The verification unit is over.",
+            "key": "fq-cancel"
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [{ "pointer": "", "expect": { "equals": true } }]
+    },
+    {
+      "id": "fq-root-canceled",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": { "$binding": "fq-root" },
+        "settled": true,
+        "timeoutMs": 15000
+      },
+      "assert": [
+        { "pointer": "/task/outcome", "expect": { "equals": "canceled" } }
+      ]
+    }
+  ]
+}

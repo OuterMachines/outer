@@ -24,6 +24,8 @@ import {
   type SpaceThreadMessage,
   type SpaceThreadDocuments,
   type SpaceThreadParticipant,
+  type SpaceThreadReply,
+  type SpaceThreadTask,
   type SpaceThreadTaskStatus,
   type SpaceThreadTranscript,
   type SpaceThreadTranscriptEncoded,
@@ -46,6 +48,7 @@ import {
 } from "#internal/space-thread"
 import { makeSpaceVmFixture } from "#internal/space-vm-fixture"
 import { makeSpaceAppsFixture } from "#internal/space-apps-fixture"
+import { OFFICE_FIXTURE_ATTACHMENTS } from "#internal/office-fixtures"
 
 export const SpaceThreadFixtureId = "space-thread-transcript" as const
 
@@ -92,6 +95,70 @@ const landscapePreview = (sky: string, water: string): string =>
 const pointerDemoPoster = `data:image/svg+xml;utf8,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 480"><defs><linearGradient id="p" x2="1" y2="1"><stop stop-color="#f787b9"/><stop offset="1" stop-color="#f52db9"/></linearGradient></defs><rect width="640" height="480" fill="url(#p)"/><rect x="250" y="450" width="140" height="24" rx="6" fill="#ffffff33"/><rect x="264" y="454" width="20" height="16" rx="3" fill="#55c2fb"/><rect x="302" y="454" width="20" height="16" rx="3" fill="#3c4556"/><rect x="340" y="454" width="20" height="16" rx="3" fill="#2fd7c3"/><path d="M120 190v18l5-5 4 8 3-2-4-8h7z" fill="white"/></svg>')}`
 
 const alpineLakePreview = landscapePreview("#6fb3e0", "#3f7fa8")
+
+const toggledFixtureReactions = (
+  previous: ReadonlyArray<{
+    readonly emoji: string
+    readonly count: number
+    readonly self: boolean
+  }>,
+  emoji: string,
+) => {
+  const existing = previous.find((reaction) => reaction.emoji === emoji)
+  const others = previous.flatMap((reaction) => {
+    const count = reaction.count - (reaction.self ? 1 : 0)
+    return count === 0 ? [] : [{ ...reaction, count, self: false }]
+  })
+  return existing?.self
+    ? others
+    : [
+        ...others.filter((reaction) => reaction.emoji !== emoji),
+        { emoji, count: (existing?.count ?? 0) + 1, self: true },
+      ]
+}
+
+type FixtureThreadTask = {
+  readonly id: string
+  readonly turns?: SpaceThreadTask["turns"]
+  readonly messages?: SpaceThreadTask["messages"]
+  readonly tasks?: ReadonlyArray<SpaceThreadTask>
+}
+
+const fixtureThreadTask = (
+  tasks: ReadonlyArray<FixtureThreadTask>,
+  taskId: string,
+): FixtureThreadTask | undefined => {
+  for (const task of tasks) {
+    if (task.id === taskId) return task
+    const below = fixtureThreadTask(task.tasks ?? [], taskId)
+    if (below !== undefined) return below
+  }
+  return undefined
+}
+
+const reactedFixtureTasks = <Task extends FixtureThreadTask>(
+  tasks: ReadonlyArray<Task>,
+  reacted: {
+    readonly task: string
+    readonly messageId: string
+    readonly reactions: ReturnType<typeof toggledFixtureReactions>
+  },
+): Array<Task> =>
+  tasks.map((task) => {
+    const said = <Item extends { readonly id: string }>(item: Item) =>
+      item.id === reacted.messageId
+        ? { ...item, reactions: reacted.reactions }
+        : item
+    return task.id === reacted.task
+      ? {
+          ...task,
+          turns: task.turns?.map(said),
+          messages: task.messages?.map(said),
+        }
+      : task.tasks === undefined
+        ? task
+        : { ...task, tasks: reactedFixtureTasks(task.tasks, reacted) }
+  })
 
 const at = (hour: number, minute: number): string =>
   new Date(Date.UTC(2026, 7, 24, hour, minute, 0)).toISOString()
@@ -508,6 +575,7 @@ const outerMessages: ReadonlyArray<SpaceThreadMessage> = [
       id: `landscape-option-${index + 1}`,
       name: `${name}.svg`,
       description: "Landscape illustration",
+      sourceTaskId: "outer-task-3",
       preview: {
         src: landscapePreview(sky, water),
         alt: `${name}: a lake below a mountain ridge`,
@@ -716,6 +784,50 @@ Typecheck and lint pass. Only checked in dark mode with Lavender so far.`,
       name: "merge-preview-chip-popover.diff",
       description: "3 files · 11 KB",
       fileKind: "diff",
+      document: {
+        mediaType: "text/x-diff",
+        src: `data:text/x-diff;charset=utf-8,${encodeURIComponent(`diff --git a/packages/ui-react/src/components/message/message.stylex.ts b/packages/ui-react/src/components/message/message.stylex.ts
+index 8e31b2c..f49a01e 100644
+--- a/packages/ui-react/src/components/message/message.stylex.ts
++++ b/packages/ui-react/src/components/message/message.stylex.ts
+@@ -42,8 +42,8 @@ export const styles = stylex.create({
+   outgoingChip: {
+-    backgroundColor: "rgba(255, 255, 255, 0.14)",
+-    backdropFilter: "blur(8px)",
++    backgroundColor: "color-mix(in srgb, currentColor 14%, transparent)",
++    backdropFilter: "none",
+   },
+   popover: {
+-    backgroundColor: "var(--outer-surface-sunken)",
++    backgroundColor: "var(--color-background-popover)",
+   },
+ })
+diff --git a/packages/ui-react/src/components/popup-menu/popup-menu.stylex.ts b/packages/ui-react/src/components/popup-menu/popup-menu.stylex.ts
+index 19c4ab2..7d810fe 100644
+--- a/packages/ui-react/src/components/popup-menu/popup-menu.stylex.ts
++++ b/packages/ui-react/src/components/popup-menu/popup-menu.stylex.ts
+@@ -14,6 +14,6 @@ export const styles = stylex.create({
+   menu: {
+-    backgroundColor: "var(--outer-surface-raised)",
++    backgroundColor: "var(--color-background-popover)",
+     borderRadius: 10,
+     padding: 4,
+   },
+ })
+diff --git a/packages/ui-react/src/components/quote-chip/quote-chip.stylex.ts b/packages/ui-react/src/components/quote-chip/quote-chip.stylex.ts
+index 442ef10..c0819ab 100644
+--- a/packages/ui-react/src/components/quote-chip/quote-chip.stylex.ts
++++ b/packages/ui-react/src/components/quote-chip/quote-chip.stylex.ts
+@@ -8,6 +8,7 @@ export const styles = stylex.create({
+   chip: {
+     display: "inline-flex",
+     alignItems: "center",
++    gap: 6,
+     borderRadius: 8,
+   },
+ })
+`)}`,
+      },
       diffSummary: {
         additions: 42,
         deletions: 18,
@@ -748,6 +860,40 @@ Typecheck and lint pass. Only checked in dark mode with Lavender so far.`,
       { id: "hold", label: "Hold off" },
     ],
   },
+}
+
+const officePreviewMessage: SpaceThreadMessage = {
+  id: "outer-office-previews",
+  sender: outer,
+  sentAt: at(16, 58),
+  body: `Here are the Office documents for the modal cleanup pass:
+
+![Slide deck with speaker notes and a hidden appendix slide](<attachment:Autumn product review.pptx>)
+
+![Two-page design specification](<attachment:Design specification.docx>)
+
+![Multi-sheet Q4 budget workbook](<attachment:Q4 budget & metrics.xlsx>)`,
+  attachments: [...OFFICE_FIXTURE_ATTACHMENTS],
+}
+
+const devServerPortLink = {
+  id: "outer-dev-port-5173",
+  kind: "port" as const,
+  title: "Outer Shell Dev Server",
+  port: {
+    taskId: "outer-task-1",
+    placeId: "local-computer",
+    port: 5173,
+  },
+}
+
+const devServerPortMessage: SpaceThreadMessage = {
+  id: "outer-dev-server-port",
+  sender: outer,
+  sentAt: at(17, 1),
+  body: "The shell spacing dev server is up. Click the card to open it in the shared browser alongside the task thread, or use the external arrow to open it in your own browser.",
+  attachments: [],
+  links: [devServerPortLink],
 }
 
 const outerTranscript: SpaceThreadTranscript = decodeTranscript({
@@ -794,6 +940,13 @@ const outerTranscript: SpaceThreadTranscript = decodeTranscript({
           sentAt: minutesAgo(2.2),
           fromPerson: false,
           writer: "Research",
+        },
+      ],
+      messages: [
+        {
+          id: "outer-task-recording:message-0",
+          body: "Recording now. The Linux VM is on the Hacker News front page and I'm scrolling at reading pace; the top story opens next, and I'll send the file once it's trimmed.",
+          sentAt: minutesAgo(1.5),
         },
       ],
       activity: [
@@ -858,6 +1011,26 @@ const outerTranscript: SpaceThreadTranscript = decodeTranscript({
           body: "Keep the 12px gutter on the panel, only change the rows.",
           sentAt: minutesAgo(1.5),
           fromPerson: true,
+        },
+      ],
+      messages: [
+        {
+          id: "outer-task-1:message-0",
+          body: "Updated the row spacing to 6px while keeping the 12px panel gutter intact. Here's the live dev server, updated review deck, and comparison screenshot from this pass.",
+          sentAt: minutesAgo(0.6),
+          attachments: [
+            ...OFFICE_FIXTURE_ATTACHMENTS.slice(0, 1),
+            {
+              id: "outer-task-1-chip-after",
+              name: "shell-spacing-after.png",
+              description: "After spacing pass",
+              preview: {
+                src: chipAfterPreview,
+                alt: "Shell spacing after pass",
+              },
+            },
+          ],
+          links: [devServerPortLink],
         },
       ],
       activity: [
@@ -1060,6 +1233,34 @@ const outerTranscript: SpaceThreadTranscript = decodeTranscript({
       detail: "Compared both crops and recommended the wider composition",
       summary:
         "The wider crop keeps the mountain ridge in view and leaves room for the headline. Both options were checked at desktop and mobile sizes; the tighter crop loses too much of the landscape on smaller screens.",
+      turns: [
+        {
+          id: "outer-task-3:turn-0",
+          body: "Compare the six alpine landscape colorways and hero crop options, then send the set back to Main so Jack can pick one.",
+          sentAt: activityAt(1, 15, 37),
+          fromPerson: false,
+          writer: "Main",
+        },
+      ],
+      messages: [
+        {
+          id: "outer-task-3:message-0",
+          body: "Generated all six landscape colorways and checked headline legibility over the sky. Alpine morning and Golden hour hold the cleanest contrast.",
+          sentAt: activityAt(1, 15, 41),
+          attachments: [
+            { name: "Alpine morning", sky: "#6fb3e0", water: "#3f7fa8" },
+            { name: "Golden hour", sky: "#efb46d", water: "#a47858" },
+          ].map(({ name, sky, water }, index) => ({
+            id: `outer-task-3-landscape-${index + 1}`,
+            name: `${name}.svg`,
+            description: "Landscape illustration",
+            preview: {
+              src: landscapePreview(sky, water),
+              alt: `${name}: a lake below a mountain ridge`,
+            },
+          })),
+        },
+      ],
       activity: [
         {
           id: "crop-review:compare",
@@ -1119,6 +1320,8 @@ const outerTranscript: SpaceThreadTranscript = decodeTranscript({
     modelQuestion,
     approvalQuestion,
     unifiedReviewMessage,
+    officePreviewMessage,
+    devServerPortMessage,
   ],
 })
 
@@ -1698,6 +1901,7 @@ export const makeSpaceThreadFixtureLayer = (
       readonly task: string
       readonly body: string
       readonly attachments: ReadonlyArray<SpaceThreadAttachment>
+      readonly replyTo: SpaceThreadReply | undefined
       readonly clientMessageId: string | undefined
     }) =>
       Effect.gen(function* () {
@@ -1724,6 +1928,7 @@ export const makeSpaceThreadFixtureLayer = (
                       sentAt,
                       fromPerson: true,
                       attachments: input.attachments,
+                      reply: input.replyTo,
                       ...(input.clientMessageId === undefined
                         ? {}
                         : { clientMessageId: input.clientMessageId }),
@@ -1735,6 +1940,39 @@ export const makeSpaceThreadFixtureLayer = (
         }
         yield* publishTranscript(state)
         return undefined
+      })
+    const reactInTaskThread = (input: {
+      readonly space: string
+      readonly task: string
+      readonly messageId: string
+      readonly emoji: string
+    }) =>
+      Effect.gen(function* () {
+        const state = yield* requireSpace(input.space)
+        const roots = state.transcript.taskTrees ?? []
+        const thread = fixtureThreadTask(roots, input.task)
+        const held = [
+          ...(thread?.turns ?? []),
+          ...(thread?.messages ?? []),
+        ].find((item) => item.id === input.messageId)
+        if (held === undefined)
+          return yield* Effect.fail(
+            spaceThreadUnavailable("thread-unavailable"),
+          )
+        const reactions = toggledFixtureReactions(
+          held.reactions ?? [],
+          input.emoji,
+        )
+        state.transcript = {
+          ...state.transcript,
+          taskTrees: reactedFixtureTasks(roots, {
+            task: input.task,
+            messageId: input.messageId,
+            reactions,
+          }),
+        }
+        yield* publishTranscript(state)
+        return reactions
       })
     const service: OuterClientSpaceThreadService = {
       ...makeSpaceVmFixture({ now }),
@@ -1884,8 +2122,10 @@ export const makeSpaceThreadFixtureLayer = (
             ...(start > 0 && first !== undefined ? { earlier: first.id } : {}),
           } satisfies SpaceThreadHistoryPage
         }),
-      react: ({ space, messageId, target, emoji }) =>
+      react: ({ space, messageId, target, emoji, task }) =>
         Effect.gen(function* () {
+          if (task !== undefined)
+            return yield* reactInTaskThread({ space, task, messageId, emoji })
           const state = yield* requireSpace(space)
           const message = state.transcript.messages.find(
             (item) => item.id === messageId,
@@ -1898,19 +2138,10 @@ export const makeSpaceThreadFixtureLayer = (
             return yield* Effect.fail(
               spaceThreadUnavailable("thread-unavailable"),
             )
-          const previous =
-            projectSpaceThreadTarget(message, target).reactions ?? []
-          const existing = previous.find((reaction) => reaction.emoji === emoji)
-          const others = previous.flatMap((reaction) => {
-            const count = reaction.count - (reaction.self ? 1 : 0)
-            return count === 0 ? [] : [{ ...reaction, count, self: false }]
-          })
-          const reactions = existing?.self
-            ? others
-            : [
-                ...others.filter((reaction) => reaction.emoji !== emoji),
-                { emoji, count: (existing?.count ?? 0) + 1, self: true },
-              ]
+          const reactions = toggledFixtureReactions(
+            projectSpaceThreadTarget(message, target).reactions ?? [],
+            emoji,
+          )
           state.transcript = {
             ...state.transcript,
             messages: state.transcript.messages.map((item) =>
@@ -2024,6 +2255,15 @@ export const makeSpaceThreadFixtureLayer = (
         }),
       settle: ({ space, task }) => endTask(space, task, "finished"),
       cancel: ({ space, task }) => endTask(space, task, "canceled"),
+      servedPort: (port) =>
+        Effect.succeed({
+          state: "open" as const,
+          web: true,
+          listens: `localhost:${String(port.port)}`,
+          url: `http://localhost:${String(port.port)}/`,
+          address: null,
+          reason: null,
+        }),
       send: ({ space, task, body, attachments, replyTo, clientMessageId }) =>
         Effect.gen(function* () {
           if (task !== undefined)
@@ -2032,6 +2272,7 @@ export const makeSpaceThreadFixtureLayer = (
               task,
               body,
               attachments,
+              replyTo,
               clientMessageId,
             })
           const state = yield* requireSpace(space)

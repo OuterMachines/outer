@@ -161,6 +161,8 @@ import {
 } from "@outer/gate/contracts/product-plugin-lifecycle"
 import {
   FolderAuthoritySetResultSchema,
+  FolderFilesListResultSchema,
+  FolderFilesMutateResultSchema,
   FolderMirrorBindResultSchema,
   FolderMirrorInspectResultSchema,
   FolderMirrorsListResultSchema,
@@ -852,6 +854,12 @@ export const GATEWAY_API_ENVELOPE_RESPONSE_COMPONENT_SCHEMAS =
     ),
     InternalFolderMirrorsListResponse: gatewayApiDataEnvelope(
       FolderMirrorsListResultSchema,
+    ),
+    InternalFolderFilesListResponse: gatewayApiDataEnvelope(
+      FolderFilesListResultSchema,
+    ),
+    InternalFolderFilesMutateResponse: gatewayApiDataEnvelope(
+      FolderFilesMutateResultSchema,
     ),
     InternalFolderMirrorInspectResponse: gatewayApiDataEnvelope(
       FolderMirrorInspectResultSchema,

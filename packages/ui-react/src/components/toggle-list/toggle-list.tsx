@@ -14,6 +14,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
 } from "react"
+import { Avatar } from "#components/avatar/avatar"
 import { Button } from "#components/button/button"
 import { Icon } from "#components/icon/icon"
 import { IconButton } from "#components/icon-button/icon-button"
@@ -46,6 +47,7 @@ export type ToggleListItem = {
   readonly detail?: string
   readonly icon: UiIconName
   readonly image?: string
+  readonly avatar?: { readonly src?: string }
   readonly enabled: boolean
   readonly locked?: string
   readonly unavailable?: string
@@ -112,19 +114,15 @@ const matches = (item: ToggleListItem, needle: string) =>
   item.title.toLowerCase().includes(needle) ||
   (item.detail?.toLowerCase().includes(needle) ?? false)
 
-function ItemMark({
-  icon,
-  image,
-}: {
-  readonly icon: UiIconName
-  readonly image?: string
-}) {
-  return (
+function ItemMark({ item }: { readonly item: ToggleListItem }) {
+  return item.avatar === undefined ? (
     <PluginMark
-      icon={icon}
+      icon={item.icon}
       size={28}
-      {...(image === undefined ? {} : { image })}
+      {...(item.image === undefined ? {} : { image: item.image })}
     />
+  ) : (
+    <Avatar name={item.title} src={item.avatar.src} size="mark" decorative />
   )
 }
 
@@ -244,7 +242,7 @@ export function ToggleListCard({
     <div {...stylex.props(s.sectionList)}>
       <div {...stylex.props(s.row, s.cardRow, !item.enabled && s.disabledRow)}>
         <span {...stylex.props(s.mark, s.cardMark)}>
-          <ItemMark icon={item.icon} image={item.image} />
+          <ItemMark item={item} />
         </span>
         <span {...stylex.props(s.copy)}>
           <Text size="caption" truncate>
@@ -586,7 +584,7 @@ export function ToggleList({
               ) : null}
             </span>
           ) : (
-            <ItemMark icon={item.icon} image={item.image} />
+            <ItemMark item={item} />
           )}
         </button>
         <span {...stylex.props(s.copy)}>

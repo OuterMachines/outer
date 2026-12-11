@@ -16,6 +16,7 @@ import {
 } from "@outer/gate/contracts/runtime-rpc"
 import { Option, Predicate, Schema } from "effect"
 import {
+  personComputersChanged,
   personRecordsChanged,
   personRecordsChangedWhere,
   spaceRecordsChanged,
@@ -203,6 +204,7 @@ export const makeRuntimeSocketSpaceThreadLive = (
       )
         onSignal({ kind: "places" })
       if (
+        personComputersChanged(event) ||
         personRecordsChangedWhere(event, (subject) =>
           subject.startsWith(COMPUTER_PLACES_PROVISIONING_SUBJECT_PREFIX),
         )

@@ -24,6 +24,7 @@ export type AppPlaceSpace = {
   readonly slug: string
   readonly name: string
   readonly id?: string | undefined
+  readonly avatar?: string | undefined
 }
 
 const openLink = (url: string) => {
@@ -219,11 +220,12 @@ const AttachDialog = ({
       title={place === undefined ? "Spaces" : `Spaces for ${place.name}`}
       description={`Choose the Spaces whose agents may use this ${kind}. It is attached to none until you turn one on.`}
       noun={{ one: "Space", many: "Spaces" }}
-      emptyIcon="folder"
+      emptyIcon="spaces"
       items={spaces.map((space) => ({
         id: space.slug,
         title: space.name,
-        icon: "folder" as const,
+        icon: "spaces" as const,
+        avatar: { src: space.avatar },
         enabled:
           place !== undefined &&
           space.id !== undefined &&

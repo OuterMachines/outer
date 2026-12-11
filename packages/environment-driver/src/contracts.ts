@@ -891,6 +891,15 @@ const TelegramControlSchema = Schema.Struct({
 })
 export type TelegramControl = typeof TelegramControlSchema.Type
 
+export const InvariantNameSchema = Schema.Literals([
+  "no-leaked-secrets",
+  "no-credential-patterns-in-model",
+  "no-open-streams",
+  "no-pending-model-requests",
+  "gateways-alive",
+])
+export type InvariantName = typeof InvariantNameSchema.Type
+
 export const OperationSchemas = {
   "env.gateways": Schema.Struct({}),
   "env.pair": Schema.Struct({
@@ -1049,6 +1058,33 @@ export const OperationSchemas = {
   "env.events": Schema.Struct({
     after: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
   }),
+  "env.invariants": Schema.Struct({
+    checks: Schema.optional(
+      Schema.Array(InvariantNameSchema).check(
+        Schema.isMinLength(1),
+        Schema.isMaxLength(16),
+      ),
+    ),
+    failOnViolation: Schema.optional(Schema.Boolean),
+  }).annotate({
+    description:
+      "Checks environment-wide invariants at the current point (default: no-leaked-secrets and no-open-streams). Reports named checks and violations; when failOnViolation is true, fails with verification_failed naming the first invariant:<name> violation.",
+  }),
+  "env.clock": Schema.Struct({
+    advanceMs: Schema.optional(
+      Schema.Int.check(
+        Schema.isBetween({ minimum: 1, maximum: 2_592_000_000 }),
+      ),
+    ),
+    advanceSeconds: Schema.optional(
+      Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 2_592_000 })),
+    ),
+    allGateways: Schema.optional(Schema.Boolean),
+    model: Schema.optional(Schema.Boolean),
+  }).annotate({
+    description:
+      "Reads or monotonically advances the controllable Effect Clock offset on the selected Gateway (or every running Gateway when allGateways is true) and wakes sleeping Effect timers whose virtual deadline has passed. In a single-Gateway environment or when allGateways is true, also advances the scripted model server's clock unless model is false.",
+  }),
   "model.script": Schema.Struct({
     actions: Schema.Array(ScriptActionSchema).check(Schema.isMaxLength(128)),
   }),
@@ -1089,6 +1125,51 @@ export const OperationSchemas = {
   "model.reply": Schema.Struct({
     ...NextTaskRequestFields,
     text: Schema.NonEmptyString,
+  }),
+  "model.streams": Schema.Struct({}).annotate({
+    description:
+      "Lists every stepped SSE or socket model stream currently open on the scripted model server.",
+  }),
+  "model.stream": Schema.Union([
+    Schema.Struct({
+      action: Schema.Literal("open"),
+      requestId: Schema.NonEmptyString,
+      actions: Schema.optional(
+        Schema.Array(ScriptActionSchema).check(Schema.isMaxLength(128)),
+      ),
+      emit: Schema.optional(
+        Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 1024 })),
+      ),
+    }),
+    Schema.Struct({
+      action: Schema.Literal("open"),
+      ...NextTaskRequestFields,
+      actions: Schema.optional(
+        Schema.Array(ScriptActionSchema).check(Schema.isMaxLength(128)),
+      ),
+      emit: Schema.optional(
+        Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 1024 })),
+      ),
+    }),
+    Schema.Struct({
+      action: Schema.Literal("next"),
+      requestId: Schema.NonEmptyString,
+      count: Schema.optional(
+        Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 1024 })),
+      ),
+    }),
+    Schema.Struct({
+      action: Schema.Literal("finish"),
+      requestId: Schema.NonEmptyString,
+    }),
+    Schema.Struct({
+      action: Schema.Literal("cut"),
+      requestId: Schema.NonEmptyString,
+      error: Schema.optional(Schema.Boolean),
+    }),
+  ]).annotate({
+    description:
+      "Steps a held streaming model reply frame-by-frame: open releases the request into a paused stream after emitting emit frames (default 1), next pushes count more frames (default 1), finish sends all remaining frames and closes cleanly, and cut aborts the stream mid-flight (or emits a provider in-stream error when error is true).",
   }),
   "model.release": Schema.Struct({ requestId: Schema.NonEmptyString }),
   "process.list": Schema.Struct({

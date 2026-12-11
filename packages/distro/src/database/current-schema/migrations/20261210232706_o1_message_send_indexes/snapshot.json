@@ -1,9 +1,9 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "7ef3db93-473f-44e7-bccd-f101fa3d5b96",
+  "id": "5c408c49-a59a-4e32-a8a7-1aa2dd0fc6e6",
   "prevIds": [
-    "101c9af6-f2e2-440a-a212-fce340473d36"
+    "7ef3db93-473f-44e7-bccd-f101fa3d5b96"
   ],
   "ddl": [
     {
@@ -26042,6 +26042,66 @@
     {
       "columns": [
         {
+          "value": "scope_kind",
+          "isExpression": false
+        },
+        {
+          "value": "scope_identity_id",
+          "isExpression": false
+        },
+        {
+          "value": "record_family",
+          "isExpression": false
+        },
+        {
+          "value": "record_schema_version",
+          "isExpression": false
+        },
+        {
+          "value": "record_ref",
+          "isExpression": false
+        },
+        {
+          "value": "position",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "name": "outer_records_record_position_idx",
+      "entityType": "indexes",
+      "table": "outer_records"
+    },
+    {
+      "columns": [
+        {
+          "value": "scope_kind",
+          "isExpression": false
+        },
+        {
+          "value": "scope_identity_id",
+          "isExpression": false
+        },
+        {
+          "value": "record_family",
+          "isExpression": false
+        },
+        {
+          "value": "record_schema_version",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "name": "outer_records_scope_family_version_idx",
+      "entityType": "indexes",
+      "table": "outer_records"
+    },
+    {
+      "columns": [
+        {
           "value": "command_id",
           "isExpression": false
         },
@@ -26140,6 +26200,66 @@
       "where": null,
       "origin": "manual",
       "name": "outer_records_family_subject_idx",
+      "entityType": "indexes",
+      "table": "outer_records"
+    },
+    {
+      "columns": [
+        {
+          "value": "scope_kind",
+          "isExpression": false
+        },
+        {
+          "value": "scope_identity_id",
+          "isExpression": false
+        },
+        {
+          "value": "record_family",
+          "isExpression": false
+        },
+        {
+          "value": "record_ref",
+          "isExpression": false
+        },
+        {
+          "value": "position",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "name": "outer_records_family_subject_position_idx",
+      "entityType": "indexes",
+      "table": "outer_records"
+    },
+    {
+      "columns": [
+        {
+          "value": "scope_kind",
+          "isExpression": false
+        },
+        {
+          "value": "scope_identity_id",
+          "isExpression": false
+        },
+        {
+          "value": "record_family",
+          "isExpression": false
+        },
+        {
+          "value": "json_extract(\"record_json\", '$.body.value.value.destination.taskId')",
+          "isExpression": true
+        },
+        {
+          "value": "position",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": "json_extract(\"record_json\", '$.body.value.value.destination.taskId') IS NOT NULL",
+      "origin": "manual",
+      "name": "outer_records_destination_task_idx",
       "entityType": "indexes",
       "table": "outer_records"
     },
@@ -28608,6 +28728,20 @@
     {
       "columns": [
         {
+          "value": "idempotency_key",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "name": "outer_admit_submission_commands_idempotency_idx",
+      "entityType": "indexes",
+      "table": "outer_admit_submission_commands"
+    },
+    {
+      "columns": [
+        {
           "value": "root_id",
           "isExpression": false
         }
@@ -28784,6 +28918,34 @@
     {
       "columns": [
         {
+          "value": "task_id",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "name": "outer_admission_receipts_task_idx",
+      "entityType": "indexes",
+      "table": "outer_admission_receipts"
+    },
+    {
+      "columns": [
+        {
+          "value": "dedicated_task_id",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "name": "outer_admission_receipts_dedicated_task_idx",
+      "entityType": "indexes",
+      "table": "outer_admission_receipts"
+    },
+    {
+      "columns": [
+        {
           "value": "receipt_id",
           "isExpression": false
         },
@@ -28930,6 +29092,68 @@
       "where": null,
       "origin": "manual",
       "name": "outer_request_task_projection_held_by_idx",
+      "entityType": "indexes",
+      "table": "outer_request_task_projection"
+    },
+    {
+      "columns": [
+        {
+          "value": "held_by_task_id",
+          "isExpression": false
+        },
+        {
+          "value": "updated_at",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "name": "outer_request_task_projection_held_updated_idx",
+      "entityType": "indexes",
+      "table": "outer_request_task_projection"
+    },
+    {
+      "columns": [
+        {
+          "value": "root_id",
+          "isExpression": false
+        },
+        {
+          "value": "held_by_task_id",
+          "isExpression": false
+        },
+        {
+          "value": "updated_at",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "name": "outer_request_task_projection_root_held_updated_idx",
+      "entityType": "indexes",
+      "table": "outer_request_task_projection"
+    },
+    {
+      "columns": [
+        {
+          "value": "space_id",
+          "isExpression": false
+        },
+        {
+          "value": "held_by_task_id",
+          "isExpression": false
+        },
+        {
+          "value": "updated_at",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "name": "outer_request_task_projection_space_held_updated_idx",
       "entityType": "indexes",
       "table": "outer_request_task_projection"
     },
@@ -30086,6 +30310,28 @@
       "where": "\"outer_tasks\".\"settlement_json\" IS NULL",
       "origin": "manual",
       "name": "outer_tasks_open_idx",
+      "entityType": "indexes",
+      "table": "outer_tasks"
+    },
+    {
+      "columns": [
+        {
+          "value": "json_extract(\"fork_turns_json\", '$.fromTaskId')",
+          "isExpression": true
+        },
+        {
+          "value": "created_at",
+          "isExpression": false
+        },
+        {
+          "value": "task_id",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": "\"outer_tasks\".\"task_id\" = \"outer_tasks\".\"root_id\" AND json_extract(\"fork_turns_json\", '$.fromTaskId') IS NOT NULL",
+      "origin": "manual",
+      "name": "outer_tasks_fork_from_idx",
       "entityType": "indexes",
       "table": "outer_tasks"
     },

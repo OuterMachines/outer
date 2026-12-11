@@ -1,5 +1,9 @@
 import { ComputerIdSchema } from "@outer/gate/contracts/computer-identity"
-import { Effect, Layer, Schema } from "effect"
+import {
+  type FolderFileEntry,
+  SpaceFolderIdSchema,
+} from "@outer/gate/contracts/space-folders"
+import { Effect, Layer, Schema, type Types } from "effect"
 import {
   makeCreationLayer,
   makeFolderMentionHandle,
@@ -7,6 +11,17 @@ import {
   type CreationResult,
 } from "#creation-data"
 import { CLIENT_FIXTURE_SPACES } from "#internal/client-fixture-spaces"
+import {
+  addUploadedFilesToExplorer,
+  countFolderItems,
+  createExplorerDirectory,
+  deleteExplorerEntry,
+  getFolderNode,
+  listFolderEntries,
+  moveExplorerEntry,
+  renameExplorerEntry,
+  searchFolderEntries,
+} from "#internal/folder-explorer-store"
 
 export const makeCreationFixtureLayer = (
   onCreatedSpace?: (space: CreationCatalog["spaces"][number]) => void,
@@ -28,7 +43,35 @@ export const makeCreationFixtureLayer = (
           readonly localFolder: string | undefined
           spaceIds: ReadonlyArray<string>
         }
-      >()
+      >([
+        [
+          "space_folder:outer-folder",
+          {
+            displayName: "Space folder",
+            kind: "Managed folder",
+            localFolder: undefined,
+            spaceIds: ["space:outer"],
+          },
+        ],
+        [
+          "space_folder:outer-repository",
+          {
+            displayName: "outer",
+            kind: "Git repository",
+            localFolder: "/Users/demo/Code/aster",
+            spaceIds: ["space:outer"],
+          },
+        ],
+        [
+          "folder:product-assets",
+          {
+            displayName: "Q4 Launch Assets",
+            kind: "Managed folder",
+            localFolder: undefined,
+            spaceIds: ["space:outer", "space:design"],
+          },
+        ],
+      ])
       const kinds: CreationCatalog["kinds"] = [
         {
           id: "outer.native.managed-file-tree",
@@ -300,6 +343,174 @@ export const makeCreationFixtureLayer = (
               }
             if (command.kind === "unbind-folder-mirror")
               return { kind: "folder-mirror-unbound", unbound: true }
+            if (command.kind === "list-folder-files") {
+              const folder = folders.get(command.folderId)
+              const writable =
+                folder === undefined || folder.kind === "Managed folder"
+              const query = (command.query ?? "").trim()
+              const nodes =
+                query === ""
+                  ? listFolderEntries(command.folderId, command.path)
+                  : searchFolderEntries(command.folderId, command.path, query)
+              return {
+                kind: "folder-files-list",
+                result: {
+                  folderId: Schema.decodeUnknownSync(SpaceFolderIdSchema)(
+                    command.folderId,
+                  ),
+                  path: command.path,
+                  writable,
+                  truncated: false,
+                  entries: nodes.map((node) => {
+                    const name = node.path.split("/").at(-1) ?? node.path
+                    const entry: Types.Mutable<FolderFileEntry> = {
+                      path: node.path,
+                      name,
+                      kind: node.kind,
+                      sizeBytes: node.sizeBytes,
+                      modifiedAt: node.modifiedAt,
+                    }
+                    if (node.mediaType !== undefined)
+                      entry.mediaType = node.mediaType
+                    if (node.kind === "dir")
+                      entry.itemCount = countFolderItems(
+                        command.folderId,
+                        node.path,
+                      )
+                    if (node.producerTaskId !== undefined)
+                      entry.producerTaskId = node.producerTaskId
+                    return entry
+                  }),
+                },
+              }
+            }
+            if (command.kind === "read-folder-file") {
+              const node = getFolderNode(command.folderId, command.path)
+              const src = node?.src ?? node?.previewSrc ?? node?.videoSrc
+              if (node === undefined || src === undefined) {
+                return {
+                  kind: "failed",
+                  failure: {
+                    _tag: "CreationFailure",
+                    message: "This file could not be loaded.",
+                  },
+                }
+              }
+              return {
+                kind: "folder-file-read",
+                result: {
+                  src,
+                  mediaType: node.mediaType ?? "application/octet-stream",
+                },
+              }
+            }
+            if (command.kind === "mutate-folder-files") {
+              const folderId = Schema.decodeUnknownSync(SpaceFolderIdSchema)(
+                command.folderId,
+              )
+              const m = command.mutation
+              if (m.kind === "mkdir") {
+                const idx = m.path.lastIndexOf("/")
+                const parent = idx < 0 ? "" : m.path.slice(0, idx)
+                const name = idx < 0 ? m.path : m.path.slice(idx + 1)
+                const res = createExplorerDirectory(
+                  command.folderId,
+                  parent,
+                  name,
+                )
+                return res.ok
+                  ? {
+                      kind: "folder-files-mutated",
+                      result: { folderId, paths: [res.path] },
+                    }
+                  : {
+                      kind: "failed",
+                      failure: { _tag: "CreationFailure", message: res.error },
+                    }
+              }
+              if (m.kind === "rename") {
+                const res = renameExplorerEntry(
+                  command.folderId,
+                  m.path,
+                  m.newName,
+                )
+                return res.ok
+                  ? {
+                      kind: "folder-files-mutated",
+                      result: { folderId, paths: [res.path] },
+                    }
+                  : {
+                      kind: "failed",
+                      failure: { _tag: "CreationFailure", message: res.error },
+                    }
+              }
+              if (m.kind === "move") {
+                const res = moveExplorerEntry(
+                  command.folderId,
+                  m.path,
+                  m.targetDir,
+                )
+                return res.ok
+                  ? {
+                      kind: "folder-files-mutated",
+                      result: { folderId, paths: [res.path] },
+                    }
+                  : {
+                      kind: "failed",
+                      failure: { _tag: "CreationFailure", message: res.error },
+                    }
+              }
+              if (m.kind === "delete") {
+                const ok = deleteExplorerEntry(command.folderId, m.path)
+                return ok
+                  ? {
+                      kind: "folder-files-mutated",
+                      result: { folderId, paths: [m.path] },
+                    }
+                  : {
+                      kind: "failed",
+                      failure: {
+                        _tag: "CreationFailure",
+                        message: "Item was not found.",
+                      },
+                    }
+              }
+              if (m.kind === "upload") {
+                const files = m.files.map((item) => {
+                  const bin = atob(item.dataBase64)
+                  const bytes = new Uint8Array(bin.length)
+                  for (let i = 0; i < bin.length; i += 1)
+                    bytes[i] = bin.charCodeAt(i)
+                  const name =
+                    item.relativePath.split("/").at(-1) ?? item.relativePath
+                  return {
+                    relativePath: item.relativePath,
+                    file: new File([bytes], name),
+                  }
+                })
+                addUploadedFilesToExplorer(command.folderId, m.targetDir, files)
+                return {
+                  kind: "folder-files-mutated",
+                  result: {
+                    folderId,
+                    paths: m.files.map((item) =>
+                      m.targetDir === ""
+                        ? item.relativePath
+                        : `${m.targetDir}/${item.relativePath}`,
+                    ),
+                  },
+                }
+              }
+              return {
+                kind: "folder-files-mutated",
+                result: {
+                  folderId,
+                  paths: [
+                    m.targetDir === "" ? m.name : `${m.targetDir}/${m.name}`,
+                  ],
+                },
+              }
+            }
             if (command.kind === "remove-folder") {
               folders.delete(command.folderId)
               return {

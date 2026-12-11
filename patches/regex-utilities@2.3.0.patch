@@ -1,0 +1,14 @@
+diff --git a/src/index.js b/src/index.js
+index 5cf3c4b5332e79798a8d78cc1cdff6e8e8a52576..65d599e905c1fd696ded960cf1a6fc0549836ca9 100644
+--- a/src/index.js
++++ b/src/index.js
+@@ -32,7 +32,8 @@ export function replaceUnescaped(expression, needle, replacement, context) {
+   const negated = [false];
+   let numCharClassesOpen = 0;
+   let result = '';
+-  for (const match of expression.matchAll(re)) {
++  let match;
++  while ((match = re.exec(expression))) {
+     const {0: m, groups: {$skip}} = match;
+     if (!$skip && (!context || (context === Context.DEFAULT) === !numCharClassesOpen)) {
+       if (replacement instanceof Function) {

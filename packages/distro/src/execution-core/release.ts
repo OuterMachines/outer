@@ -56,6 +56,23 @@ function resultInputs(results: ReadonlyArray<ReleasedResult>) {
   )
 }
 
+function mergeInputs(
+  first: ReadonlyArray<ConsumedInput>,
+  second: ReadonlyArray<ConsumedInput>,
+): ReadonlyArray<ConsumedInput> {
+  if (second.length === 0) return first
+  if (first.length === 0) return second
+  const seen = new Set(first.map((entry) => `${entry.kind}:${entry.ref}`))
+  const merged = [...first]
+  for (const entry of second) {
+    const key = `${entry.kind}:${entry.ref}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    merged.push(entry)
+  }
+  return merged
+}
+
 export function startWithin(input: {
   readonly taskId: string
   readonly inputs: ReadonlyArray<ConsumedInput>
@@ -64,7 +81,10 @@ export function startWithin(input: {
   return Effect.gen(function* () {
     const tasks = yield* ExecutionCoreTasks
     const computer = yield* ExecutionCoreComputer
-    const { attemptId, plan } = yield* tasks.released(input.taskId)
+    const { attemptId, plan, results } = yield* tasks.released(
+      input.taskId,
+      input.at,
+    )
     const inserted = yield* insertAttempt({
       attempt: {
         attemptId,
@@ -89,7 +109,7 @@ export function startWithin(input: {
     const taken = yield* consumeInputs({
       taskId: input.taskId,
       attemptId,
-      named: input.inputs,
+      named: mergeInputs(input.inputs, results),
       folded: [],
       everyQueued: true,
     })

@@ -35,7 +35,7 @@ import {
   ConversationReader,
   journalEntryEvidenceRef,
   restoredConversationOf,
-  taskTurnIds,
+  readFirstTurnIds,
 } from "#outer/conversation/conversation-reader"
 import { outerTaskReturns } from "#outer/database/task-return-schema"
 import {
@@ -936,13 +936,13 @@ function askRowEvidenceAnchors(task: TaskRecord, attemptId: string | null) {
 
 function taskTurnId(task: TaskRecord) {
   return Effect.gen(function* () {
-    const [turn] = yield* taskTurnIds({
+    const restored = restoredConversationOf(task.metadata)?.turns[0]?.turnId
+    if (restored !== undefined) return restored
+    const first = yield* readFirstTurnIds({
       database: yield* SqliteGatewayDatabase,
-      spaceId: task.identity.spaceId,
-      taskId: task.taskId,
-      restored: restoredConversationOf(task.metadata),
+      tasks: [{ spaceId: task.identity.spaceId, taskId: task.taskId }],
     })
-    return turn?.turnId ?? `${task.taskId}:origin`
+    return first.get(task.taskId) ?? `${task.taskId}:origin`
   })
 }
 
@@ -1349,6 +1349,19 @@ export const spaceThreadProjectionLayer = Layer.effect(
               database,
               rows: yield* readProgressRows({ database, tasks: taskRecords }),
             })
+            const firstTurns = yield* readFirstTurnIds({
+              database,
+              tasks: taskRecords
+                .filter(
+                  (task) =>
+                    restoredConversationOf(task.metadata)?.turns[0] ===
+                    undefined,
+                )
+                .map((task) => ({
+                  spaceId: task.identity.spaceId,
+                  taskId: task.taskId,
+                })),
+            })
             for (const task of taskRecords) {
               const depth = depthBySpace.get(taskSpaceId(task))
               if (depth === undefined) {
@@ -1395,7 +1408,10 @@ export const spaceThreadProjectionLayer = Layer.effect(
                 space: { spaceId: taskSpaceId(task) },
                 rootRef: task.rootRef,
                 taskRef: { kind: "task", taskId: task.taskId },
-                turnId: yield* taskTurnId(task),
+                turnId:
+                  restoredConversationOf(task.metadata)?.turns[0]?.turnId ??
+                  firstTurns.get(task.taskId) ??
+                  `${task.taskId}:origin`,
                 evidenceRefs: [firstAnchor, ...restAnchors],
                 receiptRef: receiptId
                   ? {
@@ -1474,7 +1490,11 @@ export const spaceThreadProjectionLayer = Layer.effect(
                 rootRef: requester.rootRef,
                 taskRef: { kind: "task", taskId: requester.taskId },
                 returnedFrom: { kind: "task", taskId: returned.sourceTaskId },
-                turnId: yield* taskTurnId(requester),
+                turnId:
+                  restoredConversationOf(requester.metadata)?.turns[0]
+                    ?.turnId ??
+                  firstTurns.get(requester.taskId) ??
+                  (yield* taskTurnId(requester)),
                 evidenceRefs: [
                   journalEntryEvidenceRef({
                     taskId: requester.taskId,
@@ -1682,7 +1702,10 @@ export const spaceThreadProjectionLayer = Layer.effect(
                 space: { spaceId },
                 rootRef: task.rootRef,
                 taskRef: { kind: "task", taskId: task.taskId },
-                turnId: yield* taskTurnId(task),
+                turnId:
+                  restoredConversationOf(task.metadata)?.turns[0]?.turnId ??
+                  firstTurns.get(task.taskId) ??
+                  (yield* taskTurnId(task)),
                 evidenceRefs: [firstAnchor, ...restAnchors],
                 receiptRef: null,
                 authoringAddressRef: null,

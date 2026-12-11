@@ -8,6 +8,11 @@ import {
   MAX_FRAME_BYTES,
   type DriverLaunch,
 } from "#environment-driver/contracts"
+export {
+  attachGatewayClockControl,
+  makeOffsetClock,
+  type OffsetClockController,
+} from "#environment-driver/clock"
 
 export const driverEnvironment = (
   declaration: Readonly<Record<string, string | undefined>> = {},
@@ -197,6 +202,15 @@ export const GatewayControlSchema = Schema.Struct({
       channel: Schema.NonEmptyString,
       releaseServer: Schema.NonEmptyString,
       signingKeys: Schema.Array(Schema.NonEmptyString),
+    }),
+  ),
+  clockControl: Schema.optional(
+    Schema.Struct({
+      port: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 65535 })),
+      token: Schema.NonEmptyString,
+      initialOffsetMs: Schema.optional(
+        Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+      ),
     }),
   ),
 })

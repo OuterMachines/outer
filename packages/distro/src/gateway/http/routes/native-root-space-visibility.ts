@@ -217,6 +217,7 @@ function nativeRootSpaceVisibilityReadLayer(input: {
       }
       const namingNoViewer: ReadsNamingNoViewer = {
         getTask: queries.getTask,
+        getTaskWindowed: queries.getTaskWindowed,
         getTaskItem: queries.getTaskItem,
         getTaskRecord: queries.getTaskRecord,
         getTaskWithAttempt: queries.getTaskWithAttempt,

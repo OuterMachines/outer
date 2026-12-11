@@ -85,6 +85,7 @@ export type OwnStep =
 export type ReleasedStart = {
   readonly attemptId: string
   readonly plan: AttemptPlan
+  readonly results: ReadonlyArray<ConsumedInput>
 }
 
 export const GrantToolsSchema = Schema.Array(Schema.String)
@@ -409,6 +410,7 @@ export class ExecutionCoreTasks extends Context.Service<
     ) => Effect.Effect<OwnStep, ExecutionCoreTaskError>
     readonly released: (
       taskId: string,
+      at: string,
     ) => Effect.Effect<ReleasedStart, ExecutionCoreTaskError>
     readonly recordStarted: (input: {
       readonly attempt: AttemptRow

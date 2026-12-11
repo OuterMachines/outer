@@ -9,7 +9,7 @@ import {
 import { HostError } from "#terminals/protocol"
 import { SpawnRefused, type Spawner } from "#terminals/spawn"
 import type { Subprocess } from "bun"
-import { Effect, Result } from "effect"
+import { Effect, Exit, Result } from "effect"
 
 const SCROLLBACK_BYTES = 10 * 1024 * 1024
 const IDLE_BEFORE_COMPRESSING_MS = 60_000
@@ -107,15 +107,24 @@ export function coalescedSender(input: {
       state.redraw = false
       return input.send(input.redraw()).pipe(Effect.andThen(drain))
     }
-    if (state.queued.length === 0) {
-      state.sending = false
-      return Effect.void
-    }
+    if (state.queued.length === 0) return Effect.void
     const chunk = Buffer.concat(state.queued)
     state.queued = []
     state.bytes = 0
     return input.send(chunk).pipe(Effect.andThen(drain))
   })
+  const runDrain: Effect.Effect<void> = drain.pipe(
+    Effect.onExit((exit) =>
+      Effect.sync(() => {
+        state.sending = false
+        if (Exit.isSuccess(exit) && (state.redraw || state.queued.length > 0)) {
+          state.sending = true
+          Effect.runFork(runDrain)
+        }
+      }),
+    ),
+    Effect.catchCause(() => Effect.void),
+  )
   return (bytes: Uint8Array) => {
     if (!state.redraw) {
       state.queued.push(bytes)
@@ -128,7 +137,7 @@ export function coalescedSender(input: {
     }
     if (state.sending) return
     state.sending = true
-    Effect.runFork(drain)
+    Effect.runFork(runDrain)
   }
 }
 
@@ -600,7 +609,11 @@ function closeTerminal(terminal: Terminal) {
       return
     }
     for (const member of members)
-      if (member.pid !== terminal.pid || terminal.alive)
+      if (
+        member.pid > 1 &&
+        member.pid !== process.pid &&
+        (member.pid !== terminal.pid || terminal.alive)
+      )
         signal(member.pid, "SIGHUP")
     yield* Effect.promise(() => terminal.exited).pipe(
       Effect.timeout(HANG_UP_GRACE_MS),
@@ -615,7 +628,12 @@ function closeTerminal(terminal: Terminal) {
       if (!known.has(member.pid)) known.set(member.pid, member)
     const same = yield* stillTheSame([...known.values()])
     for (const pid of same)
-      if (pid !== terminal.pid || terminal.alive) signal(pid, "SIGKILL")
+      if (
+        pid > 1 &&
+        pid !== process.pid &&
+        (pid !== terminal.pid || terminal.alive)
+      )
+        signal(pid, "SIGKILL")
     yield* Effect.promise(() => terminal.exited).pipe(
       Effect.timeout(HANG_UP_GRACE_MS),
       Effect.ignore,

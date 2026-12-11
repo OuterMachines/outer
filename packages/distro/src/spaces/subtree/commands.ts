@@ -214,10 +214,7 @@ import {
   subtreeDelegationProposalFromInteraction,
   subtreeDelegationRefusalApplied,
 } from "#outer/spaces/subtree/delegation-approval"
-import {
-  type RuntimeInteractionRecord,
-  OuterInteractionRepository,
-} from "#outer/runtime/interaction-repository"
+import type { RuntimeInteractionRecord } from "#outer/runtime/interaction-repository"
 import { requirePersonSpaceStanding } from "#outer/runtime/person-addressed-interaction-authority"
 import {
   appliedByDomain,
@@ -252,6 +249,7 @@ import {
   ConversationReader,
   journalEntryEvidenceRef,
 } from "#outer/conversation/conversation-reader"
+import { NO_TASK_CONTENT } from "#outer/task/projections/content"
 import { TaskQueryService } from "#outer/task/queries/service"
 import { makeTaskShortIds } from "#outer/task/short-id"
 import * as Crypto from "@outer/utils/crypto"
@@ -426,6 +424,7 @@ export type SpaceSubtreeCommandServiceApi = {
   ) => Effect.Effect<TaskView, SpaceSubtreeCommandRefused>
   readonly settleDelegationApproval: (input: {
     readonly interaction: RuntimeInteractionRecord
+    readonly requestTaskId?: string
   }) => Effect.Effect<
     SpaceSubtreeDelegationOutcome,
     SubtreeDelegationApprovalError
@@ -460,8 +459,6 @@ export type SpaceSubtreeSearchRequest = {
   readonly cursor: string | null
   readonly parent?: string
 }
-
-type AuthorReach = "own" | "commissioned"
 
 type AuthorContext = {
   readonly sourceTask: TaskView
@@ -862,7 +859,6 @@ export const spaceSubtreeCommandServiceLayer = Layer.effect(
     const scheduler = yield* AttemptSchedulerService
     const taskCommands = yield* TaskCommandService
     const interactions = yield* TaskInteractionService
-    const interactionRecords = yield* OuterInteractionRepository
     const taskPlaces = yield* TaskPlaceAuthority
     const journal = yield* Journal
     const localComputer = yield* LocalComputerIdentity
@@ -1065,7 +1061,7 @@ export const spaceSubtreeCommandServiceLayer = Layer.effect(
         ])
       })
 
-    const authoringTurnOf = (sourceTask: TaskView, reach: AuthorReach) =>
+    const authoringTurnOf = (sourceTask: TaskView) =>
       Effect.gen(function* () {
         const own = yield* standingAuthoredTurnRootFor({ task: sourceTask })
         if (Option.isSome(own))
@@ -1073,15 +1069,66 @@ export const spaceSubtreeCommandServiceLayer = Layer.effect(
             authoringTask: sourceTask,
             authored: own.value,
           })
-        return reach === "commissioned"
-          ? yield* commissioningTurnRootFor({
-              task: sourceTask,
-              loadTask: tasks.getTask,
-            })
-          : Option.none<CommissioningTurnRoot<TaskView>>()
+        return yield* commissioningTurnRootFor({
+          task: sourceTask,
+          loadTask: tasks.getTask,
+        })
       })
 
-    const resolveAuthor = (sourceTaskId: string, reach: AuthorReach = "own") =>
+    const authorContextFor = (
+      sourceTask: TaskView,
+      commissioning: CommissioningTurnRoot<TaskView>,
+    ) =>
+      Effect.gen(function* () {
+        const authored = commissioning.authored
+        const conversation = authored.kind === "conversation"
+        const address = authored.address
+        if (
+          address.taskRef.taskId !== commissioning.authoringTask.taskId ||
+          address.viewer.kind !== "context_identity"
+        )
+          return yield* refused(
+            "author_unavailable",
+            "The conversation turn has no personal authoring address.",
+          )
+        const author = address.viewer
+        const localAuthor = personRef(sourceTask.identity.personId)
+        const groupSpeaker =
+          !ownerPrincipalRefsEqual(localAuthor, author) &&
+          isGroupConversation(sourceTask) &&
+          (yield* spacesStoodIn(sqlite, author.contextIdentityId)).has(
+            sourceTask.spaceRef.spaceId,
+          )
+        if (!ownerPrincipalRefsEqual(localAuthor, author) && !groupSpeaker)
+          return yield* refused(
+            "author_unavailable",
+            "The conversation turn's author and space do not match its admitted address.",
+          )
+        const { rootRef, sourceComputer, visible } = yield* authorTree({
+          sourceTask,
+          author,
+          conversation,
+        })
+        const [turnEvidenceRef] = address.commissionEvidenceRefs
+        const commandInputEvidenceRefs = [turnEvidenceRef]
+        return {
+          sourceTask,
+          address,
+          author,
+          personId: groupSpeaker
+            ? author.contextIdentityId
+            : sourceTask.identity.personId,
+          conversation,
+          rootScope: conversation ? null : sourceTask.rootRef,
+          rootRef,
+          sourceComputer,
+          visible,
+          turnEvidenceRef,
+          commandInputEvidenceRefs,
+        } satisfies AuthorContext
+      })
+
+    const resolveAuthor = (sourceTaskId: string) =>
       withStorage(
         Effect.gen(function* () {
           const maybeTask = yield* tasks.getTask(sourceTaskId)
@@ -1091,59 +1138,13 @@ export const spaceSubtreeCommandServiceLayer = Layer.effect(
               `Task ${sourceTaskId} does not exist.`,
             )
           const sourceTask = maybeTask.value
-          const commissioning = yield* authoringTurnOf(sourceTask, reach)
+          const commissioning = yield* authoringTurnOf(sourceTask)
           if (Option.isNone(commissioning))
             return yield* refused(
               "not_space_conversation",
               "Subtree commands are offered only to a Space conversation turn or to a turn typed inside a root Task.",
             )
-          const authored = commissioning.value.authored
-          const conversation = authored.kind === "conversation"
-          const address = authored.address
-          if (
-            address.taskRef.taskId !==
-              commissioning.value.authoringTask.taskId ||
-            address.viewer.kind !== "context_identity"
-          )
-            return yield* refused(
-              "author_unavailable",
-              "The conversation turn has no personal authoring address.",
-            )
-          const author = address.viewer
-          const localAuthor = personRef(sourceTask.identity.personId)
-          const groupSpeaker =
-            !ownerPrincipalRefsEqual(localAuthor, author) &&
-            isGroupConversation(sourceTask) &&
-            (yield* spacesStoodIn(sqlite, author.contextIdentityId)).has(
-              sourceTask.spaceRef.spaceId,
-            )
-          if (!ownerPrincipalRefsEqual(localAuthor, author) && !groupSpeaker)
-            return yield* refused(
-              "author_unavailable",
-              "The conversation turn's author and space do not match its admitted address.",
-            )
-          const { rootRef, sourceComputer, visible } = yield* authorTree({
-            sourceTask,
-            author,
-            conversation,
-          })
-          const [turnEvidenceRef] = address.commissionEvidenceRefs
-          const commandInputEvidenceRefs = [turnEvidenceRef]
-          return {
-            sourceTask,
-            address,
-            author,
-            personId: groupSpeaker
-              ? author.contextIdentityId
-              : sourceTask.identity.personId,
-            conversation,
-            rootScope: conversation ? null : sourceTask.rootRef,
-            rootRef,
-            sourceComputer,
-            visible,
-            turnEvidenceRef,
-            commandInputEvidenceRefs,
-          } satisfies AuthorContext
+          return yield* authorContextFor(sourceTask, commissioning.value)
         }),
       ).pipe(
         Effect.mapError(
@@ -1163,12 +1164,12 @@ export const spaceSubtreeCommandServiceLayer = Layer.effect(
               `Task ${sourceTaskId} does not exist.`,
             )
           const sourceTask = maybeTask.value
-          if (
-            Option.isSome(
-              yield* standingAuthoredTurnRootFor({ task: sourceTask }),
+          const commissioning = yield* authoringTurnOf(sourceTask)
+          if (Option.isSome(commissioning)) {
+            const context = yield* authorContextFor(
+              sourceTask,
+              commissioning.value,
             )
-          ) {
-            const context = yield* resolveAuthor(sourceTaskId)
             return {
               personId: context.personId,
               author: context.author,
@@ -1183,7 +1184,10 @@ export const spaceSubtreeCommandServiceLayer = Layer.effect(
           const root =
             sourceTask.rootRef.taskId === sourceTask.taskId
               ? Option.some(sourceTask)
-              : yield* tasks.getTask(sourceTask.rootRef.taskId)
+              : yield* tasks.getTaskWindowed(
+                  sourceTask.rootRef.taskId,
+                  NO_TASK_CONTENT,
+                )
           const declaredForWholeSpace = Option.exists(
             root,
             (task) =>
@@ -1420,9 +1424,9 @@ export const spaceSubtreeCommandServiceLayer = Layer.effect(
     ) =>
       Effect.gen(function* () {
         const exact = yield* tasks
-          .getTask(named)
+          .hasTask(named)
           .pipe(Effect.mapError(dependencyFailed("Task lookup failed.")))
-        if (Option.isSome(exact)) return named
+        if (exact) return named
         const resolved = yield* shortIds
           .resolve({ spaceIds: [...context.visible.keys()], text: named })
           .pipe(
@@ -1813,6 +1817,34 @@ export const spaceSubtreeCommandServiceLayer = Layer.effect(
         Effect.mapError(dependencyFailed("Approval identity failed.")),
       )
 
+    const delegationApprovalTask = (input: {
+      readonly rootId: string
+      readonly interactionId: string
+    }) =>
+      Effect.gen(function* () {
+        const [taskId] = yield* tasks.listRequestTaskIds({
+          rootId: input.rootId,
+          requestId: input.interactionId,
+        })
+        return taskId === undefined
+          ? Option.none<TaskView>()
+          : yield* tasks.getTask(taskId)
+      })
+
+    const delegationApprovalRecord = (input: {
+      readonly rootId: string
+      readonly interactionId: string
+    }) =>
+      Effect.gen(function* () {
+        const task = yield* delegationApprovalTask(input)
+        if (Option.isNone(task)) return null
+        const interaction = yield* requestRecordOf({
+          database: sqlite,
+          task: task.value,
+        })
+        return interaction === null ? null : { task: task.value, interaction }
+      })
+
     const awaitDelegationApproval = (input: {
       readonly context: AuthorContext
       readonly invocation: SpaceSubtreeInvocation
@@ -1849,16 +1881,15 @@ export const spaceSubtreeCommandServiceLayer = Layer.effect(
             `Attempt ${input.invocation.attemptId} is not part of conversation Task ${sourceTaskId}, so no approval can wait on it.`,
           )
         const { interactionId } = input
-        const existing = yield* interactionRecords
-          .getInteraction({
-            personId: context.personId,
-            requestId: interactionId,
-          })
-          .pipe(
+        const existing =
+          (yield* delegationApprovalRecord({
+            rootId: context.sourceTask.rootRef.taskId,
+            interactionId,
+          }).pipe(
             Effect.mapError(
               dependencyFailed("The delegation approval could not be read."),
             ),
-          )
+          ))?.interaction ?? null
         const existingProposal =
           existing === null
             ? Option.none()
@@ -2207,19 +2238,24 @@ export const spaceSubtreeCommandServiceLayer = Layer.effect(
     > =>
       Effect.gen(function* () {
         const { interactionId } = input
-        const interaction = yield* interactionRecords.getInteraction({
-          personId: input.context.personId,
-          requestId: interactionId,
-        })
-        if (interaction === null || interaction.status === "pending")
+        const found = yield* delegationApprovalRecord({
+          rootId: input.context.sourceTask.rootRef.taskId,
+          interactionId,
+        }).pipe(
+          Effect.mapError(
+            dependencyFailed("The delegation approval could not be read."),
+          ),
+        )
+        if (found === null || found.interaction.status === "pending")
           return Option.none<SpaceSubtreeCommandOutcome>()
-        if (interaction.status !== "resolved")
+        if (found.interaction.status !== "resolved")
           return yield* refused(
             "delegation_not_approved",
-            `The approval this delegation waited for ended ${interaction.status} without being approved, so nothing was created there.`,
+            `The approval this delegation waited for ended ${found.interaction.status} without being approved, so nothing was created there.`,
           )
         const settled = yield* settleDelegation({
-          interaction,
+          interaction: found.interaction,
+          requestTaskId: found.task.taskId,
           context: input.context,
         }).pipe(
           Effect.mapError((cause: SubtreeDelegationApprovalError) =>
@@ -3654,7 +3690,7 @@ export const spaceSubtreeCommandServiceLayer = Layer.effect(
     }) =>
       Effect.gen(function* () {
         const { taskId } = input
-        const found = yield* tasks.getTask(taskId)
+        const found = yield* tasks.getTaskWindowed(taskId, NO_TASK_CONTENT)
         if (Option.isNone(found)) return Option.none()
         const task = found.value
         const committed = (
@@ -3732,7 +3768,7 @@ export const spaceSubtreeCommandServiceLayer = Layer.effect(
         ),
     ) =>
       Effect.gen(function* () {
-        const context = yield* resolveAuthor(input.sourceTaskId, "commissioned")
+        const context = yield* resolveAuthor(input.sourceTaskId)
         if (input.mode !== "steer_task") yield* requireNoWaitingTurn(context)
         const invocation: SpaceSubtreeInvocation = {
           sourceTaskId: input.sourceTaskId,
@@ -3925,7 +3961,7 @@ export const spaceSubtreeCommandServiceLayer = Layer.effect(
       },
     ) =>
       Effect.gen(function* () {
-        const context = yield* resolveAuthor(input.sourceTaskId, "commissioned")
+        const context = yield* resolveAuthor(input.sourceTaskId)
         if (input.operation !== "steer") yield* requireNoWaitingTurn(context)
         const target = yield* requireTargetTask(
           context,
@@ -4123,6 +4159,7 @@ export const spaceSubtreeCommandServiceLayer = Layer.effect(
 
     const settleDelegation = (input: {
       readonly interaction: RuntimeInteractionRecord
+      readonly requestTaskId?: string
       readonly context?: AuthorContext
     }) =>
       Effect.gen(function* () {
@@ -4139,9 +4176,13 @@ export const spaceSubtreeCommandServiceLayer = Layer.effect(
           })
         const proposed = proposal.value
         const sourceTaskId = proposed.sourceTaskRef.taskId
-        const request = yield* tasks.getTask(
-          yield* interactions.requestTaskId(interaction.id),
-        )
+        const request =
+          input.requestTaskId !== undefined
+            ? yield* tasks.getTask(input.requestTaskId)
+            : yield* delegationApprovalTask({
+                rootId: interaction.rootId,
+                interactionId: interaction.id,
+              })
         if (Option.isNone(request))
           return yield* new SubtreeDelegationApprovalError({
             code: "unavailable",
@@ -4299,10 +4340,8 @@ export const spaceSubtreeCommandServiceLayer = Layer.effect(
 
     const settleDelegationApproval = (input: {
       readonly interaction: RuntimeInteractionRecord
-    }) =>
-      settleDelegation({ interaction: input.interaction }).pipe(
-        Effect.map((settled) => settled.outcome),
-      )
+      readonly requestTaskId?: string
+    }) => settleDelegation(input).pipe(Effect.map((settled) => settled.outcome))
 
     const listedSpaces = (sourceTaskId: string) =>
       Effect.gen(function* () {
@@ -4451,10 +4490,7 @@ export const spaceSubtreeCommandServiceLayer = Layer.effect(
         }),
       createRoot: (input) =>
         Effect.gen(function* () {
-          const context = yield* resolveAuthor(
-            input.sourceTaskId,
-            "commissioned",
-          )
+          const context = yield* resolveAuthor(input.sourceTaskId)
           return yield* withCommandId({
             invocation: input,
             command: "create_task",
@@ -4472,10 +4508,7 @@ export const spaceSubtreeCommandServiceLayer = Layer.effect(
         }),
       addTask: (input) =>
         Effect.gen(function* () {
-          const context = yield* resolveAuthor(
-            input.sourceTaskId,
-            "commissioned",
-          )
+          const context = yield* resolveAuthor(input.sourceTaskId)
           const request = {
             ...input.request,
             rootId: yield* namedTaskId(context, input.request.rootId, "root"),
@@ -4498,10 +4531,7 @@ export const spaceSubtreeCommandServiceLayer = Layer.effect(
       steerTask: (input) => control({ ...input, mode: "steer_task" }),
       answerAsk: (input) =>
         Effect.gen(function* () {
-          const context = yield* resolveAuthor(
-            input.sourceTaskId,
-            "commissioned",
-          )
+          const context = yield* resolveAuthor(input.sourceTaskId)
           yield* requireNoWaitingTurn(context)
           return yield* withCommandId({
             invocation: input,

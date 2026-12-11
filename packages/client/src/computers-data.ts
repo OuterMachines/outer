@@ -132,9 +132,23 @@ export type ComputersResult = typeof ComputersResultSchema.Type
 const CHANGES_SETTLE = "100 millis"
 const CHECKING_READ_EVERY = "2 seconds"
 const CHECKING_READS_AT_MOST = 30
+const UPDATING_READS_AT_MOST = 300
 
 export const outerChecking = (record: ComputersRecord) =>
   record.computers.some((computer) => computer.update?.status === "checking")
+
+const outerUpdating = (record: ComputersRecord) =>
+  record.computers.some(
+    (computer) =>
+      computer.update?.status === "running" ||
+      computer.readiness === "updating" ||
+      computer.readiness === "starting" ||
+      computer.outerApart?.state === "updating" ||
+      computer.outerApart?.state === "this_updating",
+  )
+
+const outerFollowing = (record: ComputersRecord) =>
+  outerChecking(record) || outerUpdating(record)
 
 const COMPUTERS_EVENTS: ReadonlySet<string> = new Set([
   RUNTIME_EVENT_COMPUTER_SETUP_CHANGED,
@@ -209,28 +223,33 @@ export const makeComputersLayer = (
           Effect.forkDetach({ startImmediately: true }),
           Effect.flatMap(Fiber.join),
         )
-      const followChecks: Effect.Effect<void> = Effect.suspend(() => {
-        if (following) return Effect.void
-        following = true
-        return Effect.gen(function* () {
-          for (let read = 0; read < CHECKING_READS_AT_MOST; read += 1) {
-            yield* Effect.sleep(CHECKING_READ_EVERY)
-            const record = yield* change({ kind: "read" })
-            if (!outerChecking(record)) return
-          }
-        }).pipe(
-          Effect.ignore,
-          Effect.ensuring(
-            Effect.sync(() => {
-              following = false
-            }),
-          ),
-          Effect.forkDetach,
-          Effect.asVoid,
-        )
-      })
+      const followReads = (maxReads: number): Effect.Effect<void> =>
+        Effect.suspend(() => {
+          if (following) return Effect.void
+          following = true
+          return Effect.gen(function* () {
+            for (let read = 0; read < maxReads; read += 1) {
+              yield* Effect.sleep(CHECKING_READ_EVERY)
+              const record = yield* change({ kind: "read" })
+              if (!outerFollowing(record)) return
+            }
+          }).pipe(
+            Effect.ignore,
+            Effect.ensuring(
+              Effect.sync(() => {
+                following = false
+              }),
+            ),
+            Effect.forkDetach,
+            Effect.asVoid,
+          )
+        })
       const followWhileChecking = (record: ComputersRecord) =>
-        outerChecking(record) ? followChecks : Effect.void
+        outerUpdating(record)
+          ? followReads(UPDATING_READS_AT_MOST)
+          : outerChecking(record)
+            ? followReads(CHECKING_READS_AT_MOST)
+            : Effect.void
       return {
         observe: ({ publish }) =>
           Effect.gen(function* () {
@@ -277,7 +296,12 @@ export const makeComputersLayer = (
         pair: (command) =>
           changeToTheEnd({ kind: "pair", command }).pipe(
             Effect.ensuring(
-              command._tag === "check-outer-all" ? followChecks : Effect.void,
+              command._tag === "check-outer-all"
+                ? followReads(CHECKING_READS_AT_MOST)
+                : command._tag === "update-outer" ||
+                    command._tag === "update-outer-all"
+                  ? followReads(UPDATING_READS_AT_MOST)
+                  : Effect.void,
             ),
             Effect.asVoid,
           ),
@@ -399,6 +423,7 @@ const olderOuterOf = (
     ? undefined
     : {
         version: newest.version,
+        currentVersion: release.version,
         status: "available",
         detail: newest.offered
           ? `Runs Outer ${release.version}, older than Outer ${newest.version}, which ${newest.where} was offered.`
@@ -414,56 +439,76 @@ const releaseUpdateOf = (
   const next = release.update?.availableVersion ?? current
   const older = olderOuterOf(release, newest)
   if (older !== undefined && release.updateRequested !== true) return older
+  if (release.update?.status === "downloading")
+    return {
+      version: next,
+      currentVersion: current,
+      status: "running",
+      phase: "downloading",
+      ...(release.update.downloadPercent === undefined
+        ? {}
+        : { downloadPercent: release.update.downloadPercent }),
+      detail:
+        release.update.downloadPercent === undefined
+          ? `Runs Outer ${current}. Downloading Outer ${next}.`
+          : `Runs Outer ${current}. Downloading Outer ${next}, ${Math.round(release.update.downloadPercent)}%.`,
+    }
   if (release.updateRequested === true)
     return {
       version: next,
+      currentVersion: current,
       status: "running",
+      phase: "requested",
       detail: `Runs Outer ${current}. It was asked to update.`,
     }
   switch (release.update?.status) {
     case "available":
+      return {
+        version: next,
+        currentVersion: current,
+        status: "available",
+        detail: `Runs Outer ${current}. Outer ${next} is available.`,
+      }
     case "downloaded":
       return {
         version: next,
+        currentVersion: current,
         status: "available",
-        detail: `Runs Outer ${current}. Outer ${next} is available.`,
+        phase: "downloaded",
+        detail: `Runs Outer ${current}. Outer ${next} is ready to install.`,
       }
     case "checking":
       return {
         version: current,
+        currentVersion: current,
         status: "checking",
         detail: `Runs Outer ${current}. Checking for updates.`,
-      }
-    case "downloading":
-      return {
-        version: next,
-        status: "running",
-        detail:
-          release.update.downloadPercent === undefined
-            ? `Runs Outer ${current}. Downloading Outer ${next}.`
-            : `Runs Outer ${current}. Downloading Outer ${next}, ${Math.round(release.update.downloadPercent)}%.`,
       }
     case "up-to-date":
       return {
         version: current,
+        currentVersion: current,
         status: "current",
         detail: `Runs Outer ${current}, the newest.`,
       }
     case "failed":
       return {
         version: next,
+        currentVersion: current,
         status: "failed",
         detail: `Runs Outer ${current}. Its last update did not finish.`,
       }
     case "unavailable":
       return {
         version: current,
+        currentVersion: current,
         status: "unknown",
         detail: `Runs Outer ${current}. This build doesn't update itself.`,
       }
     default:
       return {
         version: current,
+        currentVersion: current,
         status: "unknown",
         detail: `Runs Outer ${current}.`,
       }
@@ -1006,16 +1051,19 @@ export const makeComputersGatewayCommand = (input: {
               (command.includeThisComputer ||
                 computer.id !== overview.computer.identity.computerId),
           )
-          const refused = yield* Effect.forEach(due, (computer) =>
-            updateOuter(computer.id).pipe(
-              Effect.as([]),
-              Effect.catch((failure) =>
-                Effect.succeed([
-                  failure.message ??
-                    `${computerLabelOf(computer)} could not be asked to update.`,
-                ]),
+          const refused = yield* Effect.forEach(
+            due,
+            (computer) =>
+              updateOuter(computer.id).pipe(
+                Effect.as([]),
+                Effect.catch((failure) =>
+                  Effect.succeed([
+                    failure.message ??
+                      `${computerLabelOf(computer)} could not be asked to update.`,
+                  ]),
+                ),
               ),
-            ),
+            { concurrency: "unbounded" },
           )
           const reasons = refused.flat()
           if (reasons.length > 0)

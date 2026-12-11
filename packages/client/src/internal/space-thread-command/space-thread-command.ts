@@ -74,6 +74,7 @@ export const SpaceThreadCommandSchema = Schema.Union([
     messageId: Schema.NonEmptyString,
     target: Schema.optional(SpaceThreadMessageTargetSchema),
     emoji: Schema.NonEmptyString.check(Schema.isMaxLength(32)),
+    task: Schema.optional(Schema.NonEmptyString),
     requestId: Schema.NonEmptyString,
   }),
   Schema.Struct({

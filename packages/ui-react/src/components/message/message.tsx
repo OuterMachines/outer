@@ -1,4 +1,6 @@
 import { styles as s0 } from "#components/message/message.stylex"
+import { styles as bubble } from "#internal/presentation/outgoing-bubble.stylex"
+import { OutgoingBubbleContext } from "#internal/presentation/outgoing-bubble"
 import { hasDarkMessageForeground } from "@outer/design-contract"
 import * as stylex from "@stylexjs/stylex"
 import { Effect } from "effect"
@@ -316,6 +318,7 @@ export function Message({
             spacing + (reactions.length > 0 && reply === undefined ? 12 : 0),
           ),
         outgoing && s0.outgoing,
+        outgoing && bubble.surroundings,
         inline && s0.inlineMessage,
         (hasActions || reactions.length > 0 || showTime) &&
           s0.interactiveMessage,
@@ -432,108 +435,112 @@ export function Message({
                 failure !== undefined && s0.failedContent,
               )}
             >
-              {failure === undefined ? null : (
-                <span
-                  {...stylex.props(
-                    s0.failureMark,
-                    outgoing ? s0.outgoingFailureMark : s0.incomingFailureMark,
-                  )}
-                  role="img"
-                  aria-label={failure.status}
-                  title={failure.detail}
-                >
-                  <Icon name="alert" size={20} tone="critical" />
-                </span>
-              )}
-              {unifiedCard ? (
-                <>
-                  {children !== null ||
-                  callSummary !== undefined ||
-                  error !== undefined ? (
-                    <div {...stylex.props(s0.unifiedBody)}>
-                      {bodyRendered ? (
-                        callSummary === undefined ? (
-                          children
+              <OutgoingBubbleContext value={outgoing}>
+                {failure === undefined ? null : (
+                  <span
+                    {...stylex.props(
+                      s0.failureMark,
+                      outgoing
+                        ? s0.outgoingFailureMark
+                        : s0.incomingFailureMark,
+                    )}
+                    role="img"
+                    aria-label={failure.status}
+                    title={failure.detail}
+                  >
+                    <Icon name="alert" size={20} tone="critical" />
+                  </span>
+                )}
+                {unifiedCard ? (
+                  <>
+                    {children !== null ||
+                    callSummary !== undefined ||
+                    error !== undefined ? (
+                      <div {...stylex.props(s0.unifiedBody)}>
+                        {bodyRendered ? (
+                          callSummary === undefined ? (
+                            children
+                          ) : (
+                            <div {...stylex.props(s0.callSummary)}>
+                              <Icon
+                                name="phone-end-outline"
+                                size={18}
+                                tone="inherit"
+                              />
+                              <Markdown
+                                source={`${
+                                  callSummary.durationSeconds < 60
+                                    ? `${callSummary.durationSeconds}s`
+                                    : `${Math.floor(callSummary.durationSeconds / 60)}m ${callSummary.durationSeconds % 60}s`
+                                } · Call ended`}
+                              />
+                            </div>
+                          )
                         ) : (
-                          <div {...stylex.props(s0.callSummary)}>
-                            <Icon
-                              name="phone-end-outline"
-                              size={18}
-                              tone="inherit"
-                            />
-                            <Markdown
-                              source={`${
-                                callSummary.durationSeconds < 60
-                                  ? `${callSummary.durationSeconds}s`
-                                  : `${Math.floor(callSummary.durationSeconds / 60)}m ${callSummary.durationSeconds % 60}s`
-                              } · Call ended`}
-                            />
+                          <div
+                            {...stylex.props(s0.bodyPlaceholder)}
+                            ref={watchBody}
+                            aria-hidden="true"
+                            data-outer-message-body="deferred"
+                          />
+                        )}
+                        {error === undefined ? null : (
+                          <div role="alert">
+                            <Text size="caption" tone="critical">
+                              {error}
+                            </Text>
                           </div>
-                        )
-                      ) : (
-                        <div
-                          {...stylex.props(s0.bodyPlaceholder)}
-                          ref={watchBody}
-                          aria-hidden="true"
-                          data-outer-message-body="deferred"
-                        />
-                      )}
-                      {error === undefined ? null : (
-                        <div role="alert">
-                          <Text size="caption" tone="critical">
-                            {error}
-                          </Text>
-                        </div>
-                      )}
-                    </div>
-                  ) : null}
-                  {dockedFooter === undefined ? null : (
-                    <div
-                      {...stylex.props(s0.dockedFooter)}
-                      data-outer-docked-footer=""
-                    >
-                      {dockedFooter}
-                    </div>
-                  )}
-                </>
-              ) : (
-                <>
-                  {bodyRendered ? (
-                    callSummary === undefined ? (
-                      children
-                    ) : (
-                      <div {...stylex.props(s0.callSummary)}>
-                        <Icon
-                          name="phone-end-outline"
-                          size={18}
-                          tone="inherit"
-                        />
-                        <Markdown
-                          source={`${
-                            callSummary.durationSeconds < 60
-                              ? `${callSummary.durationSeconds}s`
-                              : `${Math.floor(callSummary.durationSeconds / 60)}m ${callSummary.durationSeconds % 60}s`
-                          } · Call ended`}
-                        />
+                        )}
                       </div>
-                    )
-                  ) : (
-                    <div
-                      {...stylex.props(s0.bodyPlaceholder)}
-                      ref={watchBody}
-                      aria-hidden="true"
-                      data-outer-message-body="deferred"
-                    />
-                  )}
-                  {error === undefined ? null : (
-                    <div role="alert">
-                      <Text size="caption" tone="critical">
-                        {error}
-                      </Text>
-                    </div>
-                  )}
-                </>
-              )}
+                    ) : null}
+                    {dockedFooter === undefined ? null : (
+                      <div
+                        {...stylex.props(s0.dockedFooter)}
+                        data-outer-docked-footer=""
+                      >
+                        {dockedFooter}
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    {bodyRendered ? (
+                      callSummary === undefined ? (
+                        children
+                      ) : (
+                        <div {...stylex.props(s0.callSummary)}>
+                          <Icon
+                            name="phone-end-outline"
+                            size={18}
+                            tone="inherit"
+                          />
+                          <Markdown
+                            source={`${
+                              callSummary.durationSeconds < 60
+                                ? `${callSummary.durationSeconds}s`
+                                : `${Math.floor(callSummary.durationSeconds / 60)}m ${callSummary.durationSeconds % 60}s`
+                            } · Call ended`}
+                          />
+                        </div>
+                      )
+                    ) : (
+                      <div
+                        {...stylex.props(s0.bodyPlaceholder)}
+                        ref={watchBody}
+                        aria-hidden="true"
+                        data-outer-message-body="deferred"
+                      />
+                    )}
+                    {error === undefined ? null : (
+                      <div role="alert">
+                        <Text size="caption" tone="critical">
+                          {error}
+                        </Text>
+                      </div>
+                    )}
+                  </>
+                )}
+              </OutgoingBubbleContext>
             </div>
           ) : null}
           {hasActions || reactions.length > 0 ? (

@@ -57,6 +57,7 @@ const API_PERMISSION_PERSON_ONLY_OPERATION_IDS = new Set<InventoryOperationId>([
   "productPlugins.updates",
   "spaceFolders.attach",
   "spaceFolders.detach",
+  "spaceFolders.files.mutate",
   "spaceFolders.mirrors.bind",
   "spaceFolders.mirrors.inspect",
   "spaceFolders.mirrors.sync",

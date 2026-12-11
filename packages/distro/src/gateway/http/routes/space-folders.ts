@@ -2,9 +2,15 @@ import { personRef } from "@outer/gate/contracts/context-identity"
 import { forgetDetachedFolderPrewarm } from "#outer/spaces/detached-folder-prewarm"
 import { ConfigureFolderCredentialBindingInputSchema } from "@outer/gate/contracts/folder-credential-binding"
 import { FolderMirrors } from "#outer/folders/folder-mirrors"
+import {
+  listFolderFiles,
+  mutateFolderFiles,
+  readFolderFileContent,
+} from "#outer/folders/folder-explorer"
 import { RepositoryRouteCredentialAuthority } from "#outer/folders/repository-route-grant-credentials"
 import {
   FolderAuthoritySetInputSchema,
+  FolderFilesMutateInputSchema,
   FolderMirrorBindInputSchema,
   FolderMirrorInspectInputSchema,
   FolderMirrorSyncInputSchema,
@@ -664,6 +670,88 @@ export const spaceFoldersOperations = {
               onExcessProperty: "error",
             })(body),
           ),
+        )
+      }),
+    ),
+  "spaceFolders.files.list": (input) =>
+    spaceFolderControl(input, (control) =>
+      Effect.gen(function* () {
+        const folderId = yield* decodeRequest(SpaceFolderIdSchema)(
+          routeParameter(input, "folderId"),
+        )
+        const rawPath = input.url.searchParams.get("path") ?? undefined
+        const rawQuery = input.url.searchParams.get("query") ?? undefined
+        const rawLimit = input.url.searchParams.get("limit")
+        const parsedLimit =
+          rawLimit === null ? undefined : Number.parseInt(rawLimit, 10)
+        return ok(
+          input.request,
+          input.options,
+          yield* listFolderFiles({
+            actor: control.actor,
+            folderId,
+            path: rawPath,
+            query: rawQuery,
+            limit:
+              parsedLimit !== undefined && Number.isFinite(parsedLimit)
+                ? parsedLimit
+                : undefined,
+          }),
+        )
+      }),
+    ),
+  "spaceFolders.files.content": (input) =>
+    spaceFolderControl(input, (control) =>
+      Effect.gen(function* () {
+        const folderId = yield* decodeRequest(SpaceFolderIdSchema)(
+          routeParameter(input, "folderId"),
+        )
+        const filePath = input.url.searchParams.get("path") ?? ""
+        if (filePath.trim() === "") {
+          return badRequest(
+            input.request,
+            input.options,
+            "Query parameter 'path' is required.",
+          )
+        }
+        const download = input.url.searchParams.get("download") === "1"
+        const content = yield* readFolderFileContent({
+          actor: control.actor,
+          folderId,
+          path: filePath,
+        })
+        const safeName = content.name.replace(/["\\\r\n]/gu, "_")
+        return HttpServerResponse.uint8Array(content.bytes, {
+          contentType: content.mediaType,
+          headers: {
+            ...headersFor(input.request, input.options),
+            "cache-control": "private, no-store",
+            "content-disposition": `${download ? "attachment" : "inline"}; filename="${safeName}"`,
+            "content-length": String(content.bytes.byteLength),
+            "x-content-type-options": "nosniff",
+          },
+        })
+      }),
+    ),
+  "spaceFolders.files.mutate": (input) =>
+    spaceFolderControl(input, (control) =>
+      Effect.gen(function* () {
+        const folderId = yield* decodeRequest(SpaceFolderIdSchema)(
+          routeParameter(input, "folderId"),
+        )
+        const body = yield* readJsonBody(input.request)
+        const mutation = yield* decodeRequest(FolderFilesMutateInputSchema, {
+          onExcessProperty: "error",
+        })(body)
+        return ok(
+          input.request,
+          input.options,
+          yield* mutateFolderFiles({
+            actor: control.actor,
+            personId: control.auth.personId,
+            folderId,
+            mutation,
+          }),
         )
       }),
     ),

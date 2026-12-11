@@ -106,21 +106,18 @@ export function SettingsRow({
   leading,
   actions,
   disclosure,
+  footer,
   wrapDescription = false,
 }: {
   readonly title: string
   readonly description?: string
-  /** Shows the whole title and description over as many lines as they need. */
   readonly wrapDescription?: boolean
   readonly control: SettingsRowControl
-  /** A mark before the title, such as a plugin's icon. */
   readonly leading?: ReactNode
-  /** Buttons before the control. */
   readonly actions?: ReactNode
+  readonly footer?: ReactNode
   readonly onPress?: () => void
-  /** The side panel's compact metrics, or the settings page's row. */
   readonly variant?: "panel" | "page"
-  /** Called out and scrolled into view, as a settings search result. */
   readonly highlighted?: boolean
   readonly disclosure?: SettingsRowDisclosure
 }) {
@@ -179,17 +176,20 @@ export function SettingsRow({
       </button>
     )
   }
-  return (
+  const rowContent = (
     <div
       {...stylex.props(
         s0.row,
         page && s0.pageRow,
         wrapDescription && s0.wrapping,
         wrapDescription && page && s0.pageWrapping,
-        highlighted && s0.highlighted,
+        footer !== undefined && s0.noDivider,
+        footer === undefined && highlighted && s0.highlighted,
       )}
-      ref={reveal}
-      data-outer-settings-highlighted={highlighted ? "" : undefined}
+      ref={footer === undefined ? reveal : undefined}
+      data-outer-settings-highlighted={
+        footer === undefined && highlighted ? "" : undefined
+      }
     >
       {disclosure === undefined ? (
         <>
@@ -274,6 +274,21 @@ export function SettingsRow({
           />
         </button>
       )}
+    </div>
+  )
+  if (footer === undefined) return rowContent
+  return (
+    <div
+      {...stylex.props(
+        s0.rowWithFooter,
+        page && s0.pageRowWithFooter,
+        highlighted && s0.highlighted,
+      )}
+      ref={reveal}
+      data-outer-settings-highlighted={highlighted ? "" : undefined}
+    >
+      {rowContent}
+      {footer}
     </div>
   )
 }

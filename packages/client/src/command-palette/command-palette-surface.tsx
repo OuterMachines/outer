@@ -614,6 +614,7 @@ export function OuterCommandPaletteSurface(props: {
               spaces={(dialogCreationCatalog?.spaces ?? []).map((space) => ({
                 id: space.id,
                 label: space.displayName,
+                avatar: space.spaceAvatar || undefined,
               }))}
               folderKinds={dialogCreationCatalog?.kinds ?? []}
               computers={dialogCreationCatalog?.computers ?? []}

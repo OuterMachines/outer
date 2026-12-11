@@ -31,6 +31,17 @@ const diffModules = Effect.tryPromise(() =>
   Promise.all([import("@pierre/diffs"), import("@pierre/diffs/react")]),
 )
 
+const preloadFileHighlighter = (
+  diffs: typeof import("@pierre/diffs"),
+  file: FileDiffMetadata,
+) =>
+  Effect.tryPromise(() =>
+    diffs.preloadHighlighter({
+      themes: [diffOptions.theme.light, diffOptions.theme.dark],
+      langs: [file.lang ?? diffs.getFiletypeFromFileName(file.name)],
+    }),
+  ).pipe(Effect.ignore)
+
 const parsedFiles = (text: string) =>
   Effect.gen(function* () {
     const [diffs, react] = yield* diffModules
@@ -115,45 +126,78 @@ function DiffPath({ path }: { readonly path: string }) {
 function DiffFileHeader({
   file,
   alone,
+  collapsed,
+  onToggle,
 }: {
   readonly file: DiffFileSummary
   readonly alone: boolean
+  readonly collapsed: boolean
+  readonly onToggle: () => void
 }) {
   const label = fileChangeLabel(file)
   const renamedFrom = file.previousPath
+  const open = !collapsed
+  const content = (
+    <>
+      {alone ? null : (
+        <span {...stylex.props(s.fileChevron, open && s.fileChevronOpen)}>
+          <Icon name="chevron" size={12} tone="inherit" />
+        </span>
+      )}
+      <DiffChangeMark change={file.change} />
+      <span
+        title={
+          renamedFrom === undefined
+            ? file.path
+            : `${renamedFrom} → ${file.path}`
+        }
+        {...stylex.props(s.path)}
+      >
+        {renamedFrom === undefined ? null : (
+          <>
+            <span {...stylex.props(s.pathFolder)}>
+              <bdi dir="ltr">{renamedFrom}</bdi>
+            </span>
+            <span {...stylex.props(s.pathArrow)}>
+              <Icon name="arrow-right" size={12} tone="inherit" />
+            </span>
+          </>
+        )}
+        <DiffPath path={file.path} />
+      </span>
+      {file.binary ? (
+        <span {...stylex.props(s.fileNote)}>{`${label} · Binary`}</span>
+      ) : file.additions + file.deletions === 0 ? (
+        <span {...stylex.props(s.fileNote)}>{label}</span>
+      ) : (
+        <DiffCounts added={file.additions} removed={file.deletions} />
+      )}
+    </>
+  )
   return (
     <div {...stylex.props(s.fileHeaderEdge)}>
-      <div {...stylex.props(s.fileHeader, alone && s.fileHeaderAlone)}>
-        <DiffChangeMark change={file.change} />
-        <h3
-          title={
-            renamedFrom === undefined
-              ? file.path
-              : `${renamedFrom} → ${file.path}`
-          }
+      {alone ? (
+        <div
           aria-label={`${file.path}, ${label.toLowerCase()}`}
-          {...stylex.props(s.path)}
+          {...stylex.props(s.fileHeader, s.fileHeaderAlone)}
         >
-          {renamedFrom === undefined ? null : (
-            <>
-              <span {...stylex.props(s.pathFolder)}>
-                <bdi dir="ltr">{renamedFrom}</bdi>
-              </span>
-              <span {...stylex.props(s.pathArrow)}>
-                <Icon name="arrow-right" size={12} tone="inherit" />
-              </span>
-            </>
+          {content}
+        </div>
+      ) : (
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-label={`${open ? "Collapse" : "Expand"} ${file.path}, ${label.toLowerCase()}`}
+          onClick={onToggle}
+          {...stylex.props(
+            s.fileHeader,
+            s.fileHeaderToggle,
+            collapsed && s.fileHeaderAlone,
           )}
-          <DiffPath path={file.path} />
-        </h3>
-        {file.binary ? (
-          <span {...stylex.props(s.fileNote)}>{`${label} · Binary`}</span>
-        ) : file.additions + file.deletions === 0 ? (
-          <span {...stylex.props(s.fileNote)}>{label}</span>
-        ) : (
-          <DiffCounts added={file.additions} removed={file.deletions} />
-        )}
-      </div>
+        >
+          {content}
+        </button>
+      )}
     </div>
   )
 }
@@ -198,14 +242,21 @@ export function DiffFileBody({
     (element: HTMLDivElement | null) => {
       if (!element) return undefined
       const fiber = Effect.runFork(
-        (file === undefined
-          ? parsedFiles(text ?? "").pipe(
-              Effect.map(({ files, View }) => ({ file: files[0], View })),
-            )
-          : diffModules.pipe(
-              Effect.map(([, react]) => ({ file, View: react.FileDiff })),
-            )
-        ).pipe(
+        Effect.gen(function* () {
+          const [diffs, react] = yield* diffModules
+          const resolved =
+            file ??
+            (yield* Effect.try(
+              () =>
+                diffs
+                  .parsePatchFiles(text ?? "", undefined, false)
+                  .flatMap((patch) => patch.files)[0],
+            ))
+          if (resolved !== undefined) {
+            yield* preloadFileHighlighter(diffs, resolved)
+          }
+          return { file: resolved, View: react.FileDiff }
+        }).pipe(
           Effect.match({
             onSuccess: (ready) =>
               setLoaded(
@@ -305,18 +356,30 @@ export function DocumentDiff({
   name,
   files,
   largestBytes,
+  treeOpen = true,
   renderBody,
 }: {
   readonly name: string
   readonly files: ReadonlyArray<DiffFileSummary> | undefined
   readonly largestBytes?: number
+  readonly treeOpen?: boolean
   readonly renderBody: (index: number) => ReactNode
 }) {
   const [selected, setSelected] = useState<number>()
   const [filter, setFilter] = useState("")
+  const [collapsedFiles, setCollapsedFiles] = useState<ReadonlySet<number>>(
+    new Set(),
+  )
   const [scrollerRef, edges] = useScrollEdges<HTMLDivElement>()
   const [scroller, setScroller] = useState<HTMLDivElement | null>(null)
   const cards = useRef(new Map<number, HTMLDivElement>())
+  const toggleFile = useCallback((index: number) => {
+    setCollapsedFiles((current) => {
+      const next = new Set(current)
+      if (!next.delete(index)) next.add(index)
+      return next
+    })
+  }, [])
   const attachScroller = useCallback(
     (element: HTMLDivElement | null) => {
       if (element === null) return undefined
@@ -332,6 +395,30 @@ export function DocumentDiff({
   const showsTree = files !== undefined && files.length > 1
   return (
     <div {...stylex.props(s.layout)}>
+      {showsTree ? (
+        <div
+          {...stylex.props(s.treeTrack, !treeOpen && s.treeTrackCollapsed)}
+          aria-hidden={!treeOpen || undefined}
+          inert={!treeOpen || undefined}
+        >
+          <DiffFileTree
+            files={files}
+            filter={filter}
+            onFilterChange={setFilter}
+            selected={selected}
+            onSelect={(index) => {
+              setSelected(index)
+              setCollapsedFiles((current) => {
+                if (!current.has(index)) return current
+                const next = new Set(current)
+                next.delete(index)
+                return next
+              })
+              cards.current.get(index)?.scrollIntoView({ block: "start" })
+            }}
+          />
+        </div>
+      ) : null}
       <div
         ref={attachScroller}
         tabIndex={0}
@@ -348,10 +435,16 @@ export function DocumentDiff({
             Loading changes…
           </p>
         ) : (
-          <div {...stylex.props(s.files, showsTree && s.filesBesideTree)}>
+          <div
+            {...stylex.props(
+              s.files,
+              showsTree && treeOpen && s.filesBesideTree,
+            )}
+          >
             {files.map((file, index) => {
               if (!diffFileMatches(file, filter)) return null
               const alone = file.binary || file.lines === 0
+              const collapsed = !alone && collapsedFiles.has(index)
               return (
                 <div
                   key={`${index}:${file.previousPath ?? ""}:${file.path}`}
@@ -361,8 +454,13 @@ export function DocumentDiff({
                   }}
                   {...stylex.props(s.file)}
                 >
-                  <DiffFileHeader file={file} alone={alone} />
-                  {alone ? null : (
+                  <DiffFileHeader
+                    file={file}
+                    alone={alone}
+                    collapsed={collapsed}
+                    onToggle={() => toggleFile(index)}
+                  />
+                  {alone || collapsed ? null : (
                     <div {...stylex.props(s.fileBody)}>
                       <DiffFileSlot
                         file={file}
@@ -379,18 +477,6 @@ export function DocumentDiff({
           </div>
         )}
       </div>
-      {showsTree ? (
-        <DiffFileTree
-          files={files}
-          filter={filter}
-          onFilterChange={setFilter}
-          selected={selected}
-          onSelect={(index) => {
-            setSelected(index)
-            cards.current.get(index)?.scrollIntoView({ block: "start" })
-          }}
-        />
-      ) : null}
     </div>
   )
 }
@@ -407,11 +493,13 @@ type ParsedDiff =
 export function TextDocumentDiff({
   name,
   text,
+  treeOpen = true,
   fallback,
   onFiles,
 }: {
   readonly name: string
   readonly text: string
+  readonly treeOpen?: boolean
   readonly fallback: ReactNode
   readonly onFiles: (files: ReadonlyArray<DiffFileSummary>) => void
 }) {
@@ -443,10 +531,11 @@ export function TextDocumentDiff({
   )
   if (parsed.kind === "unreadable") return fallback
   return (
-    <div ref={load} {...stylex.props(s.layout)}>
+    <div ref={load} {...stylex.props(s.host)}>
       <DocumentDiff
         name={name}
         files={parsed.kind === "ready" ? parsed.summaries : undefined}
+        treeOpen={treeOpen}
         renderBody={(index) =>
           parsed.kind === "ready" ? (
             <DiffFileBody

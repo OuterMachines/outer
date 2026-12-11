@@ -23,13 +23,18 @@ const canonicalIpv6 = (host: string) =>
 const unbracketed = (host: string) =>
   host.startsWith("[") && host.endsWith("]") ? host.slice(1, -1) : host
 
+const normalizedHost = (host: string) =>
+  unbracketed(host).trim().toLowerCase().replace(/\.+$/u, "")
+
 export const siteMatches = (host: string, site: string) => {
-  const bare = unbracketed(host)
-  if (bare === site) return true
-  const address = canonicalIpv6(site)
+  const bare = normalizedHost(host)
+  const target = normalizedHost(site)
+  if (bare === "" || target === "") return false
+  if (bare === target) return true
+  const address = canonicalIpv6(target)
   if (address !== undefined) return canonicalIpv6(bare) === address
-  if (ipv4Octets(site) !== undefined) return false
-  return bare.endsWith(`.${site}`)
+  if (ipv4Octets(target) !== undefined) return false
+  return bare.endsWith(`.${target}`)
 }
 
 export const pathMatches = (
@@ -46,4 +51,6 @@ export const pathMatches = (
 export const methodMatches = (
   method: string,
   methods: ReadonlyArray<string> | undefined,
-) => methods === undefined || methods.includes(method)
+) =>
+  methods === undefined ||
+  methods.some((allowed) => allowed.toUpperCase() === method.toUpperCase())

@@ -26,6 +26,7 @@ export function Avatar({
   readonly size?:
     | "chip"
     | "small"
+    | "mark"
     | "navigation"
     | "message"
     | "author"
@@ -50,6 +51,7 @@ export function Avatar({
       s0.avatarColor(color, messageForegroundColor(color)),
     size === "chip" && s0.avatarChip,
     size === "small" && s0.avatarSmall,
+    size === "mark" && s0.avatarMark,
     size === "message" && s0.avatarMessage,
     size === "author" && s0.avatarAuthor,
     size === "large" && s0.avatarLarge,

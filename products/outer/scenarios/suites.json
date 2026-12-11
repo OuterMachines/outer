@@ -40,6 +40,8 @@
         "space-without-harness-takes-no-agent-task",
         "message-while-waiting-wakes-the-task",
         "message-wakes-a-task-waiting-on-its-question",
+        "forwarded-question-wakes-child-while-grandchild-runs",
+        "message-delivers-settled-child-while-sibling-runs",
         "child-asking-a-question-wakes-its-parent",
         "plugin-enabled-while-a-question-waits-is-ready",
         "key-looking-setup-script-is-kept",
@@ -90,6 +92,7 @@
       "units": [
         "delegation-spaces",
         "main-message-delegates",
+        "commissioned-child-lists-and-reads-mounted-spaces",
         "space-message-delegates",
         "typed-root-turn-stays-in-root",
         "unmounted-space-is-refused",
@@ -98,7 +101,8 @@
         "delivery-gives-no-authority",
         "harness-enabled-elsewhere-leaves-space-running",
         "restricted-llm-reaches-only-allowed-harness",
-        "turn-llm-call-on-own-harness"
+        "turn-llm-call-on-own-harness",
+        "reviewed-delegation-approval-creates-standing-task"
       ]
     },
     "task-view": {

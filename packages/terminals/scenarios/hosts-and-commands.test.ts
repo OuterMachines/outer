@@ -10,7 +10,7 @@ import {
   terminals,
 } from "#terminals-scenarios/support"
 import { BunServices } from "@effect/platform-bun"
-import { Effect, FileSystem } from "effect"
+import { Effect, FileSystem, Schema } from "effect"
 
 const TITLE_PROMPT = `PROMPT_COMMAND='printf "\\033]0;%s@%s:%s\\007" "$USER" "$HOSTNAME" "$PWD"'\n`
 
@@ -334,6 +334,86 @@ describe("hosts and commands", () => {
           }),
         )
         yield* completeScenario(scenario)
+      }).pipe(Effect.ensuring(cleanUp())),
+    30_000,
+  )
+  it.live(
+    "concurrent-open-keeps-labels-unique-and-close-spares-unrelated-detached-processes",
+    () =>
+      Effect.gen(function* () {
+        const scenario = yield* startScenario("concurrent-open-and-close")
+        const bystander = Bun.spawn({
+          cmd: ["/bin/sleep", "60"],
+          detached: true,
+          stdin: "ignore",
+          stdout: "ignore",
+          stderr: "ignore",
+        })
+        yield* Effect.gen(function* () {
+          yield* scenario.checkpoint(
+            "host-warmed",
+            Effect.gen(function* () {
+              const warm = yield* terminals(scenario, ["ls"])
+              yield* expectThat(
+                warm.code === 0,
+                `ls answered ${warm.stdout}${warm.stderr}`,
+              )
+            }),
+          )
+          yield* scenario.checkpoint(
+            "only-one-same-label-open-succeeds",
+            Effect.gen(function* () {
+              const results = yield* Effect.all(
+                [
+                  terminals(scenario, ["open", "--label", "dup"]),
+                  terminals(scenario, ["open", "--label", "dup"]),
+                ],
+                { concurrency: "unbounded" },
+              )
+              const succeeded = results.filter((item) => item.code === 0)
+              const refused = results.filter((item) => item.code !== 0)
+              yield* expectThat(
+                succeeded.length === 1 && refused.length === 1,
+                `concurrent open returned ${JSON.stringify(results.map((item) => ({ code: item.code, out: item.stdout, err: item.stderr })))}`,
+              )
+              const listed = yield* terminals(scenario, ["ls", "--json"])
+              const decoded = Schema.decodeUnknownOption(
+                Schema.fromJsonString(
+                  Schema.Array(Schema.Struct({ label: Schema.String })),
+                ),
+              )(listed.stdout)
+              const matching =
+                decoded._tag === "Some"
+                  ? decoded.value.filter((entry) => entry.label === "dup")
+                  : []
+              yield* expectThat(
+                matching.length === 1,
+                `ls --json showed ${listed.stdout}`,
+              )
+            }),
+          )
+          yield* scenario.checkpoint(
+            "closing-spares-unrelated-detached-process",
+            Effect.gen(function* () {
+              const closed = yield* terminals(scenario, ["close", "dup"])
+              yield* expectThat(
+                closed.code === 0,
+                `close answered ${closed.stdout}${closed.stderr}`,
+              )
+              yield* expectThat(
+                bystander.exitCode === null,
+                `bystander exited with ${String(bystander.exitCode)}`,
+              )
+            }),
+          )
+          yield* completeScenario(scenario)
+        }).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              bystander.kill("SIGKILL")
+            }),
+          ),
+        )
       }).pipe(Effect.ensuring(cleanUp())),
     30_000,
   )

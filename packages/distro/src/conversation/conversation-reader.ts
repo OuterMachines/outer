@@ -998,7 +998,7 @@ function keptTurnWeight(turn: TaskTurn) {
   )
 }
 
-const TURN_ROWS_INDEX = "outer_records_record_idx"
+const TURN_ROWS_INDEX = "outer_records_record_position_idx"
 
 const decodeTurnRowsRead = Schema.decodeUnknownEffect(
   Schema.Array(
@@ -1017,6 +1017,24 @@ const decodeTurnRowsRead = Schema.decodeUnknownEffect(
 
 const decodeTurnCount = Schema.decodeUnknownEffect(
   Schema.Array(Schema.Struct({ turns: Schema.Number })),
+)
+
+const decodeLatestTurnSequence = Schema.decodeUnknownEffect(
+  Schema.Array(
+    Schema.Struct({
+      sequence: Schema.NullOr(Schema.Number),
+    }),
+  ),
+)
+
+const decodeFirstTurnRows = Schema.decodeUnknownEffect(
+  Schema.Array(
+    Schema.Struct({
+      subject: Schema.String,
+      entryId: Schema.String,
+      turnId: Schema.NullOr(Schema.String),
+    }),
+  ),
 )
 
 function sharedPrefixLength(
@@ -1218,6 +1236,57 @@ function storedTurnId(journal: JournalReads, entryId: string) {
 
 const decodeTurnValue = Schema.decodeUnknownOption(ConversationTurnSchema)
 
+export function readFirstTurnIds(input: {
+  readonly database: SqliteGatewayDatabaseService
+  readonly tasks: ReadonlyArray<{
+    readonly spaceId: string
+    readonly taskId: string
+  }>
+}) {
+  return Effect.gen(function* () {
+    const first = new Map<string, string>()
+    if (input.tasks.length === 0) return first
+    const unique = [
+      ...new Map(
+        input.tasks.map((task) => [task.taskId, task] as const),
+      ).values(),
+    ]
+    const payload = JSON.stringify(
+      unique.map(({ spaceId, taskId }) => ({ spaceId, taskId })),
+    )
+    const rows = yield* input.database.db
+      .all(
+        sql`select
+          json_extract(req.value, '$.taskId') as "subject",
+          ${outerRecords.recordId} as "entryId",
+          json_extract(${outerRecords.recordJson}, '$.body.value.value.turnId') as "turnId"
+        from json_each(${payload}) as req
+        join ${outerRecords} on ${outerRecords}.rowid = (
+          select r.rowid
+          from ${outerRecords} as r indexed by ${sql.identifier(TURN_ROWS_INDEX)}
+          where r.scope_kind = 'space'
+            and r.scope_identity_id = json_extract(req.value, '$.spaceId')
+            and r.record_family = 'conversation'
+            and r.record_schema_version in ${sql`(${sql.join(
+              conversationTurnKind.recordSchemaVersions.map((v) => sql`${v}`),
+              sql`, `,
+            )})`}
+            and r.record_ref = json_extract(req.value, '$.taskId')
+            and r.state <> 'set_aside'
+          order by r.position asc
+          limit 1
+        )`,
+      )
+      .pipe(Effect.flatMap(decodeFirstTurnRows))
+    const journal = directJournalReads(input.database)
+    for (const row of rows) {
+      const turnId = row.turnId ?? (yield* storedTurnId(journal, row.entryId))
+      if (turnId !== null) first.set(row.subject, turnId)
+    }
+    return first
+  })
+}
+
 export function countTaskTurns(input: {
   readonly database: SqliteGatewayDatabaseService
   readonly spaceId: string
@@ -1225,7 +1294,7 @@ export function countTaskTurns(input: {
 }) {
   return input.database.db
     .all(
-      sql`select count(*) as "turns" from ${outerRecords} indexed by ${sql.identifier(TURN_ROWS_INDEX)} where ${and(
+      sql`select json_extract(${outerRecords.recordJson}, '$.body.value.value.frame.sequence') as "sequence" from ${outerRecords} indexed by ${sql.identifier(TURN_ROWS_INDEX)} where ${and(
         eq(outerRecords.scopeKind, "space"),
         eq(outerRecords.scopeIdentityId, input.spaceId),
         eq(outerRecords.recordFamily, "conversation"),
@@ -1234,11 +1303,37 @@ export function countTaskTurns(input: {
         ]),
         eq(outerRecords.recordRef, input.taskId),
         recordTakesEffect,
-      )}`,
+      )} order by ${outerRecords.position} desc limit 1`,
     )
     .pipe(
-      Effect.flatMap(decodeTurnCount),
-      Effect.map((rows) => rows[0]?.turns ?? 0),
+      Effect.flatMap(decodeLatestTurnSequence),
+      Effect.flatMap((rows) => {
+        if (rows.length === 0) return Effect.succeed(0)
+        const latest = rows[0]?.sequence
+        if (
+          typeof latest === "number" &&
+          Number.isInteger(latest) &&
+          latest >= 0
+        )
+          return Effect.succeed(latest + 1)
+        return input.database.db
+          .all(
+            sql`select count(*) as "turns" from ${outerRecords} indexed by ${sql.identifier(TURN_ROWS_INDEX)} where ${and(
+              eq(outerRecords.scopeKind, "space"),
+              eq(outerRecords.scopeIdentityId, input.spaceId),
+              eq(outerRecords.recordFamily, "conversation"),
+              inArray(outerRecords.recordSchemaVersion, [
+                ...conversationTurnKind.recordSchemaVersions,
+              ]),
+              eq(outerRecords.recordRef, input.taskId),
+              recordTakesEffect,
+            )}`,
+          )
+          .pipe(
+            Effect.flatMap(decodeTurnCount),
+            Effect.map((counted) => counted[0]?.turns ?? 0),
+          )
+      }),
     )
 }
 
@@ -2219,12 +2314,28 @@ export const conversationReaderLayer = Layer.effect(
         }).pipe(
           Effect.mapError(readFailed("The Task's turns could not be read.")),
         )
-        if ((rows.get(input.taskId) ?? []).every((row) => row.attached === 0))
-          return []
-        const items = yield* taskConversation({ taskId: input.taskId })
-        return items.flatMap((item) =>
-          item.kind === "turn" ? item.attached : [],
+        const withFiles = (rows.get(input.taskId) ?? []).filter(
+          (row) => row.attached !== 0,
         )
+        if (withFiles.length === 0) return []
+        const journal = directJournalReads(database)
+        const turnIds: Array<string> = []
+        for (const row of withFiles) {
+          const turnId =
+            row.turnId ??
+            (yield* storedTurnId(journal, row.entryId).pipe(
+              Effect.mapError(
+                readFailed("The Task's turn identity could not be read."),
+              ),
+            ))
+          if (turnId !== null) turnIds.push(turnId)
+        }
+        if (turnIds.length === 0) return []
+        const entries = yield* turnEntries({
+          taskId: input.taskId,
+          turnIds,
+        })
+        return [...entries.values()].flatMap((item) => item.attached)
       })
 
     const newestTurnRows = (input: {
@@ -2235,7 +2346,7 @@ export const conversationReaderLayer = Layer.effect(
       const turns = sql.identifier("newest_turns")
       return database.db
         .all(
-          sql`select ${outerRecords.recordId} as entryId, ${outerRecords.commandId} as commandId, ${outerRecords.position} as position from ${outerRecords} where ${outerRecords}.rowid in (select ${turns}.rowid from ${outerRecords} as ${turns} indexed by outer_records_record_idx where ${turns}.scope_kind = 'space' and ${turns}.scope_identity_id = ${input.place.spaceId} and ${turns}.record_family = 'conversation' and ${turns}.record_schema_version in (select value from json_each(${JSON.stringify(conversationTurnKind.recordSchemaVersions)})) and ${turns}.record_ref = ${input.taskId} and ${turns}.state <> 'set_aside'${input.before === undefined ? sql`` : sql` and ${turns}.position < ${input.before}`} order by ${turns}.position desc limit ${LATEST_TURN_PAGE}) order by ${outerRecords.position} desc`,
+          sql`select ${outerRecords.recordId} as entryId, ${outerRecords.commandId} as commandId, ${outerRecords.position} as position from ${outerRecords} where ${outerRecords}.rowid in (select ${turns}.rowid from ${outerRecords} as ${turns} indexed by outer_records_record_position_idx where ${turns}.scope_kind = 'space' and ${turns}.scope_identity_id = ${input.place.spaceId} and ${turns}.record_family = 'conversation' and ${turns}.record_schema_version in (select value from json_each(${JSON.stringify(conversationTurnKind.recordSchemaVersions)})) and ${turns}.record_ref = ${input.taskId} and ${turns}.state <> 'set_aside'${input.before === undefined ? sql`` : sql` and ${turns}.position < ${input.before}`} order by ${turns}.position desc limit ${LATEST_TURN_PAGE}) order by ${outerRecords.position} desc`,
         )
         .pipe(
           Effect.flatMap(decodeNewestTurnRows),
@@ -4255,6 +4366,24 @@ export const conversationReaderLayer = Layer.effect(
           input.held !== undefined &&
           input.reader === undefined &&
           input.restored === undefined
+        if (
+          input.newest === 0 &&
+          input.held === undefined &&
+          input.restored === undefined
+        ) {
+          const counted = yield* countTaskTurns({
+            database,
+            spaceId: place.spaceId,
+            taskId: input.taskId,
+          }).pipe(
+            Effect.mapError(
+              readFailed(
+                `The turns of Task ${input.taskId} could not be counted.`,
+              ),
+            ),
+          )
+          return { turns: [], count: counted }
+        }
         const collections = journalScopeCollections(
           database,
           "space",

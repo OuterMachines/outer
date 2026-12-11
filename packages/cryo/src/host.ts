@@ -1,5 +1,12 @@
 import { createHash, randomUUID } from "node:crypto"
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs"
 import path from "node:path"
 import { Schema } from "effect"
 import type { CryoJsonObject, CryoJsonValue } from "#cryo/json"
@@ -282,7 +289,18 @@ export function createFileJournal(filePath: string): DurabilityJournal {
   const flush = () => {
     mkdirSync(path.dirname(filePath), { recursive: true })
     const ordered = [...records.values()].sort((a, b) => a.callId - b.callId)
-    writeFileSync(filePath, `${JSON.stringify(ordered, null, 2)}\n`, "utf8")
+    const tmpPath = `${filePath}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`
+    try {
+      writeFileSync(tmpPath, `${JSON.stringify(ordered, null, 2)}\n`, "utf8")
+      renameSync(tmpPath, filePath)
+    } catch (err) {
+      try {
+        unlinkSync(tmpPath)
+      } catch {
+        // ignore cleanup errors
+      }
+      throw err
+    }
   }
 
   return {

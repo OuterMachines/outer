@@ -230,6 +230,7 @@ function upstreamOf(task: TaskRecord, readerTaskId: string): UpstreamTask {
       if (task.external.requestId.startsWith(OWNER_FOLDER_PIN_REQUEST_PREFIX))
         facts.hostWait = true
       else facts.hostRaised = true
+    else if (task.external.askingTaskId === readerTaskId) facts.wakesOwn = true
   }
   return facts
 }

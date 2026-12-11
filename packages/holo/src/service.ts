@@ -109,34 +109,39 @@ const branchesOf = (core: Core, dir: string) =>
 const openRun = (core: Core, input: typeof OpenSchema.Type) =>
   Effect.gen(function* () {
     const repository = yield* repositoryAtDir(core, input.dir)
-    const known = yield* core.store.branchNamed(repository.id, input.name)
-    const branch =
-      known ??
-      (yield* openBranch(core, repository, {
-        name: input.name,
-        start:
-          input.from !== null
-            ? {
-                kind: "branch",
-                branch: input.from,
-                saved: versionNumber(input.version ?? undefined),
-              }
-            : input.line !== null
-              ? { kind: "line", name: input.line }
-              : { kind: "head" },
-      }))
-    const done = yield* checkoutBranch(core, branch, {
-      folders: "all",
-      leftOut: [],
-    })
-    return {
-      branchId: branch.id,
-      name: branch.name,
-      made: known === undefined,
-      repository: repository.path,
-      dir: done.checkout.dir,
-      warmed: done.warmed,
-    }
+    return yield* core.locked(
+      repository.id,
+      Effect.gen(function* () {
+        const known = yield* core.store.branchNamed(repository.id, input.name)
+        const branch =
+          known ??
+          (yield* openBranch(core, repository, {
+            name: input.name,
+            start:
+              input.from !== null
+                ? {
+                    kind: "branch",
+                    branch: input.from,
+                    saved: versionNumber(input.version ?? undefined),
+                  }
+                : input.line !== null
+                  ? { kind: "line", name: input.line }
+                  : { kind: "head" },
+          }))
+        const done = yield* checkoutBranch(core, branch, {
+          folders: "all",
+          leftOut: [],
+        })
+        return {
+          branchId: branch.id,
+          name: branch.name,
+          made: known === undefined,
+          repository: repository.path,
+          dir: done.checkout.dir,
+          warmed: done.warmed,
+        }
+      }),
+    )
   })
 
 const saveTurn = (core: Core, input: typeof SaveSchema.Type) =>

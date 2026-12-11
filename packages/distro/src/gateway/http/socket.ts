@@ -99,29 +99,19 @@ function carriesOnlyDeclaredPayload(event: RuntimeEventEnvelope) {
 
 const MAX_RUNTIME_SOCKET_SENT_EVENT_IDS = 2_000
 
-function runtimeSocketMarkEventSent(input: {
-  readonly eventId: string
-  readonly sentEventIds: ReadonlySet<string>
-}) {
-  if (input.sentEventIds.has(input.eventId)) {
-    return {
-      shouldSend: false,
-      sentEventIds: input.sentEventIds,
-    }
-  }
-
-  const next = new Set(input.sentEventIds)
-  next.add(input.eventId)
-  if (next.size > MAX_RUNTIME_SOCKET_SENT_EVENT_IDS) {
-    const first = next.values().next()
+function runtimeSocketMarkEventSent(
+  sentEventIds: Set<string>,
+  eventId: string,
+): boolean {
+  if (sentEventIds.has(eventId)) return false
+  sentEventIds.add(eventId)
+  if (sentEventIds.size > MAX_RUNTIME_SOCKET_SENT_EVENT_IDS) {
+    const first = sentEventIds.values().next()
     if (!first.done) {
-      next.delete(first.value)
+      sentEventIds.delete(first.value)
     }
   }
-  return {
-    shouldSend: true,
-    sentEventIds: next,
-  }
+  return true
 }
 
 type SocketPath = "runtime" | "app"
@@ -329,7 +319,7 @@ function serveRuntimeSocket(input: {
     const watchedSpacesRef = yield* Ref.make<ReadonlyMap<string, string>>(
       new Map(),
     )
-    const sentEventIdsRef = yield* Ref.make<ReadonlySet<string>>(new Set())
+    const sentEventIds = new Set<string>()
     const spaceViews = yield* makeSpaceViewWatch({
       personId: authBinding.auth.personId,
       connection: Ref.get(connectionRef),
@@ -356,14 +346,7 @@ function serveRuntimeSocket(input: {
           )
           return
         }
-        const result = yield* Ref.modify(sentEventIdsRef, (sentEventIds) => {
-          const marked = runtimeSocketMarkEventSent({
-            eventId: event.eventId,
-            sentEventIds,
-          })
-          return [marked, marked.sentEventIds] as const
-        })
-        if (!result.shouldSend) return
+        if (!runtimeSocketMarkEventSent(sentEventIds, event.eventId)) return
         const frame = jsonRpcNotification("runtime.event", { event })
         if (lane === "live") connection.sendLive(frame)
         else connection.sendJson(frame)

@@ -1731,22 +1731,51 @@ export const folderMirrorsLayer = Layer.effect(
           const escapedBookmark = trackedBranch
             .replaceAll("\\", "\\\\")
             .replaceAll('"', '\\"')
-          const jjTargets = (yield* runCmd(
-            "jj",
-            [
-              "--ignore-working-copy",
-              "log",
-              "-r",
-              `bookmarks(exact:"${escapedBookmark}")`,
-              "--no-graph",
-              "-T",
-              'commit_id ++ "\\n"',
-            ],
-            input.row.localPath,
-          ).pipe(Effect.orElseSucceed(() => "")))
-            .split(/\r?\n/u)
-            .map((line) => line.trim())
-            .filter((line) => /^[0-9a-f]{40}$/u.test(line))
+          const readJjTargets = () =>
+            runCmd(
+              "jj",
+              [
+                "--ignore-working-copy",
+                "log",
+                "-r",
+                `bookmarks(exact:"${escapedBookmark}")`,
+                "--no-graph",
+                "-T",
+                'commit_id ++ "\\n"',
+              ],
+              input.row.localPath,
+            ).pipe(
+              Effect.orElseSucceed(() => ""),
+              Effect.map((out) =>
+                out
+                  .split(/\r?\n/u)
+                  .map((line) => line.trim())
+                  .filter((line) => /^[0-9a-f]{40}$/u.test(line)),
+              ),
+            )
+          let jjTargets = yield* readJjTargets()
+          // In a colocated jj+git repo, git commands (commit/pull/rebase/reset) move
+          // refs/heads/<branch> without updating jj's bookmark until jj git import runs.
+          // Reading jj with --ignore-working-copy skips automatic colocated import, so
+          // import when git's ref differs from jj's bookmark.
+          const gitBranchCommit = yield* runCmd("git", [
+            "--git-dir",
+            localGit,
+            "rev-parse",
+            "--verify",
+            `refs/heads/${trackedBranch}`,
+          ]).pipe(Effect.option)
+          if (
+            Option.isSome(gitBranchCommit) &&
+            /^[0-9a-f]{40}$/u.test(gitBranchCommit.value) &&
+            (jjTargets.length !== 1 || jjTargets[0] !== gitBranchCommit.value)
+          ) {
+            echoSuppressUntil.set(input.folder.folderId, Date.now() + 2_000)
+            yield* runCmd("jj", ["git", "import"], input.row.localPath).pipe(
+              Effect.ignore,
+            )
+            jjTargets = yield* readJjTargets()
+          }
           if (jjTargets.length > 1) {
             return yield* updateMirrorRow(
               input.folder.folderId,
@@ -2029,9 +2058,13 @@ export const folderMirrorsLayer = Layer.effect(
             const incomingSet = new Set(incomingFiles)
 
             if (isJj) {
-              // Capture whether @ sits on localCommit BEFORE jj git import, because
-              // moving refs/heads/<branch> can cause jj git import to abandon localCommit
-              // and reparent @ onto its ancestor.
+              // Snapshot the working copy and import any git HEAD movement BEFORE
+              // mutating refs/heads/<branch>, so dirtyFiles reflects real uncommitted
+              // edits and @ sits on localCommit rather than absorbing a spurious inverse
+              // diff when git HEAD was attached to the tracked branch.
+              yield* runCmd("jj", ["git", "import"], input.row.localPath).pipe(
+                Effect.ignore,
+              )
               const parentBeforeImport = yield* runCmd(
                 "jj",
                 [
@@ -2057,6 +2090,26 @@ export const folderMirrorsLayer = Layer.effect(
               const overlapping = dirtyFiles.filter((file) =>
                 incomingSet.has(file),
               )
+              // If git HEAD is attached to refs/heads/<branch>, detach it at localCommit
+              // before updating the branch ref so git HEAD does not jump ahead of the
+              // working tree (which would otherwise corrupt @ on dirty_conflict).
+              const attachedHead = yield* runCmd("git", [
+                "--git-dir",
+                localGit,
+                "symbolic-ref",
+                "--quiet",
+                "HEAD",
+              ]).pipe(Effect.orElseSucceed(() => ""))
+              if (attachedHead === `refs/heads/${trackedBranch}`) {
+                yield* runCmd("git", [
+                  "--git-dir",
+                  localGit,
+                  "update-ref",
+                  "--no-deref",
+                  "HEAD",
+                  localCommit,
+                ]).pipe(Effect.ignore)
+              }
               yield* runCmd("git", [
                 "--git-dir",
                 localGit,
@@ -2064,12 +2117,15 @@ export const folderMirrorsLayer = Layer.effect(
                 `refs/heads/${trackedBranch}`,
                 targetCommit,
               ]).pipe(Effect.ignore)
-              yield* runCmd("jj", ["git", "import"], input.row.localPath).pipe(
-                Effect.ignore,
-              )
+              yield* runCmd(
+                "jj",
+                ["--ignore-working-copy", "git", "import"],
+                input.row.localPath,
+              ).pipe(Effect.ignore)
               yield* runCmd(
                 "jj",
                 [
+                  "--ignore-working-copy",
                   "bookmark",
                   "set",
                   trackedBranch,

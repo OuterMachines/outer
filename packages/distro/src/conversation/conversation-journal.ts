@@ -202,6 +202,21 @@ export class ConversationJournal extends EffectContext.Service<
   ConversationJournalApi
 >()("@outer/distro/ConversationJournal") {}
 
+const CONVERSATION_ENTRY_HINTS_MOST = 2_048
+const conversationEntryKinds = new Map<string, string>()
+
+export function conversationEntryKindHint(evidenceId: string) {
+  return conversationEntryKinds.get(evidenceId)
+}
+
+function noteConversationEntryKind(evidenceId: string, kind: string) {
+  conversationEntryKinds.set(evidenceId, kind)
+  if (conversationEntryKinds.size > CONVERSATION_ENTRY_HINTS_MOST) {
+    const oldest = conversationEntryKinds.keys().next()
+    if (!oldest.done) conversationEntryKinds.delete(oldest.value)
+  }
+}
+
 export const conversationJournalLayer = Layer.effect(
   ConversationJournal,
   Effect.gen(function* () {
@@ -224,26 +239,28 @@ export const conversationJournalLayer = Layer.effect(
         onNone: () => Effect.void,
         onSome: (bus) =>
           afterSqliteTransactionCommit(
-            publishToTaskSpaceReaders({
-              database,
-              reader,
-              bus,
-              taskId: input.taskId,
-              event: ({ personId, spaceId }) =>
-                createEvidenceBackedRuntimeEvent({
-                  personId,
-                  type: RUNTIME_EVENT_TASK_CONVERSATION_ENTRY,
-                  source: "journal",
-                  eventKind: "evidence",
-                  taskId: input.taskId,
-                  spaceId,
-                  evidenceRefs: [
-                    journalEntryEvidenceRef({
-                      taskId: input.taskId,
-                      entryId: input.entry.entryId,
-                    }),
-                  ],
-                }),
+            Effect.suspend(() => {
+              const ref = journalEntryEvidenceRef({
+                taskId: input.taskId,
+                entryId: input.entry.entryId,
+              })
+              noteConversationEntryKind(ref.evidenceId, input.entry.kind)
+              return publishToTaskSpaceReaders({
+                database,
+                reader,
+                bus,
+                taskId: input.taskId,
+                event: ({ personId, spaceId }) =>
+                  createEvidenceBackedRuntimeEvent({
+                    personId,
+                    type: RUNTIME_EVENT_TASK_CONVERSATION_ENTRY,
+                    source: "journal",
+                    eventKind: "evidence",
+                    taskId: input.taskId,
+                    spaceId,
+                    evidenceRefs: [ref],
+                  }),
+              })
             }).pipe(
               Effect.catchCause((cause) =>
                 Effect.logWarning(
@@ -351,7 +368,7 @@ export const conversationJournalLayer = Layer.effect(
             ),
           ),
         )
-        const own = yield* conversations.taskConversation({ taskId })
+        const own = yield* conversations.attachedFiles({ taskId })
         const answered = yield* answeredFilesOf(database, taskId).pipe(
           Effect.mapError(
             journalError(
@@ -362,7 +379,7 @@ export const conversationJournalLayer = Layer.effect(
         )
         return [
           ...(Option.isNone(task) ? [] : handedFilesOf(task.value)),
-          ...own.flatMap((item) => (item.kind === "turn" ? item.attached : [])),
+          ...own,
           ...answered,
         ]
       })

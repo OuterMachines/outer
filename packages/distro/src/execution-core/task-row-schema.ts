@@ -158,6 +158,15 @@ export const taskRows = sqliteTable(
     index("outer_tasks_open_idx")
       .on(table.settlementJson)
       .where(sql`${table.settlementJson} IS NULL`),
+    index("outer_tasks_fork_from_idx")
+      .on(
+        sql`json_extract(${sql.identifier(table.forkTurnsJson.name)}, '$.fromTaskId')`,
+        table.createdAt,
+        table.taskId,
+      )
+      .where(
+        sql`${table.taskId} = ${table.rootId} AND json_extract(${sql.identifier(table.forkTurnsJson.name)}, '$.fromTaskId') IS NOT NULL`,
+      ),
   ],
 )
 

@@ -55,7 +55,9 @@ export const projectSpaceThreadTaskThread = (input: {
         seenAt: turn.seenAt,
         pending: turn.pending,
         notSent: turn.notSent,
+        reply: turn.reply,
         reactions: turn.reactions,
+        imageReactions: turn.imageReactions,
       })),
     ...(root.messages ?? [])
       .filter((message) => !askedBodies.has(message.body.trim()))

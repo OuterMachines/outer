@@ -6,7 +6,7 @@ import {
   type Places,
   preparedFolder,
 } from "#terminals/places"
-import type { ToolRefusal } from "#terminals/protocol"
+import { ToolRefusal } from "#terminals/protocol"
 import {
   startTerminals,
   type Policy,
@@ -49,6 +49,7 @@ type Socketed = {
   readonly kind: "attach" | "stream"
   readonly params: AttachParams | null
   readonly keys: Map<string, string>
+  closed: boolean
 }
 
 type Relay = {
@@ -163,13 +164,25 @@ export const serveHost = (options: HostOptions) =>
       params: AttachParams,
       stream: string | null,
     ) =>
-      service
-        .attach(params.terminal, {
+      Effect.gen(function* () {
+        if (socket.data.closed)
+          return yield* Effect.fail(
+            new ToolRefusal({ message: "The attachment socket is closed." }),
+          )
+        const mapKey = stream ?? ""
+        const existing = socket.data.keys.get(mapKey)
+        if (existing !== undefined) {
+          socket.data.keys.delete(mapKey)
+          yield* service.detach(existing)
+        }
+        let attachedKey: string | null = null
+        const key = yield* service.attach(params.terminal, {
           cols: params.cols,
           rows: params.rows,
           takeover: params.takeover,
           send: (bytes) =>
             Effect.sync(() => {
+              if (socket.data.closed) return
               if (stream === null) socket.sendBinary(bytes)
               else
                 socket.sendText(
@@ -180,15 +193,27 @@ export const serveHost = (options: HostOptions) =>
                 )
             }),
           end: (message) => {
+            if (
+              attachedKey !== null &&
+              socket.data.keys.get(mapKey) === attachedKey
+            )
+              socket.data.keys.delete(mapKey)
+            if (socket.data.closed) return
             if (stream === null) socket.close(1000, message.slice(0, 120))
             else socket.sendText(JSON.stringify({ stream, end: true, message }))
           },
         })
-        .pipe(
-          Effect.tap((key) =>
-            Effect.sync(() => socket.data.keys.set(stream ?? "", key)),
-          ),
-        )
+        attachedKey = key
+        if (socket.data.closed) {
+          yield* service.detach(key)
+          return key
+        }
+        const replaced = socket.data.keys.get(mapKey)
+        if (replaced !== undefined && replaced !== key)
+          yield* service.detach(replaced)
+        socket.data.keys.set(mapKey, key)
+        return key
+      })
 
     for (const stale of [places.socket, places.inner])
       yield* fileSystem.remove(stale, { force: true }).pipe(Effect.ignore)
@@ -223,14 +248,24 @@ export const serveHost = (options: HostOptions) =>
               status: 400,
             })
           return server.upgrade(request, {
-            data: { kind: "attach", params: params.value, keys: new Map() },
+            data: {
+              kind: "attach",
+              params: params.value,
+              keys: new Map(),
+              closed: false,
+            },
           })
             ? undefined
             : new Response("Not a WebSocket upgrade.", { status: 400 })
         }
         if (url.pathname === "/v1/stream")
           return server.upgrade(request, {
-            data: { kind: "stream", params: null, keys: new Map() },
+            data: {
+              kind: "stream",
+              params: null,
+              keys: new Map(),
+              closed: false,
+            },
           })
             ? undefined
             : new Response("Not a WebSocket upgrade.", { status: 400 })
@@ -313,6 +348,7 @@ export const serveHost = (options: HostOptions) =>
         },
         close: (socket) => {
           streams -= 1
+          socket.data.closed = true
           for (const key of socket.data.keys.values()) run(service.detach(key))
           socket.data.keys.clear()
         },

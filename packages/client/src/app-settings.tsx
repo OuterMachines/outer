@@ -7,13 +7,14 @@ import { UsageSettingsPage } from "#usage-settings"
 import { VaultSettingsPage } from "#vault-settings"
 import type { ResourceState } from "@outer/constellation"
 import { useAction, useResource } from "@outer/constellation/react-dom"
-import { Effect } from "effect"
-import { useRef, useState } from "react"
+import { useState } from "react"
 import {
   Button,
   ChoiceInput,
   IconButton,
   OuterThemeRegion,
+  OuterUpdatesFleetStrip,
+  OuterUpdatesProgressButton,
   ProgressBar,
   SettingsAccountCard,
   SettingsAccountCardSkeleton,
@@ -39,13 +40,13 @@ import {
   AppSettingsGeneralUpdateAction,
   AppSettingsResetDataAction,
   AppSettingsSignOutAction,
-  AppSettingsUpdatesRunAction,
   OuterAppSettingsResource,
 } from "#internal/app-settings"
 import {
-  ComputersPairingAction,
-  OuterComputersResource,
-} from "#internal/computers"
+  multiComputerUpdateButtonLabel,
+  multiComputerUpdateDescription,
+  useOuterUpdatesController,
+} from "#outer-updates"
 
 const UPDATE_CHANNELS: ReadonlyArray<AppSettingsUpdateChannel> = [
   "stable",
@@ -101,39 +102,6 @@ export const updateStatusLine = (updates: AppSettingsUpdates): string => {
       return "Couldn't install the update."
     default:
       return updates.status satisfies never
-  }
-}
-
-export const useAppUpdateInstall = ():
-  | {
-      readonly icon: "download"
-      readonly description: string
-      readonly busy: boolean
-      readonly onPress: () => void
-    }
-  | undefined => {
-  const settings = useResource(OuterAppSettingsResource, { version: 1 })
-  const run = useAction(AppSettingsUpdatesRunAction)
-  const updates =
-    settings.status === "ready" || settings.status === "refreshing"
-      ? settings.value.updates
-      : undefined
-  if (
-    updates === undefined ||
-    (updates.status !== "downloaded" && updates.status !== "install-failed")
-  )
-    return undefined
-  return {
-    icon: "download",
-    description:
-      updates.availableVersion === undefined
-        ? "Restart Outer to install the update"
-        : `Restart Outer to install version ${updates.availableVersion}`,
-    busy:
-      updates.restarting === true ||
-      run.state.active.length > 0 ||
-      run.state.queued.length > 0,
-    onPress: () => run.execute({ version: 1, step: "install" }),
   }
 }
 
@@ -194,52 +162,26 @@ const UpdatesSettingsGroup = ({
   readonly refused: boolean
   readonly patch: (value: AppSettingsGeneralPatch) => void
 }) => {
-  const run = useAction(AppSettingsUpdatesRunAction)
-  const pairing = useAction(ComputersPairingAction)
-  const computers = useResource(OuterComputersResource, { version: 1 })
-  const [installAfter, setInstallAfter] = useState<unknown>()
-  const installed = useRef<unknown>(undefined)
-  const othersPending =
-    pairing.state.active.length > 0 || pairing.state.queued.length > 0
-  if (
-    installAfter !== undefined &&
-    pairing.state.latest !== installAfter &&
-    !othersPending
-  ) {
-    const asked = pairing.state.latest
-    setInstallAfter(undefined)
-    Effect.runFork(
-      Effect.yieldNow.pipe(
-        Effect.andThen(
-          Effect.sync(() => {
-            if (installed.current === asked) return
-            installed.current = asked
-            run.execute({ version: 1, step: "install" })
-          }),
-        ),
-      ),
-    )
-  }
+  const controller = useOuterUpdatesController()
   const updates = record.updates
   if (updates === undefined) return null
-  const othersDue =
-    computers.status === "ready" || computers.status === "refreshing"
-      ? computers.value.computers.filter(
-          (computer) =>
-            computer.removable &&
-            (computer.update?.status === "available" ||
-              computer.update?.status === "failed"),
-        ).length
-      : 0
+  const {
+    summary,
+    busy: actionBusy,
+    error,
+    openModal,
+    checkAll,
+    updateAll,
+    restartThisComputer,
+    dialog,
+  } = controller
   const thisReady =
     updates.status === "available" ||
     updates.status === "downloaded" ||
     updates.status === "download-failed" ||
     updates.status === "install-failed"
-  const updateReady = thisReady || othersDue > 0
-  const restartReady =
-    othersDue === 0 &&
-    (updates.status === "downloaded" || updates.status === "install-failed")
+  const singleRestartReady =
+    updates.status === "downloaded" || updates.status === "install-failed"
   const downloadPercent =
     updates.status === "downloading" &&
     updates.downloadPercent !== undefined &&
@@ -247,139 +189,180 @@ const UpdatesSettingsGroup = ({
     updates.downloadPercent < 100
       ? updates.downloadPercent
       : undefined
+  const anyRunning = summary.inProgressItems.length > 0
   const pending =
-    run.state.active.length > 0 ||
-    run.state.queued.length > 0 ||
-    othersPending ||
-    installAfter !== undefined ||
+    actionBusy ||
     updates.restarting === true ||
     updates.status === "checking" ||
     updates.status === "downloading"
-  const startUpdate = () => {
-    if (othersDue === 0) {
-      run.execute({ version: 1, step: "install" })
-      return
-    }
-    if (thisReady) setInstallAfter(pairing.state.latest)
-    pairing.execute({
-      version: 1,
-      command: { _tag: "update-outer-all", includeThisComputer: false },
-    })
-  }
+  const multi = summary.multiComputer
+  const hasDue = multi ? summary.dueItems.length > 0 : thisReady
+  const showFleetStrip =
+    multi &&
+    (summary.dueItems.length > 0 ||
+      anyRunning ||
+      summary.failedItems.length > 0)
   const editable = (field: "installUpdatesAutomatically" | "updateChannel") =>
     record.editableFields === undefined || record.editableFields.includes(field)
   const updateChannels = record.updateChannels ?? UPDATE_CHANNELS
+  const rowControl = (): SettingsRowControl => {
+    if (updates.status === "unavailable" && !multi)
+      return { kind: "value", value: "" }
+    if (multi && anyRunning) {
+      return {
+        kind: "custom",
+        node: (
+          <OuterUpdatesProgressButton
+            percent={summary.aggregatePercent}
+            indeterminate={summary.aggregatePercent <= 8}
+            label="View update progress"
+            onPress={openModal}
+          />
+        ),
+      }
+    }
+    if (!multi && downloadPercent !== undefined) {
+      return {
+        kind: "custom",
+        node: (
+          <ProgressBar value={downloadPercent} label="Downloading the update" />
+        ),
+      }
+    }
+    if (multi && hasDue) {
+      return {
+        kind: "custom",
+        node: (
+          <Button
+            variant="solid"
+            size="settings"
+            disabled={actionBusy}
+            loading={actionBusy}
+            onPress={openModal}
+          >
+            {multiComputerUpdateButtonLabel(summary)}
+          </Button>
+        ),
+      }
+    }
+    return {
+      kind: "custom",
+      node: (
+        <Button
+          variant={hasDue ? "solid" : "native"}
+          size="settings"
+          disabled={pending}
+          loading={pending}
+          onPress={() => {
+            if (!hasDue) {
+              checkAll()
+              return
+            }
+            if (singleRestartReady) restartThisComputer()
+            else updateAll()
+          }}
+        >
+          {singleRestartReady
+            ? "Restart"
+            : hasDue
+              ? "Update"
+              : "Check for updates"}
+        </Button>
+      ),
+    }
+  }
   return (
-    <SettingsGroup label="Updates" variant="page">
-      {updates.status !== "unavailable" &&
-      editable("installUpdatesAutomatically") ? (
-        <ManagedControl reason={record.managed?.updates}>
-          <SettingsRow
-            variant="page"
-            highlighted={field === "install-updates-automatically"}
-            title="Automatic updates"
-            description="Download new versions in the background and install them when Outer quits."
-            control={{
-              kind: "switch",
-              checked: record.general.installUpdatesAutomatically,
-              disabled: busy,
-              onChange: (checked) =>
-                patch({ installUpdatesAutomatically: checked }),
-            }}
-          />
-        </ManagedControl>
-      ) : null}
-      <SettingsRow
-        variant="page"
-        highlighted={field === "check-for-updates"}
-        title={`Version ${updates.currentVersion}`}
-        actions={
-          updateReady && !pending && updates.status !== "unavailable" ? (
-            <IconButton
-              icon="refresh"
-              label="Check for updates"
-              native
-              round
-              size="compact"
-              onPress={() => run.execute({ version: 1, step: "check" })}
+    <>
+      <SettingsGroup label="Updates" variant="page">
+        {updates.status !== "unavailable" &&
+        editable("installUpdatesAutomatically") ? (
+          <ManagedControl reason={record.managed?.updates}>
+            <SettingsRow
+              variant="page"
+              highlighted={field === "install-updates-automatically"}
+              title="Automatic updates"
+              description="Download new versions in the background and install them when Outer quits."
+              control={{
+                kind: "switch",
+                checked: record.general.installUpdatesAutomatically,
+                disabled: busy,
+                onChange: (checked) =>
+                  patch({ installUpdatesAutomatically: checked }),
+              }}
             />
-          ) : undefined
-        }
-        description={
-          run.state.latest._tag === "expected-failure"
-            ? "The update could not be started. Please try again."
-            : pairing.state.latest._tag === "expected-failure"
-              ? pairing.state.latest.presentation.label
-              : othersDue === 0
-                ? updateStatusLine(updates)
-                : `${updateStatusLine(updates)} ${othersDue} other ${othersDue === 1 ? "computer has" : "computers have"} a newer Outer.`
-        }
-        control={
-          updates.status === "unavailable"
-            ? { kind: "value", value: "" }
-            : {
-                kind: "custom",
-                node:
-                  downloadPercent === undefined ? (
-                    <Button
-                      variant="native"
-                      size="settings"
-                      disabled={pending}
-                      loading={pending}
-                      onPress={() =>
-                        updateReady
-                          ? startUpdate()
-                          : run.execute({ version: 1, step: "check" })
-                      }
-                    >
-                      {restartReady
-                        ? "Restart"
-                        : updateReady
-                          ? "Update"
-                          : "Check for updates"}
-                    </Button>
-                  ) : (
-                    <ProgressBar
-                      value={downloadPercent}
-                      label="Downloading the update"
-                    />
-                  ),
-              }
-        }
-      />
-      {updates.status !== "unavailable" && editable("updateChannel") ? (
-        <ManagedControl reason={record.managed?.updates}>
-          <ChoiceInput
-            presentation="settings-page"
-            label="Update channel"
-            description="Choose which releases this app receives."
-            highlighted={field === "update-channel"}
-            value={record.general.updateChannel}
-            choices={updateChannels.map((value) => ({
-              value,
-              label: UPDATE_CHANNEL_LABEL[value],
-            }))}
-            disabled={busy || pending}
-            onValueChange={(value) => {
-              const choice = updateChannels.find((option) => option === value)
-              if (choice) patch({ updateChannel: choice })
-            }}
-          />
-        </ManagedControl>
-      ) : null}
-      {updates.status !== "unavailable" &&
-      record.general.updateChannel === "local" &&
-      record.releaseServer !== undefined ? (
-        <ManagedControl reason={record.managed?.releaseServer}>
-          <ReleaseServerRow
-            address={record.releaseServer.address}
-            busy={busy || pending}
-            refused={refused}
-            patch={patch}
-          />
-        </ManagedControl>
-      ) : null}
-    </SettingsGroup>
+          </ManagedControl>
+        ) : null}
+        <SettingsRow
+          variant="page"
+          highlighted={field === "check-for-updates"}
+          title={`Version ${updates.currentVersion}`}
+          wrapDescription={multi}
+          actions={
+            hasDue &&
+            !pending &&
+            !anyRunning &&
+            (updates.status !== "unavailable" || multi) ? (
+              <IconButton
+                icon="refresh"
+                label="Check for updates"
+                native
+                round
+                size="compact"
+                onPress={checkAll}
+              />
+            ) : undefined
+          }
+          description={
+            error ??
+            (multi
+              ? multiComputerUpdateDescription(summary)
+              : updateStatusLine(updates))
+          }
+          control={rowControl()}
+          footer={
+            showFleetStrip ? (
+              <OuterUpdatesFleetStrip
+                computers={summary.items}
+                onOpen={openModal}
+              />
+            ) : undefined
+          }
+        />
+        {updates.status !== "unavailable" && editable("updateChannel") ? (
+          <ManagedControl reason={record.managed?.updates}>
+            <ChoiceInput
+              presentation="settings-page"
+              label="Update channel"
+              description="Choose which releases this app receives."
+              highlighted={field === "update-channel"}
+              value={record.general.updateChannel}
+              choices={updateChannels.map((value) => ({
+                value,
+                label: UPDATE_CHANNEL_LABEL[value],
+              }))}
+              disabled={busy || pending}
+              onValueChange={(value) => {
+                const choice = updateChannels.find((option) => option === value)
+                if (choice) patch({ updateChannel: choice })
+              }}
+            />
+          </ManagedControl>
+        ) : null}
+        {updates.status !== "unavailable" &&
+        record.general.updateChannel === "local" &&
+        record.releaseServer !== undefined ? (
+          <ManagedControl reason={record.managed?.releaseServer}>
+            <ReleaseServerRow
+              address={record.releaseServer.address}
+              busy={busy || pending}
+              refused={refused}
+              patch={patch}
+            />
+          </ManagedControl>
+        ) : null}
+      </SettingsGroup>
+      {dialog}
+    </>
   )
 }
 

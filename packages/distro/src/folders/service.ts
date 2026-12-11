@@ -61,6 +61,7 @@ import {
 } from "#outer/folders/folder-merge-types"
 import type { JournalAuthorInput } from "#outer/journal/journal-service"
 import {
+  commitFolderTreeEntries,
   commitSpaceFolderFiles,
   commitStagedSpaceFolderFiles,
   stageSpaceFolderFiles,
@@ -126,6 +127,7 @@ import {
   type FolderAuthority,
   type FolderCaptureSource,
   type FolderLeadBundleRef,
+  type ManagedFileTreeEntry,
   type SpaceFolderVersion,
   type SpaceFolderVersionId,
   type SpaceFolderVersionRef,
@@ -488,6 +490,14 @@ export type SpaceFolderRuntimeServiceApi = RuntimeApiMarker &
       readonly preferPairId: string | null
       readonly paths: ReadonlyArray<string>
     }) => Effect.Effect<void, SpaceFolderError>
+    readonly commitFolderTreeEntries: (input: {
+      readonly folder: SpaceFolder
+      readonly head: SpaceFolderVersion
+      readonly entries: ReadonlyArray<ManagedFileTreeEntry>
+      readonly operationId: string
+      readonly author: JournalAuthorInput
+      readonly at: string
+    }) => Effect.Effect<SpaceFolderVersion, SpaceFolderError>
     readonly commitSpaceFolderFiles: (input: {
       readonly folder: SpaceFolder
       readonly head: SpaceFolderVersion
@@ -2549,6 +2559,15 @@ function makeRuntime(input: {
           ),
         ),
       ensureManifestPaths,
+      commitFolderTreeEntries: (request) =>
+        commitFolderTreeEntries({
+          objects: input.objects,
+          repository,
+          ...request,
+        }).pipe(
+          Effect.provideService(Crypto.Crypto, digestCrypto),
+          contentGate.writing,
+        ),
       commitSpaceFolderFiles: (request) =>
         commitSpaceFolderFiles({
           objects: input.objects,

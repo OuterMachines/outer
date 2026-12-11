@@ -360,7 +360,7 @@ const makeOwner = <
                   )
                 }
                 const next = reduceStrict(readSnapshot(), event)
-                yield* binding.publisher.publish(next.encoded)
+                yield* binding.publisher.publishDecoded(next.value)
                 publicationCount += 1
                 yield* Effect.void
               }),

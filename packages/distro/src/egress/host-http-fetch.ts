@@ -40,6 +40,7 @@ export type HostHttpFetchRequest = {
   readonly credentialGrantIds?: ReadonlyArray<string>
   readonly enforcement: "cooperative" | "enforced"
   readonly limits: PolicyHttpRequestLimits
+  readonly allowCompressedResponse?: boolean
   readonly signal?: AbortSignal
 }
 

@@ -16,6 +16,7 @@ import { CurrentLocationSchema } from "@outer/gate/contracts/current-location"
 import {
   parseMessageEmbeds,
   resolveMessageEmbedFile,
+  resolveMessageEmbedLink,
 } from "@outer/gate/contracts/message-embeds"
 import {
   SpaceThreadAskFieldSchema,
@@ -26,7 +27,7 @@ import { SpaceSpeakerIdentitySchema } from "@outer/gate/contracts/spaces"
 import { OuterNameSchema } from "@outer/gate/contracts/addresses"
 import { SpaceSharedRoomSummarySchema } from "@outer/gate/contracts/shared-spaces"
 import { ServedPortRefSchema } from "@outer/gate/contracts/served-port"
-import { Option, Schema } from "effect"
+import { Schema } from "effect"
 import { SpaceSubtreeCommandKindSchema } from "@outer/gate/contracts/space-subtree-command"
 import {
   OUTER_DEFAULT_IDENTITY_COLOR_ID,
@@ -92,6 +93,7 @@ export const SpaceThreadAttachmentSchema = Schema.Struct({
       entryId: Schema.optional(NonEmptyString),
     }),
   ),
+  sourceTaskId: Schema.optional(NonEmptyString),
   fileKind: Schema.optional(Schema.Literals(["diff", "artifact"])),
   reactions: Schema.optional(Schema.Array(SpaceThreadReactionSchema)),
   audio: Schema.optional(
@@ -501,19 +503,15 @@ export const SpaceThreadMessageSchema = Schema.Struct({
 })
 export type SpaceThreadMessage = typeof SpaceThreadMessageSchema.Type
 
-const decodeLocalSendId = Schema.decodeUnknownOption(
-  Schema.String.check(
-    Schema.isPattern(
-      /^local-send:\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z:-?\d+:-?\d+$/,
-    ),
-  ),
-)
+const LOCAL_SEND_ID_PATTERN =
+  /^local-send:\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z:-?\d+:-?\d+$/
 
-const messageOrderTime = (message: SpaceThreadMessage): string =>
-  Option.match(decodeLocalSendId(message.clientMessageId), {
-    onNone: () => message.sentAt,
-    onSome: (id) => id.slice("local-send:".length, "local-send:".length + 24),
-  })
+const messageOrderTime = (message: SpaceThreadMessage): string => {
+  const id = message.clientMessageId
+  return id !== undefined && LOCAL_SEND_ID_PATTERN.test(id)
+    ? id.slice("local-send:".length, "local-send:".length + 24)
+    : message.sentAt
+}
 
 export const spaceThreadMessageOrder = (message: SpaceThreadMessage) => ({
   sentAt: messageOrderTime(message),
@@ -536,22 +534,6 @@ export const spaceThreadMessageKey = (message: SpaceThreadMessage): string =>
 
 const QUESTION_SENT_WITHIN_MS = 10_000
 
-const sentWithQuestion = (
-  message: SpaceThreadMessage,
-  question: SpaceThreadMessage,
-) =>
-  message.ask === undefined &&
-  message.body !== "" &&
-  message.pending !== true &&
-  message.carriesRequest !== false &&
-  message.sender.id === question.sender.id &&
-  (message.taskId === undefined ||
-    question.taskId === undefined ||
-    message.taskId === question.taskId) &&
-  Date.parse(message.sentAt) >= Date.parse(question.sentAt) &&
-  Date.parse(message.sentAt) - Date.parse(question.sentAt) <=
-    QUESTION_SENT_WITHIN_MS
-
 const canDockAskOnCarrier = (
   ask: NonNullable<SpaceThreadMessage["ask"]>,
 ): boolean =>
@@ -559,57 +541,92 @@ const canDockAskOnCarrier = (
   ask.config === undefined &&
   ask.fields === undefined
 
-const matchesExactRequest = (
-  message: SpaceThreadMessage,
-  question: SpaceThreadMessage,
-): boolean =>
-  message.ask === undefined &&
-  message.body.trim().length > 0 &&
-  message.pending !== true &&
-  message.requestTaskId !== undefined &&
-  question.taskId !== undefined &&
-  message.requestTaskId === question.taskId
-
 export const spaceThreadQuestionsAfterTheirMessages = <
   Row extends { readonly message: SpaceThreadMessage },
 >(
   rows: ReadonlyArray<Row>,
 ): ReadonlyArray<Row> => {
+  let hasAsk = false
+  for (const row of rows) {
+    if (row.message.ask !== undefined) {
+      hasAsk = true
+      break
+    }
+  }
+  if (!hasAsk) return rows
   const questionOf = new Map<string, Row>()
   const placed = new Set<Row>()
-  const indexOf = new Map(rows.map((row, index) => [row, index] as const))
+  const personTurnPrefix = new Int32Array(rows.length + 1)
+  const sentAtMs = new Float64Array(rows.length)
+  const exactCarriers = new Map<string, Array<Row>>()
+  const candidatesBySender = new Map<string, Array<number>>()
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i]
+    if (row === undefined) continue
+    personTurnPrefix[i + 1] =
+      (personTurnPrefix[i] ?? 0) + (row.message.sender.isSelf === true ? 1 : 0)
+    sentAtMs[i] = Date.parse(row.message.sentAt)
+    const msg = row.message
+    if (msg.ask === undefined && msg.pending !== true) {
+      if (msg.requestTaskId !== undefined && msg.body.trim().length > 0) {
+        const list = exactCarriers.get(msg.requestTaskId)
+        if (list === undefined) exactCarriers.set(msg.requestTaskId, [row])
+        else list.push(row)
+      }
+      if (msg.body !== "" && msg.carriesRequest !== false) {
+        const list = candidatesBySender.get(msg.sender.id)
+        if (list === undefined) candidatesBySender.set(msg.sender.id, [i])
+        else list.push(i)
+      }
+    }
+  }
   const hasInterveningPersonTurn = (fromIndex: number, toIndex: number) => {
     const start = Math.min(fromIndex, toIndex) + 1
     const end = Math.max(fromIndex, toIndex)
-    for (let i = start; i < end; i += 1) {
-      if (rows[i]?.message.sender.isSelf === true) return true
-    }
-    return false
-  }
-  for (const question of rows) {
-    if (question.message.ask === undefined) continue
-    const questionIndex = indexOf.get(question) ?? -1
-    const exactCarrier = rows.find(
-      (row) =>
-        !questionOf.has(row.message.id) &&
-        matchesExactRequest(row.message, question.message),
+    return (
+      start < end &&
+      (personTurnPrefix[end] ?? 0) > (personTurnPrefix[start] ?? 0)
     )
-    const carrier =
-      exactCarrier ??
-      rows
-        .filter((row, rowIndex) => {
-          if (questionOf.has(row.message.id)) return false
-          if (!sentWithQuestion(row.message, question.message)) return false
+  }
+  for (let questionIndex = 0; questionIndex < rows.length; questionIndex += 1) {
+    const question = rows[questionIndex]
+    if (question === undefined || question.message.ask === undefined) continue
+    const qTaskId = question.message.taskId
+    const exactList =
+      qTaskId === undefined ? undefined : exactCarriers.get(qTaskId)
+    const exactCarrier = exactList?.find(
+      (row) => !questionOf.has(row.message.id),
+    )
+    let carrier: Row | undefined = exactCarrier
+    if (carrier === undefined) {
+      const qTime = sentAtMs[questionIndex] ?? Number.NaN
+      const indices = candidatesBySender.get(question.message.sender.id)
+      if (indices !== undefined) {
+        let bestRow: Row | undefined
+        for (const rowIndex of indices) {
+          const row = rows[rowIndex]
+          if (row === undefined || questionOf.has(row.message.id)) continue
+          const msg = row.message
           if (
-            questionIndex >= 0 &&
-            hasInterveningPersonTurn(questionIndex, rowIndex)
+            msg.taskId !== undefined &&
+            qTaskId !== undefined &&
+            msg.taskId !== qTaskId
           )
-            return false
-          return true
-        })
-        .sort((left, right) =>
-          left.message.sentAt.localeCompare(right.message.sentAt),
-        )[0]
+            continue
+          const mTime = sentAtMs[rowIndex] ?? Number.NaN
+          if (!(mTime >= qTime && mTime - qTime <= QUESTION_SENT_WITHIN_MS))
+            continue
+          if (hasInterveningPersonTurn(questionIndex, rowIndex)) continue
+          if (
+            bestRow === undefined ||
+            row.message.sentAt.localeCompare(bestRow.message.sentAt) < 0
+          ) {
+            bestRow = row
+          }
+        }
+        carrier = bestRow
+      }
+    }
     if (carrier === undefined) continue
     questionOf.set(carrier.message.id, question)
     placed.add(question)
@@ -685,6 +702,30 @@ export const resolveSpaceThreadEmbeddedAttachment = (
 ): SpaceThreadAttachment | undefined =>
   resolveMessageEmbedFile(attachments.map(attachmentEmbedMeta), href)?.file
     .attachment
+
+const linkEmbedMeta = (link: SpaceThreadLink) => ({
+  id: link.id,
+  kind: link.kind,
+  url: link.kind === "web" ? link.url : undefined,
+  port: link.kind === "port" ? link.port : undefined,
+  title: link.title,
+  link,
+})
+
+export const resolveSpaceThreadEmbeddedLink = (
+  links: ReadonlyArray<SpaceThreadLink>,
+  href: string,
+): SpaceThreadLink | undefined =>
+  resolveMessageEmbedLink(links.map(linkEmbedMeta), href)?.link
+
+export const spaceThreadEmbeddedLinkIds = (
+  message: Pick<SpaceThreadMessage, "body" | "links">,
+): ReadonlySet<string> => {
+  const links = message.links ?? []
+  if (links.length === 0 || message.body.trim().length === 0) return new Set()
+  const parsed = parseMessageEmbeds(message.body, [], links.map(linkEmbedMeta))
+  return new Set(parsed.matchedLinks.map((entry) => entry.link.id))
+}
 
 export const spaceThreadEmbeddedAttachmentIds = (
   message: Pick<SpaceThreadMessage, "body" | "attachments">,
@@ -1101,6 +1142,7 @@ export const projectSpaceThreadTarget = (
     delegations: undefined,
     citations: undefined,
     spaceLinks: undefined,
+    links: undefined,
     attachments,
     reactions:
       target.kind === "images"
@@ -1195,7 +1237,9 @@ const SpaceThreadTaskTurnSchema = Schema.Struct({
   seenAt: Schema.optional(Schema.String),
   pending: Schema.optional(Schema.Literal(true)),
   notSent: Schema.optional(Schema.Struct({ reason: Schema.String })),
+  reply: Schema.optional(SpaceThreadReplySchema),
   reactions: Schema.optional(Schema.Array(SpaceThreadReactionSchema)),
+  imageReactions: Schema.optional(Schema.Array(SpaceThreadReactionSchema)),
 })
 
 const SpaceThreadTaskMessageSchema = Schema.Struct({
@@ -1206,6 +1250,7 @@ const SpaceThreadTaskMessageSchema = Schema.Struct({
   links: Schema.optional(Schema.Array(SpaceThreadLinkSchema)),
   spaceLinks: Schema.optional(Schema.Array(SpaceThreadSpaceLinkSchema)),
   reactions: Schema.optional(Schema.Array(SpaceThreadReactionSchema)),
+  imageReactions: Schema.optional(Schema.Array(SpaceThreadReactionSchema)),
 })
 
 const SpaceThreadWaitSchema = Schema.Union([

@@ -154,6 +154,7 @@ import { taskSteeringTurnId } from "#outer/task/core/task-steering-turn"
 import { forgetReviewScoresInRoot } from "#outer/runtime/services/review-scores"
 import { initialTaskTurn } from "#outer/task/projections/submission"
 import { TaskQueryService } from "#outer/task/queries/service"
+import { NO_TASK_CONTENT } from "#outer/task/projections/content"
 import { queueOpeningTurn } from "#outer/task/ingress/opening-turn"
 import * as Crypto from "@outer/utils/crypto"
 
@@ -817,7 +818,9 @@ export const turnIntakeLayer = Layer.effect(
         if (to.kind === "new_root") return yield* newRootIn(input, to.spaceId)
         const addressed =
           to.lineage === undefined
-            ? Option.getOrUndefined(yield* queries.getTask(to.taskId))
+            ? Option.getOrUndefined(
+                yield* queries.getTaskWindowed(to.taskId, NO_TASK_CONTENT),
+              )
             : undefined
         if (
           addressed !== undefined &&
@@ -827,7 +830,12 @@ export const turnIntakeLayer = Layer.effect(
         const lineageTask =
           to.lineage === undefined
             ? undefined
-            : Option.getOrUndefined(yield* queries.getTask(to.lineage.taskId))
+            : Option.getOrUndefined(
+                yield* queries.getTaskWindowed(
+                  to.lineage.taskId,
+                  NO_TASK_CONTENT,
+                ),
+              )
         if (to.lineage !== undefined && lineageTask === undefined)
           return yield* refused(
             `Task ${to.lineage.taskId} is not held on this computer.`,
@@ -1050,7 +1058,7 @@ export const turnIntakeLayer = Layer.effect(
         if (target.node !== undefined)
           return { kind: "turn", node: target.node } satisfies Route
         const node = yield* queries
-          .getTask(target.rootId)
+          .getTaskWindowed(target.rootId, NO_TASK_CONTENT)
           .pipe(
             Effect.mapError((cause) =>
               failed(
@@ -1092,9 +1100,17 @@ export const turnIntakeLayer = Layer.effect(
           taskId: input.node.taskId,
           commandKey: input.commandKey,
         }).pipe(Effect.provideService(Crypto.Crypto, crypto))
-        const prior = input.node.content.turns.find(
-          (turn) => turn.turnId === turnId,
-        )
+        const prior =
+          (yield* conversations
+            .turn({ taskId: input.node.taskId, turnId })
+            .pipe(
+              Effect.mapError((cause) =>
+                failed(
+                  `Task ${input.node.taskId}'s recorded turn could not be checked.`,
+                  cause,
+                ),
+              ),
+            ))?.turn ?? undefined
         if (
           prior === undefined &&
           input.turn.whenBusy === "reject" &&
@@ -1151,14 +1167,29 @@ export const turnIntakeLayer = Layer.effect(
         const text = turnText(input.turn.submission).trim()
         if (input.turn.start.kind === "none")
           return yield* recordTurnOn({ ...input, commandKey })
-        const recorded = taskSteeredByCommand([input.node], commandKey)
+        const steeringTurnId = yield* taskSteeringTurnId({
+          taskId: input.node.taskId,
+          commandKey,
+        }).pipe(Effect.provideService(Crypto.Crypto, crypto))
+        const existingTurn =
+          (yield* conversations
+            .turn({ taskId: input.node.taskId, turnId: steeringTurnId })
+            .pipe(
+              Effect.mapError((cause) =>
+                failed(
+                  `Task ${input.node.taskId}'s recorded turn could not be checked.`,
+                  cause,
+                ),
+              ),
+            ))?.turn ?? undefined
+        const recorded =
+          existingTurn !== undefined
+            ? Option.some(input.node)
+            : Option.none<TaskView>()
         if (
-          Option.isSome(recorded) &&
-          !steeringTurnMatches(
-            recorded.value,
-            commandKey,
-            input.turn.submission,
-          )
+          existingTurn !== undefined &&
+          canonicalJson(existingTurn.submission) !==
+            canonicalJson(input.turn.submission)
         )
           return yield* new TurnIntakeError({
             code: "conflict",
@@ -1761,7 +1792,7 @@ export const turnIntakeLayer = Layer.effect(
         if (to.kind === "main") return Option.none<MemberSpace>()
         const addressed =
           to.kind === "task"
-            ? yield* queries.getTask(to.taskId)
+            ? yield* queries.getTaskWindowed(to.taskId, NO_TASK_CONTENT)
             : Option.none<TaskView>()
         const spaceId =
           to.kind === "task"

@@ -33,7 +33,7 @@ import { ClientRouteCatalogShell } from "#route-catalog-shell"
 import { APP_SETTINGS_SEARCH_INDEX } from "#internal/app-settings-contract"
 import { OuterAccountFoldersSidebar } from "#account-folders"
 import { useAppSettingsNavigation } from "#admin-settings"
-import { useAppUpdateInstall } from "#app-settings"
+import { useOuterUpdatesRailAction } from "#outer-updates"
 import { OuterComputersSidebar } from "#computers"
 import { OuterPluginsSidebar } from "#plugins"
 import {
@@ -253,7 +253,7 @@ export function OuterClientApplicationRoot(props: {
   const plugins = props.plugins
   const computers = props.computers
   const settingsNavigation = useAppSettingsNavigation(APP_SETTINGS_NAVIGATION)
-  const updateInstall = useAppUpdateInstall()
+  const outerUpdates = useOuterUpdatesRailAction()
   const folders = props.folders
   const page =
     computers !== undefined
@@ -432,7 +432,7 @@ export function OuterClientApplicationRoot(props: {
                   },
                 },
               ]}
-              action={updateInstall}
+              action={outerUpdates.action}
               footer={[
                 {
                   id: "settings",
@@ -553,6 +553,7 @@ export function OuterClientApplicationRoot(props: {
           )}
         </AppFrame>
         {props.creationDialog}
+        {outerUpdates.dialog}
       </WindowBackground>
     </SettingsShell>
   )

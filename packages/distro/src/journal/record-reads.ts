@@ -122,20 +122,97 @@ const arrivedAfter = (afterEntryId: string) =>
   sql`${outerRecords}.rowid > (select rowid from ${outerRecords} where ${outerRecords.recordId} = ${afterEntryId})`
 
 const arrivedThrough = new WeakMap<ReadonlyArray<JournalEntry>, number>()
+const pendingEntryIds = new WeakMap<
+  ReadonlyArray<JournalEntry>,
+  ReadonlyArray<string>
+>()
 
 const positionOfEntry = (entry: JournalEntry) =>
   entry.revision ?? RECORD_PENDING_POSITION + entry.log.sequence
 
+const isSortedAscending = (entries: ReadonlyArray<JournalEntry>) => {
+  for (let i = 1; i < entries.length; i += 1) {
+    const prev = entries[i - 1]
+    const curr = entries[i]
+    if (
+      prev !== undefined &&
+      curr !== undefined &&
+      positionOfEntry(curr) < positionOfEntry(prev)
+    )
+      return false
+  }
+  return true
+}
+
 const byPosition = (
   held: ReadonlyArray<JournalEntry>,
   arrived: ReadonlyArray<JournalEntry>,
+  removed?: ReadonlySet<string>,
 ) => {
-  if (arrived.length === 0) return held
+  const hasRemoved = removed !== undefined && removed.size > 0
+  if (arrived.length === 0 && !hasRemoved) return held
+  if (!hasRemoved && arrived.length > 0 && isSortedAscending(arrived)) {
+    const lastHeld = held.at(-1)
+    const firstArrived = arrived[0]
+    if (
+      lastHeld === undefined ||
+      (firstArrived !== undefined &&
+        positionOfEntry(firstArrived) > positionOfEntry(lastHeld))
+    ) {
+      return held.length === 0 ? arrived : [...held, ...arrived]
+    }
+  }
   const replaced = new Set(arrived.map((entry) => entry.entryId))
   return [
-    ...held.filter((entry) => !replaced.has(entry.entryId)),
+    ...held.filter(
+      (entry) =>
+        !replaced.has(entry.entryId) && !(removed?.has(entry.entryId) ?? false),
+    ),
     ...arrived,
   ].toSorted((left, right) => positionOfEntry(left) - positionOfEntry(right))
+}
+
+function trackJournalEntries(
+  entries: ReadonlyArray<JournalEntry>,
+  through: number,
+  pending: ReadonlyArray<string>,
+) {
+  arrivedThrough.set(entries, through)
+  pendingEntryIds.set(entries, pending)
+  return entries
+}
+
+function readPendingUpdates(
+  input: JournalEntriesQuery,
+  pendingIds: ReadonlyArray<string>,
+) {
+  return Effect.gen(function* () {
+    if (pendingIds.length === 0) {
+      const updated: ReadonlyArray<JournalEntry> = []
+      return {
+        updated,
+        removed: new Set<string>(),
+      }
+    }
+    const rows = yield* input.database.db
+      .select(recordColumns)
+      .from(outerRecords)
+      .where(
+        and(inArray(outerRecords.recordId, [...pendingIds]), recordTakesEffect),
+      )
+      .all()
+      .pipe(
+        Effect.mapError(journalPersistence("Journal entries are unreadable.")),
+      )
+    const present = new Set(rows.map((row) => row.recordId))
+    const removed = new Set(pendingIds.filter((id) => !present.has(id)))
+    const changedRows = rows.filter((row) => row.revision !== null)
+    const updated =
+      changedRows.length === 0
+        ? []
+        : yield* entriesOf(input.database, changedRows, input.readable)
+    return { updated, removed }
+  })
 }
 
 type JournalEntriesQuery = {
@@ -186,19 +263,38 @@ export function readJournalEntries(
         ? undefined
         : (held) => {
             const through = arrivedThrough.get(held)
-            return through === undefined ||
-              held.some((entry) => entry.revision === null)
-              ? readJournalEntriesNow(input)
-              : readJournalEntriesNow(input, undefined, through).pipe(
-                  Effect.map((arrived) => {
-                    const merged = byPosition(held, arrived)
-                    arrivedThrough.set(
-                      merged,
-                      Math.max(through, arrivedThrough.get(arrived) ?? through),
-                    )
-                    return merged
-                  }),
+            if (through === undefined) return readJournalEntriesNow(input)
+            const pending =
+              pendingEntryIds.get(held) ??
+              held
+                .filter((entry) => entry.revision === null)
+                .map((entry) => entry.entryId)
+            return Effect.all([
+              readJournalEntriesNow(input, undefined, through),
+              readPendingUpdates(input, pending),
+            ]).pipe(
+              Effect.map(([arrived, { updated, removed }]) => {
+                const incoming =
+                  updated.length === 0 ? arrived : [...updated, ...arrived]
+                const merged = byPosition(held, incoming, removed)
+                const nextThrough = Math.max(
+                  through,
+                  arrivedThrough.get(arrived) ?? through,
                 )
+                const resolvedIds = new Set(
+                  updated.map((entry) => entry.entryId),
+                )
+                const nextPending = [
+                  ...pending.filter(
+                    (id) => !removed.has(id) && !resolvedIds.has(id),
+                  ),
+                  ...arrived
+                    .filter((entry) => entry.revision === null)
+                    .map((entry) => entry.entryId),
+                ]
+                return trackJournalEntries(merged, nextThrough, nextPending)
+              }),
+            )
           },
   })
 }
@@ -244,11 +340,13 @@ export function readJournalEntriesNow(
         Effect.mapError(journalPersistence("Journal entries are unreadable.")),
       )
     const entries = yield* entriesOf(input.database, rows, input.readable)
-    arrivedThrough.set(
+    return trackJournalEntries(
       entries,
       rows.reduce((top, row) => Math.max(top, row.arrival), afterRowid ?? 0),
+      entries
+        .filter((entry) => entry.revision === null)
+        .map((entry) => entry.entryId),
     )
-    return entries
   })
 }
 

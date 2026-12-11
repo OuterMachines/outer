@@ -11,6 +11,7 @@ import {
   Layer,
   Option,
   Predicate,
+  Queue,
   Ref,
   Schema,
   Scope,
@@ -205,9 +206,20 @@ export type ScriptedModelArrival = Pick<
   | "stream"
 > & { readonly status: number | null }
 
+export const ScriptedOpenStreamSchema = Schema.Struct({
+  requestId: Schema.String,
+  api: Schema.String,
+  totalEvents: Schema.Int,
+  sentEvents: Schema.Int,
+  remainingEvents: Schema.Int,
+  closed: Schema.Boolean,
+})
+
+export type ScriptedOpenStream = typeof ScriptedOpenStreamSchema.Type
+
 type UnansweredRequest = Pick<
   ScriptedModelRequest,
-  "receivedAt" | "tags" | "conversation"
+  "api" | "stream" | "receivedAt" | "tags" | "conversation"
 >
 
 export type ScriptedModelServer = {
@@ -260,6 +272,26 @@ export type ScriptedModelControls = {
     readonly requestId: string
     readonly actions?: ReadonlyArray<ScriptAction>
   }) => Effect.Effect<void, ScriptedModelServerError | ScriptedResponseRefused>
+  readonly streams: Effect.Effect<ReadonlyArray<ScriptedOpenStream>>
+  readonly streamOpen: (input: {
+    readonly requestId: string
+    readonly actions?: ReadonlyArray<ScriptAction>
+    readonly emit?: number
+  }) => Effect.Effect<
+    ScriptedOpenStream,
+    ScriptedModelServerError | ScriptedResponseRefused
+  >
+  readonly streamNext: (input: {
+    readonly requestId: string
+    readonly count?: number
+  }) => Effect.Effect<ScriptedOpenStream, ScriptedModelServerError>
+  readonly streamFinish: (input: {
+    readonly requestId: string
+  }) => Effect.Effect<ScriptedOpenStream, ScriptedModelServerError>
+  readonly streamCut: (input: {
+    readonly requestId: string
+    readonly error?: boolean
+  }) => Effect.Effect<ScriptedOpenStream, ScriptedModelServerError>
 }
 
 export class ScriptedModelServerError extends Data.TaggedError(
@@ -610,20 +642,117 @@ export function serveScriptedModel(options: ScriptedModelOptions = {}) {
     const holdingSilently = yield* Ref.make(false)
     const modelListsAnswer = yield* Latch.make(true)
     const rules = yield* Ref.make<typeof ScriptRulesSchema.Type>([])
+    type SteppedStreamRequest = {
+      readonly emit: number
+      readonly opened: Deferred.Deferred<
+        ScriptedOpenStream,
+        ScriptedModelServerError | ScriptedResponseRefused
+      >
+    }
+    type GateRelease = {
+      readonly actions: ReadonlyArray<ScriptAction> | undefined
+      readonly stepped?: SteppedStreamRequest
+    }
+    type StreamSignal =
+      | { readonly kind: "frame"; readonly frame: string }
+      | { readonly kind: "end" }
+      | { readonly kind: "cut" }
+    type SteppedStream = {
+      readonly requestId: string
+      readonly api: ScriptedModelApi
+      readonly frames: ReadonlyArray<string>
+      readonly errorFrame: string | null
+      readonly queue: Queue.Queue<StreamSignal>
+      cursor: number
+      closed: boolean
+    }
+    const streamSnapshot = (entry: SteppedStream): ScriptedOpenStream => ({
+      requestId: entry.requestId,
+      api: entry.api,
+      totalEvents: entry.frames.length,
+      sentEvents: entry.cursor,
+      remainingEvents: Math.max(0, entry.frames.length - entry.cursor),
+      closed: entry.closed,
+    })
+    const openStreams = new Map<string, SteppedStream>()
+    const pushStreamFrames = (entry: SteppedStream, count: number) =>
+      Effect.gen(function* () {
+        let sent = 0
+        while (
+          !entry.closed &&
+          sent < count &&
+          entry.cursor < entry.frames.length
+        ) {
+          const frame = entry.frames[entry.cursor]
+          if (frame === undefined) break
+          entry.cursor += 1
+          sent += 1
+          yield* Queue.offer(entry.queue, { kind: "frame", frame })
+        }
+        if (!entry.closed && entry.cursor >= entry.frames.length) {
+          entry.closed = true
+          openStreams.delete(entry.requestId)
+          yield* Queue.offer(entry.queue, { kind: "end" })
+        }
+        return streamSnapshot(entry)
+      })
+    const finishSteppedStream = (entry: SteppedStream) =>
+      pushStreamFrames(entry, entry.frames.length - entry.cursor)
+    const cutSteppedStream = (entry: SteppedStream, sendError: boolean) =>
+      Effect.gen(function* () {
+        if (entry.closed) return streamSnapshot(entry)
+        entry.closed = true
+        openStreams.delete(entry.requestId)
+        if (sendError && entry.errorFrame !== null) {
+          yield* Queue.offer(entry.queue, {
+            kind: "frame",
+            frame: entry.errorFrame,
+          })
+          yield* Queue.offer(entry.queue, { kind: "end" })
+        } else {
+          yield* Queue.offer(entry.queue, { kind: "cut" })
+        }
+        return streamSnapshot(entry)
+      })
+    const steppedStringStream = (entry: SteppedStream) =>
+      Stream.unfold(undefined, () =>
+        Queue.take(entry.queue).pipe(
+          Effect.flatMap((signal) => {
+            if (signal.kind === "frame")
+              return Effect.succeed([signal.frame, undefined] as const)
+            if (signal.kind === "cut")
+              return Effect.fail(new Error("The scripted stream was cut."))
+            return Effect.succeed(undefined)
+          }),
+        ),
+      ).pipe(
+        Stream.ensuring(
+          Effect.sync(() => {
+            entry.closed = true
+            openStreams.delete(entry.requestId)
+          }),
+        ),
+      )
     const gates = new Map<
       string,
       UnansweredRequest & {
-        readonly gate: Deferred.Deferred<
-          ReadonlyArray<ScriptAction> | undefined
-        >
+        readonly gate: Deferred.Deferred<GateRelease>
       }
     >()
     const arriving = new Map<string, UnansweredRequest>()
     const release = Effect.suspend(() =>
       Effect.forEach(
         [...gates.values()],
-        ({ gate }) => Deferred.succeed(gate, undefined),
+        ({ gate }) => Deferred.succeed(gate, { actions: undefined }),
         { discard: true },
+      ).pipe(
+        Effect.andThen(
+          Effect.forEach(
+            [...openStreams.values()],
+            (entry) => finishSteppedStream(entry),
+            { discard: true },
+          ),
+        ),
       ),
     )
     const holdUntilReleased = (
@@ -635,9 +764,7 @@ export function serveScriptedModel(options: ScriptedModelOptions = {}) {
           return yield* new ScriptedModelServerError({
             message: "The pending request limit is reached.",
           })
-        const gate = yield* Deferred.make<
-          ReadonlyArray<ScriptAction> | undefined
-        >()
+        const gate = yield* Deferred.make<GateRelease>()
         gates.set(requestId, { ...unanswered, gate })
         return yield* Deferred.await(gate).pipe(
           Effect.ensuring(
@@ -773,13 +900,33 @@ export function serveScriptedModel(options: ScriptedModelOptions = {}) {
         ),
       )
 
-    const plan: ScriptedModelAdapterControl["plan"] = (request, input) =>
+    type InternalPlan = ScriptedModelPlan & {
+      readonly requestId: string
+      readonly stepped?: SteppedStreamRequest
+    }
+    type MutableInternalPlan = {
+      requestId: string
+      steps: ReadonlyArray<ScriptedStep>
+      failure: string | null
+      providerFailure: ProviderFailure | null
+      rateLimited: boolean
+      usage: StatedUsage | null
+      model: string | null
+      resetsAt?: number
+      stepped?: SteppedStreamRequest
+    }
+    const planInternal = (
+      request: HttpServerRequest.HttpServerRequest,
+      input: Parameters<ScriptedModelAdapterControl["plan"]>[1],
+    ): Effect.Effect<InternalPlan, ScriptedModelServerError> =>
       Effect.gen(function* () {
         const arrival = {
           requestId: id("request_"),
           receivedAt: yield* Clock.currentTimeMillis,
         }
         const unanswered: UnansweredRequest = {
+          api: input.api,
+          stream: input.stream,
           conversation: input.conversation,
           receivedAt: arrival.receivedAt,
           tags: tagsOf(request, tagHeaders),
@@ -810,26 +957,43 @@ export function serveScriptedModel(options: ScriptedModelOptions = {}) {
           return yield* new ScriptedModelServerError({
             message: planned.invalid,
           })
+        let stepped: SteppedStreamRequest | undefined
         if (planned.hold || (rule === undefined && (yield* Ref.get(holding)))) {
-          const actions = yield* holdUntilReleased(
+          const released = yield* holdUntilReleased(
             arrival.requestId,
             unanswered,
           )
-          if (actions !== undefined)
+          stepped = released.stepped
+          if (released.actions !== undefined)
             planned = planReply({
               conversation: input.conversation,
               fixture: undefined,
-              responseActions: actions,
+              responseActions: released.actions,
               heldRequestId: arrival.requestId,
               rateLimits,
             })
         }
-        if ("invalid" in planned)
-          return yield* new ScriptedModelServerError({
+        if ("invalid" in planned) {
+          const error = new ScriptedModelServerError({
             message: planned.invalid,
           })
+          if (stepped !== undefined) yield* Deferred.fail(stepped.opened, error)
+          return yield* error
+        }
         if (planned.delayMs > 0)
-          yield* Effect.sleep(`${planned.delayMs} millis`)
+          yield* Effect.sleep(`${planned.delayMs} millis`).pipe(
+            Effect.onInterrupt(() =>
+              stepped === undefined
+                ? Effect.void
+                : Deferred.fail(
+                    stepped.opened,
+                    new ScriptedModelServerError({
+                      message:
+                        "The client closed the request before the stream opened.",
+                    }),
+                  ).pipe(Effect.asVoid),
+            ),
+          )
         const now = yield* Clock.currentTimeMillis
         const limitResetsAt =
           planned.usageLimit === null
@@ -892,66 +1056,190 @@ export function serveScriptedModel(options: ScriptedModelOptions = {}) {
           },
           arrival,
         )
-        return {
+        const result: MutableInternalPlan = {
+          requestId: arrival.requestId,
           steps,
           failure: planned.failure,
           providerFailure: planned.providerFailure,
           rateLimited: planned.rateLimited,
           usage,
           model: planned.model,
-          ...(resetsAt === undefined ? {} : { resetsAt }),
         }
+        if (resetsAt !== undefined) result.resetsAt = resetsAt
+        if (stepped !== undefined) result.stepped = stepped
+        return result
       }).pipe(Effect.scoped)
+    const plan: ScriptedModelAdapterControl["plan"] = (request, input) =>
+      planInternal(request, input).pipe(
+        Effect.tap((planned) =>
+          planned.stepped === undefined
+            ? Effect.void
+            : Deferred.fail(
+                planned.stepped.opened,
+                new ScriptedResponseRefused({
+                  message: `The adapter for ${input.api} does not support stepped streaming.`,
+                }),
+              ).pipe(Effect.asVoid),
+        ),
+      )
     const adapters = yield* Effect.forEach(options.adapters ?? [], (factory) =>
       factory.open({ plan }),
     )
+    const streamErrorFrame = <Body>(wire: WireFormat<Body>) =>
+      wire.keepalive !== undefined
+        ? wire.keepalive.error(
+            wire.invalid(
+              id("req_scripted_"),
+              "The scripted stream failed mid-response.",
+            ),
+          )
+        : sseFrame(responsesServerError())
+
+    const openSteppedFrames = <Body>(
+      wire: WireFormat<Body>,
+      requestId: string,
+      frames: ReadonlyArray<string>,
+      stepped: SteppedStreamRequest,
+      errorFrame: string | null = streamErrorFrame(wire),
+    ) =>
+      Effect.gen(function* () {
+        const queue = yield* Queue.unbounded<StreamSignal>()
+        const entry: SteppedStream = {
+          requestId,
+          api: wire.api,
+          frames,
+          errorFrame,
+          queue,
+          cursor: 0,
+          closed: false,
+        }
+        openStreams.set(requestId, entry)
+        const initial = yield* pushStreamFrames(entry, stepped.emit)
+        yield* Deferred.succeed(stepped.opened, initial)
+        return entry
+      })
+
     const answered = <Body>(
       wire: WireFormat<Body>,
       body: Body,
-      planned: ScriptedModelPlan,
-    ) => {
-      if (planned.failure !== null)
-        return HttpServerResponse.jsonUnsafe(
-          wire.invalid(id("req_scripted_"), planned.failure),
-          { status: 400 },
-        )
-      if (planned.providerFailure !== null) {
-        const failed = wire.providerFailure({
-          failure: planned.providerFailure,
-          body,
-          requestId: id("req_scripted_"),
-          id,
-          usage: planned.usage ?? undefined,
-        })
-        return "events" in failed
-          ? sse(failed.events, wire.streamEndsWithDone)
-          : HttpServerResponse.jsonUnsafe(failed.body, {
+      planned: InternalPlan,
+    ): Effect.Effect<HttpServerResponse.HttpServerResponse> =>
+      Effect.gen(function* () {
+        const failSteppedIfPresent = (message: string) =>
+          planned.stepped === undefined
+            ? Effect.void
+            : Deferred.fail(
+                planned.stepped.opened,
+                new ScriptedResponseRefused({ message }),
+              ).pipe(Effect.asVoid)
+        if (planned.failure !== null) {
+          yield* failSteppedIfPresent(
+            "The planned response is an error, not an SSE stream.",
+          )
+          return HttpServerResponse.jsonUnsafe(
+            wire.invalid(id("req_scripted_"), planned.failure),
+            { status: 400 },
+          )
+        }
+        if (planned.providerFailure !== null) {
+          const failed = wire.providerFailure({
+            failure: planned.providerFailure,
+            body,
+            requestId: id("req_scripted_"),
+            id,
+            usage: planned.usage ?? undefined,
+          })
+          if (!("events" in failed)) {
+            yield* failSteppedIfPresent(
+              "The planned provider failure is not an SSE stream.",
+            )
+            return HttpServerResponse.jsonUnsafe(failed.body, {
               status: failed.status,
             })
-      }
-      if (planned.rateLimited)
-        return HttpServerResponse.jsonUnsafe(
-          wire.rateLimited(id("req_scripted_")),
-          { status: 429, headers: RATE_LIMIT_HEADERS },
-        )
-      if (planned.resetsAt !== undefined) {
-        const limited = wire.usageLimited(id("req_scripted_"), planned.resetsAt)
-        return HttpServerResponse.jsonUnsafe(limited.body, {
-          status: 429,
-          headers: limited.headers,
+          }
+          if (planned.stepped !== undefined) {
+            const frames = [
+              ...failed.events.map(sseFrame),
+              ...(wire.streamEndsWithDone ? ["data: [DONE]\n\n"] : []),
+            ]
+            const entry = yield* openSteppedFrames(
+              wire,
+              planned.requestId,
+              frames,
+              planned.stepped,
+            )
+            const encoder = new TextEncoder()
+            return HttpServerResponse.stream(
+              steppedStringStream(entry).pipe(
+                Stream.map((frame) => encoder.encode(frame)),
+              ),
+              {
+                contentType: "text/event-stream",
+                headers: { "cache-control": "no-cache" },
+              },
+            )
+          }
+          return sse(failed.events, wire.streamEndsWithDone)
+        }
+        if (planned.rateLimited) {
+          yield* failSteppedIfPresent(
+            "The planned response is rate limited, not an SSE stream.",
+          )
+          return HttpServerResponse.jsonUnsafe(
+            wire.rateLimited(id("req_scripted_")),
+            { status: 429, headers: RATE_LIMIT_HEADERS },
+          )
+        }
+        if (planned.resetsAt !== undefined) {
+          yield* failSteppedIfPresent(
+            "The planned response is usage limited, not an SSE stream.",
+          )
+          const limited = wire.usageLimited(
+            id("req_scripted_"),
+            planned.resetsAt,
+          )
+          return HttpServerResponse.jsonUnsafe(limited.body, {
+            status: 429,
+            headers: limited.headers,
+          })
+        }
+        const reply = wire.reply({
+          body,
+          steps: planned.steps,
+          id,
+          usage: planned.usage ?? undefined,
+          model: planned.model ?? undefined,
         })
-      }
-      const reply = wire.reply({
-        body,
-        steps: planned.steps,
-        id,
-        usage: planned.usage ?? undefined,
-        model: planned.model ?? undefined,
+        if (!wire.stream(body)) {
+          yield* failSteppedIfPresent(
+            `Request ${planned.requestId} is not streaming.`,
+          )
+          return HttpServerResponse.jsonUnsafe(reply.json)
+        }
+        if (planned.stepped !== undefined) {
+          const frames = [
+            ...reply.events.map(sseFrame),
+            ...(wire.streamEndsWithDone ? ["data: [DONE]\n\n"] : []),
+          ]
+          const entry = yield* openSteppedFrames(
+            wire,
+            planned.requestId,
+            frames,
+            planned.stepped,
+          )
+          const encoder = new TextEncoder()
+          return HttpServerResponse.stream(
+            steppedStringStream(entry).pipe(
+              Stream.map((frame) => encoder.encode(frame)),
+            ),
+            {
+              contentType: "text/event-stream",
+              headers: { "cache-control": "no-cache" },
+            },
+          )
+        }
+        return sse(reply.events, wire.streamEndsWithDone)
       })
-      return wire.stream(body)
-        ? sse(reply.events, wire.streamEndsWithDone)
-        : HttpServerResponse.jsonUnsafe(reply.json)
-    }
 
     const answeredInOpenStream = <Body>(
       wire: WireFormat<Body>,
@@ -1000,7 +1288,7 @@ export function serveScriptedModel(options: ScriptedModelOptions = {}) {
       wire: WireFormat<Body>,
       keepalive: WireKeepalive,
       body: Body,
-      planning: Fiber.Fiber<ScriptedModelPlan, ScriptedModelServerError>,
+      planning: Fiber.Fiber<InternalPlan, ScriptedModelServerError>,
     ) => {
       const encoder = new TextEncoder()
       const pings = Stream.concat(
@@ -1011,11 +1299,17 @@ export function serveScriptedModel(options: ScriptedModelOptions = {}) {
       ).pipe(Stream.interruptWhen(Fiber.await(planning)))
       const rest = Stream.unwrap(
         Fiber.join(planning).pipe(
-          Effect.map((planned) =>
-            Stream.fromIterable(
-              answeredInOpenStream(wire, keepalive, body, planned),
-            ),
-          ),
+          Effect.flatMap((planned) => {
+            const frames = answeredInOpenStream(wire, keepalive, body, planned)
+            if (planned.stepped === undefined)
+              return Effect.succeed(Stream.fromIterable(frames))
+            return openSteppedFrames(
+              wire,
+              planned.requestId,
+              frames,
+              planned.stepped,
+            ).pipe(Effect.map(steppedStringStream))
+          }),
           Effect.catchTag("ScriptedModelServerError", (error) =>
             Effect.succeed(
               Stream.make(
@@ -1045,7 +1339,7 @@ export function serveScriptedModel(options: ScriptedModelOptions = {}) {
         decode(request, wire).pipe(
           Effect.flatMap(({ body, prompt }) =>
             Effect.gen(function* () {
-              const planning = plan(request, {
+              const planning = planInternal(request, {
                 api: wire.api,
                 model: wire.model(body),
                 stream: wire.stream(body),
@@ -1059,15 +1353,16 @@ export function serveScriptedModel(options: ScriptedModelOptions = {}) {
               })
               const keepalive = wire.keepalive
               if (keepalive === undefined || !wire.stream(body))
-                return answered(wire, body, yield* planning)
+                return yield* answered(wire, body, yield* planning)
               const planned = yield* Effect.forkDetach(planning)
               const early = yield* Fiber.join(planned).pipe(
                 Effect.timeoutOption(HELD_STREAM_OPENS_AFTER),
                 Effect.onInterrupt(() => Fiber.interrupt(planned)),
               )
-              if (Option.isSome(early)) return answered(wire, body, early.value)
+              if (Option.isSome(early))
+                return yield* answered(wire, body, early.value)
               if (yield* Ref.get(holdingSilently))
-                return answered(
+                return yield* answered(
                   wire,
                   body,
                   yield* Fiber.join(planned).pipe(
@@ -1110,7 +1405,7 @@ export function serveScriptedModel(options: ScriptedModelOptions = {}) {
                     new ScriptedModelServerError({ message: String(cause) }),
                 ),
               )
-              const planned = yield* plan(request, {
+              const planned = yield* planInternal(request, {
                 api: openaiResponses.api,
                 model: body.model,
                 stream: true,
@@ -1126,7 +1421,15 @@ export function serveScriptedModel(options: ScriptedModelOptions = {}) {
                 planned.providerFailure !== null ||
                 planned.rateLimited ||
                 planned.resetsAt !== undefined
-              )
+              ) {
+                if (planned.stepped !== undefined)
+                  yield* Deferred.fail(
+                    planned.stepped.opened,
+                    new ScriptedResponseRefused({
+                      message:
+                        "The planned Codex socket response is an error, not a stream.",
+                    }),
+                  )
                 return yield* write(
                   JSON.stringify({
                     type: "error",
@@ -1139,6 +1442,7 @@ export function serveScriptedModel(options: ScriptedModelOptions = {}) {
                     },
                   }),
                 )
+              }
               const reply = responsesReply({
                 request:
                   planned.model === null
@@ -1152,6 +1456,25 @@ export function serveScriptedModel(options: ScriptedModelOptions = {}) {
                 ...input,
                 ...(yield* encodeJsonItems(reply.response.output)),
               ])
+              if (planned.stepped !== undefined) {
+                const entry = yield* openSteppedFrames(
+                  openaiResponses,
+                  planned.requestId,
+                  reply.events.map((event) => JSON.stringify(event)),
+                  planned.stepped,
+                  JSON.stringify({
+                    type: "error",
+                    error: {
+                      type: "scripted_failure",
+                      message: "The scripted stream failed mid-response.",
+                    },
+                  }),
+                )
+                return yield* steppedStringStream(entry).pipe(
+                  Stream.runForEach((frame) => write(frame)),
+                  Effect.catch(() => Effect.void),
+                )
+              }
               return yield* Effect.forEach(
                 reply.events,
                 (event) => write(JSON.stringify(event)),
@@ -1319,11 +1642,96 @@ export function serveScriptedModel(options: ScriptedModelOptions = {}) {
             return yield* new ScriptedResponseRefused({
               message: `The response was not sent, and ${requestId} is still held: ${unmade.join(" ")}`,
             })
-          if (!(yield* Deferred.succeed(pending.gate, selected)))
+          if (!(yield* Deferred.succeed(pending.gate, { actions: selected })))
             return yield* new ScriptedModelServerError({
               message: "The selected request was already answered.",
             })
           return yield* Effect.void
+        }),
+      streams: Effect.sync(() => [...openStreams.values()].map(streamSnapshot)),
+      streamOpen: ({ requestId, actions, emit = 1 }) =>
+        Effect.gen(function* () {
+          if (!Number.isInteger(emit) || emit < 0 || emit > 1024)
+            return yield* new ScriptedModelServerError({
+              message: "emit must be an integer between 0 and 1024.",
+            })
+          const pending = gates.get(requestId)
+          if (pending === undefined)
+            return yield* new ScriptedModelServerError({
+              message: "The selected request is no longer pending.",
+            })
+          if (!pending.stream)
+            return yield* new ScriptedResponseRefused({
+              message: `Request ${requestId} is not streaming.`,
+            })
+          const selected =
+            actions === undefined ? undefined : yield* validScript(actions)
+          const unmade =
+            selected === undefined
+              ? []
+              : unmadeToolCalls({
+                  conversation: pending.conversation,
+                  actions: selected,
+                })
+          if (unmade.length > 0)
+            return yield* new ScriptedResponseRefused({
+              message: `The response was not sent, and ${requestId} is still held: ${unmade.join(" ")}`,
+            })
+          const opened = yield* Deferred.make<
+            ScriptedOpenStream,
+            ScriptedModelServerError | ScriptedResponseRefused
+          >()
+          if (
+            !(yield* Deferred.succeed(pending.gate, {
+              actions: selected,
+              stepped: { emit, opened },
+            }))
+          )
+            return yield* new ScriptedModelServerError({
+              message: "The selected request was already answered.",
+            })
+          return yield* Deferred.await(opened).pipe(
+            Effect.timeoutOrElse({
+              duration: "10 seconds",
+              orElse: () =>
+                Effect.fail(
+                  new ScriptedModelServerError({
+                    message: `Stream ${requestId} did not open before its deadline.`,
+                  }),
+                ),
+            }),
+          )
+        }),
+      streamNext: ({ requestId, count = 1 }) =>
+        Effect.gen(function* () {
+          if (!Number.isInteger(count) || count < 1 || count > 1024)
+            return yield* new ScriptedModelServerError({
+              message: "count must be an integer between 1 and 1024.",
+            })
+          const entry = openStreams.get(requestId)
+          if (entry === undefined)
+            return yield* new ScriptedModelServerError({
+              message: `No open stream exists for ${requestId}.`,
+            })
+          return yield* pushStreamFrames(entry, count)
+        }),
+      streamFinish: ({ requestId }) =>
+        Effect.gen(function* () {
+          const entry = openStreams.get(requestId)
+          if (entry === undefined)
+            return yield* new ScriptedModelServerError({
+              message: `No open stream exists for ${requestId}.`,
+            })
+          return yield* finishSteppedStream(entry)
+        }),
+      streamCut: ({ requestId, error = false }) =>
+        Effect.gen(function* () {
+          const entry = openStreams.get(requestId)
+          if (entry === undefined)
+            return yield* new ScriptedModelServerError({
+              message: `No open stream exists for ${requestId}.`,
+            })
+          return yield* cutSteppedStream(entry, error)
         }),
       release,
       script: (actions) =>

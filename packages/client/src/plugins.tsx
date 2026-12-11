@@ -875,6 +875,7 @@ export function createPluginsPresentation(
             id: space.slug,
             title: space.name || space.slug,
             icon: "spaces",
+            avatar: { src: space.avatar },
             enabled: on.has(space.slug),
           }))}
           pending={running(toggle.state)}

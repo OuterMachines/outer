@@ -116,43 +116,46 @@ export const editFile = (
     readonly all: boolean
   },
 ) =>
-  Effect.gen(function* () {
-    const repository = yield* repositoryOf(core, input.branch.repository)
-    const shown = yield* readPath(core, {
-      repository,
-      branch: input.branch,
-      path: input.path,
-      origin: false,
-    })
-    if (shown.kind !== "file")
-      return yield* refused(
-        "missing",
-        `${input.path} does not exist on this branch, so there is nothing to edit; write it instead.`,
-      )
-    const text = new TextDecoder().decode(shown.bytes)
-    const count = occurrences(text, input.old)
-    if (count === 0)
-      return yield* refused(
-        "no_match",
-        `old was not found in ${input.path}; read it again and copy the text exactly, whitespace included.`,
-      )
-    if (count > 1 && !input.all)
-      return yield* refused(
-        "many_matches",
-        `old matches ${String(count)} times in ${input.path}: give more of the text around it, or all: true to replace every match.`,
-      )
-    const next = input.all
-      ? text.split(input.old).join(input.new)
-      : text.replace(input.old, () => input.new)
-    const written = yield* writeFile(core, {
-      branch: input.branch,
-      path: input.path,
-      bytes: new TextEncoder().encode(next),
-      mode: shown.mode,
-      basis: shown.shows === "working_copy" ? undefined : shown.basis,
-    })
-    return { ...written, replaced: input.all ? count : 1 }
-  })
+  core.locked(
+    input.branch.repository,
+    Effect.gen(function* () {
+      const repository = yield* repositoryOf(core, input.branch.repository)
+      const shown = yield* readPath(core, {
+        repository,
+        branch: input.branch,
+        path: input.path,
+        origin: false,
+      })
+      if (shown.kind !== "file")
+        return yield* refused(
+          "missing",
+          `${input.path} does not exist on this branch, so there is nothing to edit; write it instead.`,
+        )
+      const text = new TextDecoder().decode(shown.bytes)
+      const count = occurrences(text, input.old)
+      if (count === 0)
+        return yield* refused(
+          "no_match",
+          `old was not found in ${input.path}; read it again and copy the text exactly, whitespace included.`,
+        )
+      if (count > 1 && !input.all)
+        return yield* refused(
+          "many_matches",
+          `old matches ${String(count)} times in ${input.path}: give more of the text around it, or all: true to replace every match.`,
+        )
+      const next = input.all
+        ? text.split(input.old).join(input.new)
+        : text.replace(input.old, () => input.new)
+      const written = yield* writeFile(core, {
+        branch: input.branch,
+        path: input.path,
+        bytes: new TextEncoder().encode(next),
+        mode: shown.mode,
+        basis: shown.shows === "working_copy" ? undefined : shown.basis,
+      })
+      return { ...written, replaced: input.all ? count : 1 }
+    }),
+  )
 
 export const removePath = (
   core: Core,

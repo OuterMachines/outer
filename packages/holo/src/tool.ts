@@ -313,7 +313,12 @@ export const runFiles = (core: Core, session: Session, input: FilesInput) =>
             : yield* searchAction(core, view)
       return [text, resolved.branch] as const
     }
-    return yield* changing(core, session, resolved, input)
+    return yield* core.locked(
+      resolved.repository.id,
+      resolveSession(core, session).pipe(
+        Effect.flatMap((fresh) => changing(core, session, fresh, input)),
+      ),
+    )
   }).pipe(
     Effect.map(
       ([text, branch, conflict]): FilesAnswer => ({

@@ -102,7 +102,7 @@ export const startArrivedSpaceTreeAnnouncements = Effect.gen(function* () {
                 }),
             }).pipe(
               Effect.andThen(
-                bus.publish(
+                (bus.publishTransient ?? bus.publish)(
                   createRuntimeEvent({
                     personId: viewer,
                     type: "runtime.configuration.updated",

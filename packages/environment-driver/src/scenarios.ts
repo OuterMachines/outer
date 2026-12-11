@@ -17,10 +17,14 @@ import {
   StartSchema,
   type DriverCommand,
 } from "#environment-driver/contracts"
+import {
+  DEFAULT_INVARIANTS,
+  ScenarioInvariantsSchema,
+} from "#environment-driver/invariants"
 import { selectJson } from "#environment-driver/selection"
 
 const Name = Schema.NonEmptyString.check(Schema.isMaxLength(100))
-const StepSchema = Schema.Struct({
+const SingleStepSchema = Schema.Struct({
   id: Name,
   operation: Schema.NonEmptyString,
   gateway: Schema.optional(Name),
@@ -41,6 +45,25 @@ const StepSchema = Schema.Struct({
     Schema.Array(CaptureSchema).check(Schema.isMaxLength(8)),
   ),
 })
+type SingleStep = typeof SingleStepSchema.Type
+const ParallelStepSchema = Schema.Struct({
+  id: Name,
+  parallel: Schema.Array(SingleStepSchema).check(
+    Schema.isMinLength(2),
+    Schema.isMaxLength(16),
+  ),
+  assert: Schema.optional(
+    Schema.Array(AssertionSchema).check(
+      Schema.isMinLength(1),
+      Schema.isMaxLength(16),
+    ),
+  ),
+  retain: Schema.optional(PointerSchema),
+  capture: Schema.optional(
+    Schema.Array(CaptureSchema).check(Schema.isMaxLength(8)),
+  ),
+})
+const StepSchema = Schema.Union([SingleStepSchema, ParallelStepSchema])
 const ScenarioSchema = Schema.Struct({
   id: Name,
   lane: Schema.Literals(["L1", "L2"]),
@@ -50,6 +73,7 @@ const ScenarioSchema = Schema.Struct({
   ),
   artifacts: Schema.Record(Schema.String, Schema.Json),
   requires: Schema.optional(Schema.Array(Name).check(Schema.isMaxLength(32))),
+  invariants: Schema.optional(ScenarioInvariantsSchema),
   steps: Schema.Array(StepSchema).check(
     Schema.isMinLength(1),
     Schema.isMaxLength(128),
@@ -60,6 +84,7 @@ export const ScenarioRunSchema = Schema.Struct({
   stop: Schema.optional(Schema.Boolean),
   report: Schema.optional(Schema.NonEmptyString),
   bindings: Schema.optional(Schema.Record(Schema.String, Schema.Json)),
+  invariants: Schema.optional(ScenarioInvariantsSchema),
   select: Schema.optional(
     Schema.Array(Name).check(Schema.isMinLength(1), Schema.isMaxLength(32)),
   ),
@@ -157,6 +182,7 @@ type StepReport = {
   readonly status: "passed" | "failed" | "not_run"
   readonly elapsedMs: number
   readonly failure: Failure | null
+  readonly parallel?: ReadonlyArray<StepReport>
 }
 type RunningStep = {
   readonly id: string
@@ -209,24 +235,18 @@ export function runScenarios<R>(input: {
           "Scenario names must be unique and L1 budgets must not exceed 30 seconds.",
         )
       ids.add(unit.id)
-      for (const step of unit.steps) {
-        if (
-          [step.expectError, step.acceptError, step.expectRefusal].filter(
-            (expected) => expected !== undefined,
-          ).length > 1
-        )
-          return yield* driverError(
-            "invalid_input",
-            `Step ${step.id} may declare only one of expectError, acceptError and expectRefusal.`,
-          )
-        for (const name of [
-          step.id,
-          ...(step.capture ?? []).map((capture) => capture.as),
-        ]) {
+      const validateSingleStep = (step: SingleStep) =>
+        Effect.gen(function* () {
           if (
-            names.has(name) ||
-            (units.includes(unit) &&
-              Object.hasOwn(input.specification.bindings ?? {}, name)) ||
+            [step.expectError, step.acceptError, step.expectRefusal].filter(
+              (expected) => expected !== undefined,
+            ).length > 1
+          )
+            return yield* driverError(
+              "invalid_input",
+              `Step ${step.id} may declare only one of expectError, acceptError and expectRefusal.`,
+            )
+          if (
             !Object.hasOwn(OperationSchemas, step.operation) ||
             step.operation === "env.stop" ||
             step.operation === "scenario.checkpoint"
@@ -235,7 +255,44 @@ export function runScenarios<R>(input: {
               "invalid_input",
               "Scenario steps and captures require unique binding names and public operations; shutdown is selected with stop.",
             )
-          names.add(name)
+          for (const name of [
+            step.id,
+            ...(step.capture ?? []).map((capture) => capture.as),
+          ]) {
+            if (
+              names.has(name) ||
+              (units.includes(unit) &&
+                Object.hasOwn(input.specification.bindings ?? {}, name))
+            )
+              return yield* driverError(
+                "invalid_input",
+                "Scenario steps and captures require unique binding names and public operations; shutdown is selected with stop.",
+              )
+            names.add(name)
+          }
+          return yield* Effect.void
+        })
+      for (const step of unit.steps) {
+        if ("parallel" in step) {
+          for (const name of [
+            step.id,
+            ...(step.capture ?? []).map((capture) => capture.as),
+          ]) {
+            if (
+              names.has(name) ||
+              (units.includes(unit) &&
+                Object.hasOwn(input.specification.bindings ?? {}, name))
+            )
+              return yield* driverError(
+                "invalid_input",
+                "Scenario steps and captures require unique binding names and public operations; shutdown is selected with stop.",
+              )
+            names.add(name)
+          }
+          for (const subStep of step.parallel)
+            yield* validateSingleStep(subStep)
+        } else {
+          yield* validateSingleStep(step)
         }
       }
     }
@@ -288,7 +345,7 @@ export function runScenarios<R>(input: {
       const untouched = unit.steps.map(
         (step): StepReport => ({
           id: step.id,
-          operation: step.operation,
+          operation: "parallel" in step ? "parallel" : step.operation,
           status: "not_run",
           elapsedMs: 0,
           failure: null,
@@ -338,77 +395,186 @@ export function runScenarios<R>(input: {
       }
       const steps: StepReport[] = []
       const progress: UnitProgress = { running: null }
+      const effectiveInvariants =
+        unit.invariants ?? input.specification.invariants
+      const invariantChecks = effectiveInvariants?.checks ?? DEFAULT_INVARIANTS
+      const checkInvariants = (checkpointName: string) =>
+        Effect.gen(function* () {
+          const startedAt = yield* Clock.currentTimeMillis
+          progress.running = {
+            id: checkpointName,
+            operation: "env.invariants",
+            startedAt,
+          }
+          yield* input.invoke({
+            operation: "env.invariants",
+            input: { checks: invariantChecks, failOnViolation: true },
+          })
+          progress.running = null
+          yield* checkpoint(unit.id, "checkpoint_reached", checkpointName, {
+            operation: "env.invariants",
+            checks: invariantChecks,
+          })
+        })
       const outcome = yield* Effect.gen(function* () {
         if (missing.length > 0)
           return yield* driverError(
             "invalid_input",
             `Scenario ${unit.id} requires binding ${missing[0]}.`,
           )
+        const executeSingleStep = (
+          step: SingleStep,
+          resolvedInput: Schema.Json,
+        ) =>
+          Effect.gen(function* () {
+            const startedAt = yield* Clock.currentTimeMillis
+            const command: DriverCommand = {
+              operation: step.operation,
+              input: resolvedInput,
+              gateway: step.gateway,
+              person: step.person,
+              app: step.app,
+            }
+            const invoked = yield* input.invoke(command).pipe(Effect.result)
+            const failure =
+              invoked._tag === "Failure" ? failureOf(invoked.failure) : null
+            if (step.expectRefusal !== undefined) {
+              if (failure?.refusal?.code !== step.expectRefusal)
+                return yield* driverError(
+                  "verification_failed",
+                  `Scenario ${unit.id} expected the refusal ${step.expectRefusal} at ${step.id} but observed ${failure === null ? "success" : describeObserved(failure)}.`,
+                )
+            } else if (step.expectError !== undefined) {
+              if (
+                invoked._tag !== "Failure" ||
+                !(invoked.failure instanceof DriverError) ||
+                invoked.failure.code !== step.expectError
+              )
+                return yield* driverError(
+                  "verification_failed",
+                  `Scenario ${unit.id} expected ${step.expectError} at ${step.id}.`,
+                )
+            } else if (
+              invoked._tag === "Failure" &&
+              (!(invoked.failure instanceof DriverError) ||
+                invoked.failure.code !== step.acceptError)
+            )
+              return yield* Effect.fail(invoked.failure)
+            const value: Schema.Json =
+              invoked._tag === "Success" ? invoked.success : { error: failure }
+            for (const assertion of step.assert) {
+              const observed = yield* selectJson(value, assertion.pointer)
+              if (
+                !(yield* meetsExpectation(observed, assertion.expect, resolve))
+              )
+                return yield* driverError(
+                  "verification_failed",
+                  `Scenario ${unit.id} failed ${step.id} at ${assertion.pointer === "" ? "the result" : assertion.pointer}: expected ${describeObserved(assertion.expect)} but observed ${describeObserved(observed)}.`,
+                )
+            }
+            const retained = yield* selectJson(value, step.retain ?? "")
+            const captures: Array<readonly [string, Schema.Json]> = []
+            for (const capture of step.capture ?? [])
+              captures.push([capture.as, yield* captureValue(value, capture)])
+            return {
+              id: step.id,
+              value,
+              retained,
+              captures,
+              report: {
+                id: step.id,
+                operation: step.operation,
+                status: "passed" as const,
+                elapsedMs: (yield* Clock.currentTimeMillis) - startedAt,
+                failure: null,
+              },
+            }
+          })
         for (const step of unit.steps) {
           const current = {
             id: step.id,
-            operation: step.operation,
+            operation: "parallel" in step ? "parallel" : step.operation,
             startedAt: yield* Clock.currentTimeMillis,
           }
           progress.running = current
-          const command = {
-            operation: step.operation,
-            input: yield* resolveScenarioInput(step.input, bindings),
-            gateway: step.gateway,
-            person: step.person,
-            app: step.app,
-          }
-          const invoked = yield* input.invoke(command).pipe(Effect.result)
-          const failure =
-            invoked._tag === "Failure" ? failureOf(invoked.failure) : null
-          if (step.expectRefusal !== undefined) {
-            if (failure?.refusal?.code !== step.expectRefusal)
-              return yield* driverError(
-                "verification_failed",
-                `Scenario ${unit.id} expected the refusal ${step.expectRefusal} at ${step.id} but observed ${failure === null ? "success" : describeObserved(failure)}.`,
-              )
-          } else if (step.expectError !== undefined) {
-            if (
-              invoked._tag !== "Failure" ||
-              !(invoked.failure instanceof DriverError) ||
-              invoked.failure.code !== step.expectError
+          if ("parallel" in step) {
+            const prepared = yield* Effect.forEach(step.parallel, (subStep) =>
+              resolveScenarioInput(subStep.input, bindings).pipe(
+                Effect.map((resolvedInput) => ({ subStep, resolvedInput })),
+              ),
             )
-              return yield* driverError(
-                "verification_failed",
-                `Scenario ${unit.id} expected ${step.expectError} at ${step.id}.`,
+            const settled = yield* Effect.forEach(
+              prepared,
+              ({ subStep, resolvedInput }) =>
+                executeSingleStep(subStep, resolvedInput),
+              { concurrency: "unbounded" },
+            )
+            const roundValue: Schema.Json = Object.fromEntries(
+              settled.map((entry) => [entry.id, entry.value]),
+            )
+            for (const assertion of step.assert ?? []) {
+              const observed = yield* selectJson(roundValue, assertion.pointer)
+              if (
+                !(yield* meetsExpectation(observed, assertion.expect, resolve))
               )
-          } else if (
-            invoked._tag === "Failure" &&
-            (!(invoked.failure instanceof DriverError) ||
-              invoked.failure.code !== step.acceptError)
-          )
-            return yield* Effect.fail(invoked.failure)
-          const value: Schema.Json =
-            invoked._tag === "Success" ? invoked.success : { error: failure }
-          for (const assertion of step.assert) {
-            const observed = yield* selectJson(value, assertion.pointer)
-            if (!(yield* meetsExpectation(observed, assertion.expect, resolve)))
-              return yield* driverError(
-                "verification_failed",
-                `Scenario ${unit.id} failed ${step.id} at ${assertion.pointer === "" ? "the result" : assertion.pointer}: expected ${describeObserved(assertion.expect)} but observed ${describeObserved(observed)}.`,
-              )
+                return yield* driverError(
+                  "verification_failed",
+                  `Scenario ${unit.id} failed ${step.id} at ${assertion.pointer === "" ? "the result" : assertion.pointer}: expected ${describeObserved(assertion.expect)} but observed ${describeObserved(observed)}.`,
+                )
+            }
+            for (const entry of settled) {
+              yield* bind(entry.id, entry.retained)
+              for (const [name, captured] of entry.captures)
+                yield* bind(name, captured)
+            }
+            yield* bind(
+              step.id,
+              yield* selectJson(roundValue, step.retain ?? ""),
+            )
+            for (const capture of step.capture ?? [])
+              yield* bind(capture.as, yield* captureValue(roundValue, capture))
+            steps.push({
+              id: step.id,
+              operation: "parallel",
+              status: "passed",
+              elapsedMs: (yield* Clock.currentTimeMillis) - current.startedAt,
+              failure: null,
+              parallel: settled.map((entry) => entry.report),
+            })
+            progress.running = null
+            yield* checkpoint(unit.id, "checkpoint_reached", step.id, {
+              operation: "parallel",
+              parallel: settled.map((entry) => entry.id),
+              assertions:
+                (step.assert?.length ?? 0) +
+                step.parallel.reduce(
+                  (total, subStep) => total + subStep.assert.length,
+                  0,
+                ),
+            })
+            if (effectiveInvariants?.when === "each_step")
+              yield* checkInvariants(`invariants:${step.id}`)
+          } else {
+            const resolvedInput = yield* resolveScenarioInput(
+              step.input,
+              bindings,
+            )
+            const done = yield* executeSingleStep(step, resolvedInput)
+            yield* bind(done.id, done.retained)
+            for (const [name, captured] of done.captures)
+              yield* bind(name, captured)
+            steps.push(done.report)
+            progress.running = null
+            yield* checkpoint(unit.id, "checkpoint_reached", step.id, {
+              operation: step.operation,
+              assertions: step.assert.length,
+            })
+            if (effectiveInvariants?.when === "each_step")
+              yield* checkInvariants(`invariants:${step.id}`)
           }
-          yield* bind(step.id, yield* selectJson(value, step.retain ?? ""))
-          for (const capture of step.capture ?? [])
-            yield* bind(capture.as, yield* captureValue(value, capture))
-          steps.push({
-            id: step.id,
-            operation: step.operation,
-            status: "passed",
-            elapsedMs: (yield* Clock.currentTimeMillis) - current.startedAt,
-            failure: null,
-          })
-          progress.running = null
-          yield* checkpoint(unit.id, "checkpoint_reached", step.id, {
-            operation: step.operation,
-            assertions: step.assert.length,
-          })
         }
+        if (effectiveInvariants?.when !== "each_step")
+          yield* checkInvariants(`invariants:${unit.id}`)
         return yield* Effect.void
       }).pipe(
         Effect.timeoutOrElse({

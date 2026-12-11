@@ -134,7 +134,8 @@ export const startHolderWatch = Effect.gen(function* () {
       const owner = leadOwnerOfId(id)
       return Option.isSome(owner) && (yield* connections.leads(owner.value))
     })
-  const endedSeen = new Map<string, string>()
+  const endedTaskSeen = new Map<string, string>()
+  const activeTakeOver = new Map<string, string>()
   const takingOver = new Set<string>()
   const reruns = new Map<
     string,
@@ -280,6 +281,10 @@ export const startHolderWatch = Effect.gen(function* () {
     removal?: Removal,
   ): Effect.Effect<void, never, SqliteGatewayDatabase> =>
     Effect.gen(function* () {
+      const seenKey = `${owner}:${computer}:${taskId}`
+      const seenVal = `${removal ?? ""}:${endedAt}`
+      if (endedTaskSeen.get(seenKey) === seenVal) return
+      if (activeTakeOver.get(taskId) === seenVal) return
       if (
         busyWith(
           taskId,
@@ -288,42 +293,63 @@ export const startHolderWatch = Effect.gen(function* () {
         )
       )
         return
-      const task = yield* queries.getTask(taskId)
-      if (Option.isNone(task)) return
-      const place = yield* readTaskSpaceId({ taskId })
-      if (place === undefined) return
-      const space = yield* readSpaceIdentity(database, place.spaceId)
-      if (space === undefined) return
-      const here = {
-        spaceId: place.spaceId,
-        taskId,
-        computerId: yield* holders.computer,
-      }
-      const askedHere =
-        (yield* waitsOnCommandFrom(here)) ||
-        (yield* channelTurnWaitsFrom(here).pipe(
-          Effect.provide(keptTurnsServices),
-        ))
-      if (
-        takeOverKind(task.value) !== "stays_up" &&
-        !askedHere &&
-        !(removal !== undefined && (yield* taskHasWorkNow(task.value)))
-      )
-        return
-      const leadOwner = spaceOwnerPrincipalOf(space)
-      if ((yield* connections.yielding(leadOwner)) !== null) return
-      if (!askedHere && (yield* connections.aloneSinceStart(leadOwner))) return
       takingOver.add(taskId)
-      yield* takeOverOne({
-        taskId,
-        computer,
-        endedAt,
-        owner,
-        leadOwner,
-        spaceId: place.spaceId,
-        askedHere,
-        removal,
-      }).pipe(Effect.ensuring(doneWith(taskId)), Effect.forkDetach)
+      let handedToFork = false
+      yield* Effect.gen(function* () {
+        const task = yield* queries.getTask(taskId)
+        if (Option.isNone(task)) return
+        const place = yield* readTaskSpaceId({ taskId })
+        if (place === undefined) return
+        const space = yield* readSpaceIdentity(database, place.spaceId)
+        if (space === undefined) return
+        const here = {
+          spaceId: place.spaceId,
+          taskId,
+          computerId: yield* holders.computer,
+        }
+        const askedHere =
+          (yield* waitsOnCommandFrom(here)) ||
+          (yield* channelTurnWaitsFrom(here).pipe(
+            Effect.provide(keptTurnsServices),
+          ))
+        const leadOwner = spaceOwnerPrincipalOf(space)
+        if ((yield* connections.yielding(leadOwner)) !== null) return
+        if (!askedHere && (yield* connections.aloneSinceStart(leadOwner)))
+          return
+        if (
+          takeOverKind(task.value) !== "stays_up" &&
+          !askedHere &&
+          !(removal !== undefined && (yield* taskHasWorkNow(task.value)))
+        ) {
+          endedTaskSeen.set(seenKey, seenVal)
+          return
+        }
+        activeTakeOver.set(taskId, seenVal)
+        handedToFork = true
+        yield* takeOverOne({
+          taskId,
+          computer,
+          endedAt,
+          owner,
+          leadOwner,
+          spaceId: place.spaceId,
+          askedHere,
+          removal,
+        }).pipe(
+          Effect.ensuring(
+            Effect.suspend(() => {
+              if (activeTakeOver.get(taskId) === seenVal)
+                activeTakeOver.delete(taskId)
+              return doneWith(taskId)
+            }),
+          ),
+          Effect.forkDetach,
+        )
+      }).pipe(
+        Effect.ensuring(
+          Effect.suspend(() => (handedToFork ? Effect.void : doneWith(taskId))),
+        ),
+      )
     }).pipe(
       Effect.catchCause((cause) =>
         logOnce(
@@ -630,57 +656,77 @@ export const startHolderWatch = Effect.gen(function* () {
     Effect.gen(function* () {
       yield* nudge(taskId)
       if (busyWith(taskId, "command", takeOverForCommand(taskId))) return
-      const rows = yield* database.db
-        .select({
-          owner: outerLeadObjects.owner,
-          valueJson: outerLeadObjects.valueJson,
-        })
-        .from(outerLeadObjects)
-        .where(eq(outerLeadObjects.key, leadTaskHolderKey(taskId)))
-        .all()
-      for (const row of rows) {
-        const holding = decodeHolder(row.valueJson)
-        if (
-          Option.isNone(holding) ||
-          holding.value.computer === (yield* holders.computer)
-        )
-          continue
-        const statement = yield* database.db
-          .select({ valueJson: outerLeadObjects.valueJson })
+      takingOver.add(taskId)
+      let handedToFork = false
+      yield* Effect.gen(function* () {
+        const rows = yield* database.db
+          .select({
+            owner: outerLeadObjects.owner,
+            valueJson: outerLeadObjects.valueJson,
+          })
           .from(outerLeadObjects)
-          .where(
-            and(
-              eq(outerLeadObjects.owner, row.owner),
-              eq(
-                outerLeadObjects.key,
-                leadConnectionKey(holding.value.computer),
-              ),
-            ),
+          .where(eq(outerLeadObjects.key, leadTaskHolderKey(taskId)))
+          .all()
+        for (const row of rows) {
+          const holding = decodeHolder(row.valueJson)
+          if (
+            Option.isNone(holding) ||
+            holding.value.computer === (yield* holders.computer)
           )
-          .get()
-        const ended = Option.flatMap(
-          Option.fromUndefinedOr(statement?.valueJson),
-          decodeStatement,
-        )
-        if (Option.isNone(ended) || ended.value.state !== "ended") continue
-        yield* heard(row.owner, holding.value.computer, ended.value.at)
-        const place = yield* readTaskSpaceId({ taskId })
-        if (place === undefined) return
-        const space = yield* readSpaceIdentity(database, place.spaceId)
-        if (space === undefined) return
-        takingOver.add(taskId)
-        yield* takeOverOne({
-          taskId,
-          computer: holding.value.computer,
-          endedAt: Date.parse(ended.value.at),
-          owner: row.owner,
-          leadOwner: spaceOwnerPrincipalOf(space),
-          spaceId: place.spaceId,
-          askedHere: true,
-          removal: ended.value.removal,
-        }).pipe(Effect.ensuring(doneWith(taskId)), Effect.forkDetach)
-        return
-      }
+            continue
+          const statement = yield* database.db
+            .select({ valueJson: outerLeadObjects.valueJson })
+            .from(outerLeadObjects)
+            .where(
+              and(
+                eq(outerLeadObjects.owner, row.owner),
+                eq(
+                  outerLeadObjects.key,
+                  leadConnectionKey(holding.value.computer),
+                ),
+              ),
+            )
+            .get()
+          const ended = Option.flatMap(
+            Option.fromUndefinedOr(statement?.valueJson),
+            decodeStatement,
+          )
+          if (Option.isNone(ended) || ended.value.state !== "ended") continue
+          yield* heard(row.owner, holding.value.computer, ended.value.at)
+          const place = yield* readTaskSpaceId({ taskId })
+          if (place === undefined) return
+          const space = yield* readSpaceIdentity(database, place.spaceId)
+          if (space === undefined) return
+          const endedAt = Date.parse(ended.value.at)
+          const seenVal = `${ended.value.removal ?? ""}:${endedAt}`
+          activeTakeOver.set(taskId, seenVal)
+          handedToFork = true
+          yield* takeOverOne({
+            taskId,
+            computer: holding.value.computer,
+            endedAt,
+            owner: row.owner,
+            leadOwner: spaceOwnerPrincipalOf(space),
+            spaceId: place.spaceId,
+            askedHere: true,
+            removal: ended.value.removal,
+          }).pipe(
+            Effect.ensuring(
+              Effect.suspend(() => {
+                if (activeTakeOver.get(taskId) === seenVal)
+                  activeTakeOver.delete(taskId)
+                return doneWith(taskId)
+              }),
+            ),
+            Effect.forkDetach,
+          )
+          return
+        }
+      }).pipe(
+        Effect.ensuring(
+          Effect.suspend(() => (handedToFork ? Effect.void : doneWith(taskId))),
+        ),
+      )
     }).pipe(
       Effect.catchCause((cause) =>
         Effect.logWarning(
@@ -808,7 +854,10 @@ export const startHolderWatch = Effect.gen(function* () {
           (yield* keptTurnsOf(taskId).pipe(Effect.provide(keptTurnsServices)))
             .length === 0
         )
-          return { work: false } as const
+          return {
+            work: false,
+            terminal: task.value.settlement?.lifecycle === "terminal",
+          } as const
         if ((yield* unnamedByRootGraph(database, taskId)) !== undefined)
           return undefined
         const place = yield* readTaskSpaceId({ taskId })
@@ -821,8 +870,6 @@ export const startHolderWatch = Effect.gen(function* () {
       }),
       database,
     )
-  const evaluatingFree = new Set<string>()
-  const freeAgain = new Set<string>()
   const claimFree = (key: string, revision: number) =>
     Effect.gen(function* () {
       const taskId = key.slice(
@@ -834,32 +881,27 @@ export const startHolderWatch = Effect.gen(function* () {
         holders.startRefused(taskId)
       )
         return
-      if (evaluatingFree.has(taskId)) {
-        freeAgain.add(taskId)
-        return
-      }
-      evaluatingFree.add(taskId)
-      yield* evaluateFree(key, taskId, revision).pipe(
+      takingOver.add(taskId)
+      let handedToFork = false
+      yield* evaluateFree(key, taskId, revision, () => {
+        handedToFork = true
+      }).pipe(
         Effect.ensuring(
-          Effect.suspend(() => {
-            evaluatingFree.delete(taskId)
-            return freeAgain.delete(taskId)
-              ? Effect.sleep(RERUN_AFTER_MS).pipe(
-                  Effect.andThen(freeOne(taskId)),
-                  Effect.forkDetach,
-                  Effect.asVoid,
-                )
-              : Effect.void
-          }),
+          Effect.suspend(() => (handedToFork ? Effect.void : doneWith(taskId))),
         ),
       )
     })
-  const evaluateFree = (key: string, taskId: string, revision: number) =>
+  const evaluateFree = (
+    key: string,
+    taskId: string,
+    revision: number,
+    handToFork: () => void,
+  ) =>
     Effect.gen(function* () {
       const seen = yield* freeWorkSeen(taskId)
       if (seen === undefined) return
       if (!seen.work) {
-        freeSeen.set(key, revision)
+        if (seen.terminal) freeSeen.set(key, revision)
         return
       }
       if (
@@ -874,7 +916,7 @@ export const startHolderWatch = Effect.gen(function* () {
       const decided = yield* freeWorkSeen(taskId)
       if (decided === undefined) return
       if (!decided.work) {
-        freeSeen.set(key, revision)
+        if (decided.terminal) freeSeen.set(key, revision)
         return
       }
       const { owner, spaceId, basis } = decided
@@ -884,10 +926,10 @@ export const startHolderWatch = Effect.gen(function* () {
           leadOwnerId(owner),
           taskId,
         )
-        if (pulled.inserted) freeAgain.add(taskId)
+        if (pulled.inserted) busyWith(taskId, "free", freeOne(taskId))
         return
       }
-      takingOver.add(taskId)
+      handToFork()
       yield* holders.claim({ owner, taskId, basis }).pipe(
         Effect.andThen(
           Effect.sync(() => {
@@ -932,6 +974,7 @@ export const startHolderWatch = Effect.gen(function* () {
     Effect.gen(function* () {
       if (shared.size === 0 || holders.holdsHere(taskId)) return
       const key = leadTaskHolderKey(taskId)
+      freeSeen.delete(key)
       const rows = yield* database.db
         .select({
           owner: outerLeadObjects.owner,
@@ -990,9 +1033,6 @@ export const startHolderWatch = Effect.gen(function* () {
         )
           continue
         yield* heard(owner, statement.value.computer, statement.value.at)
-        const seen = `${owner}:${statement.value.computer}`
-        if (endedSeen.get(seen) === statement.value.at) continue
-        endedSeen.set(seen, statement.value.at)
         yield* takeOver(
           statement.value.computer,
           Date.parse(statement.value.at),
@@ -1000,7 +1040,6 @@ export const startHolderWatch = Effect.gen(function* () {
         )
       }
     })
-  const removalSeen = new Map<string, string>()
   const removedWork = (owner: string) =>
     Effect.gen(function* () {
       const leadOwner = leadOwnerOfId(owner)
@@ -1028,10 +1067,6 @@ export const startHolderWatch = Effect.gen(function* () {
         )
           continue
         yield* heard(owner, statement.value.computer, statement.value.at)
-        const seen = `${owner}:${statement.value.computer}`
-        const said = `${statement.value.removal}:${statement.value.at}`
-        if (removalSeen.get(seen) === said) continue
-        removalSeen.set(seen, said)
         yield* takeOver(
           statement.value.computer,
           Date.parse(statement.value.at),
@@ -1072,8 +1107,9 @@ export const startHolderWatch = Effect.gen(function* () {
           ),
         )
         yield* holders.awaySerially(scheduler.resumeAfterAway())
-        for (const seen of removalSeen.keys())
-          if (seen.startsWith(`${owner}:`)) removalSeen.delete(seen)
+        freeSeen.clear()
+        for (const seen of endedTaskSeen.keys())
+          if (seen.startsWith(`${owner}:`)) endedTaskSeen.delete(seen)
         yield* removedWork(owner)
         if (!(yield* alone(owner))) {
           yield* endedConnections(owner)
@@ -1099,14 +1135,17 @@ export const startHolderWatch = Effect.gen(function* () {
   const rulesArrived = yield* PubSub.subscribe(rulesDerived)
   yield* PubSub.take(rulesArrived).pipe(
     Effect.flatMap(() =>
-      Effect.forEach(
-        [...shared],
-        (owner) =>
-          Effect.gen(function* () {
-            if (!(yield* alone(owner))) yield* freeWork(owner)
-          }),
-        { discard: true },
-      ),
+      Effect.gen(function* () {
+        freeSeen.clear()
+        yield* Effect.forEach(
+          [...shared],
+          (owner) =>
+            Effect.gen(function* () {
+              if (!(yield* alone(owner))) yield* freeWork(owner)
+            }),
+          { discard: true },
+        )
+      }),
     ),
     Effect.catchCause((cause) =>
       Effect.logWarning(

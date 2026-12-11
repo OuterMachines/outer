@@ -7,6 +7,10 @@ import {
 } from "#components/space-thread-pane/conversation-motion"
 import { ConversationScrollerContext } from "#components/space-thread-pane/conversation-scroller-context"
 import {
+  MessageSelectionQuoteMenu,
+  type MessageSelectionQuote,
+} from "#components/space-thread-pane/message-selection-quote"
+import {
   SpaceReplyLayer,
   type SpaceReplyThread,
 } from "#components/space-thread-pane/space-reply-layer"
@@ -116,6 +120,8 @@ export function SpaceThreadPane({
   onScrollingChange,
   followSignal,
   repeatArrivals = false,
+  quoteSelectionLabel = "Quote",
+  onQuoteSelection,
 }: {
   readonly label: string
   readonly typingLabel?: string
@@ -159,6 +165,8 @@ export function SpaceThreadPane({
    */
   readonly followSignal?: number | undefined
   readonly repeatArrivals?: boolean | undefined
+  readonly quoteSelectionLabel?: string
+  readonly onQuoteSelection?: (quote: MessageSelectionQuote) => void
 }) {
   const [callView, setCallView] = useState<{
     readonly shown?: SpaceCallState
@@ -508,6 +516,15 @@ export function SpaceThreadPane({
               />
             ) : null}
           </div>
+          {onQuoteSelection === undefined ||
+          thread !== undefined ||
+          (documentOpen && !popoutOpen) ? null : (
+            <MessageSelectionQuoteMenu
+              scroller={scroller}
+              label={quoteSelectionLabel}
+              onQuote={onQuoteSelection}
+            />
+          )}
           <div
             {...stylex.props(
               s0.header,

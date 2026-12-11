@@ -70,7 +70,7 @@ type RelayedConversationReaction =
     }
 
 export function relayConversationReaction(input: {
-  readonly rootId: string
+  readonly taskId: string
   readonly spaceId: string
   readonly person: ConversationReactCommand["person"]
   readonly reaction: typeof ConversationReactionInputSchema.Type
@@ -78,7 +78,7 @@ export function relayConversationReaction(input: {
 }) {
   return Effect.gen(function* () {
     const { commandId, payload } = yield* reactionPayload({
-      rootId: input.rootId,
+      rootId: input.taskId,
       spaceId: input.spaceId,
       person: input.person,
       reaction: input.reaction,
@@ -89,7 +89,7 @@ export function relayConversationReaction(input: {
       kind: CONVERSATION_REACT_COMMAND,
       commandId,
       payload,
-      taskId: input.rootId,
+      taskId: input.taskId,
       spaceId: input.spaceId,
     }).pipe(
       Effect.mapError(
@@ -139,7 +139,7 @@ export function applyAddressedConversationReaction(command: AddressedCommand) {
           "The reaction addressed to the conversation names a conversation or a person other than the one whose computer signed it.",
       })
     const reacted = yield* reactToConversationMessage({
-      rootId: payload.rootId,
+      taskId: payload.rootId,
       personId: payload.person.contextIdentityId,
       reaction: payload.reaction,
     })

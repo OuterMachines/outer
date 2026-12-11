@@ -1,7 +1,7 @@
 {
   "schemaId": "outer.product-store",
-  "generation": 17,
-  "objectCount": 620,
+  "generation": 18,
+  "objectCount": 631,
   "generations": [
     {
       "generation": 1,
@@ -173,6 +173,24 @@
         "ALTER TABLE `outer_space_folders` ADD `remotes_json` text;",
         "ALTER TABLE `outer_space_folder_versions` ADD `lead_bundle_json` text;",
         "CREATE UNIQUE INDEX `outer_folder_local_mirrors_path_uidx` ON `outer_folder_local_mirrors` (`local_path`);"
+      ]
+    },
+    {
+      "generation": 18,
+      "name": "20261210232706_o1_message_send_indexes",
+      "catalogFingerprint": "sha256:65fc9b15def8e1c614a7f358e6adefac988c01b263d3de44f09d9a51187b67c5",
+      "statements": [
+        "CREATE INDEX `outer_records_record_position_idx` ON `outer_records` (`scope_kind`,`scope_identity_id`,`record_family`,`record_schema_version`,`record_ref`,`position`);",
+        "CREATE INDEX `outer_records_scope_family_version_idx` ON `outer_records` (`scope_kind`,`scope_identity_id`,`record_family`,`record_schema_version`);",
+        "CREATE INDEX `outer_records_family_subject_position_idx` ON `outer_records` (`scope_kind`,`scope_identity_id`,`record_family`,`record_ref`,`position`);",
+        "CREATE INDEX `outer_records_destination_task_idx` ON `outer_records` (`scope_kind`,`scope_identity_id`,`record_family`,json_extract(\"record_json\", '$.body.value.value.destination.taskId'),`position`) WHERE json_extract(\"record_json\", '$.body.value.value.destination.taskId') IS NOT NULL;",
+        "CREATE INDEX `outer_admit_submission_commands_idempotency_idx` ON `outer_admit_submission_commands` (`idempotency_key`);",
+        "CREATE INDEX `outer_admission_receipts_task_idx` ON `outer_admission_receipts` (`task_id`);",
+        "CREATE INDEX `outer_admission_receipts_dedicated_task_idx` ON `outer_admission_receipts` (`dedicated_task_id`);",
+        "CREATE INDEX `outer_request_task_projection_held_updated_idx` ON `outer_request_task_projection` (`held_by_task_id`,`updated_at`);",
+        "CREATE INDEX `outer_request_task_projection_root_held_updated_idx` ON `outer_request_task_projection` (`root_id`,`held_by_task_id`,`updated_at`);",
+        "CREATE INDEX `outer_request_task_projection_space_held_updated_idx` ON `outer_request_task_projection` (`space_id`,`held_by_task_id`,`updated_at`);",
+        "CREATE INDEX `outer_tasks_fork_from_idx` ON `outer_tasks` (json_extract(\"fork_turns_json\", '$.fromTaskId'),`created_at`,`task_id`) WHERE \"outer_tasks\".\"task_id\" = \"outer_tasks\".\"root_id\" AND json_extract(\"fork_turns_json\", '$.fromTaskId') IS NOT NULL;"
       ]
     }
   ],
@@ -727,9 +745,21 @@
         },
         {
           "type": "index",
+          "name": "outer_records_destination_task_idx",
+          "tableName": "outer_records",
+          "sql": "CREATE INDEX `outer_records_destination_task_idx` ON `outer_records` (`scope_kind`,`scope_identity_id`,`record_family`,json_extract(\"record_json\", '$.body.value.value.destination.taskId'),`position`) WHERE json_extract(\"record_json\", '$.body.value.value.destination.taskId') IS NOT NULL"
+        },
+        {
+          "type": "index",
           "name": "outer_records_family_subject_idx",
           "tableName": "outer_records",
           "sql": "CREATE INDEX \"outer_records_family_subject_idx\" ON \"outer_records\" (\"scope_kind\", \"scope_identity_id\", \"record_family\", \"record_ref\")"
+        },
+        {
+          "type": "index",
+          "name": "outer_records_family_subject_position_idx",
+          "tableName": "outer_records",
+          "sql": "CREATE INDEX `outer_records_family_subject_position_idx` ON `outer_records` (`scope_kind`,`scope_identity_id`,`record_family`,`record_ref`,`position`)"
         },
         {
           "type": "index",
@@ -748,6 +778,18 @@
           "name": "outer_records_record_idx",
           "tableName": "outer_records",
           "sql": "CREATE INDEX \"outer_records_record_idx\" ON \"outer_records\" (\"scope_kind\", \"scope_identity_id\", \"record_family\", \"record_schema_version\", \"record_ref\")"
+        },
+        {
+          "type": "index",
+          "name": "outer_records_record_position_idx",
+          "tableName": "outer_records",
+          "sql": "CREATE INDEX `outer_records_record_position_idx` ON `outer_records` (`scope_kind`,`scope_identity_id`,`record_family`,`record_schema_version`,`record_ref`,`position`)"
+        },
+        {
+          "type": "index",
+          "name": "outer_records_scope_family_version_idx",
+          "tableName": "outer_records",
+          "sql": "CREATE INDEX `outer_records_scope_family_version_idx` ON `outer_records` (`scope_kind`,`scope_identity_id`,`record_family`,`record_schema_version`)"
         },
         {
           "type": "index",
@@ -1087,6 +1129,12 @@
         },
         {
           "type": "index",
+          "name": "outer_tasks_fork_from_idx",
+          "tableName": "outer_tasks",
+          "sql": "CREATE INDEX `outer_tasks_fork_from_idx` ON `outer_tasks` (json_extract(\"fork_turns_json\", '$.fromTaskId'),`created_at`,`task_id`) WHERE \"outer_tasks\".\"task_id\" = \"outer_tasks\".\"root_id\" AND json_extract(\"fork_turns_json\", '$.fromTaskId') IS NOT NULL"
+        },
+        {
+          "type": "index",
           "name": "outer_tasks_id_root_uidx",
           "tableName": "outer_tasks",
           "sql": "CREATE UNIQUE INDEX \"outer_tasks_id_root_uidx\" ON \"outer_tasks\" (\"task_id\", \"root_id\")"
@@ -1152,6 +1200,12 @@
       "owner": "task",
       "source": "database/task-current-schema",
       "objects": [
+        {
+          "type": "index",
+          "name": "outer_admit_submission_commands_idempotency_idx",
+          "tableName": "outer_admit_submission_commands",
+          "sql": "CREATE INDEX `outer_admit_submission_commands_idempotency_idx` ON `outer_admit_submission_commands` (`idempotency_key`)"
+        },
         {
           "type": "index",
           "name": "outer_admit_submission_commands_scope_idempotency_uidx",
@@ -1275,6 +1329,12 @@
         },
         {
           "type": "index",
+          "name": "outer_admission_receipts_dedicated_task_idx",
+          "tableName": "outer_admission_receipts",
+          "sql": "CREATE INDEX `outer_admission_receipts_dedicated_task_idx` ON `outer_admission_receipts` (`dedicated_task_id`)"
+        },
+        {
+          "type": "index",
           "name": "outer_admission_receipts_idempotency_uidx",
           "tableName": "outer_admission_receipts",
           "sql": "CREATE UNIQUE INDEX \"outer_admission_receipts_idempotency_uidx\" ON \"outer_admission_receipts\" (\"idempotency_key\")"
@@ -1284,6 +1344,12 @@
           "name": "outer_admission_receipts_ingress_uidx",
           "tableName": "outer_admission_receipts",
           "sql": "CREATE UNIQUE INDEX \"outer_admission_receipts_ingress_uidx\" ON \"outer_admission_receipts\" (\"ingress_id\")"
+        },
+        {
+          "type": "index",
+          "name": "outer_admission_receipts_task_idx",
+          "tableName": "outer_admission_receipts",
+          "sql": "CREATE INDEX `outer_admission_receipts_task_idx` ON `outer_admission_receipts` (`task_id`)"
         },
         {
           "type": "index",
@@ -1399,6 +1465,24 @@
           "name": "outer_request_task_projection_held_by_idx",
           "tableName": "outer_request_task_projection",
           "sql": "CREATE INDEX \"outer_request_task_projection_held_by_idx\" ON \"outer_request_task_projection\" (\"held_by_task_id\")"
+        },
+        {
+          "type": "index",
+          "name": "outer_request_task_projection_held_updated_idx",
+          "tableName": "outer_request_task_projection",
+          "sql": "CREATE INDEX `outer_request_task_projection_held_updated_idx` ON `outer_request_task_projection` (`held_by_task_id`,`updated_at`)"
+        },
+        {
+          "type": "index",
+          "name": "outer_request_task_projection_root_held_updated_idx",
+          "tableName": "outer_request_task_projection",
+          "sql": "CREATE INDEX `outer_request_task_projection_root_held_updated_idx` ON `outer_request_task_projection` (`root_id`,`held_by_task_id`,`updated_at`)"
+        },
+        {
+          "type": "index",
+          "name": "outer_request_task_projection_space_held_updated_idx",
+          "tableName": "outer_request_task_projection",
+          "sql": "CREATE INDEX `outer_request_task_projection_space_held_updated_idx` ON `outer_request_task_projection` (`space_id`,`held_by_task_id`,`updated_at`)"
         },
         {
           "type": "index",

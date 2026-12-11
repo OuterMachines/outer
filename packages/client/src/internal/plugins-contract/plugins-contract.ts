@@ -236,6 +236,7 @@ export const PluginsCatalogSchema = Schema.Struct({
         slug: NonEmptyString,
         name: Schema.String,
         id: Schema.optional(NonEmptyString),
+        avatar: Schema.optional(NonEmptyString),
       }),
     ),
   ),

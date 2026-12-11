@@ -44,6 +44,7 @@ import {
   OBSERVED_ITEMS,
   redactObservation,
 } from "#environment-driver/observations"
+import { evaluateInvariants } from "#environment-driver/invariants"
 
 const PairOverviewSchema = Schema.Struct({
   computer: Schema.Struct({
@@ -83,6 +84,8 @@ const PAIRED_OPERATIONS: ReadonlyArray<string> = [
   "env.link",
   "env.remove-computer",
   "env.compare",
+  "env.invariants",
+  "env.clock",
   "env.stop",
   "inspect.inventory",
 ]
@@ -328,6 +331,7 @@ export function makePairedEnvironment(
                     ),
                   )
                   first.shared.secrets.push(session.token)
+                  first.shared.nonModelSecrets.push(session.token)
                   const user = yield* requestJson({
                     url: `${origin}/gateway/v1/internal/users/me`,
                     headers: { authorization: `Bearer ${session.token}` },
@@ -958,6 +962,102 @@ export function makePairedEnvironment(
           if (freezeAfterBytes !== undefined)
             answer.freezeAfterBytes = freezeAfterBytes
           return answer
+        }
+        if (command.operation === "env.clock") {
+          const value = yield* Schema.decodeUnknownEffect(
+            OperationSchemas["env.clock"],
+          )(command.input, { onExcessProperty: "error" })
+          if (
+            value.advanceMs !== undefined &&
+            value.advanceSeconds !== undefined
+          )
+            return yield* driverError(
+              "invalid_input",
+              "Provide either advanceMs or advanceSeconds, not both.",
+            )
+          const byMs =
+            value.advanceMs ??
+            (value.advanceSeconds === undefined
+              ? undefined
+              : value.advanceSeconds * 1_000)
+          if (value.allGateways === true) {
+            const running = [...gateways].filter(
+              ([, owned]) => owned.gatewayHealth().running,
+            )
+            if (running.length === 0)
+              return yield* driverError(
+                "unavailable",
+                "No running Gateway is available for env.clock.",
+              )
+            const snapshots = yield* Effect.forEach(
+              running,
+              ([name, owned]) =>
+                (byMs === undefined
+                  ? owned.clockBridge.get
+                  : owned.clockBridge.advance(byMs)
+                ).pipe(Effect.map((state) => ({ gateway: name, ...state }))),
+              { concurrency: "unbounded" },
+            )
+            if (byMs !== undefined && value.model !== false)
+              first.shared.modelClock.advance(byMs)
+            type ClockGroupAnswer = {
+              gateways: typeof snapshots
+              advancedMs?: number
+              modelOffsetMs: number
+            }
+            const clockAnswer: ClockGroupAnswer = {
+              gateways: snapshots,
+              modelOffsetMs: first.shared.modelClock.state().offsetMs,
+            }
+            if (byMs !== undefined) clockAnswer.advancedMs = byMs
+            return yield* asJson(clockAnswer)
+          }
+          const result =
+            byMs === undefined
+              ? yield* gateway.clockBridge.get
+              : yield* gateway.clockBridge.advance(byMs)
+          if (
+            byMs !== undefined &&
+            (value.model === true ||
+              (value.model !== false && gateways.size === 1))
+          )
+            first.shared.modelClock.advance(byMs)
+          return yield* asJson({
+            gateway: command.gateway ?? "first",
+            ...result,
+            modelOffsetMs: first.shared.modelClock.state().offsetMs,
+          })
+        }
+        if (command.operation === "env.invariants") {
+          const value = yield* Schema.decodeUnknownEffect(
+            OperationSchemas["env.invariants"],
+          )(command.input, { onExcessProperty: "error" })
+          type InvariantEvalInput = {
+            checks?: (typeof value)["checks"]
+            failOnViolation?: boolean
+            model: typeof first.shared.model
+            nonModelSecrets: typeof first.shared.nonModelSecrets
+            gateways: ReadonlyArray<{
+              readonly name: string
+              readonly running: boolean
+              readonly stopped: boolean
+              readonly exitCode: number | null
+              readonly signalCode: string | null
+            }>
+          }
+          const invariantInput: InvariantEvalInput = {
+            model: first.shared.model,
+            nonModelSecrets: first.shared.nonModelSecrets,
+            gateways: [...gateways].map(([name, owned]) => ({
+              name,
+              ...owned.gatewayHealth(),
+            })),
+          }
+          if (value.checks !== undefined) invariantInput.checks = value.checks
+          if (value.failOnViolation !== undefined)
+            invariantInput.failOnViolation = value.failOnViolation
+          const report = yield* evaluateInvariants(invariantInput)
+          return yield* asJson(report)
         }
         if (command.operation === "env.gateway-stop") {
           const value = yield* Schema.decodeUnknownEffect(

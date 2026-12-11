@@ -382,6 +382,7 @@ function listOutputs(input: {
   readonly only?: ReadonlySet<string> | undefined
 }): Effect.Effect<ReadonlyArray<ListedTaskOutput>, TaskOutputReadError> {
   return Effect.gen(function* () {
+    if (input.only !== undefined && input.only.size === 0) return []
     const { task, database } = input
     const wanted = (outputId: string) =>
       input.only === undefined || input.only.has(outputId)

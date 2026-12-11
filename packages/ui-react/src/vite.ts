@@ -537,6 +537,13 @@ const presentationStylexSourceEntries = [
     ),
   ],
   [
+    "#components/quote-chip/quote-chip.stylex",
+    join(
+      presentationStylexModuleDir,
+      "components/quote-chip/quote-chip.stylex.ts",
+    ),
+  ],
+  [
     "#components/reply-preview/reply-preview.stylex",
     join(
       presentationStylexModuleDir,

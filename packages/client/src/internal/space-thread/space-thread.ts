@@ -232,6 +232,7 @@ export interface OuterClientSpaceThreadService {
     readonly messageId: string
     readonly target?: SpaceThreadMessageTarget
     readonly emoji: string
+    readonly task?: string
   }) => Effect.Effect<
     ReadonlyArray<typeof SpaceThreadReactionSchema.Type>,
     OuterClientSpaceThreadUnavailable
@@ -2061,6 +2062,13 @@ const OuterSpaceThreadEventSchema = Schema.Union([
   }),
   Schema.Struct({
     version: Schema.Literal(1),
+    _tag: Schema.Literal("sends-reconciled"),
+    space: OuterNameSchema,
+    task: Schema.optional(Schema.NonEmptyString),
+    messageIds: Schema.Array(Schema.String),
+  }),
+  Schema.Struct({
+    version: Schema.Literal(1),
     _tag: Schema.Literal("reactions-updated"),
     space: OuterNameSchema,
     messageId: Schema.String,
@@ -2133,15 +2141,26 @@ export const OuterSpaceThreadViewState = ViewState.define({
   },
   reduce: (state, event): OuterSpaceThreadState => {
     switch (event._tag) {
-      case "send-started":
+      case "send-started": {
+        const reconciled = new Set(event.reconciledMessageIds)
+        const kept = (state.optimisticSends ?? []).filter(
+          (send) =>
+            !(
+              send.space === event.space &&
+              (reconciled.has(send.message.id) ||
+                (send.message.clientMessageId !== undefined &&
+                  reconciled.has(send.message.clientMessageId)))
+            ),
+        )
+        const pendingKept = kept.filter((send) => send.message.pending === true)
+        const acceptedKept = kept
+          .filter((send) => send.message.pending !== true)
+          .slice(-31)
         return {
           ...state,
           optimisticSends: [
-            ...(state.optimisticSends ?? []).filter(
-              (send) =>
-                send.space !== event.space ||
-                !event.reconciledMessageIds.includes(send.message.id),
-            ),
+            ...acceptedKept,
+            ...pendingKept,
             {
               space: event.space,
               ...(event.task === undefined ? {} : { task: event.task }),
@@ -2149,6 +2168,7 @@ export const OuterSpaceThreadViewState = ViewState.define({
             },
           ],
         }
+      }
       case "send-progress":
         return {
           ...state,
@@ -2180,25 +2200,44 @@ export const OuterSpaceThreadViewState = ViewState.define({
             (send) => send.message.id !== event.messageId,
           ),
         }
-      case "reactions-updated":
+      case "sends-reconciled": {
+        const shown = new Set(event.messageIds)
+        const next = (state.optimisticSends ?? []).filter(
+          (send) =>
+            !(
+              send.space === event.space &&
+              send.task === event.task &&
+              send.message.pending !== true &&
+              (shown.has(send.message.id) ||
+                (send.message.clientMessageId !== undefined &&
+                  shown.has(send.message.clientMessageId)))
+            ),
+        )
+        return next.length === (state.optimisticSends?.length ?? 0)
+          ? state
+          : { ...state, optimisticSends: next }
+      }
+      case "reactions-updated": {
+        const next = [
+          ...(state.reactionUpdates ?? []).filter(
+            (update) =>
+              update.space !== event.space ||
+              update.messageId !== event.messageId ||
+              spaceThreadTargetKey(update.messageId, update.target) !==
+                spaceThreadTargetKey(event.messageId, event.target),
+          ),
+          {
+            space: event.space,
+            messageId: event.messageId,
+            target: event.target,
+            reactions: event.reactions,
+          },
+        ].slice(-64)
         return {
           ...state,
-          reactionUpdates: [
-            ...(state.reactionUpdates ?? []).filter(
-              (update) =>
-                update.space !== event.space ||
-                update.messageId !== event.messageId ||
-                spaceThreadTargetKey(update.messageId, update.target) !==
-                  spaceThreadTargetKey(event.messageId, event.target),
-            ),
-            {
-              space: event.space,
-              messageId: event.messageId,
-              target: event.target,
-              reactions: event.reactions,
-            },
-          ],
+          reactionUpdates: next,
         }
+      }
       case "send-failed":
         return {
           ...state,
@@ -2213,7 +2252,7 @@ export const OuterSpaceThreadViewState = ViewState.define({
               message: event.message,
               label: event.label,
             },
-          ],
+          ].slice(-32),
         }
       case "draft-changed":
         return { ...state, draft: event.draft }
@@ -2990,6 +3029,10 @@ export const SpaceThreadReactionAction = Action.define({
     messageId: Schema.NonEmptyString,
     target: Schema.optional(SpaceThreadMessageTargetSchema),
     emoji: Schema.NonEmptyString.check(Schema.isMaxLength(32)),
+    task: Schema.optional(Schema.NonEmptyString).annotate({
+      description:
+        "The Task whose own thread holds the message, for a reaction in a task thread panel rather than the Space conversation.",
+    }),
   }),
   success: Schema.Struct({ space: OuterNameSchema, messageId: Schema.String }),
   failure: Schema.Struct({

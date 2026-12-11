@@ -8,15 +8,18 @@ export const styles = stylex.create({
     width: "100%",
     minWidth: 0,
     fontFamily: t.fontUiFamily,
+    containerType: "inline-size",
   },
   row: {
     display: "grid",
     gridTemplateColumns: {
-      default: "minmax(0, 1fr) minmax(0, 160px) minmax(0, 200px) 32px",
-      "@media (max-width: 720px)": "minmax(0, 1fr) minmax(0, 120px) 32px",
+      default:
+        "minmax(160px, 1fr) minmax(96px, 140px) minmax(96px, 160px) 32px",
+      "@container (max-width: 560px)":
+        "minmax(0, 1fr) minmax(88px, 128px) 32px",
     },
     alignItems: "center",
-    columnGap: 16,
+    columnGap: 14,
     boxSizing: "border-box",
     paddingInline: 8,
     borderBottomWidth: 1,
@@ -96,7 +99,7 @@ export const styles = stylex.create({
     color: t.foregroundMuted,
   },
   wide: {
-    display: { default: null, "@media (max-width: 720px)": "none" },
+    display: { default: null, "@container (max-width: 560px)": "none" },
   },
   actions: {
     display: "flex",

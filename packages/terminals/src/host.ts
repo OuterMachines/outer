@@ -245,6 +245,7 @@ export const makeTerminals = (options: HostOptions) =>
     }
     const terminals = new Map<string, Terminal>()
     const terminalScopes = new Map<string, Scope.Closeable>()
+    const closing = new Set<string>()
     const streams = new Map<string, Terminal>()
     const attachments = new Map<
       string,
@@ -273,6 +274,7 @@ export const makeTerminals = (options: HostOptions) =>
     const forget = (terminal: Terminal) =>
       Effect.gen(function* () {
         terminals.delete(terminal.id)
+        terminal.endClients("The terminal was closed.")
         const owned = terminalScopes.get(terminal.id)
         terminalScopes.delete(terminal.id)
         if (owned !== undefined) yield* Scope.close(owned, Exit.void)
@@ -285,7 +287,9 @@ export const makeTerminals = (options: HostOptions) =>
         ? Effect.void
         : refreshActivity(terminal).pipe(
             Effect.andThen(
-              terminal.runsSomething() ? Effect.void : forget(terminal),
+              Effect.suspend(() =>
+                terminal.runsSomething() ? Effect.void : forget(terminal),
+              ),
             ),
           )
 
@@ -1295,8 +1299,16 @@ export const makeTerminals = (options: HostOptions) =>
 
     const closeOne = (terminal: Terminal) =>
       Effect.gen(function* () {
-        yield* terminal.close().pipe(Effect.provide(services))
-        yield* forget(terminal)
+        closing.add(terminal.id)
+        yield* terminal.close().pipe(
+          Effect.provide(services),
+          Effect.andThen(forget(terminal)),
+          Effect.ensuring(
+            Effect.sync(() => {
+              closing.delete(terminal.id)
+            }),
+          ),
+        )
       })
     const claimKeyboard = (terminal: Terminal, client: Attached) => {
       const previous = terminal.writer
@@ -1328,6 +1340,13 @@ export const makeTerminals = (options: HostOptions) =>
       asked: AttachRequest,
     ) =>
       Effect.gen(function* () {
+        if (
+          !terminal.alive ||
+          closing.has(terminal.id) ||
+          terminals.get(terminal.id) !== terminal
+        )
+          return yield* refuse(`${describeTerminal(terminal)}.`)
+        if (streams.has(key)) yield* detach(key)
         const frame = coalescedSender({
           send: asked.send,
           redraw: () => new TextEncoder().encode(terminal.redraw()),
@@ -1357,7 +1376,7 @@ export const makeTerminals = (options: HostOptions) =>
         else terminal.watchers.set(key, client)
         streams.set(key, terminal)
         frame(new TextEncoder().encode(terminal.redraw()))
-        yield* report
+        return yield* report
       })
     const detach = (key: string) =>
       Effect.gen(function* () {

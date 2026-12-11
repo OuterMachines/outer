@@ -132,6 +132,12 @@ const UNSAFE_ONLY_IN_APPEARANCE: ReadonlyArray<{
     reason:
       "it only names a method [Symbol.asyncDispose], which becomes a property named undefined that nothing calls",
   },
+  {
+    module: "@shikijs/core/dist/index.mjs",
+    builtIn: "Symbol.dispose and Symbol.asyncDispose",
+    reason:
+      "it only names the highlighter's [Symbol.dispose] method, which becomes a property named undefined that nothing calls",
+  },
 ]
 
 class HermesRefusesBundle extends Data.TaggedError("HermesRefusesBundle")<{

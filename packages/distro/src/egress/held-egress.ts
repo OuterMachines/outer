@@ -139,15 +139,24 @@ export const keptAuthorityHeld = (taskId: string) =>
     ),
   )
 
+let privateWriteNonce = 0
+
 const writePrivately = (file: string, content: string | Uint8Array) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem
-    const written = `${file}.${String(process.pid)}`
-    yield* typeof content === "string"
-      ? fs.writeFileString(written, content, { mode: 0o600 })
-      : fs.writeFile(written, content, { mode: 0o600 })
-    yield* fs.chmod(written, 0o600)
-    yield* fs.rename(written, file)
+    privateWriteNonce += 1
+    const written = `${file}.${String(process.pid)}.${String(privateWriteNonce)}`
+    yield* Effect.gen(function* () {
+      yield* typeof content === "string"
+        ? fs.writeFileString(written, content, { mode: 0o600 })
+        : fs.writeFile(written, content, { mode: 0o600 })
+      yield* fs.chmod(written, 0o600)
+      yield* fs.rename(written, file)
+    }).pipe(
+      Effect.onError(() =>
+        fs.remove(written, { force: true }).pipe(Effect.ignore),
+      ),
+    )
   })
 
 export const writeKeptAuthority = (taskId: string, kept: KeptTrustAuthority) =>

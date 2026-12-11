@@ -43,6 +43,29 @@ export const styles = stylex.create({
     backgroundPosition: "center bottom",
     backgroundRepeat: "no-repeat",
   },
+  rowWithFooter: {
+    display: "flex",
+    flexDirection: "column",
+    width: "100%",
+    minWidth: 0,
+    borderBottomWidth: 1,
+    borderBottomStyle: "solid",
+    borderBottomColor: { default: t.borderBase, ":last-child": "transparent" },
+  },
+  pageRowWithFooter: {
+    borderBottomColor: "transparent",
+    backgroundImage: {
+      default: `linear-gradient(color-mix(in srgb, ${t.foregroundBase} 11%, transparent), color-mix(in srgb, ${t.foregroundBase} 11%, transparent))`,
+      ":last-child": "none",
+    },
+    backgroundSize: "calc(100% - 24px) 1px",
+    backgroundPosition: "center bottom",
+    backgroundRepeat: "no-repeat",
+  },
+  noDivider: {
+    borderBottomWidth: 0,
+    backgroundImage: "none",
+  },
   pageCopy: { flex: { default: 1, [NARROW]: "1 1 200px" } },
   pageValue: {
     flexShrink: { default: 0, [NARROW]: 1 },

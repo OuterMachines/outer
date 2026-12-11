@@ -1,7 +1,23 @@
-Outer 0.10.1-beta.4 improves paired-computer sync catch-up, separates catching-up status from real sync faults, and adds a one-click Resync action on the Computers page.
+Outer 0.10.2-beta.1 adds an interactive folder file explorer, an in-app browser preview modal, redesigned file and diff previews, task thread replies/reactions/quotes, a multi-computer update modal, faster message sends, richer mobile document viewing, and sandbox and sync security fixes.
 
-## Paired computers and sync
+## Folders, previews, and browser
 
-- **Smoother catch-up without false sync faults.** Reordered journal records arriving during catch-up now coalesce their refolds instead of falsely marking a paired computer as out of sync.
-- **"Catching up" vs. "Out of sync" status.** Computers that are actively catching up now display a **Catching up** badge with the remaining Task count, while genuinely stalled computers stay clearly marked **Out of sync** across desktop, web, and mobile.
-- **One-click Resync and on-demand Task fetch.** Out-of-sync computers now offer a **Resync** button right on the Computers page. Reaching a place on a computer that has not received a Task yet now pulls the Task on demand and explains whether that computer is still catching up or needs a resync.
+- **Interactive folder file explorer.** Browse folder trees and inspect files directly from Spaces and the Folders tab.
+- **In-app browser preview modal.** Preview forwarded web ports inside Outer with toolbar actions, or pop them out from web port cards.
+- **Redesigned file and diff previews.** Agent file preview modals include a collapsible originating thread, and diff previews feature a collapsible left file tree with file cards.
+
+## Conversations and app polish
+
+- **Task thread replies, reactions, and quoting.** Reply to, react on, and quote messages in task threads, highlight text to quote via tooltip, and see grouped quotes and attachments in the composer.
+- **Inline link and document embeds.** Fixed link preview fetching and added inline link and document embeds in rich messages.
+- **Faster sends and UI refinements.** Eliminated growing-over-time latency on message send and live reconciliation, added a search bar for routine tasks, fixed new Space sidebar order, showed Space avatars in toggles, and restored outgoing bubble styling and root row projection.
+- **Multi-computer update modal.** View per-computer update progress and update individual computers from a single modal, with live Manager computer updates when lead changes.
+
+## Mobile
+
+- **Broader document previews and smoother scrolling.** Preview Markdown, CSV/TSV, HTML, syntax-highlighted code, EPUB books, and ZIP contents inside the mobile sheet, view PDFs in place and share real files on Android, open unsupported attachments in Quick Look or external apps, and enjoy faster transcript rendering.
+
+## Security and reliability
+
+- **Sandbox, credential, and terminal hardening.** Closed swap reflection and inspector leaks in `visor`, blocked `AsyncGeneratorFunction` eval escapes and host prototype pollution in `cryo`, fixed OAuth single-flight races and held-egress temp-file collisions, and fixed macOS `NODEV` signaling, lifecycle leaks, and pairing code resurrection in `terminals` and pairing.
+- **Stronger sync and task coordination.** Serialized concurrent `holo` branch writes and checkouts while keeping deleted files removed, imported drifted Git refs in colocated Jujutsu mirror sync, hardened task holder claim/takeover reconciliation, unified subtree authority on commissioned turns, guarded steering against closed or consumed inputs, fixed Auto Approve delegation lookups, and woke Tasks immediately when questions or approvals are answered while delivering already-settled child results on start.

@@ -3,7 +3,7 @@ import {
   RuntimeEventEnvelopeSchema,
 } from "@outer/gate"
 import { SqliteGatewayDatabase } from "@outer/gate-adapters/sqlite"
-import { and, asc, count, eq, max } from "drizzle-orm"
+import { and, asc, count, eq, inArray, max } from "drizzle-orm"
 import { Effect, Context as EffectContext, Layer, Option, Schema } from "effect"
 import {
   outerRuntimeEventReceipts,
@@ -170,10 +170,40 @@ export const outerRuntimeEventRepositoryLayer = Layer.effect(
                       .limit(overflowCount)
                       .all()
                   : []
-              for (const eventRow of overflow) {
-                yield* tx
-                  .delete(outerRuntimeEvents)
-                  .where(eq(outerRuntimeEvents.eventId, eventRow.eventId))
+              if (overflow.length > 0) {
+                yield* tx.delete(outerRuntimeEvents).where(
+                  inArray(
+                    outerRuntimeEvents.eventId,
+                    overflow.map((eventRow) => eventRow.eventId),
+                  ),
+                )
+              }
+              const maxReceipts = Math.max(input.maxReplayEvents * 4, 10_000)
+              const receiptCount = yield* tx
+                .select({ value: count() })
+                .from(outerRuntimeEventReceipts)
+                .where(eq(outerRuntimeEventReceipts.personId, event.personId))
+                .get()
+              const receiptOverflow = Math.max(
+                0,
+                (receiptCount?.value ?? 0) - maxReceipts,
+              )
+              if (receiptOverflow > 0) {
+                const staleReceipts = yield* tx
+                  .select({ eventId: outerRuntimeEventReceipts.eventId })
+                  .from(outerRuntimeEventReceipts)
+                  .where(eq(outerRuntimeEventReceipts.personId, event.personId))
+                  .orderBy(asc(outerRuntimeEventReceipts.recordedAt))
+                  .limit(receiptOverflow)
+                  .all()
+                if (staleReceipts.length > 0) {
+                  yield* tx.delete(outerRuntimeEventReceipts).where(
+                    inArray(
+                      outerRuntimeEventReceipts.eventId,
+                      staleReceipts.map((row) => row.eventId),
+                    ),
+                  )
+                }
               }
               return { event, inserted: true }
             }),

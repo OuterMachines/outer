@@ -197,4 +197,11 @@ export const CONTRACT_REVISIONS: ReadonlyArray<{
       "sha256:bfb84d99c23ee628612989a93a1bb47fa3bf4e1e9f05b3f3b348d09589ca55ff",
     sealed: true,
   },
+  {
+    revision: 10,
+    rules: [],
+    contract:
+      "sha256:914d9a59f7928de63f8a2ec4d91658153d385e1c8095355fe5558e6f78c065d0",
+    sealed: true,
+  },
 ]

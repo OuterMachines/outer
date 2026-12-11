@@ -1,7 +1,7 @@
 import https from "node:https"
 import { isIP } from "node:net"
 import { createInterface } from "node:readline"
-import { Context, Effect, Layer, Option, Schema } from "effect"
+import { Clock, Context, Effect, Layer, Option, Schema } from "effect"
 import {
   ExecutionInternalDestinationGrantSchema,
   EXECUTION_EGRESS_SCHEMA_VERSION,
@@ -497,11 +497,19 @@ export function runEnvironmentGateway<E>(
         : Context.add(tailnetContext, HostedUpdates, {
             settings: () => hostedUpdates,
           })
+    const clockController =
+      control.clockControl === undefined
+        ? undefined
+        : yield* driver.attachGatewayClockControl(control.clockControl)
+    const runtimeContext =
+      clockController === undefined
+        ? hostedContext
+        : Context.add(hostedContext, Clock.Clock, clockController.clock)
     const policyContext = yield* Layer.build(
       defaultPolicyHttpClientLayer.pipe(
         Layer.provide(executionDestinationPolicyServiceLayer),
       ),
-    ).pipe(Effect.provideContext(hostedContext))
+    ).pipe(Effect.provideContext(runtimeContext))
     const policyClient = Context.get(policyContext, PolicyHttpClient)
     const policy = Layer.succeed(PolicyHttpClient, {
       request: (input) =>
@@ -530,7 +538,8 @@ export function runEnvironmentGateway<E>(
             method: "GET",
             normalizedPath: target.pathname,
             expiresAt: new Date(
-              Date.now() + input.limits.durationMilliseconds,
+              (yield* Clock.currentTimeMillis) +
+                input.limits.durationMilliseconds,
             ).toISOString(),
           }).pipe(Effect.orDie)
           return yield* policyClient.request({
@@ -556,7 +565,7 @@ export function runEnvironmentGateway<E>(
         ...boundaries,
         modelEgressConnectionPoolLayer: pool,
         policyHttpClientLayer: policy,
-      }).pipe(Effect.provideContext(hostedContext)),
+      }).pipe(Effect.provideContext(runtimeContext)),
       driver.parentClosed,
     ).pipe(Effect.ensuring(endDescendants))
     return yield* Effect.void

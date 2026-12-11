@@ -43,7 +43,11 @@ import {
 import { taskBasisAt } from "#outer/lead/lead-task-head"
 import { explainTaskGap, taskTakenThrough } from "#outer/lead/task-heads"
 import { pullTaskOnDemand } from "#outer/lead/lead-sync-signals"
-import { LeadClients, LeadSigner } from "#outer/lead/lead-client"
+import {
+  LeadClients,
+  LeadOutcomeUnknown,
+  LeadSigner,
+} from "#outer/lead/lead-client"
 import { LeadMembers } from "#outer/lead/lead-members"
 import { outerLeadObjects } from "#outer/lead/lead-schema"
 import { outerRecords } from "#outer/lead/records-schema"
@@ -240,7 +244,18 @@ export const taskHoldersLayer = Layer.effect(
       drop(task)
       return true
     }
-    const asked = new Map<string, number>()
+    const asked = new Map<
+      string,
+      { readonly at: number; readonly seq: number }
+    >()
+    let askSeq = 0
+    const noteAsked = (key: string, at: number) => {
+      askSeq += 1
+      const entry = { at, seq: askSeq }
+      asked.set(key, entry)
+      return entry
+    }
+    const claiming = new Map<string, number>()
     let freeRule: FreeClaimRule | undefined
     let takenFree: TakenFree | undefined
     const births = new Map<
@@ -542,7 +557,13 @@ export const taskHoldersLayer = Layer.effect(
         return yield* clients
           .of(input.owner)
           .write({ write })
-          .pipe(Effect.retry({ times: 1 }), Effect.mapError(unavailable))
+          .pipe(
+            Effect.retry({
+              times: 1,
+              while: (error) => !(error instanceof LeadOutcomeUnknown),
+            }),
+            Effect.mapError(unavailable),
+          )
       })
     const holder = ({ owner, taskId }: HeldTask) =>
       Effect.gen(function* () {
@@ -561,290 +582,321 @@ export const taskHoldersLayer = Layer.effect(
         readonly basis?: LeadClaimBasis
       },
     ): Effect.Effect<string, TaskHolderError> =>
-      Effect.gen(function* () {
-        const { owner, taskId, takeOver, atOnce, basis: decidedOn } = input
-        const key = cacheKey(owner, taskId)
-        asked.set(key, yield* Clock.currentTimeMillis)
-        const claimOutside = Effect.gen(function* () {
-          const failedOutside = yield* sqliteTransactionFirstFailed
-          if (
-            Option.isSome(failedOutside) &&
-            failedOutside.value.subject === key
-          )
+      Effect.suspend(() => {
+        const key = cacheKey(input.owner, input.taskId)
+        claiming.set(key, (claiming.get(key) ?? 0) + 1)
+        return Effect.gen(function* () {
+          const { owner, taskId, takeOver, atOnce, basis: decidedOn } = input
+          noteAsked(key, yield* Clock.currentTimeMillis)
+          const claimOutside = Effect.gen(function* () {
+            const failedOutside = yield* sqliteTransactionFirstFailed
+            if (
+              Option.isSome(failedOutside) &&
+              failedOutside.value.subject === key
+            )
+              return yield* Effect.fail(
+                failedOutside.value.failure instanceof TaskHolderError
+                  ? failedOutside.value.failure
+                  : unavailable(failedOutside.value.failure),
+              )
             return yield* Effect.fail(
-              failedOutside.value.failure instanceof TaskHolderError
-                ? failedOutside.value.failure
-                : unavailable(failedOutside.value.failure),
-            )
-          return yield* Effect.fail(
-            unavailable(
-              new SqliteTransactionRetryOutside({
-                message: `Task ${taskId} is claimed outside the store transaction that writes for it, so that transaction runs again once it is.`,
-                first: Effect.asVoid(claim(input)),
-                subject: key,
-              }),
-            ),
-          )
-        })
-        if (Option.isNone(yield* SqliteTransactionContext))
-          yield* outsideSqliteTransactionEnded.pipe(
-            Effect.timeoutOption(OUTSIDE_TRANSACTION_WAIT_MS),
-          )
-        const transactionOpen = yield* sqliteTransactionOpenOn(database)
-        const waiting = away
-        if (waiting !== undefined && !held.has(key)) {
-          if (yield* gatewayIsStopping)
-            return yield* Effect.fail(refused(GATEWAY_STOPPING_MESSAGE))
-          if (transactionOpen) return yield* claimOutside
-          yield* Deferred.await(waiting)
-        }
-        const pending = releasing.get(key)
-        let racesRelease = false
-        if (pending !== undefined && pending.writing) {
-          if (transactionOpen) return yield* claimOutside
-          racesRelease = Option.isNone(
-            yield* Deferred.await(pending.done).pipe(
-              Effect.timeoutOption(RELEASE_WRITE_WAIT_MS),
-            ),
-          )
-        }
-        const row = yield* copiedObject(owner, taskId)
-        const known = held.get(key)
-        if (known !== undefined && !racesRelease) {
-          if (
-            row === undefined ||
-            row.revision < known.revision ||
-            row.version === known.version
-          )
-            return known.version
-          return yield* Effect.fail(
-            refused(
-              "The lead replaced this Task's claim; the previous holder is stopping.",
-            ),
-          )
-        }
-        const here = yield* computer
-        const copyTrusted = !distrusted.has(key) && !racesRelease
-        const copiedHolding = copyTrusted
-          ? holderOf(row)
-          : Option.none<TaskHolder>()
-        if (
-          Option.isSome(copiedHolding) &&
-          copiedHolding.value.computer === here
-        ) {
-          keep(
-            { owner, taskId },
-            copiedHolding.value.version,
-            row?.revision ?? 0,
-          )
-          yield* PubSub.publish(claimed, taskId)
-          return copiedHolding.value.version
-        }
-        const copied =
-          Option.isSome(copiedHolding) &&
-          (yield* removedHolder(owner, copiedHolding.value.computer))
-            ? Option.none<TaskHolder>()
-            : copiedHolding
-        if (Option.isSome(copied) && takeOver !== true)
-          return yield* Effect.fail(
-            heldElsewhere(taskId, copied.value.computer),
-          )
-        const inTransaction = yield* writingHere
-        if (transactionOpen && (!inTransaction || row !== undefined))
-          return yield* claimOutside
-        if (inTransaction && !(yield* clients.of(owner).inProcess))
-          return yield* claimOutside
-        const fromLead = holderObject(owner, taskId).pipe(
-          Effect.flatMap((object) =>
-            standingHolder(
-              owner,
-              Option.map(
-                decodeHolder(object.value),
-                ({ computer: holding }) => holding,
+              unavailable(
+                new SqliteTransactionRetryOutside({
+                  message: `Task ${taskId} is claimed outside the store transaction that writes for it, so that transaction runs again once it is.`,
+                  first: Effect.asVoid(claim(input)),
+                  subject: key,
+                }),
               ),
-            ).pipe(
-              Effect.map((holder) => ({
-                holder,
-                version: object.version,
-                revision: object.revision ?? 0,
-              })),
-            ),
-          ),
-        )
-        let current = inTransaction
-          ? { holder: Option.none<string>(), version: null, revision: 0 }
-          : copyTrusted
-            ? {
-                holder: Option.map(copied, ({ computer: holding }) => holding),
-                version: row?.version ?? null,
-                revision: row?.revision ?? 0,
-              }
-            : yield* fromLead
-        if (
-          !inTransaction &&
-          takeOver !== true &&
-          atOnce !== true &&
-          Option.isNone(current.holder) &&
-          freeRule !== undefined
-        ) {
-          const free = yield* freeRule(owner, { taskId })
-          if (free.kind === "after") {
-            const until = (yield* Clock.currentTimeMillis) + RECORDS_FIRST_MS
-            while (
-              (yield* recordsWaitingFor(taskId)) &&
-              (yield* Clock.currentTimeMillis) < until
             )
-              yield* Effect.sleep(RECORDS_SENT_POLL_MS)
-            yield* Effect.sleep(free.ms)
-            current = yield* fromLead
-          }
-        }
-        let holderMoves = 0
-        let catchUpUntil: number | undefined
-        while (holderMoves < CLAIM_TRIES) {
-          const releaseInFlight = racesRelease && holderMoves === 0
-          if (
-            Option.isSome(current.holder) &&
-            current.version !== null &&
-            !(releaseInFlight && current.holder.value === here)
-          ) {
-            if (current.holder.value === here) {
-              keep({ owner, taskId }, current.version, current.revision)
-              distrusted.delete(key)
-              yield* PubSub.publish(claimed, taskId)
-              return current.version
-            }
-            if (
-              takeOver !== true ||
-              !(yield* endedForGrace(owner, current.holder.value))
-            )
-              return yield* Effect.fail(
-                heldElsewhere(taskId, current.holder.value),
-              )
-          }
-          if (yield* gatewayIsStopping)
-            return yield* Effect.fail(refused(GATEWAY_STOPPING_MESSAGE))
-          const ownerId = leadOwnerId(owner)
-          let basis = decidedOn ?? (yield* appliedBasis(ownerId, taskId))
-          if (basis === null) {
-            if (inTransaction) return yield* claimOutside
-            yield* pullTaskOnDemand(database, ownerId, taskId)
-            basis = yield* appliedBasis(ownerId, taskId)
-            if (basis === null)
-              return yield* Effect.fail(
-                refused("Task history has not reached this computer yet."),
-              )
-          }
-          const answer = yield* writeHolder({
-            basis,
-            owner,
-            taskId,
-            author: here,
-            expected: current.version,
-            value: { computer: here },
           })
-          if (answer.outcome === "written") {
-            keep({ owner, taskId }, answer.version, answer.revision)
-            distrusted.delete(key)
-            births.delete(taskId)
-            if (
-              !inTransaction &&
-              takeOver !== true &&
-              Option.isNone(current.holder) &&
-              takenFree !== undefined
+          if (Option.isNone(yield* SqliteTransactionContext))
+            yield* outsideSqliteTransactionEnded.pipe(
+              Effect.timeoutOption(OUTSIDE_TRANSACTION_WAIT_MS),
             )
-              yield* takenFree(owner, taskId)
-            yield* PubSub.publish(claimed, taskId)
-            if (inTransaction)
-              yield* afterSqliteTransactionRollback(
-                Effect.sync(() => drop({ owner, taskId })),
-                database,
-                `task-holder:${key}`,
-              )
-            return answer.version
+          const transactionOpen = yield* sqliteTransactionOpenOn(database)
+          const waiting = away
+          if (waiting !== undefined && !held.has(key)) {
+            if (yield* gatewayIsStopping)
+              return yield* Effect.fail(refused(GATEWAY_STOPPING_MESSAGE))
+            if (transactionOpen) return yield* claimOutside
+            yield* Deferred.await(waiting)
+            noteAsked(key, yield* Clock.currentTimeMillis)
           }
-          if (answer.reason === "stale_basis") {
-            if (inTransaction) return yield* claimOutside
-            if (decidedOn !== undefined) {
-              yield* pullTaskOnDemand(database, ownerId, taskId)
-              return yield* Effect.fail(
-                refused(
-                  `Task ${taskId} moved on from the history this computer decided to claim it on.`,
-                ),
-              )
-            }
-            const now = yield* Clock.currentTimeMillis
-            catchUpUntil ??= now + CLAIM_CATCHUP_WINDOW_MS
-            if (now >= catchUpUntil)
-              return yield* Effect.fail(
-                refused(
-                  `Task ${taskId} kept receiving new records while this computer was catching up to claim it.`,
-                ),
-              )
-            yield* pullTaskOnDemand(database, ownerId, taskId)
-            const reached = yield* appliedBasis(ownerId, taskId).pipe(
-              Effect.repeat({
-                until: (applied) =>
-                  applied !== null &&
-                  applied.chain !== basis.chain &&
-                  (applied.revision > answer.head.revision ||
-                    (applied.revision === answer.head.revision &&
-                      applied.chain === answer.head.chain)),
-                schedule: Schedule.spaced("500 millis"),
-              }),
-              Effect.timeoutOption(
-                Math.min(RECORDS_FIRST_MS, catchUpUntil - now),
+          const pending = releasing.get(key)
+          let racesRelease = false
+          if (pending !== undefined && pending.writing) {
+            if (transactionOpen) return yield* claimOutside
+            racesRelease = Option.isNone(
+              yield* Deferred.await(pending.done).pipe(
+                Effect.timeoutOption(RELEASE_WRITE_WAIT_MS),
               ),
             )
-            if (Option.isNone(reached)) {
-              const gap = yield* explainTaskGap(database, ownerId, taskId).pipe(
-                Effect.orElseSucceed(() => undefined),
-              )
-              yield* Effect.logWarning(
-                "This computer is waiting for the Task history its claim needs.",
-                {
-                  code: "claim_history_missing",
-                  taskId,
-                  basis,
-                  head: answer.head,
-                  gap,
-                },
-              )
-              return yield* Effect.fail(
-                refused(
-                  `This computer is still applying Task ${taskId} through revision ${answer.head.revision}.`,
-                ),
-              )
-            }
-            continue
+            noteAsked(key, yield* Clock.currentTimeMillis)
           }
-          if (inTransaction && answer.reason === "not_lead")
+          const row = yield* copiedObject(owner, taskId)
+          const known = held.get(key)
+          if (known !== undefined && !racesRelease) {
+            if (
+              row === undefined ||
+              row.revision < known.revision ||
+              row.version === known.version
+            )
+              return known.version
+            return yield* Effect.fail(
+              refused(
+                "The lead replaced this Task's claim; the previous holder is stopping.",
+              ),
+            )
+          }
+          const here = yield* computer
+          const copyTrusted = !distrusted.has(key) && !racesRelease
+          const copiedHolding = copyTrusted
+            ? holderOf(row)
+            : Option.none<TaskHolder>()
+          if (
+            Option.isSome(copiedHolding) &&
+            copiedHolding.value.computer === here
+          ) {
+            keep(
+              { owner, taskId },
+              copiedHolding.value.version,
+              row?.revision ?? 0,
+            )
+            yield* PubSub.publish(claimed, taskId)
+            return copiedHolding.value.version
+          }
+          const copied =
+            Option.isSome(copiedHolding) &&
+            (yield* removedHolder(owner, copiedHolding.value.computer))
+              ? Option.none<TaskHolder>()
+              : copiedHolding
+          if (Option.isSome(copied) && takeOver !== true)
+            return yield* Effect.fail(
+              heldElsewhere(taskId, copied.value.computer),
+            )
+          const inTransaction = yield* writingHere
+          if (transactionOpen && (!inTransaction || row !== undefined))
             return yield* claimOutside
-          const refusedFor =
-            answer.reason === "not_permitted"
-              ? Option.orElse(current.holder, () =>
-                  Option.map(
-                    Option.flatMap(
-                      Option.fromNullishOr(answer.current),
-                      (object) => decodeHolder(object.value),
-                    ),
+          if (inTransaction && !(yield* clients.of(owner).inProcess))
+            return yield* claimOutside
+          const fromLead = holderObject(owner, taskId).pipe(
+            Effect.flatMap((object) =>
+              standingHolder(
+                owner,
+                Option.map(
+                  decodeHolder(object.value),
+                  ({ computer: holding }) => holding,
+                ),
+              ).pipe(
+                Effect.map((holder) => ({
+                  holder,
+                  version: object.version,
+                  revision: object.revision ?? 0,
+                })),
+              ),
+            ),
+          )
+          let current = inTransaction
+            ? { holder: Option.none<string>(), version: null, revision: 0 }
+            : copyTrusted
+              ? {
+                  holder: Option.map(
+                    copied,
                     ({ computer: holding }) => holding,
                   ),
+                  version: row?.version ?? null,
+                  revision: row?.revision ?? 0,
+                }
+              : yield* fromLead
+          if (
+            !inTransaction &&
+            takeOver !== true &&
+            atOnce !== true &&
+            Option.isNone(current.holder) &&
+            freeRule !== undefined
+          ) {
+            const free = yield* freeRule(owner, { taskId })
+            if (free.kind === "after") {
+              const until = (yield* Clock.currentTimeMillis) + RECORDS_FIRST_MS
+              while (
+                (yield* recordsWaitingFor(taskId)) &&
+                (yield* Clock.currentTimeMillis) < until
+              )
+                yield* Effect.sleep(RECORDS_SENT_POLL_MS)
+              yield* Effect.sleep(free.ms)
+              current = yield* fromLead
+            }
+          }
+          let holderMoves = 0
+          let catchUpUntil: number | undefined
+          while (holderMoves < CLAIM_TRIES) {
+            const releaseInFlight = racesRelease && holderMoves === 0
+            if (
+              Option.isSome(current.holder) &&
+              current.version !== null &&
+              !(releaseInFlight && current.holder.value === here)
+            ) {
+              if (current.holder.value === here) {
+                keep({ owner, taskId }, current.version, current.revision)
+                distrusted.delete(key)
+                yield* PubSub.publish(claimed, taskId)
+                return current.version
+              }
+              if (
+                takeOver !== true ||
+                !(yield* endedForGrace(owner, current.holder.value))
+              )
+                return yield* Effect.fail(
+                  heldElsewhere(taskId, current.holder.value),
                 )
-              : Option.none<string>()
-          if (Option.isSome(refusedFor))
-            return yield* Effect.fail(heldElsewhere(taskId, refusedFor.value))
-          if (answer.reason !== "version_moved")
-            return yield* Effect.fail(
-              refused(answer.message, answer.reason === "not_lead"),
-            )
-          if (inTransaction) return yield* claimOutside
-          holderMoves += 1
-          current = yield* fromLead
-        }
-        return yield* Effect.fail(
-          refused(
-            `Task ${taskId}'s holder kept moving while this computer claimed it.`,
+            }
+            if (yield* gatewayIsStopping)
+              return yield* Effect.fail(refused(GATEWAY_STOPPING_MESSAGE))
+            const ownerId = leadOwnerId(owner)
+            let basis = decidedOn ?? (yield* appliedBasis(ownerId, taskId))
+            if (basis === null) {
+              if (inTransaction) return yield* claimOutside
+              yield* pullTaskOnDemand(database, ownerId, taskId)
+              basis = yield* appliedBasis(ownerId, taskId)
+              if (basis === null)
+                return yield* Effect.fail(
+                  refused("Task history has not reached this computer yet."),
+                )
+            }
+            const sent = yield* writeHolder({
+              basis,
+              owner,
+              taskId,
+              author: here,
+              expected: current.version,
+              value: { computer: here },
+            }).pipe(Effect.result)
+            if (Result.isFailure(sent)) {
+              if (sent.failure.cause instanceof LeadOutcomeUnknown) {
+                if (inTransaction) return yield* claimOutside
+                holderMoves += 1
+                current = yield* fromLead
+                continue
+              }
+              return yield* Effect.fail(sent.failure)
+            }
+            const answer = sent.success
+            if (answer.outcome === "written") {
+              keep({ owner, taskId }, answer.version, answer.revision)
+              distrusted.delete(key)
+              births.delete(taskId)
+              if (
+                !inTransaction &&
+                takeOver !== true &&
+                Option.isNone(current.holder) &&
+                takenFree !== undefined
+              )
+                yield* takenFree(owner, taskId)
+              yield* PubSub.publish(claimed, taskId)
+              if (inTransaction)
+                yield* afterSqliteTransactionRollback(
+                  Effect.sync(() => {
+                    drop({ owner, taskId })
+                    distrusted.add(key)
+                  }),
+                  database,
+                  `task-holder:${key}`,
+                )
+              return answer.version
+            }
+            if (answer.reason === "stale_basis") {
+              if (inTransaction) return yield* claimOutside
+              if (decidedOn !== undefined) {
+                yield* pullTaskOnDemand(database, ownerId, taskId)
+                return yield* Effect.fail(
+                  refused(
+                    `Task ${taskId} moved on from the history this computer decided to claim it on.`,
+                  ),
+                )
+              }
+              const now = yield* Clock.currentTimeMillis
+              catchUpUntil ??= now + CLAIM_CATCHUP_WINDOW_MS
+              if (now >= catchUpUntil)
+                return yield* Effect.fail(
+                  refused(
+                    `Task ${taskId} kept receiving new records while this computer was catching up to claim it.`,
+                  ),
+                )
+              yield* pullTaskOnDemand(database, ownerId, taskId)
+              const reached = yield* appliedBasis(ownerId, taskId).pipe(
+                Effect.repeat({
+                  until: (applied) =>
+                    applied !== null &&
+                    applied.chain !== basis.chain &&
+                    (applied.revision > answer.head.revision ||
+                      (applied.revision === answer.head.revision &&
+                        applied.chain === answer.head.chain)),
+                  schedule: Schedule.spaced("500 millis"),
+                }),
+                Effect.timeoutOption(
+                  Math.min(RECORDS_FIRST_MS, catchUpUntil - now),
+                ),
+              )
+              if (Option.isNone(reached)) {
+                const gap = yield* explainTaskGap(
+                  database,
+                  ownerId,
+                  taskId,
+                ).pipe(Effect.orElseSucceed(() => undefined))
+                yield* Effect.logWarning(
+                  "This computer is waiting for the Task history its claim needs.",
+                  {
+                    code: "claim_history_missing",
+                    taskId,
+                    basis,
+                    head: answer.head,
+                    gap,
+                  },
+                )
+                return yield* Effect.fail(
+                  refused(
+                    `This computer is still applying Task ${taskId} through revision ${answer.head.revision}.`,
+                  ),
+                )
+              }
+              continue
+            }
+            if (inTransaction && answer.reason === "not_lead")
+              return yield* claimOutside
+            const refusedFor =
+              answer.reason === "not_permitted"
+                ? Option.orElse(current.holder, () =>
+                    Option.map(
+                      Option.flatMap(
+                        Option.fromNullishOr(answer.current),
+                        (object) => decodeHolder(object.value),
+                      ),
+                      ({ computer: holding }) => holding,
+                    ),
+                  )
+                : Option.none<string>()
+            if (Option.isSome(refusedFor))
+              return yield* Effect.fail(heldElsewhere(taskId, refusedFor.value))
+            if (answer.reason !== "version_moved")
+              return yield* Effect.fail(
+                refused(answer.message, answer.reason === "not_lead"),
+              )
+            if (inTransaction) return yield* claimOutside
+            holderMoves += 1
+            current = yield* fromLead
+          }
+          return yield* Effect.fail(
+            refused(
+              `Task ${taskId}'s holder kept moving while this computer claimed it.`,
+            ),
+          )
+        }).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              const left = (claiming.get(key) ?? 1) - 1
+              if (left > 0) claiming.set(key, left)
+              else claiming.delete(key)
+            }),
           ),
         )
       })
@@ -914,23 +966,27 @@ export const taskHoldersLayer = Layer.effect(
         const begun = yield* underLease(
           taskId,
           Effect.gen(function* () {
+            const askedNow = asked.get(key)
             if (
-              (asked.get(key) ?? Number.NEGATIVE_INFINITY) > quietSince ||
+              (askedNow?.at ?? Number.NEGATIVE_INFINITY) > quietSince ||
+              (claiming.get(key) ?? 0) > 0 ||
               (using.get(key) ?? 0) > 0 ||
               releasing.has(key)
             )
               return undefined
             if (yield* attemptLiveHere(taskId, here)) return undefined
-            const started = yield* Clock.currentTimeMillis
+            const startedSeq = askedNow?.seq ?? 0
             const entry = { done: Deferred.makeUnsafe<void>(), writing: false }
             releasing.set(key, entry)
-            return { entry, started }
+            return { entry, startedSeq }
           }),
         )
         if (begun === undefined) return "claimed_since" as const
-        const { entry, started } = begun
+        const { entry, startedSeq } = begun
+        let clearedAsk = false
         const askedSince = () =>
-          (asked.get(key) ?? Number.NEGATIVE_INFINITY) > started ||
+          (asked.get(key)?.seq ?? 0) !== startedSeq ||
+          (claiming.get(key) ?? 0) > 0 ||
           (using.get(key) ?? 0) > 0
         return yield* Effect.gen(function* () {
           const object = yield* holderObject(owner, taskId)
@@ -942,6 +998,8 @@ export const taskHoldersLayer = Layer.effect(
           ) {
             if (askedSince()) return "claimed_since" as const
             drop({ owner, taskId })
+            distrusted.add(key)
+            clearedAsk = true
             return "not_held" as const
           }
           const until =
@@ -974,22 +1032,29 @@ export const taskHoldersLayer = Layer.effect(
               decodeHolder(found.value),
             )
             if (Option.isSome(again) && Option.isNone(holding)) {
-              if (dropAt({ owner, taskId }, object.version)) distrusted.add(key)
+              dropAt({ owner, taskId }, object.version)
+              distrusted.add(key)
+              clearedAsk = true
               return "released" as const
             }
             if (Option.isSome(holding) && holding.value.computer !== here) {
               dropAt({ owner, taskId }, object.version)
+              distrusted.add(key)
+              clearedAsk = true
               return "not_held" as const
             }
             return yield* Effect.fail(sent.failure)
           }
           const answer = sent.success
           if (answer.outcome === "written") {
-            if (dropAt({ owner, taskId }, object.version)) distrusted.add(key)
+            dropAt({ owner, taskId }, object.version)
+            distrusted.add(key)
+            clearedAsk = true
             return "released" as const
           }
           if (answer.reason === "version_moved") {
             dropAt({ owner, taskId }, object.version)
+            distrusted.add(key)
             return "claimed_since" as const
           }
           return yield* Effect.fail(
@@ -999,7 +1064,8 @@ export const taskHoldersLayer = Layer.effect(
           Effect.ensuring(
             Effect.suspend(() => {
               releasing.delete(key)
-              asked.delete(key)
+              if (clearedAsk && asked.get(key)?.seq === startedSeq)
+                asked.delete(key)
               return Deferred.succeed(entry.done, undefined)
             }),
           ),
@@ -1108,6 +1174,7 @@ export const taskHoldersLayer = Layer.effect(
               if (!current()) return
               if (hold.kind === "start" && (yield* hold.setup) !== before) break
             }
+            if (!current()) return
             refusedStarts.set(taskId, {
               generation: Number.NEGATIVE_INFINITY,
               refusals,

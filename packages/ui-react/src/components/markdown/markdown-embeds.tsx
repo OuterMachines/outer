@@ -1,8 +1,15 @@
 import { styles as s0 } from "#components/markdown/markdown-embeds.stylex"
 import * as stylex from "@stylexjs/stylex"
 import { AudioAttachment } from "#components/attachment/audio-attachment"
+import { Button } from "#components/button/button"
 import { Icon } from "#components/icon/icon"
-import { type PointerEvent, useRef, useState } from "react"
+import { IconButton } from "#components/icon-button/icon-button"
+import type { LinkCardAction } from "#components/link-card/link-card"
+import {
+  PointerMenu,
+  type PointerMenuItem,
+} from "#components/popup-menu/popup-menu"
+import { type MouseEvent, type PointerEvent, useRef, useState } from "react"
 
 export interface MarkdownArtifactPreviewLine {
   readonly kind: "context" | "add" | "del"
@@ -47,6 +54,9 @@ export type MarkdownMediaEmbed =
       readonly name: string
       readonly badge?: string
       readonly meta?: string
+      readonly caption?: string
+      readonly downloadUrl?: string
+      readonly downloadName?: string
       readonly additions?: number
       readonly deletions?: number
       readonly preview?: MarkdownArtifactPreview
@@ -55,6 +65,17 @@ export type MarkdownMediaEmbed =
       readonly expanded?: boolean
       readonly onExpandedChange?: (expanded: boolean) => void
       readonly onOpen?: () => void
+    }
+  | {
+      readonly kind: "link"
+      readonly title: string
+      readonly address: string
+      readonly image?: string
+      readonly caption?: string
+      readonly closed?: boolean
+      readonly note?: string
+      readonly action?: LinkCardAction
+      readonly menu?: ReadonlyArray<PointerMenuItem>
     }
 
 export type MarkdownCompareSide = {
@@ -202,6 +223,166 @@ export function InlineAudioEmbed({
   )
 }
 
+function InlineLinkGlobe() {
+  return (
+    <svg
+      {...stylex.props(s0.linkGlobe)}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <circle cx="12" cy="12" r="9" />
+      <path d="M3 12h18" />
+      <path d="M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3Z" />
+    </svg>
+  )
+}
+
+const LINK_INTERACTIVE_CONTROLS = "button, a, input, textarea, select"
+
+export function InlineLinkEmbed({
+  embed,
+}: {
+  readonly embed: Extract<MarkdownMediaEmbed, { readonly kind: "link" }>
+}) {
+  const closed = embed.closed === true
+  const open =
+    embed.action?.kind === "open" && !closed ? embed.action : undefined
+  const busy = open?.opening === true
+  const canOpen = open !== undefined && !busy
+  const caption = embed.caption?.trim()
+  const showCaption =
+    caption !== undefined &&
+    caption.length > 0 &&
+    caption.toLowerCase() !== embed.title.trim().toLowerCase()
+  const cardRef = useRef<HTMLDivElement | null>(null)
+  const selectionAtPress = useRef("")
+
+  const onPointerDown = canOpen
+    ? (event: PointerEvent<HTMLDivElement>) => {
+        if (event.isPrimary) {
+          selectionAtPress.current = window.getSelection()?.toString() ?? ""
+        }
+      }
+    : undefined
+
+  const onClick = canOpen
+    ? (event: MouseEvent<HTMLDivElement>) => {
+        if (event.defaultPrevented || event.button !== 0 || event.detail > 1)
+          return
+        const target = event.target
+        if (
+          target instanceof Element &&
+          target.closest(LINK_INTERACTIVE_CONTROLS) !== null
+        )
+          return
+        const selected = window.getSelection()?.toString() ?? ""
+        if (selected !== "" && selected !== selectionAtPress.current) return
+        open.onOpen(cardRef.current ?? undefined)
+      }
+    : undefined
+
+  const card = (
+    <div
+      ref={cardRef}
+      {...stylex.props(
+        s0.linkCard,
+        open !== undefined && (busy ? s0.linkCardOpening : s0.linkCardOpenable),
+        closed && s0.linkCardClosed,
+      )}
+      data-link-card={embed.title}
+      aria-busy={busy || undefined}
+      onPointerDown={onPointerDown}
+      onClick={onClick}
+    >
+      {embed.image === undefined ? null : (
+        <div {...stylex.props(s0.linkPicture)}>
+          <img
+            {...stylex.props(s0.linkImage)}
+            src={embed.image}
+            alt=""
+            loading="lazy"
+          />
+        </div>
+      )}
+      <div {...stylex.props(s0.linkRow)}>
+        {embed.image === undefined ? (
+          <div {...stylex.props(s0.linkIconBadge)}>
+            <InlineLinkGlobe />
+          </div>
+        ) : null}
+        <div {...stylex.props(s0.linkText)}>
+          <span {...stylex.props(s0.linkTitle)}>{embed.title}</span>
+          <span {...stylex.props(s0.linkAddress)}>{embed.address}</span>
+          {embed.note === undefined ? null : (
+            <span {...stylex.props(s0.linkNote)}>{embed.note}</span>
+          )}
+        </div>
+        {embed.action === undefined || closed ? null : (
+          <div {...stylex.props(s0.linkAction)}>
+            {embed.action.kind === "open" ? (
+              <>
+                <Button
+                  variant="outline"
+                  onPress={() =>
+                    embed.action?.kind === "open" &&
+                    embed.action.onOpen(cardRef.current ?? undefined)
+                  }
+                  loading={embed.action.opening === true}
+                  loadingLabel="Opening"
+                >
+                  Open
+                </Button>
+                {embed.action.onOpenExternal === undefined ? null : (
+                  <IconButton
+                    icon="external"
+                    label={
+                      embed.action.externalLabel ?? "Open in external browser"
+                    }
+                    native
+                    size="compact"
+                    disabled={embed.action.openingExternal === true}
+                    onPress={embed.action.onOpenExternal}
+                  />
+                )}
+              </>
+            ) : (
+              <Button variant="outline" onPress={embed.action.onCopy}>
+                {embed.action.copied === true ? "Copied" : "Copy"}
+              </Button>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  )
+
+  return (
+    <figure {...stylex.props(s0.linkWrap)} data-outer-markdown-embed="link">
+      {embed.menu !== undefined && embed.menu.length > 0 ? (
+        <PointerMenu
+          label="Link actions"
+          items={embed.menu}
+          triggerXstyle={s0.linkMenuTrigger}
+        >
+          {card}
+        </PointerMenu>
+      ) : (
+        card
+      )}
+      {showCaption ? (
+        <figcaption {...stylex.props(s0.caption)}>
+          <span {...stylex.props(s0.captionText)}>{caption}</span>
+        </figcaption>
+      ) : null}
+    </figure>
+  )
+}
+
 export function InlineArtifactStrip({
   embed,
 }: {
@@ -220,12 +401,22 @@ export function InlineArtifactStrip({
     embed.peekAvailable === true ||
     embed.previewLoading === true
   const badge = embed.badge ?? "file"
+  const caption = embed.caption?.trim()
+  const showCaption =
+    caption !== undefined &&
+    caption.length > 0 &&
+    caption.toLowerCase() !== embed.name.trim().toLowerCase()
+  const downloadUrl =
+    embed.downloadUrl !== undefined &&
+    /^(https?:|blob:|data:)/iu.test(embed.downloadUrl)
+      ? embed.downloadUrl
+      : undefined
   const togglePreview = () => {
     if (canPeek) setExpanded(!expanded)
     else embed.onOpen?.()
   }
   return (
-    <div
+    <figure
       {...stylex.props(s0.artifactWrap)}
       data-outer-markdown-embed="artifact"
     >
@@ -271,6 +462,18 @@ export function InlineArtifactStrip({
               </span>
             </button>
           ) : null}
+          {downloadUrl === undefined ? null : (
+            <a
+              {...stylex.props(s0.stripAction)}
+              href={downloadUrl}
+              download={embed.downloadName ?? embed.name}
+              rel="noopener noreferrer"
+              aria-label={`Download ${embed.name}`}
+              title={`Download ${embed.name}`}
+            >
+              <Icon name="download" size={14} tone="inherit" />
+            </a>
+          )}
           {embed.onOpen === undefined ? null : (
             <button
               type="button"
@@ -336,7 +539,12 @@ export function InlineArtifactStrip({
           </div>
         </div>
       ) : null}
-    </div>
+      {showCaption ? (
+        <figcaption {...stylex.props(s0.caption)}>
+          <span {...stylex.props(s0.captionText)}>{caption}</span>
+        </figcaption>
+      ) : null}
+    </figure>
   )
 }
 

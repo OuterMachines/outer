@@ -1,6 +1,7 @@
 import http from "node:http"
 import https from "node:https"
 import { isIP } from "node:net"
+import zlib from "node:zlib"
 import type {
   ExecutionDestinationDecision,
   ExecutionDestinationPolicy,
@@ -40,6 +41,8 @@ export type PolicyHttpRequest = {
     readonly certificateAuthorities: ReadonlyArray<string>
   }
   readonly limits: PolicyHttpRequestLimits
+  /** Opt in to bounded gzip/deflate/br decompression of responses. */
+  readonly allowCompressedResponse?: boolean
   readonly signal?: AbortSignal
   readonly onDecision?: (
     decision: ExecutionDestinationDecision,
@@ -161,15 +164,53 @@ function credentialHeaders(
 
 function responseHeaders(
   headers: http.IncomingHttpHeaders,
+  options?: { readonly decoded?: boolean },
 ): Readonly<Record<string, string>> {
   return Object.fromEntries(
     Object.entries(headers).flatMap(([name, value]) => {
-      if (value === undefined || name.toLowerCase() === "set-cookie") return []
-      return [
-        [name.toLowerCase(), Array.isArray(value) ? value.join(", ") : value],
-      ]
+      const lower = name.toLowerCase()
+      if (value === undefined || lower === "set-cookie") return []
+      if (options?.decoded === true && lower === "content-encoding") return []
+      return [[lower, Array.isArray(value) ? value.join(", ") : value]]
     }),
   )
+}
+
+function isSupportedContentEncoding(encoding: string): boolean {
+  return (
+    encoding === "gzip" ||
+    encoding === "x-gzip" ||
+    encoding === "deflate" ||
+    encoding === "br"
+  )
+}
+
+function decompressBody(
+  encoding: string,
+  body: Buffer,
+  responseBytes: number,
+): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const callback = (error: Error | null, result: Buffer) => {
+      if (error !== null) reject(error)
+      else resolve(result)
+    }
+    const options = { maxOutputLength: responseBytes }
+    switch (encoding) {
+      case "gzip":
+      case "x-gzip":
+        zlib.gunzip(body, options, callback)
+        return
+      case "deflate":
+        zlib.inflate(body, options, callback)
+        return
+      case "br":
+        zlib.brotliDecompress(body, options, callback)
+        return
+      default:
+        reject(new Error(`Unsupported content encoding "${encoding}".`))
+    }
+  })
 }
 
 function redirectMethod(status: number, method: string) {
@@ -195,8 +236,9 @@ function requestOne(input: {
   readonly url: string
   readonly method: string
   readonly headers: Readonly<Record<string, string>>
-  readonly body?: Uint8Array
+  readonly body?: Uint8Array | undefined
   readonly responseBytes: number
+  readonly allowCompressedResponse?: boolean | undefined
   readonly timeoutMilliseconds: number
   readonly signal?: AbortSignal
   readonly upstreamTrust?: PolicyHttpRequest["upstreamTrust"]
@@ -272,9 +314,15 @@ function requestOne(input: {
       (response) => {
         response.pause()
         const chunks: Buffer[] = []
-        let bytes = 0
-        const contentEncoding = response.headers["content-encoding"]
-        if (contentEncoding && contentEncoding.toLowerCase() !== "identity") {
+        let wireBytes = 0
+        const rawEncoding = response.headers["content-encoding"]
+          ?.trim()
+          .toLowerCase()
+        const needsDecode =
+          rawEncoding !== undefined &&
+          rawEncoding !== "" &&
+          rawEncoding !== "identity"
+        if (needsDecode && input.allowCompressedResponse !== true) {
           response.destroy(
             clientError({
               code: "content_encoding_denied",
@@ -285,10 +333,21 @@ function requestOne(input: {
           )
           return
         }
+        if (needsDecode && !isSupportedContentEncoding(rawEncoding)) {
+          response.destroy(
+            clientError({
+              code: "content_encoding_denied",
+              message: `Compressed host HTTP response encoding "${rawEncoding}" is not supported.`,
+              decisions: [input.decision],
+              peerValidations: peerValidation ? [peerValidation] : [],
+            }),
+          )
+          return
+        }
         response.on("data", (chunk: Buffer | Uint8Array | string) => {
           const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
-          bytes += buffer.byteLength
-          if (bytes > input.responseBytes) {
+          wireBytes += buffer.byteLength
+          if (wireBytes > input.responseBytes) {
             response.destroy(
               clientError({
                 code: "limit_exceeded",
@@ -304,10 +363,10 @@ function requestOne(input: {
         response.on("end", () => {
           if (settled) return
           void (peerValidationPromise ?? Promise.resolve(peerValidation)).then(
-            (validation) => {
+            async (validation) => {
               if (settled) return
-              settled = true
               if (!validation || validation.outcome !== "accepted") {
+                settled = true
                 reject(
                   clientError({
                     code: "peer_refused",
@@ -318,12 +377,52 @@ function requestOne(input: {
                 )
                 return
               }
-              resolve({
-                status: response.statusCode ?? 0,
-                headers: responseHeaders(response.headers),
-                body: Buffer.concat(chunks),
-                peerValidation: validation,
-              })
+              const rawBody = Buffer.concat(chunks)
+              if (!needsDecode) {
+                settled = true
+                resolve({
+                  status: response.statusCode ?? 0,
+                  headers: responseHeaders(response.headers),
+                  body: rawBody,
+                  peerValidation: validation,
+                })
+                return
+              }
+              try {
+                const body = await decompressBody(
+                  rawEncoding,
+                  rawBody,
+                  input.responseBytes,
+                )
+                if (settled) return
+                settled = true
+                resolve({
+                  status: response.statusCode ?? 0,
+                  headers: responseHeaders(response.headers, { decoded: true }),
+                  body,
+                  peerValidation: validation,
+                })
+              } catch (cause) {
+                if (settled) return
+                settled = true
+                const overLimit =
+                  cause instanceof Error &&
+                  "code" in cause &&
+                  cause.code === "ERR_BUFFER_TOO_LARGE"
+                reject(
+                  clientError({
+                    code: overLimit
+                      ? "limit_exceeded"
+                      : "content_encoding_denied",
+                    message: overLimit
+                      ? "Host HTTP response exceeded its byte ceiling."
+                      : "Compressed host HTTP response could not be decompressed.",
+                    decisions: [input.decision],
+                    peerValidations: [validation],
+                    cause,
+                  }),
+                )
+              }
             },
             (cause) => {
               if (settled) return
@@ -615,11 +714,12 @@ export const defaultPolicyHttpClientLayer = Layer.effect(
                   url,
                   method,
                   headers,
-                  ...(requestBody ? { body: requestBody } : {}),
+                  body: requestBody,
                   responseBytes: Math.max(
                     1,
                     input.limits.responseBytes - totalResponseBytes,
                   ),
+                  allowCompressedResponse: input.allowCompressedResponse,
                   timeoutMilliseconds: remaining,
                   signal: input.signal
                     ? AbortSignal.any([input.signal, signal])

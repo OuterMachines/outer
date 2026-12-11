@@ -5,7 +5,7 @@ import type {
 } from "node:http"
 import type { Duplex } from "node:stream"
 import {
-  reflectionScanner,
+  reflectionFilter,
   responseContainsCredential,
 } from "#visor/swap/response-scan"
 
@@ -80,7 +80,7 @@ export function egressTunnel(input: {
   readonly finish: (ending: EgressTunnelEnding) => void
 }) {
   const { client, upstream, meter } = input
-  const reflected = reflectionScanner(input.secrets ?? [])
+  const filter = reflectionFilter(input.secrets ?? [])
   let finished = false
   const end = (ending: EgressTunnelEnding) => {
     if (finished) return
@@ -106,12 +106,19 @@ export function egressTunnel(input: {
   upstream.on("data", (chunk: Buffer) => {
     if (finished) return
     if (!meter.received(chunk)) return end("limit")
-    if (reflected(chunk)) return end("reflection")
-    if (!client.write(chunk)) upstream.pause()
+    const safe = filter.push(chunk)
+    if (safe === null) return end("reflection")
+    if (safe.byteLength > 0 && !client.write(safe)) upstream.pause()
   })
   client.on("drain", () => upstream.resume())
   client.once("end", () => upstream.end())
-  upstream.once("end", () => client.end())
+  upstream.once("end", () => {
+    if (finished) return
+    const tail = filter.flush()
+    if (tail === null) return end("reflection")
+    if (tail.byteLength > 0) client.write(tail)
+    client.end()
+  })
 }
 
 export type EgressResponseEnding =
@@ -169,14 +176,21 @@ export function egressResponse(input: {
     return
   }
   const relayedText = textHeaders(input.headers)
-  const reflected = (body: Buffer, headers: Readonly<Record<string, string>>) =>
+  const encoding = Object.entries(relayedText)
+    .find(([name]) => name.toLowerCase() === "content-encoding")?.[1]
+    ?.trim()
+    .toLowerCase()
+  if (encoding !== undefined && encoding !== "" && encoding !== "identity")
+    return stop("reflection")
+  if (
     responseContainsCredential({
-      body,
-      headers,
+      body: Buffer.alloc(0),
+      headers: relayedText,
       credentials: credential.secrets,
     })
-  if (reflected(Buffer.alloc(0), relayedText)) return stop("reflection")
-  let held = Buffer.alloc(0)
+  )
+    return stop("reflection")
+  const filter = reflectionFilter(credential.secrets)
   let opened: Promise<void> | undefined
   let written = Promise.resolve()
   const open = () =>
@@ -185,7 +199,7 @@ export function egressResponse(input: {
     )
       .catch(() => undefined)
       .then(() => {
-        if (!response.destroyed && !response.headersSent)
+        if (!stopped && !response.destroyed && !response.headersSent)
           response.writeHead(status, input.headers)
       }))
   const write = (bytes: Buffer, last: boolean) => {
@@ -199,23 +213,34 @@ export function egressResponse(input: {
             return resolve()
           }
           if (response.write(bytes)) return resolve()
-          response.once("drain", () => resolve())
+          const settled = () => {
+            response.off("drain", settled)
+            response.off("close", settled)
+            response.off("error", settled)
+            resolve()
+          }
+          response.once("drain", settled)
+          response.once("close", settled)
+          response.once("error", settled)
         }),
     )
   }
   upstream.on("data", (chunk: Buffer) => {
     if (stopped) return
     if (!meter.received(chunk)) return stop("limit")
-    const joined = Buffer.concat([held, chunk])
-    if (reflected(joined, {})) return stop("reflection")
-    const released = joined.lastIndexOf(0x0a) + 1
-    held = joined.subarray(released)
-    if (released === 0) return
+    const safe = filter.push(chunk)
+    if (safe === null) return stop("reflection")
+    if (safe.byteLength === 0) return
     upstream.pause()
-    write(joined.subarray(0, released), false)
-    void written.then(() => upstream.resume())
+    write(safe, false)
+    void written.then(() => {
+      if (!stopped) upstream.resume()
+    })
   })
   upstream.once("end", () => {
-    if (!stopped) write(held, true)
+    if (stopped) return
+    const tail = filter.flush()
+    if (tail === null) return stop("reflection")
+    write(tail, true)
   })
 }

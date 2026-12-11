@@ -188,12 +188,15 @@ function parseCompletionEnvelope(resultText: string): ParsedCompletionEnvelope {
   }
 }
 
+const FORBIDDEN_STORE_KEYS = new Set(["__proto__", "constructor", "prototype"])
+
 function applyStoreWrites(
   target: CryoStore | undefined,
   writes: ReadonlyArray<StoreWrite>,
 ): void {
   if (!target) return
   for (const w of writes) {
+    if (FORBIDDEN_STORE_KEYS.has(w.key)) continue
     if (w.deleted) {
       delete target[w.key]
     } else if (w.value !== undefined) {
@@ -469,6 +472,16 @@ async function driveSession(params: {
                 json: result === undefined ? undefined : JSON.stringify(result),
               }
             } catch (err) {
+              if (abortController.signal.aborted) {
+                return {
+                  call,
+                  wasDurable: isDurable,
+                  outcome: {
+                    ok: false,
+                    message: "Cryo execution was aborted",
+                  },
+                }
+              }
               const { publicMessage } = recordPrivateFault(faults, {
                 callId: call.callId,
                 tool: call.tool,
@@ -485,6 +498,10 @@ async function driveSession(params: {
           },
         ),
       )
+
+      if (abortController.signal.aborted) {
+        throw new CryoAbortedError()
+      }
 
       // Feed outcomes back into the VM in batched Worker hops, splitting only at
       // durable calls when an onCheckpoint hook needs an intermediate snapshot.
@@ -622,22 +639,23 @@ export const Cryo = {
       initialStore: options.store,
     })
 
-    const { client } = await CryoWorkerClient.createFresh({
-      maxMemoryBytes: options.maxMemoryBytes,
-      maxStackBytes: options.maxStackBytes,
-      allowEval: options.allowEval,
-      maxConsoleBytes: options.maxConsoleBytes,
-      timeoutMs: options.timeoutMs,
-      signal: options.signal,
-      wasmPath: options.wasmPath,
-    })
-
+    let client: CryoWorkerClient | null = null
     let initialState: WorkerVmState
     try {
+      const created = await CryoWorkerClient.createFresh({
+        maxMemoryBytes: options.maxMemoryBytes,
+        maxStackBytes: options.maxStackBytes,
+        allowEval: options.allowEval,
+        maxConsoleBytes: options.maxConsoleBytes,
+        timeoutMs: options.timeoutMs,
+        signal: options.signal,
+        wasmPath: options.wasmPath,
+      })
+      client = created.client
       initialState = await client.eval(wrapped, filename)
     } catch (err) {
-      const latest = client.getState()
-      client.close()
+      const latest = client?.getState()
+      client?.close()
       if (err instanceof CryoTimeoutError) {
         return {
           status: "error",
@@ -700,6 +718,28 @@ export const Cryo = {
       client = restored.client
       initialState = restored.state
     } catch (err) {
+      if (err instanceof CryoAbortedError) {
+        return {
+          status: "error",
+          console: [],
+          activeCpuMs: 0,
+          memoryUsedBytes: 0,
+          linearMemoryBytes: 0,
+          faults: [],
+          error: { name: err.name, message: err.message, code: "aborted" },
+        }
+      }
+      if (err instanceof CryoTimeoutError) {
+        return {
+          status: "error",
+          console: [],
+          activeCpuMs: err.activeCpuMs,
+          memoryUsedBytes: 0,
+          linearMemoryBytes: 0,
+          faults: [],
+          error: { name: err.name, message: err.message, code: "timeout" },
+        }
+      }
       return {
         status: "error",
         console: [],

@@ -44,6 +44,20 @@ export const outerRequestTaskProjection = sqliteTable(
     ),
     index("outer_request_task_projection_attempt_idx").on(table.attemptId),
     index("outer_request_task_projection_held_by_idx").on(table.heldByTaskId),
+    index("outer_request_task_projection_held_updated_idx").on(
+      table.heldByTaskId,
+      table.updatedAt,
+    ),
+    index("outer_request_task_projection_root_held_updated_idx").on(
+      table.rootId,
+      table.heldByTaskId,
+      table.updatedAt,
+    ),
+    index("outer_request_task_projection_space_held_updated_idx").on(
+      table.spaceId,
+      table.heldByTaskId,
+      table.updatedAt,
+    ),
     check(
       "outer_request_task_projection_status_check",
       sql`${table.status} IN ('pending', 'resolved', 'expired')`,
@@ -127,6 +141,9 @@ export const outerAdmitSubmissionCommands = sqliteTable(
   (table) => [
     uniqueIndex("outer_admit_submission_commands_scope_idempotency_uidx").on(
       table.scopeKey,
+      table.idempotencyKey,
+    ),
+    index("outer_admit_submission_commands_idempotency_idx").on(
       table.idempotencyKey,
     ),
     index("outer_admit_submission_commands_task_idx").on(table.rootId),

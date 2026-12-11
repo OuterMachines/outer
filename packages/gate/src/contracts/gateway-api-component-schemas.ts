@@ -80,6 +80,7 @@ import {
 } from "@outer/gate/contracts/space-rules"
 import {
   FolderAuthoritySetInputSchema,
+  FolderFilesMutateInputSchema,
   FolderMirrorBindInputSchema,
   FolderMirrorInspectInputSchema,
   FolderMirrorSyncInputSchema,
@@ -163,6 +164,7 @@ export const GATEWAY_API_COMPONENT_SCHEMAS = gatewayApiComponentBindings({
   PersonNameUpdateInput: PersonNameUpdateInputSchema,
   IssueFolderFetchGrantInput: IssueFolderFetchGrantInputSchema,
   FolderAuthoritySetInput: FolderAuthoritySetInputSchema,
+  FolderFilesMutateInput: FolderFilesMutateInputSchema,
   FolderMirrorInspectInput: FolderMirrorInspectInputSchema,
   FolderMirrorBindInput: FolderMirrorBindInputSchema,
   FolderMirrorUnbindInput: FolderMirrorUnbindInputSchema,

@@ -1580,7 +1580,9 @@ export const taskCommandServiceLayer = Layer.effectContext(
                     copy.readChangeSet === undefined
                       ? copy.changeSet
                       : yield* copy.readChangeSet
-                  yield* eventBus.value.publish(
+                  yield* (
+                    eventBus.value.publishTransient ?? eventBus.value.publish
+                  )(
                     createRuntimeEvent({
                       eventId: `folder-settled-diff:${input.task.taskId}:${copy.folderId}:${copy.sealedVersionId}`,
                       occurredAt: settledAt,
@@ -3950,13 +3952,13 @@ export const taskCommandServiceLayer = Layer.effectContext(
             ),
           )
           if (gated) {
-            const written = yield* getRequiredTask(attempt.taskId)
+            const record = yield* getRequiredStoredTask(attempt.taskId)
             if (
               hostGateRefusal({
-                task: written,
+                task: record,
                 upstream: (yield* startGatesOf({
                   database: sqlite,
-                  task: written,
+                  task: record,
                   at: recordedAt,
                   open: true,
                 }).pipe(
@@ -3971,7 +3973,8 @@ export const taskCommandServiceLayer = Layer.effectContext(
                   ),
                 )).upstream,
               }) !== undefined
-            )
+            ) {
+              const written = yield* projectStoredTask(record)
               yield* advance({
                 task: written,
                 recordedAt,
@@ -3981,6 +3984,7 @@ export const taskCommandServiceLayer = Layer.effectContext(
                     "Invocation recorded on a Task whose host-raised ask was refused.",
                 },
               })
+            }
           }
           return { resumes: previous?.condition === "interrupted" }
         }),

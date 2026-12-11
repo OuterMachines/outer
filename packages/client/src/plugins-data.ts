@@ -588,6 +588,7 @@ const SpaceChoicesSchema = Schema.Struct({
       slug: Schema.NonEmptyString,
       displayName: Schema.String,
       id: Schema.optional(Schema.NonEmptyString),
+      spaceAvatar: Schema.optional(Schema.NullOr(Schema.String)),
     }),
   ),
 })
@@ -940,7 +941,8 @@ export const makePluginsGatewayCommand = (input: {
         .map((space) => ({
           slug: space.slug,
           name: space.displayName,
-          ...(space.id === undefined ? {} : { id: space.id }),
+          id: space.id,
+          avatar: space.spaceAvatar || undefined,
         })),
       folders: snapshot.folders.folders.map(({ id, path, error }) => ({
         id,

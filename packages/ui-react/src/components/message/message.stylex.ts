@@ -466,8 +466,9 @@ export const styles = stylex.create({
   singleLineContent: { borderRadius: 999 },
   outgoingContent: {
     backgroundColor: "#fe49ac",
-    borderColor: "rgb(0 0 0 / 14%)",
-    boxShadow: "inset 0 1px 0 rgb(255 255 255 / 14%)",
+    borderColor: "transparent",
+    boxShadow:
+      "inset 0 1px 0 rgb(255 255 255 / 18%), 0 0 0 1px rgb(0 0 0 / 14%)",
     color: "#ebebeb",
     "--outer-foreground-base": "currentColor",
     "--outer-foreground-muted": "currentColor",

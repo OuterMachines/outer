@@ -1,5 +1,6 @@
 import { LocationIcon } from "#icons/location/location"
 import { SidebarIcon } from "#icons/sidebar/sidebar"
+import { SidebarRightIcon } from "#icons/sidebar-right/sidebar-right"
 import { BotIcon } from "#icons/bot/bot"
 import { EditIcon } from "#icons/edit/edit"
 import { PersonIcon } from "#icons/person/person"
@@ -54,6 +55,7 @@ import { ArchiveIcon } from "#icons/archive/archive"
 import { TrashIcon } from "#icons/trash/trash"
 import { ReactIcon } from "#icons/react/react"
 import { ReplyIcon } from "#icons/reply/reply"
+import { QuoteIcon } from "#icons/quote/quote"
 import { ForwardIcon } from "#icons/forward/forward"
 import { LockIcon } from "#icons/lock/lock"
 import { EyeIcon } from "#icons/eye/eye"
@@ -69,6 +71,8 @@ import { ArrowDownIcon } from "#icons/arrow-down/arrow-down"
 import { ArrowRightIcon } from "#icons/arrow-right/arrow-right"
 import { RefreshIcon } from "#icons/refresh/refresh"
 import { DownloadIcon } from "#icons/download/download"
+import { CameraIcon } from "#icons/camera/camera"
+import { InspectIcon } from "#icons/inspect/inspect"
 import { SelectIcon } from "#icons/select/select"
 import type { IconProps, UiIconName } from "#icons/types"
 
@@ -83,6 +87,7 @@ const icons = {
   edit: EditIcon,
   person: PersonIcon,
   sidebar: SidebarIcon,
+  "sidebar-right": SidebarRightIcon,
   plus: PlusIcon,
   minus: MinusIcon,
   moon: MoonIcon,
@@ -129,6 +134,7 @@ const icons = {
   archive: ArchiveIcon,
   trash: TrashIcon,
   reply: ReplyIcon,
+  quote: QuoteIcon,
   forward: ForwardIcon,
   lock: LockIcon,
   eye: EyeIcon,
@@ -143,6 +149,8 @@ const icons = {
   "arrow-down": ArrowDownIcon,
   "arrow-right": ArrowRightIcon,
   download: DownloadIcon,
+  camera: CameraIcon,
+  inspect: InspectIcon,
   refresh: RefreshIcon,
   select: SelectIcon,
 } satisfies Readonly<

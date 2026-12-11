@@ -144,6 +144,7 @@ import {
 import type { TaskCallableInvocationOutput } from "#outer/task/invocation/scheduler"
 import type { TaskQueryApi } from "#outer/task/queries/service"
 import {
+  linksAsText,
   resolveMessageLinks,
   textWithLinks,
 } from "#outer/task/composition/message-links"
@@ -186,7 +187,7 @@ export type MessageSendDependencies = {
     | "turn"
   >
   readonly questions: TaskQuestionDependencies | undefined
-  readonly taskQueries: Pick<TaskQueryApi, "getTask">
+  readonly taskQueries: Pick<TaskQueryApi, "getTask" | "getTaskWithAttempt">
   readonly values: Option.Option<StoredValuesApi>
   readonly sentFiles: Option.Option<{
     readonly stage: (input: {
@@ -693,7 +694,11 @@ function publishRecordedChannelSend(input: {
       return yield* waitsForChannel(sent.entry.entryId, destination.thread)
     const stagedFiles = yield* channelAttachments(sent.files)
     const outboundId = messageOutboundId(input.send)
-    const parsedEmbeds = parseMessageEmbeds(content.text, sent.files)
+    const parsedEmbeds = parseMessageEmbeds(
+      content.text,
+      sent.files,
+      content.links,
+    )
 
     const dispatches: Array<ChannelDispatchItem> = []
     if (!parsedEmbeds.hasEmbeds) {
@@ -719,6 +724,29 @@ function publishRecordedChannelSend(input: {
           case "embed":
             dispatches.push(channelItemForEmbed(segment.item, bySha256))
             break
+          case "link": {
+            const formatted = yield* linksAsText([segment.item.link])
+            const caption = segment.item.caption.trim()
+            const linkText =
+              caption.length > 0 &&
+              caption.toLowerCase() !==
+                (segment.item.link.title ?? "").trim().toLowerCase()
+                ? `${caption}\n${formatted}`
+                : formatted
+            const previous = dispatches.at(-1)
+            if (
+              previous !== undefined &&
+              previous.text !== undefined &&
+              previous.attachment === undefined
+            ) {
+              dispatches[dispatches.length - 1] = {
+                text: `${previous.text}\n\n${linkText}`,
+              }
+            } else {
+              dispatches.push({ text: linkText })
+            }
+            break
+          }
           case "compare":
             for (const item of segment.items) {
               dispatches.push(channelItemForEmbed(item, bySha256))
@@ -730,7 +758,7 @@ function publishRecordedChannelSend(input: {
         const staged = bySha256.get(unmatched.sha256)
         if (staged !== undefined) dispatches.push({ attachment: staged })
       }
-      if (content.links !== undefined && content.links.length > 0) {
+      if (parsedEmbeds.unmatchedLinks.length > 0) {
         let lastTextIndex = -1
         for (let i = dispatches.length - 1; i >= 0; i -= 1) {
           if (dispatches[i]?.text !== undefined) {
@@ -742,10 +770,15 @@ function publishRecordedChannelSend(input: {
           const target = dispatches[lastTextIndex]!
           dispatches[lastTextIndex] = {
             ...target,
-            text: yield* textWithLinks(target.text ?? "", content.links),
+            text: yield* textWithLinks(
+              target.text ?? "",
+              parsedEmbeds.unmatchedLinks,
+            ),
           }
         } else {
-          dispatches.push({ text: yield* textWithLinks("", content.links) })
+          dispatches.push({
+            text: yield* linksAsText(parsedEmbeds.unmatchedLinks),
+          })
         }
       }
     }
@@ -1839,12 +1872,11 @@ function sentByCutOffAttempt(input: {
       return undefined
     if (before.outcome !== "crashed") {
       if (before.outcome !== "stopped") return undefined
-      const task = yield* input.deps.taskQueries.getTask(input.taskId)
-      const stopped = Option.isSome(task)
-        ? task.value.attempts.find(
-            (attempt) => attempt.attemptId === before.attemptId,
-          )
-        : undefined
+      const task = yield* input.deps.taskQueries.getTaskWithAttempt({
+        taskId: input.taskId,
+        attemptId: before.attemptId,
+      })
+      const stopped = Option.isSome(task) ? task.value.attempt : undefined
       if (stopped === undefined || !stoppedAwayOrGivenUp(stopped))
         return undefined
     }
@@ -1999,6 +2031,7 @@ export function sendDecodedMessage(
       taskQueries: deps.taskQueries,
       sender,
       attemptId,
+      toolCallId,
       links: args.links ?? [],
     })
     const content: Types.Mutable<MessageSentContent> = {

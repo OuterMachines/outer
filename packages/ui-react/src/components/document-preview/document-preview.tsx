@@ -43,6 +43,51 @@ export type OfficePreviewDocument = {
   readonly bytes: Uint8Array
 }
 
+export type DocumentPreviewImage = {
+  readonly src: string
+  readonly alt: string
+  readonly gallery?: ReadonlyArray<{
+    readonly src: string
+    readonly alt: string
+    readonly name: string
+  }>
+  readonly initialIndex?: number
+}
+
+export type DocumentPreviewVideo = {
+  readonly src: string
+  readonly poster?: string
+}
+
+export type DocumentPreviewThread = {
+  readonly title: string
+  readonly content: ReactNode
+  readonly composer?: ReactNode
+  readonly actions?: ReactNode
+}
+
+function inferKindLabel(options: {
+  readonly name: string
+  readonly kindLabel?: string
+  readonly office?: OfficePreviewDocument
+  readonly pdfUrl?: string
+  readonly diff?: boolean
+  readonly diffByFile?: DiffByFile
+  readonly video?: DocumentPreviewVideo
+}): string | undefined {
+  if (options.kindLabel) return options.kindLabel
+  if (options.office) return options.office.kind.toUpperCase()
+  if (options.pdfUrl) return "PDF"
+  if (options.diff || options.diffByFile) return "Diff"
+  const dot = options.name.lastIndexOf(".")
+  if (dot > 0) {
+    const ext = options.name.slice(dot + 1).trim()
+    if (ext.length > 0 && ext.length <= 5) return ext.toUpperCase()
+  }
+  if (options.video) return "Video"
+  return undefined
+}
+
 function DocumentCode({
   text,
   name,
@@ -119,6 +164,107 @@ function DocumentBody({
   )
 }
 
+function DocumentImageStage({
+  image,
+  onActiveNameChange,
+}: {
+  readonly image: DocumentPreviewImage
+  readonly onActiveNameChange?: (name: string) => void
+}) {
+  const gallery =
+    image.gallery && image.gallery.length > 0
+      ? image.gallery
+      : [{ src: image.src, alt: image.alt, name: image.alt }]
+  const startIndex = Math.max(
+    0,
+    Math.min(gallery.length - 1, image.initialIndex ?? 0),
+  )
+  const [index, setIndex] = useState(startIndex)
+  const [zoom, setZoom] = useState(1)
+
+  const current = gallery[index] ?? gallery[0]
+  const step = (delta: number) => {
+    const next = (index + delta + gallery.length) % gallery.length
+    setIndex(next)
+    setZoom(1)
+    const entry = gallery[next]
+    if (entry) onActiveNameChange?.(entry.name)
+  }
+
+  return (
+    <div {...stylex.props(s.mediaStage)}>
+      <div {...stylex.props(s.mediaScroll)}>
+        {current ? (
+          <img
+            src={current.src}
+            alt={current.alt}
+            draggable={false}
+            onDoubleClick={() => setZoom((value) => (value === 1 ? 2 : 1))}
+            {...stylex.props(s.mediaImage)}
+            style={zoom === 1 ? undefined : { transform: `scale(${zoom})` }}
+          />
+        ) : null}
+      </div>
+      <div
+        {...stylex.props(p0.glass, s.mediaToolbar)}
+        role="toolbar"
+        aria-label="Image controls"
+      >
+        <IconButton
+          icon="minus"
+          label="Zoom out"
+          round
+          size="compact"
+          disabled={zoom <= 0.5}
+          onPress={() => setZoom((value) => Math.max(0.5, value - 0.25))}
+        />
+        <span {...stylex.props(s.mediaToolbarLabel)}>
+          {`${String(Math.round(zoom * 100))}%`}
+        </span>
+        <IconButton
+          icon="plus"
+          label="Zoom in"
+          round
+          size="compact"
+          disabled={zoom >= 4}
+          onPress={() => setZoom((value) => Math.min(4, value + 0.25))}
+        />
+        {zoom !== 1 ? (
+          <IconButton
+            icon="refresh"
+            label="Reset zoom"
+            round
+            size="compact"
+            onPress={() => setZoom(1)}
+          />
+        ) : null}
+        {gallery.length > 1 ? (
+          <>
+            <span aria-hidden="true" {...stylex.props(s.mediaToolbarDivider)} />
+            <IconButton
+              icon="back"
+              label="Previous image"
+              round
+              size="compact"
+              onPress={() => step(-1)}
+            />
+            <span {...stylex.props(s.mediaToolbarLabel)}>
+              {`${String(index + 1)} / ${String(gallery.length)}`}
+            </span>
+            <IconButton
+              icon="chevron"
+              label="Next image"
+              round
+              size="compact"
+              onPress={() => step(1)}
+            />
+          </>
+        ) : null}
+      </div>
+    </div>
+  )
+}
+
 type DiffFiles = {
   readonly text: string
   readonly files: ReadonlyArray<DiffFileSummary>
@@ -130,31 +276,100 @@ type DiffByFile = {
   readonly renderBody: (index: number) => ReactNode
 }
 
+function initialThreadOpen(defaultThreadOpen?: boolean): boolean {
+  if (defaultThreadOpen !== undefined) return defaultThreadOpen
+  if (typeof window === "undefined") return true
+  return window.innerWidth >= 720
+}
+
+function initialDiffTreeOpen(): boolean {
+  if (typeof window === "undefined") return true
+  return window.innerWidth >= 820
+}
+
 export function DocumentPreview({
   name,
+  kindLabel,
+  meta,
   text,
   diff,
   diffByFile,
   pdfUrl,
   office,
+  image,
+  video,
   status,
+  thread,
+  defaultThreadOpen,
   onClose,
   onDownload,
   origin,
 }: {
   readonly name: string
+  readonly kindLabel?: string
+  readonly meta?: string
   readonly text?: string
   readonly diff?: boolean
   readonly diffByFile?: DiffByFile
   readonly pdfUrl?: string
   readonly office?: OfficePreviewDocument
+  readonly image?: DocumentPreviewImage
+  readonly video?: DocumentPreviewVideo
   readonly status?: string
+  readonly thread?: DocumentPreviewThread
+  readonly defaultThreadOpen?: boolean
   readonly onClose: () => void
   readonly onDownload?: () => void
   readonly origin?: HTMLElement
 }) {
   const title = useId()
   const [diffFiles, setDiffFiles] = useState<DiffFiles>()
+  const [officeState, setOfficeState] = useState<{
+    readonly source: OfficePreviewDocument | undefined
+    readonly details: string
+    readonly hasNotes: boolean
+  }>({ source: office, details: "", hasNotes: false })
+  const [showNotes, setShowNotes] = useState(false)
+  const [threadOpen, setThreadOpen] = useState(() =>
+    initialThreadOpen(defaultThreadOpen),
+  )
+  const [diffTreeOpen, setDiffTreeOpen] = useState(initialDiffTreeOpen)
+  const [galleryName, setGalleryName] = useState({ src: image?.src, name })
+
+  const activeName =
+    image !== undefined && galleryName.src === image.src
+      ? galleryName.name
+      : name
+  const officeDetails =
+    office !== undefined && officeState.source === office
+      ? officeState.details
+      : ""
+  const hasSpeakerNotes =
+    office?.kind === "pptx" &&
+    officeState.source === office &&
+    officeState.hasNotes
+
+  const handleOfficeDetails = useCallback(
+    (details: string) => {
+      setOfficeState((current) => ({
+        source: office,
+        details,
+        hasNotes: current.source === office ? current.hasNotes : false,
+      }))
+    },
+    [office],
+  )
+  const handleHasNotes = useCallback(
+    (hasNotes: boolean) => {
+      setOfficeState((current) => ({
+        source: office,
+        details: current.source === office ? current.details : "",
+        hasNotes,
+      }))
+    },
+    [office],
+  )
+
   const motion = useRef<DocumentPreviewMotion>(undefined)
   const attachMotion = useCallback(
     (dialog: HTMLDialogElement | null) => {
@@ -168,6 +383,12 @@ export function DocumentPreview({
     },
     [origin],
   )
+  const scrollThreadToBottom = useCallback((element: HTMLDivElement | null) => {
+    if (element === null) return
+    requestAnimationFrame(() => {
+      element.scrollTop = element.scrollHeight
+    })
+  }, [])
   const noteDiffFiles = useCallback(
     (files: ReadonlyArray<DiffFileSummary>) => {
       if (text !== undefined) setDiffFiles({ text, files })
@@ -185,6 +406,22 @@ export function DocumentPreview({
       : diff === true && diffFiles !== undefined && diffFiles.text === text
         ? diffFiles.files
         : undefined
+  const formatLabel = inferKindLabel({
+    name: activeName,
+    kindLabel,
+    office,
+    pdfUrl,
+    diff,
+    diffByFile,
+    video,
+  })
+  const detailText = officeDetails || meta
+  const subtitleParts = [formatLabel, detailText].filter(
+    (part): part is string => Boolean(part),
+  )
+  const showThreadPane = thread !== undefined && threadOpen
+  const hasDiffTree = changedFiles !== undefined && changedFiles.length > 1
+
   return (
     <Dialog
       isOpen
@@ -194,8 +431,12 @@ export function DocumentPreview({
       }}
       purpose="info"
       padding={0}
-      width="min(1040px, calc(100vw - 48px))"
-      maxHeight="calc(100dvh - 64px)"
+      width={
+        thread !== undefined
+          ? "min(1400px, calc(100vw - 36px))"
+          : "min(1120px, calc(100vw - 36px))"
+      }
+      maxHeight="calc(100dvh - 36px)"
       aria-labelledby={title}
       xstyle={[modalSurface.surface, p0.floatingCard, s.dialog]}
     >
@@ -205,92 +446,217 @@ export function DocumentPreview({
         tabIndex={-1}
         data-autofocus=""
       >
-        <header {...stylex.props(s.header)}>
-          <div {...stylex.props(s.heading)}>
-            <h2 id={title} {...stylex.props(s.title)}>
-              {name}
-            </h2>
-            {changedFiles !== undefined && changedFiles.length > 1 ? (
-              <DiffSummary files={changedFiles} />
-            ) : null}
-          </div>
-          <div {...stylex.props(s.actions)}>
-            <IconButton
-              icon="download"
-              label="Download file"
-              native
-              size="compact"
-              disabled={!onDownload}
-              onPress={onDownload}
-            />
-            <IconButton
-              icon="close"
-              label="Close preview"
-              native
-              size="compact"
-              onPress={close}
-            />
-          </div>
-        </header>
-        {diffByFile !== undefined ? (
-          <DocumentDiff
-            name={name}
-            files={diffByFile.files}
-            {...(diffByFile.largestBytes === undefined
-              ? {}
-              : { largestBytes: diffByFile.largestBytes })}
-            renderBody={diffByFile.renderBody}
-          />
-        ) : diff === true && pdfUrl === undefined && text ? (
-          <TextDocumentDiff
-            key={`${name}:${text}`}
-            name={name}
-            text={text}
-            onFiles={noteDiffFiles}
-            fallback={
-              <DocumentBody name={name}>
-                <DocumentCode text={text} name={name} />
-              </DocumentBody>
-            }
-          />
-        ) : office !== undefined ? (
-          <DocumentBody name={name} framed>
-            <Suspense
-              fallback={
-                <p {...stylex.props(s.status)} role="status">
-                  Loading document…
-                </p>
-              }
-            >
-              <OfficeDocumentPreview kind={office.kind} bytes={office.bytes} />
-            </Suspense>
-          </DocumentBody>
-        ) : (
-          <DocumentBody name={name} framed={pdfUrl !== undefined}>
-            {pdfUrl !== undefined && failedPdf !== pdfUrl ? (
-              <iframe
-                src={`${pdfUrl}#toolbar=0&navpanes=0&view=FitH`}
-                title={`${name} PDF preview`}
-                referrerPolicy="no-referrer"
-                onError={() => setFailedPdf(pdfUrl)}
-                {...stylex.props(s.pdf)}
+        <div {...stylex.props(s.documentPane)}>
+          <header
+            {...stylex.props(s.header, hasDiffTree && s.headerWithLeading)}
+          >
+            {hasDiffTree ? (
+              <IconButton
+                icon="sidebar"
+                label={diffTreeOpen ? "Hide file tree" : "Show file tree"}
+                pressed={diffTreeOpen}
+                native
+                size="compact"
+                onPress={() => setDiffTreeOpen((open) => !open)}
               />
-            ) : pdfUrl !== undefined ? (
-              <p {...stylex.props(s.status)} role="status">
-                The PDF could not be displayed. Download it to open in another
-                app.
-              </p>
-            ) : text === undefined ? (
-              <p {...stylex.props(s.status)} role="status">
-                {status ?? "Loading document…"}
-              </p>
-            ) : text.length === 0 ? (
-              <p {...stylex.props(s.status)}>This document is empty.</p>
-            ) : (
-              <DocumentCode key={`${name}:${text}`} text={text} name={name} />
+            ) : null}
+            <div {...stylex.props(s.heading)}>
+              <h2 id={title} {...stylex.props(s.title)}>
+                {activeName}
+              </h2>
+              {changedFiles !== undefined && changedFiles.length > 1 ? (
+                <DiffSummary files={changedFiles} />
+              ) : subtitleParts.length > 0 ? (
+                <span {...stylex.props(s.meta)}>
+                  {subtitleParts.join(" · ")}
+                </span>
+              ) : null}
+            </div>
+            <div {...stylex.props(s.actions)}>
+              {hasSpeakerNotes ? (
+                <IconButton
+                  icon={showNotes ? "eye-off" : "eye"}
+                  label={
+                    showNotes ? "Hide speaker notes" : "Show speaker notes"
+                  }
+                  pressed={showNotes}
+                  native
+                  size="compact"
+                  onPress={() => setShowNotes((value) => !value)}
+                />
+              ) : null}
+              <IconButton
+                icon="download"
+                label="Download file"
+                native
+                size="compact"
+                disabled={!onDownload}
+                onPress={onDownload}
+              />
+              {thread !== undefined ? (
+                <IconButton
+                  icon="sidebar-right"
+                  label={threadOpen ? "Collapse thread" : "Show thread"}
+                  pressed={threadOpen}
+                  native
+                  size="compact"
+                  onPress={() => setThreadOpen((open) => !open)}
+                />
+              ) : null}
+              {!showThreadPane ? (
+                <IconButton
+                  icon="close"
+                  label="Close preview"
+                  native
+                  size="compact"
+                  onPress={close}
+                />
+              ) : null}
+            </div>
+          </header>
+          <div
+            {...stylex.props(
+              s.stageFrame,
+              showThreadPane && s.stageFrameWithThread,
             )}
-          </DocumentBody>
-        )}
+          >
+            {image !== undefined ? (
+              <DocumentImageStage
+                key={`${image.src}:${String(image.initialIndex ?? 0)}`}
+                image={image}
+                onActiveNameChange={(nextName) =>
+                  setGalleryName({ src: image.src, name: nextName })
+                }
+              />
+            ) : video !== undefined ? (
+              <div {...stylex.props(s.mediaStage)}>
+                <div {...stylex.props(s.mediaScroll)}>
+                  <video
+                    key={video.src}
+                    src={video.src}
+                    poster={video.poster}
+                    controls
+                    playsInline
+                    aria-label={activeName}
+                    {...stylex.props(s.mediaVideo)}
+                  />
+                </div>
+              </div>
+            ) : diffByFile !== undefined ? (
+              <DocumentDiff
+                key={name}
+                name={name}
+                files={diffByFile.files}
+                treeOpen={diffTreeOpen}
+                {...(diffByFile.largestBytes === undefined
+                  ? {}
+                  : { largestBytes: diffByFile.largestBytes })}
+                renderBody={diffByFile.renderBody}
+              />
+            ) : diff === true && pdfUrl === undefined && text ? (
+              <TextDocumentDiff
+                key={`${name}:${text}`}
+                name={name}
+                text={text}
+                treeOpen={diffTreeOpen}
+                onFiles={noteDiffFiles}
+                fallback={
+                  <DocumentBody name={name}>
+                    <DocumentCode text={text} name={name} />
+                  </DocumentBody>
+                }
+              />
+            ) : office !== undefined ? (
+              <DocumentBody name={name} framed>
+                <Suspense
+                  fallback={
+                    <p {...stylex.props(s.status)} role="status">
+                      Loading document…
+                    </p>
+                  }
+                >
+                  <OfficeDocumentPreview
+                    key={`${name}:${office.kind}`}
+                    kind={office.kind}
+                    bytes={office.bytes}
+                    showNotes={showNotes}
+                    onDetails={handleOfficeDetails}
+                    onHasNotesChange={handleHasNotes}
+                  />
+                </Suspense>
+              </DocumentBody>
+            ) : (
+              <DocumentBody name={name} framed={pdfUrl !== undefined}>
+                {pdfUrl !== undefined && failedPdf !== pdfUrl ? (
+                  <iframe
+                    key={pdfUrl}
+                    src={`${pdfUrl}#toolbar=0&navpanes=0&view=FitH`}
+                    title={`${name} PDF preview`}
+                    referrerPolicy="no-referrer"
+                    onError={() => setFailedPdf(pdfUrl)}
+                    {...stylex.props(s.pdf)}
+                  />
+                ) : pdfUrl !== undefined ? (
+                  <p {...stylex.props(s.status)} role="status">
+                    The PDF could not be displayed. Download it to open in
+                    another app.
+                  </p>
+                ) : text === undefined ? (
+                  <p {...stylex.props(s.status)} role="status">
+                    {status ?? "Loading document…"}
+                  </p>
+                ) : text.length === 0 ? (
+                  <p {...stylex.props(s.status)}>This document is empty.</p>
+                ) : (
+                  <DocumentCode
+                    key={`${name}:${text}`}
+                    text={text}
+                    name={name}
+                  />
+                )}
+              </DocumentBody>
+            )}
+          </div>
+        </div>
+        {thread !== undefined ? (
+          <div
+            {...stylex.props(
+              s.threadTrack,
+              !showThreadPane && s.threadTrackCollapsed,
+            )}
+            aria-hidden={!showThreadPane || undefined}
+            inert={!showThreadPane || undefined}
+          >
+            <div {...stylex.props(s.threadShell)}>
+              <aside
+                aria-label={`${thread.title} thread`}
+                {...stylex.props(p0.floatingCard, s.threadPane)}
+              >
+                <header {...stylex.props(s.threadHeader)}>
+                  <span {...stylex.props(s.threadTitle)}>{thread.title}</span>
+                  <div {...stylex.props(s.actions)}>
+                    {thread.actions}
+                    <IconButton
+                      icon="close"
+                      label="Close preview"
+                      native
+                      size="compact"
+                      onPress={close}
+                    />
+                  </div>
+                </header>
+                <div ref={scrollThreadToBottom} {...stylex.props(s.threadBody)}>
+                  {thread.content}
+                </div>
+                {thread.composer !== undefined ? (
+                  <div {...stylex.props(s.threadComposer)}>
+                    {thread.composer}
+                  </div>
+                ) : null}
+              </aside>
+            </div>
+          </div>
+        ) : null}
       </div>
     </Dialog>
   )

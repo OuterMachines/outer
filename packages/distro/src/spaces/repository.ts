@@ -145,6 +145,13 @@ const madeFirst = (
     ? left.id < right.id
     : left.createdAt < right.createdAt
 
+const inCreationOrder = (
+  left: { readonly createdAt: string; readonly id: string },
+  right: { readonly createdAt: string; readonly id: string },
+) =>
+  compareCanonicalText(left.createdAt, right.createdAt) ||
+  compareCanonicalText(left.id, right.id)
+
 export type OuterSpacesRepositoryApi = {
   readonly listUserSpaces: (
     actingPrincipal: OwnerPrincipalRef,
@@ -352,9 +359,7 @@ export const outerSpacesRepositoryLayer = Layer.effect(
             .where(ownerScope(ownerPrincipal))
             .all()
             .pipe(Effect.orDie)
-          return rows
-            .map(toUserSpace)
-            .sort((left, right) => compareCanonicalText(left.slug, right.slug))
+          return rows.map(toUserSpace).sort(inCreationOrder)
         }),
       listDeletedSpaceIds: (person) =>
         db
@@ -384,9 +389,7 @@ export const outerSpacesRepositoryLayer = Layer.effect(
             .where(inArray(outerUserSpaces.id, spaceIds))
             .all()
             .pipe(Effect.orDie)
-          return rows
-            .map(toUserSpace)
-            .sort((left, right) => compareCanonicalText(left.slug, right.slug))
+          return rows.map(toUserSpace).sort(inCreationOrder)
         }),
       getUserSpace: (actingPrincipal, spaceSlugOrId) =>
         Effect.gen(function* () {

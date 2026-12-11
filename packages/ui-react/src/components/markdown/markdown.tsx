@@ -7,6 +7,7 @@ import {
   InlineArtifactStrip,
   InlineAudioEmbed,
   InlineImageEmbed,
+  InlineLinkEmbed,
   InlineVideoEmbed,
   splitCompareLabel,
   type MarkdownArtifactPreview,
@@ -135,7 +136,8 @@ const isMarkdownMediaEmbed = (
   (value.kind === "image" ||
     value.kind === "video" ||
     value.kind === "audio" ||
-    value.kind === "artifact")
+    value.kind === "artifact" ||
+    value.kind === "link")
 
 const renderResolvedEmbed = (
   resolved: MarkdownMediaEmbed | ReactNode,
@@ -163,6 +165,8 @@ const renderResolvedEmbed = (
       )
     case "artifact":
       return <InlineArtifactStrip embed={resolved} />
+    case "link":
+      return <InlineLinkEmbed embed={resolved} />
     default:
       return fallbackText
   }

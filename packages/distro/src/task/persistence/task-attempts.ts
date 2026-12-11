@@ -277,6 +277,39 @@ export function taskAttemptsOfHeld(
   const kept = decodedAttemptLists.get(taskId)
   if (kept !== undefined && kept.held === held)
     return Effect.succeed(kept.attempts)
+  if (
+    kept !== undefined &&
+    Array.isArray(kept.held) &&
+    Array.isArray(held) &&
+    kept.attempts.withheldAttempts === undefined
+  ) {
+    const prevRows = kept.held
+    const nextRows = held
+    const prevAttempts = kept.attempts.attempts
+    if (prevRows.length === prevAttempts.length) {
+      const limit = Math.min(prevRows.length, nextRows.length)
+      let shared = 0
+      while (shared < limit && prevRows[shared] === nextRows[shared])
+        shared += 1
+      if (shared > 0) {
+        const tailRows = nextRows.slice(shared)
+        if (tailRows.every((row) => row.viewJson !== null)) {
+          return attemptsOfRows(database, tailRows).pipe(
+            Effect.map(
+              (tail): TaskAttempts => ({
+                attempts: [...prevAttempts.slice(0, shared), ...tail.attempts],
+              }),
+            ),
+            Effect.tap((attempts) =>
+              Effect.sync(() => {
+                decodedAttemptLists.set(taskId, { held, attempts })
+              }),
+            ),
+          )
+        }
+      }
+    }
+  }
   return heldAttemptRows(held).pipe(
     Effect.mapError(
       (cause) =>

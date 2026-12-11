@@ -916,7 +916,7 @@ function reactToAppTask(
     const reaction = yield* decodedBody(input, ConversationReactionInputSchema)
     return yield* answerConversationReaction({
       context: input,
-      rootId: scope.rootId,
+      taskId: scope.rootId,
       personId: authority.personId,
       reaction,
     })

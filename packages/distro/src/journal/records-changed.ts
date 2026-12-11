@@ -8,11 +8,13 @@ import {
   RUNTIME_EVENT_RECORDS_CHANGED,
 } from "@outer/gate/contracts/runtime-rpc"
 import { SqliteGatewayDatabase } from "@outer/gate-adapters/sqlite"
-import { Clock, Effect, PubSub } from "effect"
+import { Clock, Effect, Option, PubSub } from "effect"
 import { JournalReader } from "#outer/journal/read"
 import { OuterComputerPairingRepository } from "#outer/computers/pairing-repository"
+import { LeadConnections } from "#outer/lead/lead-connections"
 import { createRuntimeEvent } from "#outer/runtime/events"
 import {
+  publishRecordsChanges,
   type RecordsChange,
   recordsChangedHubOf,
 } from "#outer/journal/records-admitted"
@@ -46,6 +48,23 @@ export const startRecordsChangedAnnouncements = Effect.gen(function* () {
   const pairings = yield* OuterComputerPairingRepository
   const hub = yield* recordsChangedHubOf(database)
   const records = yield* PubSub.subscribe(hub)
+  const connections = yield* Effect.serviceOption(LeadConnections)
+  if (Option.isSome(connections))
+    yield* PubSub.take(yield* connections.value.standings).pipe(
+      Effect.flatMap((change) =>
+        publishRecordsChanges(database, [
+          change.owner.kind === "context_identity"
+            ? {
+                scope: "person",
+                id: change.owner.contextIdentityId,
+                subject: RECORDS_CHANGED_COMPUTERS_SUBJECT,
+              }
+            : { scope: "computers" },
+        ]),
+      ),
+      Effect.forever,
+      Effect.forkScoped,
+    )
   const announce = (changes: ReadonlyArray<RecordsChange>) =>
     Effect.gen(function* () {
       const people = new Map<string, Gathered>()
@@ -85,8 +104,9 @@ export const startRecordsChangedAnnouncements = Effect.gen(function* () {
             )
         }
       }
+      const publish = bus.publishTransient ?? bus.publish
       for (const [personId, held] of people)
-        yield* bus.publish(
+        yield* publish(
           createRuntimeEvent({
             personId,
             type: RUNTIME_EVENT_RECORDS_CHANGED,

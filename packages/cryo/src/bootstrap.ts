@@ -214,6 +214,12 @@ export function buildStaticPrelude(allowEval: boolean): string {
       configurable: false,
       writable: false,
     });
+    const AsyncGenFnProto = Object.getPrototypeOf(async function* () {});
+    Object.defineProperty(AsyncGenFnProto, "constructor", {
+      value: __denyDynamicCode,
+      configurable: false,
+      writable: false,
+    });
     globalThis.Function = __denyDynamicCode;
   } catch {}
   `

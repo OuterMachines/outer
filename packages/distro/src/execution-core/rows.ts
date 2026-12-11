@@ -200,6 +200,38 @@ export function inputRecorded(input: {
   })
 }
 
+export function unconsumedInputs(input: {
+  readonly taskId: string
+  readonly inputs: ReadonlyArray<ConsumedInput>
+}) {
+  return Effect.gen(function* () {
+    if (input.inputs.length === 0) return input.inputs
+    const database = yield* SqliteGatewayDatabase
+    const rows = yield* database.db
+      .select({
+        kind: executionInputs.kind,
+        ref: executionInputs.ref,
+        state: executionInputs.state,
+      })
+      .from(executionInputs)
+      .where(named(input.taskId, input.inputs))
+      .all()
+      .pipe(Effect.mapError(storeFailure("The input rows read failed.")))
+    const done = new Set(
+      rows
+        .filter((row) => row.state !== "queued")
+        .map((row) => `${row.kind}:${row.ref}`),
+    )
+    const seen = new Set<string>()
+    return input.inputs.filter((entry) => {
+      const key = `${entry.kind}:${entry.ref}`
+      if (done.has(key) || seen.has(key)) return false
+      seen.add(key)
+      return true
+    })
+  })
+}
+
 export function turnPlacement(input: {
   readonly taskId: string
   readonly turnId: string

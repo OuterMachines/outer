@@ -21,6 +21,8 @@ export type NavigationRailAction = {
   readonly icon: UiIconName
   readonly description: string
   readonly busy?: boolean
+  readonly disabled?: boolean
+  readonly badge?: number
   readonly onPress: () => void
 }
 
@@ -88,7 +90,7 @@ function NavigationRailActionButton({
         type="button"
         aria-label={action.description}
         aria-busy={action.busy || undefined}
-        disabled={action.busy}
+        disabled={action.disabled ?? action.busy}
         onClick={action.onPress}
       >
         {action.busy ? (
@@ -96,6 +98,11 @@ function NavigationRailActionButton({
         ) : (
           <Icon name={action.icon} size={18} tone="inherit" />
         )}
+        {action.badge !== undefined && action.badge > 1 ? (
+          <span aria-hidden="true" {...stylex.props(s0.actionBadge)}>
+            {action.badge}
+          </span>
+        ) : null}
       </button>
     </Tooltip>
   )

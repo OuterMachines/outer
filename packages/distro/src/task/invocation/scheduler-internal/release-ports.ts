@@ -63,7 +63,9 @@ const ExecutorKindSchema = Schema.NullOr(
 const ReleasedDefinitionRow = Schema.Struct({
   goalRevision: Schema.String,
   definition: Schema.fromJsonString(
-    TaskRecordSchema.mapFields(Struct.pick(["executor", "executionSelection"])),
+    TaskRecordSchema.mapFields(
+      Struct.pick(["executor", "executionSelection", "lineage"]),
+    ),
   ),
 })
 const decodeReleasedDefinition = Schema.decodeUnknownEffect(
@@ -315,23 +317,9 @@ export function makeReleasePorts(deps: {
         (yield* deps.runsElsewhere(task.taskId))
       )
         return { kind: "none" } satisfies OwnStep
-      const { gates } = yield* startGatesOf({
-        database: deps.sqlite,
-        task,
-        at: yield* now,
-        open: true,
-      })
       return {
         kind: "start",
-        inputs: [
-          ...turns,
-          ...pendingResults(gates).map(
-            (result): ConsumedInput => ({
-              kind: "result",
-              ref: result.releaseRef,
-            }),
-          ),
-        ],
+        inputs: turns,
       } satisfies OwnStep
     })
 
@@ -377,7 +365,7 @@ export function makeReleasePorts(deps: {
       ),
     )
 
-  const released = (taskId: string) =>
+  const released = (taskId: string, at: string) =>
     Effect.gen(function* () {
       const found = yield* cachedTaskRow(deps.sqlite, taskId)
       if (found === undefined)
@@ -388,6 +376,23 @@ export function makeReleasePorts(deps: {
         goalRevision: found.row.goalRevisionId,
         definition: found.row.definitionJson,
       })
+      const results: ReadonlyArray<ConsumedInput> = (yield* dependsOnRows(
+        taskId,
+      ))
+        ? pendingResults(
+            (yield* startGatesOf({
+              database: deps.sqlite,
+              task: { taskId, lineage: row.definition.lineage },
+              at,
+              open: true,
+            })).gates,
+          ).map(
+            (result): ConsumedInput => ({
+              kind: "result",
+              ref: result.releaseRef,
+            }),
+          )
+        : []
       const selection = row.definition.executionSelection.selection
       const attemptId = `attempt:${yield* deps.random.randomUUIDv4}`
       const grantId = `invocation-resource-grant:${yield* deps.random.randomUUIDv4}`
@@ -414,6 +419,7 @@ export function makeReleasePorts(deps: {
           placeId: UNPLACED_PLACE,
           grant: { ...plan.grant, modelRoute: null },
         },
+        results,
       }
       return start
     }).pipe(
@@ -433,17 +439,19 @@ export function makeReleasePorts(deps: {
       const refs = input.inputs.flatMap((entry) =>
         entry.kind === "result" ? [entry.ref] : [],
       )
-      const { gates } = yield* startGatesOf({
-        database: deps.sqlite,
-        task: input.task,
-        at: input.attempt.startedAt,
-        open: true,
-      })
-      const results = gates.flatMap((gate) =>
-        gate.result !== null && refs.includes(gate.result.releaseRef)
-          ? [gate.result]
-          : [],
-      )
+      const results =
+        refs.length === 0
+          ? []
+          : (yield* startGatesOf({
+              database: deps.sqlite,
+              task: input.task,
+              at: input.attempt.startedAt,
+              open: true,
+            })).gates.flatMap((gate) =>
+              gate.result !== null && refs.includes(gate.result.releaseRef)
+                ? [gate.result]
+                : [],
+            )
       const attemptGrant = yield* attemptResourceGrantOf({
         task: input.task,
         grantId: input.grantId,

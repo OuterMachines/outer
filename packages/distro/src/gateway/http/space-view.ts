@@ -57,6 +57,13 @@ import {
 } from "effect"
 import { taskTranscript } from "#outer/conversation/task-transcript"
 import { ComputerAvailability } from "#outer/fleet/computer-availability"
+import { conversationEntryKindHint } from "#outer/conversation/conversation-journal"
+import {
+  CONVERSATION_MODEL_CALL,
+  CONVERSATION_TOOL_CALL,
+  CONVERSATION_TOOL_CALL_HOOK,
+  CONVERSATION_TOOL_INTENT,
+} from "#outer/conversation/conversation-kinds"
 import { PlacesChannels } from "#outer/execution-host/places-channel"
 import { outgoingTaskView } from "#outer/gateway/http/responses"
 import { jsonRpcNotification } from "#outer/gateway/http/runtime-rpc-dispatcher"
@@ -105,11 +112,38 @@ const taskEventTypes: ReadonlySet<string> = new Set([
   RUNTIME_EVENT_TASK_CONVERSATION_ENTRY,
 ])
 
+const internalConversationKinds: ReadonlySet<string> = new Set([
+  CONVERSATION_MODEL_CALL,
+  CONVERSATION_TOOL_CALL,
+  CONVERSATION_TOOL_INTENT,
+  CONVERSATION_TOOL_CALL_HOOK,
+])
+
+type SpaceViewSignalKind =
+  | "changed"
+  | "conversation"
+  | "conversation_internal"
+  | "phase"
+
+const signalKindWeight = (kind: SpaceViewSignalKind | undefined): number => {
+  switch (kind) {
+    case "phase":
+      return 1
+    case "conversation_internal":
+      return 2
+    case "conversation":
+      return 3
+    default:
+      return 4
+  }
+}
+
 type SpaceViewChangeSignal = {
   readonly taskId?: string | undefined
   readonly spaceId?: string | undefined
   readonly catalog: boolean
   readonly reach?: true
+  readonly kind?: SpaceViewSignalKind | undefined
 }
 
 type ThreadFollow = {
@@ -152,10 +186,12 @@ const threadReached = (
   threadId: string,
   thread: ThreadFollow,
   changed: ReadonlySet<string> | undefined,
+  internalOnly: ReadonlySet<string> | undefined,
   views: ReadonlyMap<string, Option.Option<TaskView>>,
 ) => {
   const covers = thread.covers
   if (changed === undefined || covers === undefined) return true
+  if (internalOnly?.has(threadId) === true) return true
   for (const taskId of changed) {
     if (covers.has(taskId)) return true
     const view = views.get(taskId)
@@ -276,6 +312,18 @@ type ResolvedSpaceIdentity = {
   readonly remote: boolean
 }
 
+const firstEvidenceId = (event: RuntimeEventEnvelope) => {
+  const refs = event.properties?.["evidenceRefs"]
+  if (!Array.isArray(refs) || refs.length === 0) return undefined
+  const first = refs[0]
+  return typeof first === "object" &&
+    first !== null &&
+    "evidenceId" in first &&
+    typeof first.evidenceId === "string"
+    ? first.evidenceId
+    : undefined
+}
+
 const changeOf = (
   event: RuntimeEventEnvelope,
 ): SpaceViewChangeSignal | undefined => {
@@ -289,7 +337,26 @@ const changeOf = (
   }
   if (!taskEventTypes.has(event.type)) return undefined
   const taskId = runtimeSocketEventStringProperty(event, "taskId")
-  return taskId === null ? undefined : { taskId, spaceId, catalog: false }
+  if (taskId === null) return undefined
+  if (event.type === RUNTIME_EVENT_TASK_ATTEMPT_PHASE)
+    return { taskId, spaceId, catalog: false, kind: "phase" }
+  if (event.type === RUNTIME_EVENT_TASK_CONVERSATION_ENTRY) {
+    const evidenceId = firstEvidenceId(event)
+    const entryKind =
+      evidenceId === undefined
+        ? undefined
+        : conversationEntryKindHint(evidenceId)
+    return {
+      taskId,
+      spaceId,
+      catalog: false,
+      kind:
+        entryKind !== undefined && internalConversationKinds.has(entryKind)
+          ? "conversation_internal"
+          : "conversation",
+    }
+  }
+  return { taskId, spaceId, catalog: false, kind: "changed" }
 }
 
 const wantedBy = (follow: SpaceFollow, change: SpaceViewChangeSignal) =>
@@ -333,10 +400,13 @@ export function makeSpaceViewWatch(input: {
           }
           pending.set(SPACE_VIEW_REREAD_KEY, { catalog: true, reach: true })
         }
-        pending.set(
-          `${change.taskId ?? ""}\u0000${change.spaceId ?? ""}\u0000${String(change.catalog)}\u0000${change.reach === true ? "reach" : ""}`,
-          change,
+        const key = `${change.taskId ?? ""}\u0000${change.spaceId ?? ""}\u0000${String(change.catalog)}\u0000${change.reach === true ? "reach" : ""}`
+        const existing = pending.get(key)
+        if (
+          existing === undefined ||
+          signalKindWeight(change.kind) >= signalKindWeight(existing.kind)
         )
+          pending.set(key, change)
         Queue.offerUnsafe(changed, true)
       })
     const wake = Effect.sync(() => {
@@ -412,12 +482,14 @@ export function makeSpaceViewWatch(input: {
     const transcriptsOf = (
       follow: SpaceFollow,
       changed: ReadonlySet<string> | undefined,
+      internalOnly: ReadonlySet<string> | undefined,
       views: ReadonlyMap<string, Option.Option<TaskView>>,
     ) =>
       Effect.gen(function* () {
         const transcripts: Array<SpaceViewChange["transcripts"][number]> = []
         for (const [taskId, thread] of follow.threads) {
-          if (!threadReached(taskId, thread, changed, views)) continue
+          if (!threadReached(taskId, thread, changed, internalOnly, views))
+            continue
           const after = thread.cursor
           const read = follow.remote
             ? yield* callRemoteRoom({
@@ -885,16 +957,36 @@ export function makeSpaceViewWatch(input: {
           if (yield* closing) return
         }
         const tasks = yield* recordsOf(follow, new Set(lastPage), views)
-        const touched = owed || relevant.some((change) => !change.catalog)
-        const transcripts = touched
+        const fullRefresh = owed || reach || listingOwed
+        const fullTaskIds = new Set<string>(listed)
+        const internalTaskIds = new Set<string>()
+        let scopeTouched = fullRefresh
+        let transcriptsTouched = fullRefresh
+        for (const change of relevant) {
+          if (change.catalog) continue
+          if (change.kind === "phase") continue
+          if (change.kind === "conversation_internal") {
+            if (change.taskId !== undefined) {
+              internalTaskIds.add(change.taskId)
+              if (follow.threads.has(change.taskId)) transcriptsTouched = true
+            }
+            continue
+          }
+          scopeTouched = true
+          transcriptsTouched = true
+          if (change.taskId !== undefined) fullTaskIds.add(change.taskId)
+        }
+        const transcripts = transcriptsTouched
           ? yield* transcriptsOf(
               follow,
-              owed || reach || listingOwed ? undefined : taskIds,
+              fullRefresh ? undefined : fullTaskIds,
+              fullRefresh ? undefined : internalTaskIds,
               views,
             )
           : []
         const scoped =
-          follow.scope !== undefined && (touched || follow.rows === undefined)
+          follow.scope !== undefined &&
+          (scopeTouched || follow.rows === undefined)
             ? yield* scopeViewOf(follow, follow.scope)
             : undefined
         const rows = scoped?.rows

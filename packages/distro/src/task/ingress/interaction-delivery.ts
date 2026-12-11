@@ -748,7 +748,10 @@ export const taskInteractionServiceLayerBase = Layer.effect(
               : Effect.succeed(row.taskId),
           ),
         )
-    const applyDelegationApproval = (interaction: RuntimeInteractionRecord) =>
+    const applyDelegationApproval = (
+      interaction: RuntimeInteractionRecord,
+      requestTaskId: string,
+    ) =>
       Effect.gen(function* () {
         if (
           Option.isNone(subtreeDelegationProposalFromInteraction(interaction))
@@ -763,7 +766,7 @@ export const taskInteractionServiceLayerBase = Layer.effect(
             message: "Delegation settlement authority is unavailable.",
           })
         const outcome = yield* delegationSettlement.value
-          .settle({ interaction })
+          .settle({ interaction, requestTaskId })
           .pipe(
             Effect.catchTag("SubtreeDelegationApprovalError", (error) =>
               Effect.fail(
@@ -820,14 +823,18 @@ export const taskInteractionServiceLayerBase = Layer.effect(
       })
     const applyDomain = (input: {
       readonly interaction: RuntimeInteractionRecord
+      readonly requestTaskId: string
       readonly answer: RequestAnswerCitation
       readonly answerer: RequestAnswerer
       readonly offeredPlaces: ReadonlyArray<OfferedPlaceDeclaration> | undefined
     }) =>
       Effect.gen(function* () {
-        const { interaction, answerer } = input
+        const { interaction, requestTaskId, answerer } = input
         yield* checkDelegationDecision({ interaction, answerer })
-        const unapplied = yield* applyDelegationApproval(interaction)
+        const unapplied = yield* applyDelegationApproval(
+          interaction,
+          requestTaskId,
+        )
         yield* applyOtherDomains(input)
         return unapplied
       })
@@ -957,6 +964,7 @@ export const taskInteractionServiceLayerBase = Layer.effect(
                   const answer = yield* requestAnswerCitation(current)
                   const unapplied = yield* applyDomain({
                     interaction,
+                    requestTaskId,
                     answer,
                     answerer,
                     offeredPlaces,

@@ -129,6 +129,10 @@ export type TaskListWhere = {
 /** Read-only Task aggregate projection surface. */
 export type TaskQueryApi = {
   readonly getTask: (taskId: string) => TaskQueryEffect<Option.Option<TaskView>>
+  readonly getTaskWindowed: (
+    taskId: string,
+    window: TaskViewWindow,
+  ) => TaskQueryEffect<Option.Option<TaskView>>
   readonly getTaskItem: (
     taskId: string,
   ) => TaskQueryEffect<Option.Option<TaskListProjection>>
@@ -323,6 +327,10 @@ type TaskQueryFacade = {
 export const TaskQueries: TaskQueryFacade = {
   getTask: (taskId: string) =>
     Effect.flatMap(TaskQueryService, (queries) => queries.getTask(taskId)),
+  getTaskWindowed: (taskId: string, window: TaskViewWindow) =>
+    Effect.flatMap(TaskQueryService, (queries) =>
+      queries.getTaskWindowed(taskId, window),
+    ),
   getTaskItem: (taskId: string) =>
     Effect.flatMap(TaskQueryService, (queries) => queries.getTaskItem(taskId)),
   getTaskRecord: (taskId: string) =>
@@ -743,11 +751,14 @@ export const taskQueryServiceLayer = Layer.effect(
       A extends Option.Option<Parameters<typeof projectTaskView>[0]["task"]>,
     >(
       effect: TaskQueryEffect<A>,
+      window?: TaskViewWindow,
     ) =>
-      snapshotOne(effect).pipe(
+      snapshotOne(effect, window).pipe(
         Effect.flatMap((task) =>
           Option.isSome(task)
-            ? project(task.value).pipe(Effect.map(Option.some))
+            ? project(task.value, undefined, undefined, undefined, window).pipe(
+                Effect.map(Option.some),
+              )
             : Effect.succeed(Option.none()),
         ),
       )
@@ -1101,6 +1112,8 @@ export const taskQueryServiceLayer = Layer.effect(
     return TaskQueryService.of({
       getTaskAuthor,
       getTask: (taskId) => projectOption(repository.getTask(taskId)),
+      getTaskWindowed: (taskId, window) =>
+        projectOption(repository.getTask(taskId), window),
       getTaskItem,
       getTaskRecord: repository.getTask,
       getTaskWithAttempt: repository.getTaskWithAttempt,

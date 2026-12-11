@@ -134,12 +134,22 @@ const matchingMentions = (
 const escapePattern = (text: string) =>
   text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 
+const mentionPatternSources = new WeakMap<
+  ReadonlyArray<ComposerMention>,
+  string
+>()
+
 const mentionPattern = (mentions: ReadonlyArray<ComposerMention>) => {
-  const labels = mentions
-    .map((mention) => mention.label)
-    .toSorted((left, right) => right.length - left.length)
-    .map(escapePattern)
-  return new RegExp(`(?<=^|\\s)@(${labels.join("|")})(?![\\p{L}\\p{N}_])`, "gu")
+  let source = mentionPatternSources.get(mentions)
+  if (source === undefined) {
+    const labels = mentions
+      .map((mention) => mention.label)
+      .toSorted((left, right) => right.length - left.length)
+      .map(escapePattern)
+    source = `(?<=^|\\s)@(${labels.join("|")})(?![\\p{L}\\p{N}_])`
+    mentionPatternSources.set(mentions, source)
+  }
+  return new RegExp(source, "gu")
 }
 
 const mentionRanges = (

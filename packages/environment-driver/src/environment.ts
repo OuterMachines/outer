@@ -92,6 +92,11 @@ import {
   SCRIPTED_GATEWAY_HEADER,
   SCRIPTED_TASK_HEADER,
 } from "#environment-driver/model-server"
+import {
+  makeGatewayClockBridge,
+  makeOffsetClock,
+  type OffsetClockController,
+} from "#environment-driver/clock"
 import { makeLinkRelay } from "#environment-driver/link"
 import {
   computerCertificateSecretFiles,
@@ -315,9 +320,11 @@ type SharedEnvironment = {
   readonly environmentId: string
   readonly served: ServedSites | undefined
   readonly model: Effect.Success<ReturnType<typeof serveScriptedModel>>
+  readonly modelClock: OffsetClockController
   readonly tailnet: ScriptedTailnet | undefined
   readonly observations: Effect.Success<ReturnType<typeof makeObservations>>
   readonly secrets: string[]
+  readonly nonModelSecrets: string[]
   readonly taskFolderReaders: Array<GatewayTaskFolderReader>
 }
 
@@ -373,8 +380,10 @@ export function makeEnvironment(
     const password = yield* crypto.randomUUIDv4
     const wrap = initialization?.copyOf?.wrap ?? (yield* crypto.randomUUIDv4)
     const secrets = initialization?.shared.secrets ?? ownSecrets
+    const nonModelSecrets = initialization?.shared.nonModelSecrets ?? []
     const taskFolderReaders = initialization?.shared.taskFolderReaders ?? []
     secrets.push(bootstrapSecret, password, wrap)
+    nonModelSecrets.push(bootstrapSecret, password, wrap)
     const root = path.resolve(config.root)
     const runtimeLaunch = {
       executable: launch.executable,
@@ -506,13 +515,26 @@ export function makeEnvironment(
         )
       adapters.push(adapter.value)
     }
+    const modelClock =
+      initialization?.shared.modelClock ??
+      (yield* Effect.acquireRelease(
+        Effect.sync(() => makeOffsetClock(0)),
+        (clock) => Effect.sync(() => clock.dispose()),
+      ))
     const model =
       initialization?.shared.model ??
       (yield* serveScriptedModel({
         adapters,
         models: config.models,
         requestLimit: 128,
-      }))
+      }).pipe(Effect.provideService(Clock.Clock, modelClock.clock)))
+    const clockToken = yield* crypto.randomUUIDv4
+    secrets.push(clockToken)
+    nonModelSecrets.push(clockToken)
+    const clockBridge = yield* makeGatewayClockBridge(
+      clockToken,
+      initialization?.shared.modelClock.state().offsetMs ?? 0,
+    )
     const port = yield* freePort
     const frontEntrance =
       config.frontEntrance === undefined || config.frontEntrance === false
@@ -567,7 +589,10 @@ export function makeEnvironment(
       frontPort === undefined ? undefined : yield* crypto.randomUUIDv4
     const shutdownToken = yield* crypto.randomUUIDv4
     for (const secret of [frontToken, internalToken, shutdownToken])
-      if (secret !== undefined) secrets.push(secret)
+      if (secret !== undefined) {
+        secrets.push(secret)
+        nonModelSecrets.push(secret)
+      }
     const frontEntrances = [
       ...(frontPort === undefined
         ? []
@@ -612,8 +637,10 @@ export function makeEnvironment(
       (config.tailnet === true
         ? yield* serveScriptedTailnet({ authority: extensions.secureRoute })
         : undefined)
-    if (tailnet !== undefined && initialization === undefined)
+    if (tailnet !== undefined && initialization === undefined) {
       secrets.push(...tailnet.secrets)
+      nonModelSecrets.push(...tailnet.secrets)
+    }
     const tailnetGateway = tailnet?.register(root)
     const trustedAuthoritiesFile = path.join(root, "trusted-authorities.pem")
     if (tailnet !== undefined)
@@ -870,6 +897,11 @@ export function makeEnvironment(
           })),
           outsideHosts: (config.outsideHosts ?? []).map(({ host }) => host),
           hostedUpdates: beforeUpdate === undefined ? undefined : hostedUpdates,
+          clockControl: {
+            port: clockBridge.port,
+            token: clockBridge.token,
+            initialOffsetMs: clockBridge.currentOffsetMs(),
+          },
           tailnet:
             tailnetGateway === undefined
               ? undefined
@@ -950,6 +982,7 @@ export function makeEnvironment(
     const signIn = (signedIn: typeof LoginSchema.Type, profile: string) =>
       Effect.gen(function* () {
         secrets.push(signedIn.data.token)
+        nonModelSecrets.push(signedIn.data.token)
         const audience = {
           gatewayUrl: origin,
           gatewayContext: signedIn.data.user.contextIdentity,
@@ -1214,6 +1247,7 @@ export function makeEnvironment(
             )
           const personPassword = yield* crypto.randomUUIDv4
           secrets.push(personPassword)
+          nonModelSecrets.push(personPassword)
           passwords.set(name, { userId: name, password: personPassword })
           yield* firstPerson.invoke({
             operationId: "users.create",
@@ -1372,8 +1406,10 @@ export function makeEnvironment(
         )
         return naming(yield* Ref.get(known))
       })
-    const answerModel = (input: Parameters<typeof model.respond>[0]) =>
-      model.respond(input).pipe(
+    const mapModelError = <A>(
+      effect: Effect.Effect<A, Effect.Error<ReturnType<typeof model.respond>>>,
+    ) =>
+      effect.pipe(
         Effect.catchTags({
           ScriptedResponseRefused: (refused) =>
             Effect.fail(driverError("invalid_input", refused.message)),
@@ -1381,6 +1417,8 @@ export function makeEnvironment(
             Effect.fail(driverError("operation_failed", failed.message)),
         }),
       )
+    const answerModel = (input: Parameters<typeof model.respond>[0]) =>
+      mapModelError(model.respond(input))
     const nextRequestOf = (input: {
       readonly taskId: string
       readonly match?: Parameters<typeof nextTaskRequest>[0]["match"]
@@ -2487,6 +2525,61 @@ export function makeEnvironment(
               requestIds: [messageRequestId, endRequestId],
             }
           }
+          case "model.streams": {
+            yield* decode(OperationSchemas["model.streams"])
+            return yield* asJson({ streams: yield* model.streams })
+          }
+          case "model.stream": {
+            const value = yield* decode(OperationSchemas["model.stream"])
+            switch (value.action) {
+              case "open": {
+                const requestId =
+                  "requestId" in value
+                    ? value.requestId
+                    : yield* nextRequestOf(value)
+                type StreamOpenInput = {
+                  requestId: string
+                  actions?: ReadonlyArray<
+                    (typeof OperationSchemas)["model.script"]["Type"]["actions"][number]
+                  >
+                  emit?: number
+                }
+                const openInput: StreamOpenInput = { requestId }
+                if (value.actions !== undefined)
+                  openInput.actions = value.actions
+                if (value.emit !== undefined) openInput.emit = value.emit
+                return yield* asJson(
+                  yield* mapModelError(model.streamOpen(openInput)),
+                )
+              }
+              case "next": {
+                type StreamNextInput = { requestId: string; count?: number }
+                const nextInput: StreamNextInput = {
+                  requestId: value.requestId,
+                }
+                if (value.count !== undefined) nextInput.count = value.count
+                return yield* asJson(
+                  yield* mapModelError(model.streamNext(nextInput)),
+                )
+              }
+              case "finish":
+                return yield* asJson(
+                  yield* mapModelError(
+                    model.streamFinish({ requestId: value.requestId }),
+                  ),
+                )
+              case "cut": {
+                type StreamCutInput = { requestId: string; error?: boolean }
+                const cutInput: StreamCutInput = {
+                  requestId: value.requestId,
+                }
+                if (value.error !== undefined) cutInput.error = value.error
+                return yield* asJson(
+                  yield* mapModelError(model.streamCut(cutInput)),
+                )
+              }
+            }
+          }
           case "model.release": {
             yield* answerModel(yield* decode(OperationSchemas["model.release"]))
             return { released: true }
@@ -2935,11 +3028,21 @@ export function makeEnvironment(
             ? undefined
             : { issued, certificateAuthorityFile, sites },
         model,
+        modelClock,
         tailnet,
         observations,
         secrets,
+        nonModelSecrets,
         taskFolderReaders,
       },
+      gatewayHealth: () => ({
+        running:
+          !stopped && child.exitCode === null && child.signalCode === null,
+        stopped,
+        exitCode: child.exitCode,
+        signalCode: child.signalCode,
+      }),
+      clockBridge,
       vouch: (name: string, input: Parameters<PairedApp["vouch"]>[0]) =>
         Effect.gen(function* () {
           const app = yield* appOf(name)

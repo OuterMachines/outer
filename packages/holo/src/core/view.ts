@@ -7,7 +7,7 @@ import { custodyScope, custodyGit, parseLsTree } from "#holo/git"
 import { worktreeGitDir } from "#holo/adapters/worktree"
 import { spawnCommand } from "#holo/command"
 import type { Branch, Held, Repository, Version } from "#holo/store/store"
-import { Effect } from "effect"
+import { Effect, FileSystem, Path } from "effect"
 
 export type Shows = "working_copy" | "folder_with_changes" | "folder"
 
@@ -93,15 +93,36 @@ export const readPath = (
         path !== ""
       ) {
         const disk = yield* readOnDisk(branch.checkout.dir, path)
+        const baseVersion = yield* versionOf(core, branch.base)
         if (disk !== null)
           return {
             kind: "file",
             shows: "working_copy",
-            version: yield* versionOf(core, branch.base),
+            version: baseVersion,
             bytes: disk.bytes,
             mode: disk.mode,
             basis: branch.base,
           } satisfies ReadAnswer
+        const fileSystem = yield* FileSystem.FileSystem
+        const pathService = yield* Path.Path
+        const onDisk = yield* fileSystem
+          .stat(pathService.join(branch.checkout.dir, path))
+          .pipe(Effect.orElseSucceed(() => null))
+        if (onDisk === null) {
+          const folderCovered =
+            branch.checkout.folders === "all" ||
+            branch.checkout.folders.some((folder) => underPath(path, folder))
+          if (
+            folderCovered ||
+            (yield* folderRead(core, input.repository, version, path)).kind !==
+              "folder"
+          )
+            return {
+              kind: "missing",
+              shows: "working_copy",
+              version: baseVersion,
+            } satisfies ReadAnswer
+        }
       }
       const held = yield* core.store.heldOf(branch.id)
       const layer = changesOf(held)

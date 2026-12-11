@@ -15,7 +15,7 @@ import {
 import { FleetEd25519Verifier } from "@outer/gate/contracts/fleet-fact"
 import { SqliteGatewayDatabase } from "@outer/gate-adapters/sqlite"
 import { canonicalJson } from "@outer/utils/canonical-json"
-import { and, desc, eq, gt, lt } from "drizzle-orm"
+import { and, desc, eq, gt, lt, ne, or, sql } from "drizzle-orm"
 import { Clock, Data, Effect, Exit, Option, Schema } from "effect"
 import {
   formatAppPairingCode,
@@ -394,30 +394,72 @@ export function namePairedDevice(input: {
 
 function releasePairingCode(pairingId: string) {
   return Effect.gen(function* () {
-    const { db } = yield* SqliteGatewayDatabase
-    yield* db
-      .update(outerDevicePairings)
-      .set({
-        status: "waiting",
-        usedAt: null,
-        addedKind: null,
-        addedId: null,
-        addedName: null,
-        updatedAt: yield* nowIso,
-      })
-      .where(
-        and(
-          eq(outerDevicePairings.id, pairingId),
-          eq(outerDevicePairings.status, "used"),
-        ),
-      )
-      .returning({ personId: outerDevicePairings.personId })
-      .all()
-      .pipe(
-        Effect.flatMap((rows) =>
-          pairingsChanged(rows.map((row) => row.personId)),
-        ),
-      )
+    const database = yield* SqliteGatewayDatabase
+    const { db } = database
+    const personIds = yield* withSqliteTransaction(
+      Effect.gen(function* () {
+        const at = yield* nowIso
+        const row = yield* db
+          .select()
+          .from(outerDevicePairings)
+          .where(
+            and(
+              eq(outerDevicePairings.id, pairingId),
+              eq(outerDevicePairings.status, "used"),
+            ),
+          )
+          .limit(1)
+          .get()
+        if (row === undefined) {
+          const none: ReadonlyArray<string> = []
+          return none
+        }
+        const newer = yield* db
+          .select({ id: outerDevicePairings.id })
+          .from(outerDevicePairings)
+          .where(
+            and(
+              eq(outerDevicePairings.personId, row.personId),
+              eq(outerDevicePairings.kind, row.kind),
+              ne(outerDevicePairings.id, row.id),
+              or(
+                eq(outerDevicePairings.status, "waiting"),
+                gt(outerDevicePairings.createdAt, row.createdAt),
+                sql`rowid > (SELECT rowid FROM outer_device_pairings WHERE id = ${row.id})`,
+              ),
+            ),
+          )
+          .limit(1)
+          .get()
+        const nextStatus =
+          newer !== undefined
+            ? "replaced"
+            : row.expiresAt <= at
+              ? "expired"
+              : "waiting"
+        const updated = yield* db
+          .update(outerDevicePairings)
+          .set({
+            status: nextStatus,
+            usedAt: null,
+            addedKind: null,
+            addedId: null,
+            addedName: null,
+            updatedAt: at,
+          })
+          .where(
+            and(
+              eq(outerDevicePairings.id, pairingId),
+              eq(outerDevicePairings.status, "used"),
+            ),
+          )
+          .returning({ personId: outerDevicePairings.personId })
+          .all()
+        return updated.map((item) => item.personId)
+      }),
+      database,
+    )
+    yield* pairingsChanged(personIds)
   }).pipe(Effect.orDie)
 }
 

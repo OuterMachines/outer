@@ -106,15 +106,26 @@ const allowed = (options: HoloOptions, action: ChangeAction, branch: Branch) =>
 
 const api = (core: Core, options: HoloOptions) => {
   const branch = (id: string) => branchOf(core, id)
+  const lockedBranch = <A>(id: string, use: (found: Branch) => Io<A>): Io<A> =>
+    Effect.gen(function* () {
+      const initial = yield* branch(id)
+      return yield* core.locked(
+        initial.repository,
+        branch(id).pipe(Effect.flatMap(use)),
+      )
+    })
   const changing = <A>(
     id: string,
     action: ChangeAction,
     use: (found: Branch) => Io<A>,
   ): Io<A> =>
     Effect.gen(function* () {
-      const found = yield* branch(id)
-      yield* allowed(options, action, found)
-      return yield* use(found)
+      const initial = yield* branch(id)
+      yield* allowed(options, action, initial)
+      return yield* core.locked(
+        initial.repository,
+        branch(id).pipe(Effect.flatMap(use)),
+      )
     })
   return {
     register: (dir: string) => register(core, dir),
@@ -246,20 +257,17 @@ const api = (core: Core, options: HoloOptions) => {
           })
         }),
       ),
-    seal: (id: string) =>
-      branch(id).pipe(Effect.flatMap((found) => sealBranch(core, found))),
+    seal: (id: string) => lockedBranch(id, (found) => sealBranch(core, found)),
     save: (
       id: string,
       input: { readonly note?: string; readonly turn?: boolean } = {},
     ) =>
-      branch(id).pipe(
-        Effect.flatMap((found) =>
-          saveBranch(core, found, {
-            reason: input.turn === true ? "turn" : "saved",
-            note: input.note,
-            onlyIfChanged: input.turn === true,
-          }),
-        ),
+      lockedBranch(id, (found) =>
+        saveBranch(core, found, {
+          reason: input.turn === true ? "turn" : "saved",
+          note: input.note,
+          onlyIfChanged: input.turn === true,
+        }),
       ),
     versions: (id: string) =>
       branch(id).pipe(Effect.flatMap((found) => versionsOf(core, found))),
@@ -294,10 +302,8 @@ const api = (core: Core, options: HoloOptions) => {
         }),
       ),
     prepare: (id: string, asked: Omit<MergeAsked, "preview">) =>
-      branch(id).pipe(
-        Effect.flatMap((found) =>
-          mergeBranch(core, found, { ...asked, preview: true }),
-        ),
+      lockedBranch(id, (found) =>
+        mergeBranch(core, found, { ...asked, preview: true }),
       ),
     merge: (id: string, asked: Omit<MergeAsked, "preview">) =>
       changing(id, "merge", (found) =>

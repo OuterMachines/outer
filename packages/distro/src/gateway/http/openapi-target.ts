@@ -735,6 +735,79 @@ const spaceFolderPaths = {
       },
     },
   },
+  "/gateway/v1/internal/space-folders/{folderId}/files": {
+    get: {
+      tags: ["space folders"],
+      operationId: "spaceFolders.files.list",
+      summary: "List files and directories inside a Space Folder",
+      parameters: [
+        pathParameter("folderId", "Space Folder id."),
+        optionalQueryParameter("path", "Optional relative directory path."),
+        optionalQueryParameter("query", "Optional recursive filename search."),
+        optionalQueryParameter(
+          "limit",
+          "Optional maximum number of entries to return.",
+        ),
+      ],
+      responses: {
+        "200": requiredJsonResponse(
+          "Directory listing for the Folder",
+          schemaRef("InternalFolderFilesListResponse"),
+        ),
+        ...errorResponses,
+      },
+    },
+  },
+  "/gateway/v1/internal/space-folders/{folderId}/files/content": {
+    get: {
+      tags: ["space folders"],
+      operationId: "spaceFolders.files.content",
+      summary: "Stream a file's bytes from inside a Space Folder",
+      parameters: [
+        pathParameter("folderId", "Space Folder id."),
+        optionalQueryParameter("path", "Relative path to the file."),
+        optionalQueryParameter(
+          "download",
+          "Set to 1 to return an attachment Content-Disposition header.",
+        ),
+      ],
+      responses: {
+        "200": {
+          description: "The file's bytes streamed for preview or download.",
+          headers: {
+            "Content-Disposition": { schema: { type: "string" } },
+            "Content-Length": { schema: { type: "integer", minimum: 0 } },
+            "X-Content-Type-Options": {
+              schema: { type: "string", const: "nosniff" },
+            },
+          },
+          content: {
+            "application/octet-stream": {
+              schema: { type: "string", format: "binary" },
+            },
+          },
+        },
+        ...errorResponses,
+      },
+    },
+  },
+  "/gateway/v1/internal/space-folders/{folderId}/files/mutate": {
+    post: {
+      tags: ["space folders"],
+      operationId: "spaceFolders.files.mutate",
+      summary:
+        "Create, rename, move, delete, upload, or copy files in a Managed Folder",
+      parameters: [pathParameter("folderId", "Space Folder id.")],
+      requestBody: jsonRequestBody(schemaRef("FolderFilesMutateInput")),
+      responses: {
+        "200": requiredJsonResponse(
+          "Updated Folder version and affected paths",
+          schemaRef("InternalFolderFilesMutateResponse"),
+        ),
+        ...errorResponses,
+      },
+    },
+  },
   "/gateway/v1/internal/space-folders/attach": {
     post: {
       tags: ["space folders"],
@@ -2448,8 +2521,13 @@ const targetPaths = {
       tags: ["task"],
       operationId: "task.react",
       summary:
-        "Add or remove the authenticated person's reaction to a conversation message",
-      parameters: [pathParameter("taskId", "Id of a Task with no parent.")],
+        "Add or remove the authenticated person's reaction to a message in a Task's thread",
+      parameters: [
+        pathParameter(
+          "taskId",
+          "Id of the Task whose thread holds the message: a root Task for its conversation, or any Task below it for that Task's own thread.",
+        ),
+      ],
       requestBody: jsonRequestBody(schemaRef("ConversationReactionInput")),
       responses: {
         "200": requiredJsonResponse(
