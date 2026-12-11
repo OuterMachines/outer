@@ -74,7 +74,6 @@ const filesWithAliasedExports = [
   "packages/services/src/ui-document/protocol.ts",
   "packages/transcript/src/schema/event.ts",
   "products/desktop/src/shared/ipc/client-root-observer-ipc.ts",
-  "products/tui/src/host/credentials.ts",
 ]
 
 const readAsSavedWorkflows = [

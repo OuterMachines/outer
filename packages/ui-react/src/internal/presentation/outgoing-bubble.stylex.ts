@@ -14,14 +14,6 @@ export const styles = stylex.create({
     "--outer-thread-border-base": t.borderBase,
     "--outer-thread-border-strong": t.borderStrong,
   },
-  layer: {
-    "--outer-foreground-base": "var(--outer-thread-foreground-base)",
-    "--outer-foreground-muted": "var(--outer-thread-foreground-muted)",
-    "--outer-foreground-subtle": "var(--outer-thread-foreground-subtle)",
-    "--outer-accent-on-surface": "var(--outer-thread-accent-on-surface)",
-    "--outer-border-base": "var(--outer-thread-border-base)",
-    "--outer-border-strong": "var(--outer-thread-border-strong)",
-  },
   chip: {
     backgroundColor: {
       default: tint(12),

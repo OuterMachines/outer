@@ -6,7 +6,7 @@ import { Clock, Console, Effect, Schema, Stream } from "effect"
 import { FileSystem } from "effect/FileSystem"
 import { Path } from "effect/Path"
 import { ChildProcess } from "effect/process"
-import { loadavg, tmpdir } from "node:os"
+import { loadavg } from "node:os"
 import * as BunServices from "@outer/utils/bun-services"
 import { writeConvergenceJourneys } from "#outer-product-scenario/task-convergence/workload"
 
@@ -424,7 +424,6 @@ function unitBindings(record: typeof JsonRecordSchema.Type) {
 
 function parseArguments(argv: ReadonlyArray<string>) {
   return Effect.gen(function* () {
-    const path = yield* Path
     const values = new Map<string, string>()
     const flags = new Set<string>()
     const args = argv[0] === "--" ? argv.slice(1) : argv
@@ -475,7 +474,7 @@ function parseArguments(argv: ReadonlyArray<string>) {
       faultSeeds,
       harnesses: list("--harness"),
       units: list("--unit"),
-      root: values.get("--root") ?? path.join(tmpdir(), "he2e"),
+      root: values.get("--root"),
       evidence: values.get("--evidence"),
       releaseRoot: values.get("--release-root"),
       homeFrom: values.get("--home-from"),
@@ -779,6 +778,7 @@ function capturedCommand(input: {
   readonly command: string
   readonly args: ReadonlyArray<string>
   readonly environment: Readonly<Record<string, string>>
+  readonly requireSuccess?: boolean
 }) {
   return Effect.scoped(
     Effect.gen(function* () {
@@ -790,10 +790,15 @@ function capturedCommand(input: {
         stdout: "pipe",
         stderr: "inherit",
       })
-      const [output] = yield* Effect.all(
+      const [output, exitCode] = yield* Effect.all(
         [Stream.mkString(Stream.decodeText(child.stdout)), child.exitCode],
         { concurrency: "unbounded" },
       )
+      if (input.requireSuccess && exitCode !== 0) {
+        return yield* refuse(
+          `${input.command} ${input.args.join(" ")} exited with code ${exitCode}.`,
+        )
+      }
       return output
     }),
   ).pipe(
@@ -995,25 +1000,42 @@ function leftoverProcesses(repoRoot: string, environmentRoot: string) {
       command: "ps",
       args: ["-axww", "-o", "pid=,command="],
       environment: {},
+      requireSuccess: true,
     })
     const workingDirectories = yield* capturedCommand({
       cwd: repoRoot,
       command: "lsof",
       args: ["-d", "cwd", "-F", "pn"],
       environment: {},
-    })
+      requireSuccess: true,
+    }).pipe(Effect.orElseSucceed(() => ""))
     const inside = new Set<number>()
     let owner = Number.NaN
     for (const line of workingDirectories.split("\n")) {
       if (line.startsWith("p")) owner = Number(line.slice(1))
-      else if (line.startsWith(`n${environmentRoot}`)) inside.add(owner)
+      else if (
+        Number.isInteger(owner) &&
+        owner > 0 &&
+        (line === `n${environmentRoot}` ||
+          line.startsWith(`n${environmentRoot}/`))
+      ) {
+        inside.add(owner)
+      }
     }
+    const escapedRoot = environmentRoot.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")
+    const rootBoundary = new RegExp(
+      `(?:^|[\\s"'=:])${escapedRoot}(?:$|[\\s"'/:])`,
+      "u",
+    )
     const found = commands.split("\n").flatMap((line) => {
-      const pid = Number(line.trim().split(/\s+/u)[0])
+      const trimmed = line.trim()
+      if (!trimmed) return []
+      const pid = Number(trimmed.split(/\s+/u)[0])
       return Number.isInteger(pid) &&
+        pid > 0 &&
         pid !== process.pid &&
-        (line.includes(environmentRoot) || inside.has(pid))
-        ? [{ pid, command: line.trim().slice(0, 200) }]
+        (rootBoundary.test(trimmed) || inside.has(pid))
+        ? [{ pid, command: trimmed.slice(0, 200) }]
         : []
     })
     for (const leftover of found)
@@ -1048,7 +1070,7 @@ function removeEnvironmentRoot(input: {
         "-R",
         "u+w",
         input.environmentRoot,
-      ])
+      ]).pipe(Effect.ignore)
       yield* fs.remove(input.environmentRoot, { recursive: true, force: true })
     }
   }).pipe(
@@ -1436,17 +1458,19 @@ function runHarnessSuite(input: {
           yield* driver(
             ["env", "stop", "--input", JSON.stringify({ report: reportFile })],
             handle,
-          )
-        leftovers.push(
-          ...(yield* leftoverProcesses(input.repoRoot, environmentRoot)),
-        )
+          ).pipe(Effect.ignore)
+        const foundLeftovers = yield* leftoverProcesses(
+          input.repoRoot,
+          environmentRoot,
+        ).pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []))
+        leftovers.push(...foundLeftovers)
         if (!input.keepRoots)
           yield* removeEnvironmentRoot({
             repoRoot: input.repoRoot,
             runRoot: input.runRoot,
             environmentRoot,
-          })
-      }).pipe(Effect.ignore)
+          }).pipe(Effect.ignore)
+      })
       const environment = yield* Effect.gen(function* () {
         if (handle === undefined) {
           yield* written(
@@ -2080,12 +2104,40 @@ const main = Effect.gen(function* () {
     options.build,
     options.releaseRoot,
   )
-  const base = path.resolve(options.root)
-  yield* fs.makeDirectory(base, { recursive: true, mode: 0o700 })
+  const base =
+    options.root !== undefined
+      ? path.resolve(options.root)
+      : yield* fs.makeTempDirectory({ prefix: "he2e-" })
+  if (options.root !== undefined) {
+    yield* fs.makeDirectory(base, { recursive: true, mode: 0o700 })
+  }
   const runRoot = path.join(yield* fs.realPath(base), runId)
   yield* fs.makeDirectory(runRoot, { mode: 0o700 })
   yield* fs.makeDirectory(evidence, { recursive: true })
   const createdRoots: Array<string> = []
+  const cleanupRunRoot = Effect.gen(function* () {
+    if (options.keepRoots) return
+    for (const environmentRoot of createdRoots)
+      yield* removeEnvironmentRoot({ repoRoot, runRoot, environmentRoot }).pipe(
+        Effect.ignore,
+      )
+    const remaining = yield* fs
+      .readDirectory(runRoot)
+      .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []))
+    if (remaining.length === 0)
+      yield* fs.remove(runRoot, { recursive: true }).pipe(Effect.ignore)
+    else
+      yield* Console.log(
+        `Left in ${runRoot}, not created by this run: ${remaining.join(", ")}`,
+      )
+    if (options.root === undefined) {
+      const baseRemaining = yield* fs
+        .readDirectory(base)
+        .pipe(Effect.orElseSucceed(() => ["keep"]))
+      if (baseRemaining.length === 0)
+        yield* fs.remove(base, { recursive: true }).pipe(Effect.ignore)
+    }
+  })
   const nextRoot = () => {
     const root = path.join(
       runRoot,
@@ -2100,65 +2152,69 @@ const main = Effect.gen(function* () {
   const selectedUnits = new Set<string>()
   const loads = new Map<string, string>()
   const repeated: Array<RepeatedUnit> = []
-  for (const group of groups) {
-    const outcome = yield* runHarnessSuite({
-      repoRoot,
-      releaseRoot,
-      runRoot,
-      evidence,
-      harness: group.harness,
-      label: group.label,
-      parts: yield* Effect.forEach(group.entries, (entry) =>
-        Effect.gen(function* () {
-          const part = {
-            suite: entry.name,
-            suiteUnits: entry.suite.units,
-            unitFiles: options.unitFiles ?? [],
-            trials: entry.suite.trials,
-          }
-          if (entry.name !== "task-convergence") return part
-          const seeds =
-            options.faultSeeds?.map(Number) ??
-            entry.suite.units.map((name) => Number(name.replace("seed-", "")))
-          const unitFiles = yield* writeConvergenceJourneys(evidence, seeds)
-          return { ...part, suiteUnits: [], unitFiles }
-        }),
-      ),
-      spans: group.spans,
-      backups: group.backups,
-      sites: group.sites,
-      networks: group.networks,
-      vms: group.vms,
-      homeFrom,
-      configure: group.entries[0]?.suite.configure,
-      selected: options.units,
-      keepRoots: options.keepRoots,
-      maxLoad: options.maxLoad,
-      nextRoot,
-      ran: new Map<string, RanUnit>(),
-    })
-    verdicts.push(...outcome.verdicts)
-    repeated.push(...outcome.repeated)
-    leftoverCommands.push(...outcome.leftovers)
-    for (const unit of outcome.selectedUnits) selectedUnits.add(unit)
-    for (const entry of group.entries) {
-      loads.set(
-        `${entry.harness} ${entry.name}`,
-        outcome.loads.map((load) => `${load.start} to ${load.end}`).join(", "),
-      )
-      if (entry.suite.measure !== undefined)
-        measures.push(
-          yield* seriesTiming({
-            harness: entry.harness,
-            suite: entry.name,
-            recordings: outcome.recordings,
-            series: entry.suite.measure.series,
-            expected: entry.suite.measure.samples,
-            p95LimitMs: entry.suite.measure.p95LimitMs,
+  yield* Effect.gen(function* () {
+    for (const group of groups) {
+      const outcome = yield* runHarnessSuite({
+        repoRoot,
+        releaseRoot,
+        runRoot,
+        evidence,
+        harness: group.harness,
+        label: group.label,
+        parts: yield* Effect.forEach(group.entries, (entry) =>
+          Effect.gen(function* () {
+            const part = {
+              suite: entry.name,
+              suiteUnits: entry.suite.units,
+              unitFiles: options.unitFiles ?? [],
+              trials: entry.suite.trials,
+            }
+            if (entry.name !== "task-convergence") return part
+            const seeds =
+              options.faultSeeds?.map(Number) ??
+              entry.suite.units.map((name) => Number(name.replace("seed-", "")))
+            const unitFiles = yield* writeConvergenceJourneys(evidence, seeds)
+            return { ...part, suiteUnits: [], unitFiles }
           }),
+        ),
+        spans: group.spans,
+        backups: group.backups,
+        sites: group.sites,
+        networks: group.networks,
+        vms: group.vms,
+        homeFrom,
+        configure: group.entries[0]?.suite.configure,
+        selected: options.units,
+        keepRoots: options.keepRoots,
+        maxLoad: options.maxLoad,
+        nextRoot,
+        ran: new Map<string, RanUnit>(),
+      })
+      verdicts.push(...outcome.verdicts)
+      repeated.push(...outcome.repeated)
+      leftoverCommands.push(...outcome.leftovers)
+      for (const unit of outcome.selectedUnits) selectedUnits.add(unit)
+      for (const entry of group.entries) {
+        loads.set(
+          `${entry.harness} ${entry.name}`,
+          outcome.loads
+            .map((load) => `${load.start} to ${load.end}`)
+            .join(", "),
         )
+        if (entry.suite.measure !== undefined)
+          measures.push(
+            yield* seriesTiming({
+              harness: entry.harness,
+              suite: entry.name,
+              recordings: outcome.recordings,
+              series: entry.suite.measure.series,
+              expected: entry.suite.measure.samples,
+              p95LimitMs: entry.suite.measure.p95LimitMs,
+            }),
+          )
+      }
     }
-  }
+  }).pipe(Effect.ensuring(cleanupRunRoot))
   for (const repeat of repeated) {
     const first = verdicts.findLast(
       (verdict) =>
@@ -2175,16 +2231,6 @@ const main = Effect.gen(function* () {
       detail: `run once in this invocation, in ${repeat.first.suite}${first === undefined || first.detail === "" ? "" : `: ${first.detail}`}`,
       notes: [],
     })
-  }
-  if (!options.keepRoots) {
-    for (const environmentRoot of createdRoots)
-      yield* removeEnvironmentRoot({ repoRoot, runRoot, environmentRoot })
-    const remaining = yield* fs.readDirectory(runRoot)
-    if (remaining.length === 0) yield* fs.remove(runRoot, { recursive: true })
-    else
-      yield* Console.log(
-        `Left in ${runRoot}, not created by this run: ${remaining.join(", ")}`,
-      )
   }
   const elapsedMs = (yield* Clock.currentTimeMillis) - startedAt
   yield* fs.writeFileString(

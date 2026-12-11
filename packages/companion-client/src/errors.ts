@@ -132,19 +132,77 @@ function pointerCode(record: CompanionErrorRecord | null) {
     : undefined
 }
 
+const AUTH_REVOCATION_CODES = new Set([
+  "revoked",
+  "expired",
+  "authentication_revoked",
+  "device_key_revoked",
+  "fleet_authority_revoked",
+  "credential_revoked",
+])
+
+const PRE_DELIVERY_ENDPOINT_CODES = new Set([
+  "no_available_entry",
+  "pinned_entry_unavailable",
+  "required_entry_unavailable",
+])
+
+function unwrapError(error: CompanionErrorCause): CompanionErrorCause {
+  let current: CompanionErrorCause = error
+  for (let depth = 0; depth < 4; depth += 1) {
+    const record = errorRecord(current)
+    const name = errorName(current, record)
+    if (
+      (name === "UnknownError" || name === "FiberFailure") &&
+      record !== null &&
+      "cause" in record &&
+      record.cause !== undefined &&
+      record.cause !== current
+    ) {
+      current = record.cause
+      continue
+    }
+    break
+  }
+  return current
+}
+
 function classifyCode(
-  error: CompanionErrorCause,
+  rawError: CompanionErrorCause,
   context: CompanionErrorClassificationContext,
 ): CompanionClientErrorCode {
+  const error = unwrapError(rawError)
   if (error instanceof OuterContractUpdateRequired)
     return "schema_or_version_incompatible"
   const record = errorRecord(error)
   const status = statusCode(record)
   const name = errorName(error, record)
   const message = errorMessage(error, record)
+  const structuredCode =
+    record !== null && typeof record.code === "string"
+      ? record.code.toLowerCase()
+      : undefined
   const gatewayPointerCode = pointerCode(record)
 
-  if (name === "AbortError") return "timeout_unknown_acceptance"
+  if (name === "AbortError" || name === "OuterAppSocketCallTimedOut")
+    return "timeout_unknown_acceptance"
+  if (name === "OuterTaskCommandBuildError")
+    return "conflict_or_stale_precondition"
+  if (name === "SchemaError") return "invalid_input"
+  if (
+    name === "FleetEndpointResolutionError" ||
+    (structuredCode !== undefined &&
+      PRE_DELIVERY_ENDPOINT_CODES.has(structuredCode))
+  ) {
+    return "offline_unreachable"
+  }
+  if (
+    name === "OuterFleetTransportError" &&
+    structuredCode !== undefined &&
+    AUTH_REVOCATION_CODES.has(structuredCode)
+  ) {
+    return "revoked"
+  }
   if (gatewayPointerCode === "gateway_remote_pointer_token_missing") {
     return "not_paired"
   }
@@ -154,16 +212,23 @@ function classifyCode(
   if (gatewayPointerCode === "gateway_pointer_stale") {
     return "server_unavailable"
   }
-  if (
-    gatewayPointerCode === "gateway_remote_pointer_fetch_unavailable" ||
-    gatewayPointerCode === "gateway_remote_pointer_http_failed"
-  ) {
-    return status !== undefined && status >= 500
-      ? "server_unavailable"
-      : "offline_unreachable"
+  if (gatewayPointerCode === "gateway_remote_pointer_fetch_unavailable") {
+    return "offline_unreachable"
   }
 
-  if (message.includes("revoked")) return "revoked"
+  if (
+    structuredCode !== undefined &&
+    AUTH_REVOCATION_CODES.has(structuredCode) &&
+    (status === undefined || status === 401 || status === 403)
+  ) {
+    return "revoked"
+  }
+  if (
+    message.includes("revoked") &&
+    (status === undefined || status === 401 || status === 403)
+  ) {
+    return "revoked"
+  }
   if (status === 401) return "not_paired"
   if (status === 404) return "not_found_or_not_disclosed"
   if (status === 408) return "timeout_unknown_acceptance"
@@ -178,6 +243,9 @@ function classifyCode(
     return "space_not_approved"
   }
   if (status === 403 || message.includes("scope")) return "scope_denied"
+  if (gatewayPointerCode === "gateway_remote_pointer_http_failed") {
+    return "offline_unreachable"
+  }
   if (message.includes("not paired") || message.includes("credential")) {
     return "not_paired"
   }

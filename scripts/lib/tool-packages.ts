@@ -151,7 +151,9 @@ export type CompiledBinary = {
 
 export const PackedTarballSchema = Schema.Struct({
   package: Schema.String,
-  file: Schema.String,
+  file: Schema.String.check(
+    Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9._-]*\.tgz$/u),
+  ),
   bytes: Schema.Number,
   sha256: Schema.String,
   files: Schema.Array(

@@ -553,9 +553,13 @@ function normalizeUnknownActivity(
   value: CompanionPlainValue,
 ): CompanionActivityItem {
   const record = rawRecord(value)
+  const rawId = stringField(record, "id", "itemId", "frameId", "eventId")
   const id =
-    stringField(record, "id", "itemId", "frameId", "eventId") ??
-    `generic:${stableFingerprint(value)}`
+    rawId === undefined
+      ? `generic:${stableFingerprint(value)}`
+      : rawId.startsWith("generic:")
+        ? rawId
+        : `generic:${rawId}`
   const activity: CompanionActivityItem = {
     id,
     kind: "generic",
@@ -579,7 +583,7 @@ function normalizeInteractionActivities(
   result: CompanionInteractionListResult | undefined,
   relation: {
     readonly rootId: string
-    readonly spaceSlug: string
+    readonly spaceSlug?: string
   },
 ): ReadonlyArray<CompanionActivityItem> {
   if (!result) return []
@@ -587,23 +591,27 @@ function normalizeInteractionActivities(
     .filter(
       (interaction) =>
         interaction.rootId === relation.rootId &&
-        interaction.spaceSlug === relation.spaceSlug,
+        (relation.spaceSlug === undefined ||
+          interaction.spaceSlug === relation.spaceSlug),
     )
-    .map((interaction) => ({
-      id: `interaction:${interaction.id}`,
-      kind: "interaction" as const,
-      title:
-        interaction.presentation.title ??
-        (interaction.kind === "permission"
-          ? "Permission needed"
-          : "Input needed"),
-      summary: interaction.presentation.message,
-      recordedAt: interaction.createdAt,
-    }))
+    .map((interaction) => {
+      const fallbackTitle =
+        interaction.kind === "permission" ? "Permission needed" : "Input needed"
+      const title = interaction.presentation.title?.trim() || fallbackTitle
+      const summary = interaction.presentation.message.trim() || fallbackTitle
+      return {
+        id: `interaction:${interaction.id}`,
+        kind: "interaction" as const,
+        title,
+        summary,
+        recordedAt: interaction.createdAt,
+      }
+    })
 }
 
 export function normalizeTaskActivity(input: {
   readonly taskTree: OuterTaskCommandResult
+  readonly spaceSlug?: string
   readonly evidencePages?: ReadonlyArray<OuterEvidencePage>
   readonly interactions?: CompanionInteractionListResult
   readonly additionalItems?: ReadonlyArray<unknown>
@@ -666,21 +674,24 @@ export function normalizeTaskActivity(input: {
   if (input.interactions) {
     const taskTree = rawRecord(input.taskTree.taskTree)
     const spaceSlug =
+      input.spaceSlug ??
       stringField(rawRecord(taskTree?.identity), "spaceSlug") ??
       stringField(rawRecord(taskTree?.origin), "space")
-    if (spaceSlug) {
-      items.push(
-        ...normalizeInteractionActivities(input.interactions, {
-          rootId: input.taskTree.rootId,
-          spaceSlug,
-        }),
-      )
-    }
+    items.push(
+      ...normalizeInteractionActivities(input.interactions, {
+        rootId: input.taskTree.rootId,
+        ...(spaceSlug === undefined ? {} : { spaceSlug }),
+      }),
+    )
   }
-  items.push(...(input.additionalItems ?? []).map(normalizeUnknownActivity))
 
   const deduped = new Map<string, CompanionActivityItem>()
   for (const item of items) deduped.set(item.id, item)
+  for (const extra of (input.additionalItems ?? []).map(
+    normalizeUnknownActivity,
+  )) {
+    if (!deduped.has(extra.id)) deduped.set(extra.id, extra)
+  }
   return decodeActivityItems(
     [...deduped.values()].sort(
       (left, right) =>

@@ -187,12 +187,21 @@ function parseManagedAppMetadata(
   )
 }
 
-function mergeStringList(
-  base: ReadonlyArray<string>,
-  override: ReadonlyArray<string> | undefined,
+function attenuateStringList(
+  allowed: ReadonlyArray<string>,
+  requested: ReadonlyArray<string> | undefined,
 ) {
+  const normalizedAllowed = [
+    ...new Set(allowed.map((item) => item.trim()).filter(Boolean)),
+  ].sort()
+  if (requested === undefined) return normalizedAllowed
+  const allowedSet = new Set(normalizedAllowed)
   return [
-    ...new Set((override ?? base).map((item) => item.trim()).filter(Boolean)),
+    ...new Set(
+      requested
+        .map((item) => item.trim())
+        .filter((item) => item.length > 0 && allowedSet.has(item)),
+    ),
   ].sort()
 }
 
@@ -412,9 +421,14 @@ function pumpManagedAppLines(input: {
       .pipe(
         Stream.runForEach((chunk) =>
           Effect.gen(function* () {
-            const next = `${yield* Ref.get(buffer)}${decoder.decode(chunk, {
+            const MAX_MANAGED_APP_LINE_BUFFER = 64 * 1024
+            const combined = `${yield* Ref.get(buffer)}${decoder.decode(chunk, {
               stream: true,
             })}`
+            const next =
+              combined.length > MAX_MANAGED_APP_LINE_BUFFER
+                ? `${combined.slice(0, MAX_MANAGED_APP_LINE_BUFFER)}\n`
+                : combined
             const lines = next.split(/\r?\n/)
             yield* Ref.set(buffer, lines.pop() ?? "")
             for (const line of lines) {
@@ -626,6 +640,17 @@ export function startPluginManagedApp(input: {
       operation: "createManagedConnection",
       message: "Managed app connection creation starting.",
     })
+    const enabledSpaceSlugs = [
+      ...new Set(
+        (input.spaces ?? [])
+          .map((space) => space.spaceSlug.trim())
+          .filter(Boolean),
+      ),
+    ].sort()
+    const allowedSpaceSlugs =
+      input.metadata.spaceSlugs.length > 0
+        ? attenuateStringList(enabledSpaceSlugs, input.metadata.spaceSlugs)
+        : enabledSpaceSlugs
     const connection = yield* apps.createManagedConnection({
       personId: input.personId,
       tenantId: null,
@@ -633,11 +658,8 @@ export function startPluginManagedApp(input: {
       name: input.metadata.name,
       appVersion: input.metadata.version,
       deviceName: input.metadata.deviceName,
-      scopes: mergeStringList(input.metadata.scopes, resolved.scopes),
-      spaceSlugs: mergeStringList(
-        input.metadata.spaceSlugs,
-        resolved.spaceSlugs,
-      ),
+      scopes: attenuateStringList(input.metadata.scopes, resolved.scopes),
+      spaceSlugs: attenuateStringList(allowedSpaceSlugs, resolved.spaceSlugs),
     })
     yield* runtimeLogger.info({
       phase: "service.call.ok",

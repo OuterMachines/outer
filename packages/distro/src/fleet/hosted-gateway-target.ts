@@ -79,15 +79,17 @@ const ReleaseManifestBindingSchema = Schema.Struct({
       integritySha256: Sha256Schema,
     }),
   ),
-  terminalCompanion: Schema.Struct({
-    releaseRelativeRoot: NonEmptyStringSchema,
-    assets: Schema.Array(
-      Schema.Struct({
-        relativePath: NonEmptyStringSchema,
-        sha256: Sha256Schema,
-      }),
-    ),
-  }),
+  terminalCompanion: Schema.optional(
+    Schema.Struct({
+      releaseRelativeRoot: NonEmptyStringSchema,
+      assets: Schema.Array(
+        Schema.Struct({
+          relativePath: NonEmptyStringSchema,
+          sha256: Sha256Schema,
+        }),
+      ),
+    }),
+  ),
   databaseBaseline: Schema.Struct({
     relativePath: NonEmptyStringSchema,
     sha256: Sha256Schema,
@@ -439,10 +441,12 @@ export function fetchHostedGatewayTarget(input: {
               binding.execServer.sha256,
             ] as const,
           ]),
-      ...binding.terminalCompanion.assets.map((asset): [string, string] => [
-        `${binding.terminalCompanion.releaseRelativeRoot}/${asset.relativePath}`,
-        asset.sha256,
-      ]),
+      ...(binding.terminalCompanion === undefined
+        ? []
+        : binding.terminalCompanion.assets.map((asset): [string, string] => [
+            `${binding.terminalCompanion!.releaseRelativeRoot}/${asset.relativePath}`,
+            asset.sha256,
+          ])),
       ...(binding.nativeHelpers ?? []).flatMap((helper) =>
         helper.inventory.flatMap(({ relativePath, sha256 }) =>
           sha256 === null

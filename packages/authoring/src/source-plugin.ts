@@ -343,8 +343,18 @@ function scanImports(input: { readonly root: string; readonly entry: string }) {
           `${input.entry}, the entry file package.json names, is not in the plugin's folder.`,
         ),
       )
+    const canonicalEntryFile = yield* fileSystem
+      .realPath(entryFile)
+      .pipe(Effect.orDie)
+    if (!inside(canonicalEntryFile))
+      return yield* Effect.fail(
+        refuse(
+          entryFile,
+          `${input.entry}, the entry file package.json names, resolves outside the plugin's folder.`,
+        ),
+      )
     const seen = new Set<string>()
-    const pending = [yield* fileSystem.realPath(entryFile).pipe(Effect.orDie)]
+    const pending = [canonicalEntryFile]
     while (pending.length > 0) {
       const file = pending.pop()!
       if (seen.has(file)) continue

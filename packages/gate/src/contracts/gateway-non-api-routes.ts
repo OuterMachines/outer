@@ -335,6 +335,14 @@ export const GATEWAY_NON_API_ROUTES = [
       "A computer of an owner holds one socket to that owner's lead, as a socket upgrade, over which it says hello, calls append, write, read and watch, and follows the owner's feed into its own copy.",
   },
   {
+    id: "lead.direct",
+    method: "GET",
+    path: "/gateway/v1/lead/direct",
+    surface: "peer",
+    purpose:
+      "An invited endpoint accepts a direct channel from a member using a single-use ticket and signed channel hello.",
+  },
+  {
     id: "lead.channel",
     method: "GET",
     path: "/gateway/v1/lead/channel",

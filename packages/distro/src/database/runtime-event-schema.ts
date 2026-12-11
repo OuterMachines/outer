@@ -30,6 +30,10 @@ export const outerRuntimeEvents = sqliteTable(
       table.occurredAt,
       table.sequence,
     ),
+    index("outer_runtime_events_person_sequence_idx").on(
+      table.personId,
+      table.sequence,
+    ),
   ],
 )
 

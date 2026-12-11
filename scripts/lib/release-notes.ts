@@ -153,6 +153,9 @@ export const stablePromotion = (repoRoot: string, place: ReleasePlace) =>
       return yield* Effect.fail(
         new Error("There is no public beta to promote; publish a beta first."),
       )
+    const newestStable = releases
+      .filter((release) => release.beta === undefined)
+      .at(-1)
     if (
       releases.some(
         (release) => release.beta === undefined && release.base === beta.base,
@@ -161,6 +164,12 @@ export const stablePromotion = (repoRoot: string, place: ReleasePlace) =>
       return yield* Effect.fail(
         new Error(
           `${releaseTag(beta.base)} is already released; ${beta.tag} has nothing left to promote.`,
+        ),
+      )
+    if (newestStable !== undefined && compareReleases(beta, newestStable) < 0)
+      return yield* Effect.fail(
+        new Error(
+          `${beta.tag} is older than published stable release ${newestStable.tag}; publish a newer beta before promoting.`,
         ),
       )
     const sourceCommit = published.find(

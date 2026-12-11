@@ -1,4 +1,13 @@
-import { Clock, Data, Deferred, Effect, Fiber, Queue, Semaphore } from "effect"
+import {
+  Cause,
+  Clock,
+  Data,
+  Deferred,
+  Effect,
+  Fiber,
+  Queue,
+  Semaphore,
+} from "effect"
 
 export type PlaceCapacityPriority = "work" | "prewarm"
 export type PlaceCapacityState = "allocating" | "active" | "idle" | "reclaiming"
@@ -269,12 +278,14 @@ export function makePlaceCapacity(input?: {
         if (actions === undefined) return
         for (const entry of actions) {
           yield* entry.reclaim!.pipe(
-            Effect.andThen(release(entry)),
+            Effect.ensuring(release(entry)),
             Effect.catchCause((cause) =>
-              Effect.logError(
-                "Idle place reclamation did not release capacity.",
-                cause,
-              ),
+              Cause.hasInterruptsOnly(cause)
+                ? Effect.interrupt
+                : Effect.logError(
+                    "Idle place reclamation did not release capacity.",
+                    cause,
+                  ),
             ),
           )
         }
@@ -453,16 +464,18 @@ export function makePlaceCapacity(input?: {
             }),
           )
           if (chosen === undefined) return false
-          yield* chosen.reclaim.pipe(
-            Effect.andThen(release(chosen.entry)),
+          return yield* chosen.reclaim.pipe(
+            Effect.as(true),
+            Effect.ensuring(release(chosen.entry)),
             Effect.catchCause((cause) =>
-              Effect.logError(
-                "Idle place reclamation did not release capacity.",
-                cause,
-              ),
+              Cause.hasInterruptsOnly(cause)
+                ? Effect.interrupt
+                : Effect.logError(
+                    "Idle place reclamation did not release capacity.",
+                    cause,
+                  ).pipe(Effect.as(false)),
             ),
           )
-          return true
         }),
       letKeepsGo: permit.withPermits(1)(
         Effect.gen(function* () {

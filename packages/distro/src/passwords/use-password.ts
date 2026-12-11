@@ -219,7 +219,7 @@ function runInPlace(input: {
   })
 }
 
-export type UseSwapInjection =
+type UseSwapInjection =
   | { readonly kind: "header"; readonly placeholder: string }
   | {
       readonly kind: "aws_sigv4"

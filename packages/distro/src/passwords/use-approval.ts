@@ -9,7 +9,7 @@ import { RequestTaskService } from "#outer/task/core/request-task"
 import { TaskInteractionService } from "#outer/task/ingress/interaction-delivery"
 import { TaskQueryService } from "#outer/task/queries/service"
 
-export const PASSWORD_USE_APPROVAL_PREFIX = "passwords-use:" as const
+const PASSWORD_USE_APPROVAL_PREFIX = "passwords-use:" as const
 
 const SelectionSchema = Schema.Struct({ optionId: Schema.String })
 

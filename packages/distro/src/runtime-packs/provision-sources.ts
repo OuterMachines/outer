@@ -113,16 +113,15 @@ function ignoredMachineLocalProvision(input: {
   )
 }
 
-function readMachineLocalRuntimePackProvision(root: string, name: string) {
+function decodeMachineLocalRuntimePackProvisionText(
+  root: string,
+  name: string,
+  raw: string,
+) {
   return Effect.gen(function* () {
-    const fileSystem = yield* FileSystem
-    const path = yield* Path
-    const provision = yield* fileSystem
-      .readFileString(path.join(root, name))
-      .pipe(
-        Effect.flatMap(decodeMachineLocalProvisionJson),
-        Effect.flatMap(validateRuntimePackProvision),
-      )
+    const provision = yield* decodeMachineLocalProvisionJson(raw).pipe(
+      Effect.flatMap(validateRuntimePackProvision),
+    )
     if (
       provision.managedTargets.length === 0 ||
       !provision.managedTargets.every(
@@ -143,6 +142,24 @@ function readMachineLocalRuntimePackProvision(root: string, name: string) {
       artifactFingerprint: runtimePackProvisionFingerprint(provision),
       provision,
     })
+  }).pipe(
+    Effect.catch((cause) =>
+      ignoredMachineLocalProvision({
+        root,
+        name,
+        reason: "it cannot be read or is not a valid runtime-pack provision.",
+        cause,
+      }).pipe(Effect.as(Option.none<MachineLocalProvisionSource>())),
+    ),
+  )
+}
+
+function readMachineLocalRuntimePackProvision(root: string, name: string) {
+  return Effect.gen(function* () {
+    const fileSystem = yield* FileSystem
+    const path = yield* Path
+    const raw = yield* fileSystem.readFileString(path.join(root, name))
+    return yield* decodeMachineLocalRuntimePackProvisionText(root, name, raw)
   }).pipe(
     Effect.catch((cause) =>
       ignoredMachineLocalProvision({
@@ -373,12 +390,69 @@ const preferredReleaseServerProvisions = (
   return [...chosen.values()]
 }
 
+const releaseServerSourcesCache = new WeakMap<
+  object,
+  {
+    readonly file: string
+    readonly raw: string | null
+    readonly sources: ReadonlyArray<RuntimePackProvisionSource>
+  }
+>()
+
+type CachedMachineLocalEntry = {
+  readonly name: string
+  readonly raw: string | null
+}
+
+const machineLocalSourcesCache = new WeakMap<
+  object,
+  {
+    readonly root: string
+    readonly missing: boolean
+    readonly entries: ReadonlyArray<CachedMachineLocalEntry>
+    readonly sources: ReadonlyArray<MachineLocalProvisionSource>
+  }
+>()
+
+const productSourcesCache = new WeakMap<
+  object,
+  {
+    readonly artifacts: object | null
+    readonly sources: ReadonlyArray<RuntimePackProvisionSource>
+  }
+>()
+
+function sameMachineLocalEntries(
+  left: ReadonlyArray<CachedMachineLocalEntry>,
+  right: ReadonlyArray<CachedMachineLocalEntry>,
+): boolean {
+  if (left.length !== right.length) return false
+  for (let i = 0; i < left.length; i += 1) {
+    if (left[i]!.name !== right[i]!.name || left[i]!.raw !== right[i]!.raw)
+      return false
+  }
+  return true
+}
+
 function releaseServerRuntimePackProvisionSources() {
   return Effect.gen(function* () {
     const fileSystem = yield* FileSystem
     const file = yield* releaseServerRuntimePackProvisionsFile
-    const documents = yield* fileSystem.readFileString(file).pipe(
-      Effect.flatMap(decodeReleaseServerProvisions),
+    const raw = yield* fileSystem.readFileString(file).pipe(Effect.option)
+    const rawText = Option.isSome(raw) ? raw.value : null
+    const cached = releaseServerSourcesCache.get(fileSystem)
+    if (cached !== undefined && cached.file === file && cached.raw === rawText)
+      return cached.sources
+    if (rawText === null) {
+      const empty: ReadonlyArray<RuntimePackProvisionSource> = []
+      releaseServerSourcesCache.set(fileSystem, {
+        file,
+        raw: null,
+        sources: empty,
+      })
+      return empty
+    }
+    const documents = yield* decodeReleaseServerProvisions(rawText).pipe(
       Effect.orElseSucceed(() => []),
     )
     const provisions = preferredReleaseServerProvisions(
@@ -386,13 +460,21 @@ function releaseServerRuntimePackProvisionSources() {
         validateRuntimePackProvision(document).pipe(Effect.option),
       )).flatMap(Option.toArray),
     )
-    return provisions.map((provision) => ({
-      sourceKind: "release-server" as const,
-      sourceId: `release-server:${provision.packId}`,
-      providerId: provision.provider.providerId,
-      artifactFingerprint: runtimePackProvisionFingerprint(provision),
-      provision,
-    }))
+    const sources: ReadonlyArray<RuntimePackProvisionSource> = provisions.map(
+      (provision) => ({
+        sourceKind: "release-server" as const,
+        sourceId: `release-server:${provision.packId}`,
+        providerId: provision.provider.providerId,
+        artifactFingerprint: runtimePackProvisionFingerprint(provision),
+        provision,
+      }),
+    )
+    releaseServerSourcesCache.set(fileSystem, {
+      file,
+      raw: rawText,
+      sources,
+    })
+    return sources
   })
 }
 
@@ -407,8 +489,23 @@ export function hostRuntimePackProvisionSources() {
 function machineLocalRuntimePackProvisionSources() {
   return Effect.gen(function* () {
     const fileSystem = yield* FileSystem
+    const path = yield* Path
     const root = yield* machineLocalRuntimePackProvisionsRoot
     if (root === null) return []
+    const rootStat = yield* fileSystem.stat(root).pipe(Effect.option)
+    const cached = machineLocalSourcesCache.get(fileSystem)
+    if (Option.isNone(rootStat)) {
+      if (cached !== undefined && cached.root === root && cached.missing)
+        return cached.sources
+      const empty: ReadonlyArray<MachineLocalProvisionSource> = []
+      machineLocalSourcesCache.set(fileSystem, {
+        root,
+        missing: true,
+        entries: [],
+        sources: empty,
+      })
+      return empty
+    }
     const names = yield* fileSystem.readDirectory(root).pipe(
       Effect.map((entries) =>
         entries
@@ -429,8 +526,38 @@ function machineLocalRuntimePackProvisionSources() {
             ),
       ),
     )
-    const loaded = (yield* Effect.forEach(names, (name) =>
-      readMachineLocalRuntimePackProvision(root, name),
+    const entries: ReadonlyArray<CachedMachineLocalEntry> =
+      yield* Effect.forEach(names, (name) =>
+        fileSystem.readFileString(path.join(root, name)).pipe(
+          Effect.option,
+          Effect.map(
+            (text): CachedMachineLocalEntry => ({
+              name,
+              raw: Option.isSome(text) ? text.value : null,
+            }),
+          ),
+        ),
+      )
+    if (
+      cached !== undefined &&
+      cached.root === root &&
+      !cached.missing &&
+      sameMachineLocalEntries(cached.entries, entries)
+    )
+      return cached.sources
+    const loaded = (yield* Effect.forEach(entries, (entry) =>
+      entry.raw === null
+        ? ignoredMachineLocalProvision({
+            root,
+            name: entry.name,
+            reason:
+              "it cannot be read or is not a valid runtime-pack provision.",
+          }).pipe(Effect.as(Option.none<MachineLocalProvisionSource>()))
+        : decodeMachineLocalRuntimePackProvisionText(
+            root,
+            entry.name,
+            entry.raw,
+          ),
     )).flatMap((source) => (Option.isSome(source) ? [source.value] : []))
     const contested = new Set(
       loaded
@@ -452,7 +579,16 @@ function machineLocalRuntimePackProvisionSources() {
         }),
       { discard: true },
     )
-    return loaded.filter((source) => !contested.has(source.provision.packId))
+    const sources = loaded.filter(
+      (source) => !contested.has(source.provision.packId),
+    )
+    machineLocalSourcesCache.set(fileSystem, {
+      root,
+      missing: false,
+      entries,
+      sources,
+    })
+    return sources
   }).pipe(
     Effect.mapError(
       (cause) =>
@@ -547,6 +683,13 @@ export function runtimePackProvisionSourcesFromProduct(
   product: Pick<ProductDistribution, "identity" | "runtimePackSupply">,
 ) {
   return Effect.gen(function* () {
+    const artifacts = yield* Effect.serviceOption(
+      RuntimeExecutableTargetArtifacts,
+    )
+    const artifactsKey = Option.isSome(artifacts) ? artifacts.value : null
+    const cached = productSourcesCache.get(product)
+    if (cached !== undefined && cached.artifacts === artifactsKey)
+      return cached.sources
     const supply = yield* decodeRuntimePackProductSupply(
       product.runtimePackSupply,
     ).pipe(
@@ -559,11 +702,13 @@ export function runtimePackProvisionSourcesFromProduct(
       ),
     )
     const sources: Array<RuntimePackProvisionSource> = []
-    const artifacts = yield* Effect.serviceOption(
-      RuntimeExecutableTargetArtifacts,
-    )
-    if (Option.isNone(artifacts) || supply.runtimeExecutablePacks.length === 0)
+    if (
+      Option.isNone(artifacts) ||
+      supply.runtimeExecutablePacks.length === 0
+    ) {
+      productSourcesCache.set(product, { artifacts: artifactsKey, sources })
       return sources
+    }
     const identity = currentRuntimeExecutableIdentity()
     const artifact = yield* artifacts.value
       .describe({
@@ -575,7 +720,10 @@ export function runtimePackProvisionSourcesFromProduct(
             : identity.compatibilityTier,
       })
       .pipe(Effect.option)
-    if (Option.isNone(artifact)) return sources
+    if (Option.isNone(artifact)) {
+      productSourcesCache.set(product, { artifacts: artifactsKey, sources })
+      return sources
+    }
     const released = artifact.value
     const productVersion = releaseCoreVersion(released.identity.releaseVersion)
     if (!releaseCarriesBundledClient(released.identity.releaseVersion))
@@ -633,6 +781,7 @@ export function runtimePackProvisionSourcesFromProduct(
         provision,
       })
     }
+    productSourcesCache.set(product, { artifacts: artifactsKey, sources })
     return sources
   })
 }

@@ -1,3 +1,8 @@
+import {
+  managedDestinationDenial,
+  managedModelEndpoint,
+  managedProviderDenial,
+} from "@outer/gate/contracts/managed-policy"
 import type { AccountAgents } from "@outer/gate/contracts/account-settings"
 import {
   OUTER_MODEL_TRANSPORT_ACCOUNT_PLACEHOLDER,
@@ -7,11 +12,15 @@ import { SqliteGatewayDatabase } from "@outer/gate-adapters/sqlite"
 import * as Crypto from "@outer/utils/crypto"
 import { and, eq } from "drizzle-orm"
 import { Buffer } from "node:buffer"
-import { Effect, Option, type Types } from "effect"
+import { lookup as dnsLookup } from "node:dns/promises"
+import { isIP } from "node:net"
+import { Effect, Option, Schema, type Types } from "effect"
 import { ProviderCredentialFreshness } from "#outer/credentials/provider-credential-freshness"
 import { outerJoinedRemoteSpaces } from "#outer/database/shared-space-schema"
 import type { GatewayProviderAuthCredential } from "#outer/gateway/http/types"
+import { ManagedPolicy } from "#outer/managed-policy/managed-policy"
 import { AuthorizedModelEgressConnectionPool } from "#outer/model-egress/connection-pool"
+import { OuterModelGraphRepository } from "#outer/model-graph/repository"
 import type {
   RoomCapabilitiesProvider,
   RoomClientCapabilitiesFrame,
@@ -46,26 +55,119 @@ const ALLOWED_METHODS = new Set([
   "HEAD",
 ])
 
-function isBlockedHost(hostname: string): boolean {
-  const normalized = hostname.replace(/^\[|\]$/gu, "").toLowerCase()
+function isBlockedIpv4(address: string): boolean {
+  const parts = address.split(".").map((part) => Number(part))
   if (
+    parts.length !== 4 ||
+    parts.some((part) => !Number.isInteger(part) || part < 0 || part > 255)
+  ) {
+    return true
+  }
+  const a = parts[0]
+  const b = parts[1]
+  const c = parts[2]
+  const d = parts[3]
+  if (
+    a === undefined ||
+    b === undefined ||
+    c === undefined ||
+    d === undefined
+  ) {
+    return true
+  }
+  if (a === 0 || a === 10 || a === 127) return true
+  if (a === 100 && b >= 64 && b <= 127) return true
+  if (a === 169 && b === 254) return true
+  if (a === 168 && b === 63 && c === 129 && d === 16) return true
+  if (a === 172 && b >= 16 && b <= 31) return true
+  if (a === 192 && b === 168) return true
+  if (a === 192 && b === 0 && (c === 0 || c === 2)) return true
+  if (a === 198 && (b === 18 || b === 19)) return true
+  if (a === 198 && b === 51 && c === 100) return true
+  if (a === 203 && b === 0 && c === 113) return true
+  if (a >= 224) return true
+  return false
+}
+
+function embeddedIpv4FromIpv6(normalized: string): string | undefined {
+  const dotted =
+    /^(?:::ffff:|::|64:ff9b::|64:ff9b:1:[^:]*::)(\d+\.\d+\.\d+\.\d+)$/u.exec(
+      normalized,
+    )
+  if (dotted?.[1]) return dotted[1]
+  const hexPair =
+    /^(?:::ffff:|::|64:ff9b::|2002:)([0-9a-f]{1,4}):([0-9a-f]{1,4})(?::|$)/u.exec(
+      normalized,
+    )
+  if (hexPair?.[1] && hexPair[2]) {
+    const high = Number.parseInt(hexPair[1], 16)
+    const low = Number.parseInt(hexPair[2], 16)
+    return `${(high >> 8) & 255}.${high & 255}.${(low >> 8) & 255}.${low & 255}`
+  }
+  return undefined
+}
+
+function isBlockedHost(hostname: string): boolean {
+  const normalized = hostname
+    .replace(/^\[|\]$/gu, "")
+    .replace(/\.+$/gu, "")
+    .toLowerCase()
+  if (
+    normalized.length === 0 ||
     normalized === "localhost" ||
+    normalized.endsWith(".localhost") ||
+    normalized === "::" ||
     normalized === "::1" ||
+    normalized === "0:0:0:0:0:0:0:0" ||
     normalized === "0:0:0:0:0:0:0:1" ||
-    normalized === "0.0.0.0" ||
-    normalized.startsWith("127.") ||
-    normalized.startsWith("10.") ||
-    normalized.startsWith("192.168.") ||
-    normalized.startsWith("169.254.") ||
-    /^172\.(?:1[6-9]|2\d|3[01])\./u.test(normalized) ||
-    /^(?:fc|fd|fe8|fe9|fea|feb)/u.test(normalized) ||
     normalized.endsWith(".local") ||
     normalized.endsWith(".internal")
   ) {
     return true
   }
+  const family = isIP(normalized)
+  if (family === 4) return isBlockedIpv4(normalized)
+  if (family === 6) {
+    const embedded = embeddedIpv4FromIpv6(normalized)
+    if (embedded !== undefined) return isBlockedIpv4(embedded)
+    const firstHextet = normalized.split(":")[0] ?? ""
+    if (
+      /^(?:fc|fd|fe8|fe9|fea|feb|ff)/u.test(firstHextet) ||
+      normalized.startsWith("2001:0:") ||
+      normalized.startsWith("2001:db8:") ||
+      normalized.startsWith("100::")
+    ) {
+      return true
+    }
+  }
   return false
 }
+
+async function assertPublicDnsResolution(hostname: string): Promise<void> {
+  const normalized = hostname.replace(/^\[|\]$/gu, "")
+  if (isBlockedHost(normalized)) {
+    throw new Error(
+      "Refused model egress URL: only public HTTPS model endpoints are allowed.",
+    )
+  }
+  if (isIP(normalized) !== 0) return
+  const resolved = await dnsLookup(normalized, { all: true, verbatim: true })
+  if (resolved.length === 0) {
+    throw new Error("Refused model egress URL: hostname did not resolve.")
+  }
+  for (const entry of resolved) {
+    if (isBlockedHost(entry.address)) {
+      throw new Error(
+        "Refused model egress URL: hostname resolves to a non-public address.",
+      )
+    }
+  }
+}
+
+const RouteMetadataFieldsSchema = Schema.Struct({
+  credentialProviderId: Schema.optional(Schema.String),
+  baseUrl: Schema.optional(Schema.String),
+})
 
 function credentialSecret(credential: GatewayProviderAuthCredential): string {
   return credential.type === "api_key" ? credential.key : credential.access
@@ -157,7 +259,33 @@ export function buildLocalRoomCapabilities(personId: string) {
 function buildAuthorizedGuestRequest(input: {
   readonly frame: RoomServerEgressOpenFrame
   readonly credential: GatewayProviderAuthCredential
+  readonly allowedOrigins: ReadonlySet<string>
 }) {
+  let rawUrl: URL
+  try {
+    rawUrl = new URL(input.frame.url)
+  } catch {
+    throw new Error("Invalid model egress URL.")
+  }
+  if (
+    rawUrl.protocol !== "https:" ||
+    rawUrl.username.length > 0 ||
+    rawUrl.password.length > 0 ||
+    isBlockedHost(rawUrl.hostname)
+  ) {
+    throw new Error(
+      "Refused model egress URL: only public HTTPS model endpoints are allowed.",
+    )
+  }
+  if (
+    rawUrl.origin.includes(OUTER_MODEL_TRANSPORT_CREDENTIAL_PLACEHOLDER) ||
+    rawUrl.origin.includes(OUTER_MODEL_TRANSPORT_ACCOUNT_PLACEHOLDER) ||
+    !input.allowedOrigins.has(rawUrl.origin)
+  ) {
+    throw new Error(
+      `Refused model egress URL: origin "${rawUrl.origin}" is not an authorized endpoint for provider "${input.frame.providerId}".`,
+    )
+  }
   let targetUrl: URL
   try {
     targetUrl = new URL(
@@ -166,7 +294,13 @@ function buildAuthorizedGuestRequest(input: {
   } catch {
     throw new Error("Invalid model egress URL.")
   }
-  if (targetUrl.protocol !== "https:" || isBlockedHost(targetUrl.hostname)) {
+  if (
+    targetUrl.protocol !== "https:" ||
+    targetUrl.username.length > 0 ||
+    targetUrl.password.length > 0 ||
+    targetUrl.origin !== rawUrl.origin ||
+    isBlockedHost(targetUrl.hostname)
+  ) {
     throw new Error(
       "Refused model egress URL: only public HTTPS model endpoints are allowed.",
     )
@@ -223,6 +357,8 @@ export function executeGuestRoomEgressCall(input: {
     const connectionPool = yield* Effect.serviceOption(
       AuthorizedModelEgressConnectionPool,
     )
+    const modelGraph = yield* Effect.serviceOption(OuterModelGraphRepository)
+    const managedPolicyService = yield* Effect.serviceOption(ManagedPolicy)
     const crypto = yield* Effect.serviceOption(Crypto.Crypto)
 
     if (Option.isNone(users) || Option.isNone(connectionPool)) {
@@ -231,6 +367,16 @@ export function executeGuestRoomEgressCall(input: {
         callId: input.frame.callId,
         message: "This Outer computer cannot proxy model calls right now.",
         status: 503,
+      })
+      return
+    }
+
+    if (input.frame.spaceId !== input.spaceId) {
+      input.sendFrame({
+        type: "room.egress.error",
+        callId: input.frame.callId,
+        message: "Refused model egress request for a different shared Space.",
+        status: 403,
       })
       return
     }
@@ -260,6 +406,102 @@ export function executeGuestRoomEgressCall(input: {
         status: 403,
       })
       return
+    }
+
+    const activePolicy = Option.isSome(managedPolicyService)
+      ? (yield* managedPolicyService.value.forGateway).policy
+      : null
+    if (activePolicy !== null) {
+      const providerDenied = managedProviderDenial(
+        activePolicy,
+        input.frame.providerId,
+      )
+      if (providerDenied !== undefined) {
+        input.sendFrame({
+          type: "room.egress.error",
+          callId: input.frame.callId,
+          message: providerDenied,
+          status: 403,
+        })
+        return
+      }
+    }
+
+    const allowedOrigins = new Set<string>()
+    const managedEndpoint =
+      activePolicy === null
+        ? undefined
+        : managedModelEndpoint(activePolicy, input.frame.providerId)
+    if (managedEndpoint !== undefined) {
+      try {
+        allowedOrigins.add(new URL(managedEndpoint).origin)
+      } catch {
+        // Ignore invalid managed endpoint URL; fail closed below.
+      }
+    } else if (Option.isSome(modelGraph)) {
+      const graph = yield* modelGraph.value
+        .getActiveGraph()
+        .pipe(Effect.orElseSucceed(() => null))
+      if (graph !== null) {
+        for (const route of graph.routes) {
+          const decodedMeta = Schema.decodeUnknownOption(
+            RouteMetadataFieldsSchema,
+          )(route.metadata)
+          const routeMeta = Option.isSome(decodedMeta)
+            ? decodedMeta.value
+            : undefined
+          const credentialProviderId = routeMeta?.credentialProviderId?.trim()
+          if (
+            credentialProviderId !== input.frame.providerId &&
+            route.modelRouteRef.accessProviderId !== input.frame.providerId
+          ) {
+            continue
+          }
+          const baseUrl = routeMeta?.baseUrl?.trim()
+          if (baseUrl === undefined || baseUrl.length === 0) continue
+          try {
+            const parsed = new URL(baseUrl)
+            if (parsed.protocol === "https:") {
+              allowedOrigins.add(parsed.origin)
+            }
+          } catch {
+            // Skip malformed baseUrl.
+          }
+        }
+      }
+    }
+    if (allowedOrigins.size === 0) {
+      input.sendFrame({
+        type: "room.egress.error",
+        callId: input.frame.callId,
+        message: `No authorized HTTPS model endpoint is configured for provider "${input.frame.providerId}".`,
+        status: 403,
+      })
+      return
+    }
+
+    if (activePolicy !== null) {
+      let candidateHost: string | null = null
+      try {
+        candidateHost = new URL(input.frame.url).hostname
+      } catch {
+        candidateHost = null
+      }
+      if (candidateHost !== null) {
+        const destinationDenied = managedDestinationDenial(
+          activePolicy,
+          candidateHost,
+        )
+        if (destinationDenied !== undefined) {
+          input.sendFrame({
+            type: "room.egress.error",
+            callId: input.frame.callId,
+            message: destinationDenied,
+            status: 403,
+          })
+          return
+        }
+      }
     }
 
     const loadCredential = (rejectedAccess?: string) =>
@@ -312,7 +554,9 @@ export function executeGuestRoomEgressCall(input: {
           const built = buildAuthorizedGuestRequest({
             frame: input.frame,
             credential: activeCredential,
+            allowedOrigins,
           })
+          await assertPublicDnsResolution(built.targetUrl.hostname)
           const init: RequestInit = {
             method: built.method,
             headers: built.headers,

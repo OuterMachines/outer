@@ -105,36 +105,17 @@ const protocolCapabilities = {
     "status",
   ],
 }
-const exportedCapabilityCache = new Map()
+const exportedCapabilityCache = new WeakMap()
 
-function stableExportStringify(value) {
-  const normalize = (input) => {
-    if (Array.isArray(input)) return input.map((entry) => normalize(entry))
-    if (input && typeof input === "object") {
-      const output = {}
-      for (const key of Object.keys(input).sort()) {
-        const nextValue = input[key]
-        if (typeof nextValue === "undefined" || typeof nextValue === "function")
-          continue
-        output[key] = normalize(nextValue)
-      }
-      return output
-    }
-    return input ?? null
+async function collectExportedCapabilities(plugin) {
+  if (plugin && typeof plugin === "object") {
+    const cached = exportedCapabilityCache.get(plugin)
+    if (cached) return cached
+    const promise = Promise.resolve(pluginCapabilities(plugin))
+    exportedCapabilityCache.set(plugin, promise)
+    return promise
   }
-  return JSON.stringify(normalize(value))
-}
-
-async function collectExportedCapabilities(plugin, config) {
-  const cacheKey = stableExportStringify({
-    pluginId: plugin?.id ?? null,
-    config: config ?? null,
-  })
-  if (exportedCapabilityCache.has(cacheKey))
-    return exportedCapabilityCache.get(cacheKey)
-  const promise = Promise.resolve(pluginCapabilities(plugin))
-  exportedCapabilityCache.set(cacheKey, promise)
-  return promise
+  return await Promise.resolve(pluginCapabilities(plugin))
 }
 
 function exportedToolDefinitions(capabilities) {
@@ -162,8 +143,8 @@ function exportedToolDefinitions(capabilities) {
   })
 }
 
-export async function getOuterPluginTool(plugin, toolId, config) {
-  const capabilities = await collectExportedCapabilities(plugin, config ?? null)
+export async function getOuterPluginTool(plugin, toolId) {
+  const capabilities = await collectExportedCapabilities(plugin)
   const matching = exportedToolDefinitions(capabilities).filter(
     (entry) =>
       entry?.name === toolId ||
@@ -230,36 +211,43 @@ export function createOuterPluginRuntime(plugin, callbacks = {}) {
             "Host capability calls are not available through this plugin runtime.",
           )
         }
-  const capabilityCache = new Map()
+  let cachedCapabilitiesPromise = null
   let currentConfig = null
 
   function stableStringify(value) {
+    const seen = new WeakSet()
     const normalize = (input) => {
-      if (Array.isArray(input)) return input.map((entry) => normalize(entry))
       if (input && typeof input === "object") {
-        const output = {}
-        for (const key of Object.keys(input).sort()) {
-          const nextValue = input[key]
-          if (
-            typeof nextValue === "undefined" ||
-            typeof nextValue === "function"
-          )
-            continue
-          output[key] = normalize(nextValue)
+        if (seen.has(input)) return "[Circular]"
+        seen.add(input)
+        try {
+          if (Array.isArray(input)) {
+            return input.map((entry) => normalize(entry))
+          }
+          const output = {}
+          for (const key of Object.keys(input).sort()) {
+            const nextValue = input[key]
+            if (
+              typeof nextValue === "undefined" ||
+              typeof nextValue === "function"
+            )
+              continue
+            output[key] = normalize(nextValue)
+          }
+          return output
+        } finally {
+          seen.delete(input)
         }
-        return output
       }
       return input ?? null
     }
     return JSON.stringify(normalize(value))
   }
 
-  async function collectCapabilities(config) {
-    const cacheKey = stableStringify(config ?? null)
-    if (capabilityCache.has(cacheKey)) return capabilityCache.get(cacheKey)
-    const promise = Promise.resolve(pluginCapabilities(plugin))
-    capabilityCache.set(cacheKey, promise)
-    return promise
+  async function collectCapabilities() {
+    if (cachedCapabilitiesPromise !== null) return cachedCapabilitiesPromise
+    cachedCapabilitiesPromise = Promise.resolve(pluginCapabilities(plugin))
+    return cachedCapabilitiesPromise
   }
 
   function findTool(capabilities, toolId) {
@@ -665,6 +653,54 @@ export function createOuterPluginRuntime(plugin, callbacks = {}) {
     )
   }
 
+  const BLOCKED_OBJECT_OPERATIONS = new Set([
+    "__proto__",
+    "constructor",
+    "prototype",
+    "toString",
+    "valueOf",
+    "hasOwnProperty",
+    "isPrototypeOf",
+    "propertyIsEnumerable",
+    "toLocaleString",
+  ])
+  const BLOCKED_DEFINITION_OPERATIONS = new Set([
+    "createRuntimeLayer",
+    "createRuntime",
+    "start",
+    "stop",
+    "activate",
+    "deactivate",
+    "registerHooks",
+    "promptSections",
+    "setup",
+    "computerSetup",
+  ])
+
+  function resolveServiceOperation(service, operation, isRawDefinition) {
+    if (
+      !service ||
+      typeof service !== "object" ||
+      typeof operation !== "string" ||
+      operation.length === 0 ||
+      BLOCKED_OBJECT_OPERATIONS.has(operation)
+    ) {
+      return undefined
+    }
+    if (isRawDefinition) {
+      if (
+        BLOCKED_DEFINITION_OPERATIONS.has(operation) ||
+        !Object.hasOwn(service, operation)
+      ) {
+        return undefined
+      }
+    } else if (!Object.hasOwn(service, operation)) {
+      if (operation in Object.prototype) return undefined
+    }
+    const method = service[operation]
+    return typeof method === "function" ? method : undefined
+  }
+
   async function runRuntimeServiceLayerMethod(
     serviceTag,
     layer,
@@ -675,7 +711,15 @@ export function createOuterPluginRuntime(plugin, callbacks = {}) {
     return await Effect.runPromise(
       Effect.gen(function* () {
         const service = yield* serviceTag
-        const method = service?.[operation]
+        const method =
+          service &&
+          typeof service === "object" &&
+          typeof operation === "string" &&
+          operation.length > 0 &&
+          !BLOCKED_OBJECT_OPERATIONS.has(operation) &&
+          Object.hasOwn(service, operation)
+            ? service[operation]
+            : undefined
         if (typeof method !== "function") {
           return yield* Effect.fail(
             new Error("Plugin service does not expose operation: " + operation),
@@ -933,6 +977,8 @@ export function createOuterPluginRuntime(plugin, callbacks = {}) {
   }
 
   const activeProviderRuntimes = new Map()
+  const startingProviderRuntimes = new Map()
+  const providerRuntimeGenerations = new Map()
   const placeRuntimes = new Map()
 
   async function placeService(target, definition, runtime) {
@@ -1011,9 +1057,17 @@ export function createOuterPluginRuntime(plugin, callbacks = {}) {
   }
 
   async function stopProviderRuntime(key) {
+    providerRuntimeGenerations.set(
+      key,
+      (providerRuntimeGenerations.get(key) ?? 0) + 1,
+    )
     const placeClosed = await closePlaceRuntimes(key)
+    const pending = startingProviderRuntimes.get(key)
+    if (pending) {
+      await pending.catch(() => null)
+    }
     const runtime = activeProviderRuntimes.get(key)
-    if (!runtime) return placeClosed
+    if (!runtime) return placeClosed || Boolean(pending)
     activeProviderRuntimes.delete(key)
     if (typeof runtime.stop === "function") {
       await runtime.stop()
@@ -1023,7 +1077,12 @@ export function createOuterPluginRuntime(plugin, callbacks = {}) {
 
   async function stopAllProviderRuntimes() {
     await closePlaceRuntimes()
-    const keys = Array.from(activeProviderRuntimes.keys())
+    const keys = Array.from(
+      new Set([
+        ...activeProviderRuntimes.keys(),
+        ...startingProviderRuntimes.keys(),
+      ]),
+    )
     for (const key of keys) {
       await stopProviderRuntime(key)
     }
@@ -1036,14 +1095,33 @@ export function createOuterPluginRuntime(plugin, callbacks = {}) {
     const key = providerRuntimeKey(target)
     const existing = activeProviderRuntimes.get(key)
     if (existing) return existing
-    const started = await definition.start({
-      ...runtime,
-      config: runtime.config ?? runtime.serviceSettings ?? null,
-    })
-    const serviceRuntime =
-      started && typeof started === "object" ? started : { stop: undefined }
-    activeProviderRuntimes.set(key, serviceRuntime)
-    return serviceRuntime
+    const inFlight = startingProviderRuntimes.get(key)
+    if (inFlight) return await inFlight
+    const generation = providerRuntimeGenerations.get(key) ?? 0
+    const startPromise = (async () => {
+      const started = await definition.start({
+        ...runtime,
+        config: runtime.config ?? runtime.serviceSettings ?? null,
+      })
+      const serviceRuntime =
+        started && typeof started === "object" ? started : { stop: undefined }
+      if ((providerRuntimeGenerations.get(key) ?? 0) !== generation) {
+        if (typeof serviceRuntime.stop === "function") {
+          await serviceRuntime.stop()
+        }
+        throw new Error("Provider runtime was stopped while starting: " + key)
+      }
+      activeProviderRuntimes.set(key, serviceRuntime)
+      return serviceRuntime
+    })()
+    startingProviderRuntimes.set(key, startPromise)
+    try {
+      return await startPromise
+    } finally {
+      if (startingProviderRuntimes.get(key) === startPromise) {
+        startingProviderRuntimes.delete(key)
+      }
+    }
   }
 
   async function runtimeServiceFor(target, definition, runtime) {
@@ -1562,7 +1640,11 @@ export function createOuterPluginRuntime(plugin, callbacks = {}) {
       return layerBacked.value
     }
     const service = await runtimeServiceFor(params.target, definition, runtime)
-    const method = service?.[params.operation]
+    const method = resolveServiceOperation(
+      service,
+      params.operation,
+      service === definition,
+    )
     if (
       (params.target.kind === "managedApp" ||
         params.target.kind === "managedMcp") &&
@@ -1840,6 +1922,9 @@ export function createOuterPluginRuntime(plugin, callbacks = {}) {
       typeof params.streamId === "string" && params.streamId.trim()
         ? params.streamId.trim()
         : "stream_" + crypto.randomUUID()
+    if (activeStreams.has(streamId)) {
+      throw new Error("Artifact service stream is already open: " + streamId)
+    }
     let seq = 0
     const next = (payload) =>
       sendStreamFrame({ streamId, seq: seq++, event: "next", payload })
@@ -1901,20 +1986,36 @@ export function createOuterPluginRuntime(plugin, callbacks = {}) {
           params.target?.kind === "modelProvider" &&
           params.operation === "stream"
         ) {
-          const { Effect, Stream } = await import("effect")
+          const { Effect, Fiber, Stream } = await import("effect")
           const { RuntimeModelProviderService } =
             await import("@outer/services/model")
-          await runEffectWithRuntimePlatform(
-            Effect.gen(function* () {
-              const modelProvider = yield* RuntimeModelProviderService
-              yield* modelProvider
-                .stream(serviceInputFor(params))
-                .pipe(
-                  Stream.runForEach((event) => Effect.sync(() => next(event))),
-                )
-            }).pipe(Effect.provide(definition.createRuntimeLayer(runtime))),
-            Effect,
+          const state = activeStreams.get(streamId)
+          if (!state || state.closed) throw streamClosedError(streamId)
+          const streamEffect = Effect.gen(function* () {
+            const modelProvider = yield* RuntimeModelProviderService
+            yield* modelProvider
+              .stream(serviceInputFor(params))
+              .pipe(
+                Stream.runForEach((event) =>
+                  Effect.suspend(() =>
+                    state.closed
+                      ? Effect.interrupt
+                      : Effect.sync(() => next(event)),
+                  ),
+                ),
+              )
+          }).pipe(Effect.provide(definition.createRuntimeLayer(runtime)))
+          const platform = await runtimePlatformLayer()
+          const fiber = Effect.runFork(
+            platform
+              ? streamEffect.pipe(Effect.provide(platform))
+              : streamEffect,
           )
+          state.dispose = async () => {
+            await Effect.runPromise(Fiber.interrupt(fiber))
+          }
+          await Effect.runPromise(Fiber.join(fiber))
+          if (state.closed) return
           complete({})
           return
         }
@@ -1979,16 +2080,19 @@ export function createOuterPluginRuntime(plugin, callbacks = {}) {
             Deferred.make(),
             Effect,
           )
-          const disposeResource = async () => {
-            await runEffectWithRuntimePlatform(
+          let disposePromise = null
+          const disposeResource = () => {
+            if (disposePromise !== null) return disposePromise
+            disposePromise = runEffectWithRuntimePlatform(
               resource
                 .shutdown(new Error("Execution-cell host stream closed."))
                 .pipe(Effect.ensuring(Deferred.succeed(released, undefined))),
               Effect,
             )
+            return disposePromise
           }
           const state = activeStreams.get(streamId)
-          if (!state) {
+          if (!state || state.closed) {
             await disposeResource()
             throw streamClosedError(streamId)
           }
@@ -2113,11 +2217,19 @@ export function createOuterPluginRuntime(plugin, callbacks = {}) {
             if (frame.streamId === "lifecycle") break
             outputStreamsEnding = true
           }
-          await runEffectWithRuntimePlatform(Deferred.await(released), Effect)
+          if (state.closed) {
+            await disposeResource()
+          } else {
+            await runEffectWithRuntimePlatform(Deferred.await(released), Effect)
+          }
           complete({ value: { receipt: resource.receipt } })
           return
         }
-        const method = service?.[params.operation]
+        const method = resolveServiceOperation(
+          service,
+          params.operation,
+          service === definition,
+        )
         if (typeof method !== "function") {
           throw new Error(
             "Plugin service stream operation is unavailable: " +
@@ -2292,6 +2404,15 @@ export function createOuterPluginRuntime(plugin, callbacks = {}) {
       }
       case "deactivate": {
         const params = request.params ?? {}
+        for (const streamId of Array.from(activeStreams.keys())) {
+          await closeRegisteredServiceStream({ streamId }).catch(
+            () => undefined,
+          )
+        }
+        for (const [rpcId, waiter] of Array.from(streamRpcWaiters.entries())) {
+          streamRpcWaiters.delete(rpcId)
+          waiter.reject(new Error("Plugin runtime deactivated."))
+        }
         await stopAllProviderRuntimes()
         if (plugin && typeof plugin.deactivate === "function") {
           return await plugin.deactivate(params.context ?? {})

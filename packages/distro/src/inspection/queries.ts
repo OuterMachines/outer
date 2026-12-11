@@ -106,6 +106,7 @@ export function inspectTask(input: {
   readonly personId: string
   readonly taskId: string
   readonly attemptId?: string
+  readonly principal?: "owner" | "workload"
 }) {
   return Effect.gen(function* () {
     const task = yield* readInspectionTask(input)
@@ -320,16 +321,21 @@ export function inspectTask(input: {
         ),
         Effect.orElseSucceed(() => []),
       )
+    const discloseHostPaths = input.principal !== "workload"
     const snapshot: TaskInspection = {
       schemaVersion: TASK_INSPECTION_VERSION,
       observedAt: yield* inspectionTime,
-      recordingExclusions: [
-        ...Object.values(yield* resolveOuterRuntimeRoots),
-        database.path,
-        `${database.path}-wal`,
-        `${database.path}-shm`,
-        `${database.path}-journal`,
-      ],
+      ...(discloseHostPaths
+        ? {
+            recordingExclusions: [
+              ...Object.values(yield* resolveOuterRuntimeRoots),
+              database.path,
+              `${database.path}-wal`,
+              `${database.path}-shm`,
+              `${database.path}-journal`,
+            ],
+          }
+        : {}),
       task: {
         taskId: task.taskId,
         rootTaskId: task.rootRef.taskId,
@@ -363,9 +369,10 @@ export function inspectTask(input: {
       },
       modelCalls,
       place: {
-        folder: (yield* (yield* SpaceFolderRuntimeService).taskFolder(
-          input.taskId,
-        )).folder,
+        folder: discloseHostPaths
+          ? (yield* (yield* SpaceFolderRuntimeService).taskFolder(input.taskId))
+              .folder
+          : "",
         instances: place,
         truncated: instances.length > 1 || processTruncated,
         liveness: { status: "unavailable", reason: "not_observed" },

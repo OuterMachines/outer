@@ -14,6 +14,7 @@ const prepare = Effect.gen(function* () {
     const release = yield* prepareStagedDesktopBackend({
       repoRoot,
       releaseRootOverride: process.env.OUTER_GATEWAY_EXECUTABLE_RELEASE_ROOT,
+      rebuild: mode === "rebuild",
     })
     process.env.OUTER_GATEWAY_EXECUTABLE_RELEASE_ROOT = release.releaseRoot
     console.log(`[dev-workspace] Staged backend: ${release.releaseRoot}`)

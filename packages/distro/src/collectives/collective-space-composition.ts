@@ -222,7 +222,19 @@ export const collectiveSpaceCompositionLayer = Layer.effect(
                     .get()
             if (admitted === undefined) {
               const actor = personRef(task.value.identity.personId)
-              const authority = yield* members.current({ owner, actor })
+              const declaration = task.value.declaration
+              if (
+                declaration !== undefined &&
+                declaration.member !== undefined &&
+                declaration.member !== actor.contextIdentityId
+              )
+                return yield* fail(
+                  "A member's private root acts only as that member.",
+                )
+              const authority =
+                declaration !== undefined && declaration.member === undefined
+                  ? yield* members.administer({ owner, actor })
+                  : yield* members.current({ owner, actor })
               const configuration =
                 yield* readCollectiveSpaceConfigurationProof(
                   owner,

@@ -227,6 +227,12 @@ function converted(input: {
           message: `${input.described} could not be turned into 24 kHz WAV for ${input.service}: ${run.command} ended with ${String(exit)}${complaint.length > 0 ? `, saying ${complaint}` : ""}.`,
         })
       const fileSystem = yield* FileSystem.FileSystem
+      const MAX_CONVERTED_WAV_BYTES = 64 * 1024 * 1024
+      const info = yield* fileSystem.stat(to)
+      if (Number(info.size) > MAX_CONVERTED_WAV_BYTES)
+        return yield* new TranscriptionAudioUnconvertible({
+          message: `${input.described} expanded past the ${String(MAX_CONVERTED_WAV_BYTES)}-byte converted audio limit.`,
+        })
       const made = wavLayout(yield* fileSystem.readFile(to))
       if (
         made === null ||

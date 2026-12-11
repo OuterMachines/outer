@@ -16,6 +16,7 @@ import type {
   SQLiteExecuteMethod,
   SQLiteTransactionConfig,
 } from "drizzle-orm/sqlite-core/session"
+import * as Cause from "effect/Cause"
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
@@ -25,7 +26,7 @@ import * as Semaphore from "effect/Semaphore"
 import * as Stream from "effect/Stream"
 import type { SqlClient, TransactionConnection } from "effect/sql/SqlClient"
 import type { Connection } from "effect/sql/SqlConnection"
-import type { SqlError } from "effect/sql/SqlError"
+import { SqlError, UnknownError } from "effect/sql/SqlError"
 import {
   SQLiteEffectPreparedQuery,
   SQLiteEffectSession,
@@ -41,63 +42,100 @@ export type EffectSQLiteRunResult = readonly never[]
 
 type DrizzleQueryParameters = Query["params"]
 
-type TransactionToken = { readonly client: SqlClient }
+type TransactionToken = {
+  readonly client: SqlClient
+  readonly semaphore: Semaphore.Semaphore
+  closed: boolean
+}
 
 const openTransactions = new WeakSet<TransactionToken>()
 type TransactionMarker = TransactionConnection.Service
 
 const transactionOfMarker = new WeakMap<TransactionMarker, TransactionToken>()
 
+const VALID_BEGIN_BEHAVIORS = new Set(["deferred", "immediate", "exclusive"])
+
+function transactionEndedError(): SqlError {
+  return new SqlError({
+    reason: new UnknownError({
+      cause: new Error("SQLite transaction has already ended"),
+      message: "SQLite transaction has already ended",
+    }),
+  })
+}
+
+function isNoActiveTransactionError(error: SqlError): boolean {
+  const text = `${error.message} ${String(error.cause ?? "")}`.toLowerCase()
+  return (
+    text.includes("no transaction is active") ||
+    text.includes("no such savepoint") ||
+    text.includes("has already ended")
+  )
+}
+
 function beginningAtFirstStatement(
   connection: Connection,
   begin: Effect.Effect<void, SqlError>,
 ) {
   let begun = false
+  let closed = false
   const once = Semaphore.makeUnsafe(1)
-  const opened: Effect.Effect<void, SqlError> = Effect.suspend(() =>
-    begun
-      ? Effect.void
-      : once.withPermits(1)(
-          Effect.suspend(() =>
-            begun
-              ? Effect.void
-              : Effect.uninterruptible(
-                  Effect.tap(
-                    begin,
-                    Effect.sync(() => {
-                      begun = true
-                    }),
-                  ),
-                ),
+  const opened: Effect.Effect<void, SqlError> = Effect.suspend(() => {
+    if (closed) return Effect.fail(transactionEndedError())
+    if (begun) return Effect.void
+    return once.withPermits(1)(
+      Effect.suspend(() => {
+        if (closed) return Effect.fail(transactionEndedError())
+        if (begun) return Effect.void
+        return Effect.uninterruptible(
+          Effect.tap(
+            begin,
+            Effect.sync(() => {
+              begun = true
+            }),
           ),
-        ),
-  )
+        )
+      }),
+    )
+  })
+  const guardClosed = <A>(effect: Effect.Effect<A, SqlError>) =>
+    Effect.suspend(() =>
+      closed
+        ? Effect.fail(transactionEndedError())
+        : Effect.andThen(opened, effect),
+    )
   const opening: Connection = {
     execute: (sql, params, transformRows) =>
-      Effect.andThen(opened, connection.execute(sql, params, transformRows)),
+      guardClosed(connection.execute(sql, params, transformRows)),
     executeRaw: (sql, params) =>
-      Effect.andThen(opened, connection.executeRaw(sql, params)),
+      guardClosed(connection.executeRaw(sql, params)),
     executeStream: (sql, params, transformRows) =>
       Stream.unwrap(
-        Effect.as(opened, connection.executeStream(sql, params, transformRows)),
+        guardClosed(
+          Effect.succeed(connection.executeStream(sql, params, transformRows)),
+        ),
       ),
     executeValues: (sql, params) =>
-      Effect.andThen(opened, connection.executeValues(sql, params)),
+      guardClosed(connection.executeValues(sql, params)),
     executeValuesUnprepared: (sql, params) =>
-      Effect.andThen(opened, connection.executeValuesUnprepared(sql, params)),
+      guardClosed(connection.executeValuesUnprepared(sql, params)),
     executeUnprepared: (sql, params, transformRows) =>
-      Effect.andThen(
-        opened,
-        connection.executeUnprepared(sql, params, transformRows),
-      ),
+      guardClosed(connection.executeUnprepared(sql, params, transformRows)),
   }
-  return { connection: opening, begun: () => begun }
+  return {
+    connection: opening,
+    begun: () => begun,
+    close: () => {
+      closed = true
+    },
+  }
 }
 
 function openTransactionOf(client: SqlClient, marker: TransactionMarker) {
   const token = transactionOfMarker.get(marker)
   return token !== undefined &&
     token.client === client &&
+    !token.closed &&
     openTransactions.has(token)
     ? token
     : undefined
@@ -232,16 +270,50 @@ export class EffectSQLiteSession<
     effect: Effect.Effect<A, E, R>,
     config: SQLiteTransactionConfig | undefined,
   ) {
+    const behavior = config?.behavior ?? "deferred"
+    if (!VALID_BEGIN_BEHAVIORS.has(behavior)) {
+      return Effect.fail(
+        new SqlError({
+          reason: new UnknownError({
+            cause: new Error(
+              `Invalid SQLite transaction behavior: ${behavior}`,
+            ),
+            message: `Invalid SQLite transaction behavior: ${behavior}`,
+          }),
+        }),
+      )
+    }
     return Effect.uninterruptibleMask((restore) =>
       Effect.withFiber<A, E | SqlError, R>((fiber) => {
         const services = fiber.context
         const client = this.client
         const carried = Context.getOption(services, client.transactionService)
-        const joined =
-          carried._tag === "Some"
-            ? openTransactionOf(client, carried.value)
-            : undefined
-        const connectionOption = joined === undefined ? Option.none() : carried
+        let joined: TransactionToken | undefined
+        let connectionOption: Option.Option<TransactionMarker> = Option.none()
+        if (carried._tag === "Some") {
+          const existing = transactionOfMarker.get(carried.value)
+          if (existing !== undefined) {
+            if (
+              existing.client === client &&
+              !existing.closed &&
+              openTransactions.has(existing)
+            ) {
+              joined = existing
+              connectionOption = carried
+            }
+          } else {
+            // Nested inside an active SqlClient.withTransaction; reuse its connection instead of deadlocking.
+            const externalToken: TransactionToken = {
+              client,
+              semaphore: Semaphore.makeUnsafe(1),
+              closed: false,
+            }
+            transactionOfMarker.set(carried.value, externalToken)
+            openTransactions.add(externalToken)
+            joined = externalToken
+            connectionOption = carried
+          }
+        }
         const connection: Effect.Effect<
           readonly [
             Scope.Closeable | undefined,
@@ -253,12 +325,10 @@ export class EffectSQLiteSession<
             ? Effect.succeed([undefined, connectionOption.value[0]] as const)
             : Scope.make().pipe(
                 Effect.flatMap((scope) =>
-                  Scope.provide(this.client.reserve, scope).pipe(
-                    Effect.map((connection) => [scope, connection] as const),
-                    Effect.catch((error) =>
-                      Scope.close(scope, Exit.fail(error)).pipe(
-                        Effect.andThen(Effect.fail(error)),
-                      ),
+                  restore(Scope.provide(this.client.reserve, scope)).pipe(
+                    Effect.map((conn) => [scope, conn] as const),
+                    Effect.onError((cause) =>
+                      Scope.close(scope, Exit.failCause(cause)),
                     ),
                   ),
                 ),
@@ -267,33 +337,42 @@ export class EffectSQLiteSession<
           connectionOption._tag === "Some" ? connectionOption.value[1] + 1 : 0
 
         return connection.pipe(
-          Effect.flatMap(([scope, connection]) => {
+          Effect.flatMap(([scope, conn]) => {
             const root =
               id === 0
                 ? beginningAtFirstStatement(
-                    connection,
-                    this.executeTransactionStatement(
-                      connection,
-                      `begin ${config?.behavior ?? "deferred"}`,
-                    ),
+                    conn,
+                    this.executeTransactionStatement(conn, `begin ${behavior}`),
                   )
                 : undefined
             const begun = () => root === undefined || root.begun()
-            const transaction = (
+            const token: TransactionToken = joined ?? {
+              client,
+              semaphore: Semaphore.makeUnsafe(1),
+              closed: false,
+            }
+            const runTransactionBody = (
               root === undefined
-                ? this.executeTransactionStatement(
-                    connection,
-                    `savepoint effect_sql_${id}`,
+                ? Effect.suspend(() =>
+                    token.closed
+                      ? Effect.fail(transactionEndedError())
+                      : this.executeTransactionStatement(
+                          conn,
+                          `savepoint effect_sql_${id}`,
+                        ),
                   )
                 : Effect.void
             ).pipe(
               Effect.flatMap(() => {
-                const token = joined ?? { client }
-                const marker = [root?.connection ?? connection, id] as const
+                const marker = [root?.connection ?? conn, id] as const
                 transactionOfMarker.set(marker, token)
                 if (joined === undefined) openTransactions.add(token)
                 const ended = Effect.sync(() => {
-                  if (joined === undefined) openTransactions.delete(token)
+                  if (joined === undefined) {
+                    token.closed = true
+                    openTransactions.delete(token)
+                    root?.close()
+                  }
                 })
                 return Effect.provideService(
                   restore(effect),
@@ -302,45 +381,69 @@ export class EffectSQLiteSession<
                 ).pipe(
                   Effect.exit,
                   Effect.flatMap((exit) => {
-                    const finalize = !begun()
-                      ? Effect.void
-                      : Exit.isSuccess(exit)
-                        ? id === 0
-                          ? this.executeTransactionStatement(
-                              connection,
-                              "commit",
-                            ).pipe(
-                              // SQLite keeps the transaction open after deferred constraint commit failures.
-                              Effect.catch((error) =>
+                    const safeRollback = (
+                      stmt: Effect.Effect<void, SqlError>,
+                    ) =>
+                      stmt.pipe(
+                        Effect.catch((rollbackErr) =>
+                          isNoActiveTransactionError(rollbackErr)
+                            ? Effect.void
+                            : Effect.void,
+                        ),
+                      )
+                    const finalize =
+                      !begun() || token.closed
+                        ? Effect.void
+                        : Exit.isSuccess(exit)
+                          ? id === 0
+                            ? this.executeTransactionStatement(
+                                conn,
+                                "commit",
+                              ).pipe(
+                                // SQLite keeps the transaction open after deferred constraint commit failures.
+                                Effect.catch((error) =>
+                                  this.executeTransactionStatement(
+                                    conn,
+                                    "rollback",
+                                  ).pipe(
+                                    Effect.catch((rollbackErr) =>
+                                      isNoActiveTransactionError(rollbackErr)
+                                        ? Effect.void
+                                        : Effect.failCause(
+                                            Cause.combine(
+                                              Cause.fail(error),
+                                              Cause.die(rollbackErr),
+                                            ),
+                                          ),
+                                    ),
+                                    Effect.andThen(Effect.fail(error)),
+                                  ),
+                                ),
+                              )
+                            : this.executeTransactionStatement(
+                                conn,
+                                `release savepoint effect_sql_${id}`,
+                              )
+                          : id === 0
+                            ? safeRollback(
                                 this.executeTransactionStatement(
-                                  connection,
+                                  conn,
                                   "rollback",
-                                ).pipe(
-                                  Effect.catch(() => Effect.void),
-                                  Effect.andThen(Effect.fail(error)),
                                 ),
-                              ),
-                            )
-                          : this.executeTransactionStatement(
-                              connection,
-                              `release savepoint effect_sql_${id}`,
-                            )
-                        : id === 0
-                          ? this.executeTransactionStatement(
-                              connection,
-                              "rollback",
-                            )
-                          : this.executeTransactionStatement(
-                              connection,
-                              `rollback to savepoint effect_sql_${id}`,
-                            ).pipe(
-                              Effect.andThen(
+                              )
+                            : safeRollback(
                                 this.executeTransactionStatement(
-                                  connection,
-                                  `release savepoint effect_sql_${id}`,
+                                  conn,
+                                  `rollback to savepoint effect_sql_${id}`,
+                                ).pipe(
+                                  Effect.andThen(
+                                    this.executeTransactionStatement(
+                                      conn,
+                                      `release savepoint effect_sql_${id}`,
+                                    ),
+                                  ),
                                 ),
-                              ),
-                            )
+                              )
 
                     return finalize.pipe(
                       Effect.ensuring(ended),
@@ -350,6 +453,15 @@ export class EffectSQLiteSession<
                 )
               }),
             )
+
+            const transaction =
+              id > 0
+                ? restore(
+                    token.semaphore.withPermits(1)(
+                      Effect.uninterruptible(runTransactionBody),
+                    ),
+                  )
+                : runTransactionBody
 
             return scope === undefined
               ? transaction

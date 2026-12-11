@@ -171,7 +171,15 @@ export const computerServiceCallsLayer = Layer.effect(
               reached: "no",
               older: true,
             })
-          if (said.ended && (yield* statementCounts(input))) {
+          if (
+            said.ended &&
+            !channels.direct({
+              ...input,
+              offer: "services",
+              lane: input.lane ?? "calls",
+            }) &&
+            (yield* statementCounts(input))
+          ) {
             const message = `${input.computerId} is not connected to the lead`
             const failure = (yield* channels.away(input.computerId))
               ? new PlacesChannelFailure({ message, reached: "no", away: true })

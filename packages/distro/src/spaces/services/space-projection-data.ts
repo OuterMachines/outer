@@ -34,7 +34,7 @@ import type { PluginModelAccessProviderDefinition } from "@outer/authoring"
 import type { GatewayRuntimePlan, SpaceOperationContext } from "@outer/gate"
 import type { OwnerPrincipalRef } from "@outer/gate/contracts/owner-principal"
 import { SpaceFolderError } from "@outer/gate/contracts/space-folders"
-import { Data, Deferred, Duration, Effect, Exit, Option } from "effect"
+import { Cause, Data, Deferred, Duration, Effect, Exit, Option } from "effect"
 import { SqliteTransactionContext } from "#outer/database/sqlite-transaction"
 import {
   discoverProcessorModels,
@@ -384,8 +384,10 @@ export function buildProjectionData(
                     Option.isSome(root) ? root.value.taskId : null,
                   ] as const,
               ),
-              Effect.catchCause(() =>
-                Effect.succeed([spaceSlug, null] as const),
+              Effect.catchCause((cause) =>
+                Cause.hasInterruptsOnly(cause)
+                  ? Effect.interrupt
+                  : Effect.succeed([spaceSlug, null] as const),
               ),
             )
       },

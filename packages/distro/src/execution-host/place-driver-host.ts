@@ -12,7 +12,6 @@ import {
 } from "@outer/exec-server"
 import type { ExecEndpointAnswer } from "@outermachines/visor/agent/endpoint"
 import { makeExecWorkspaceTransfer } from "@outermachines/visor/agent/workspace-transfer"
-import { requireExecWorkspaceResponse } from "@outermachines/visor/agent/workspace"
 import { streamingHashLayer } from "@outermachines/visor/shared/streaming-hash"
 import { VisorError } from "@outermachines/visor/shared/errors"
 import {
@@ -1206,14 +1205,8 @@ const prewarmSpare = (input: {
         fence: input.target.fence,
         workspaceBase: input.target.workspaceBase,
         maxFrameBytes: input.target.maxFrameBytes,
-        exchange: (request) =>
-          endpoint
-            .exchange(request)
-            .pipe(
-              Effect.flatMap((response) =>
-                requireExecWorkspaceResponse(request, response),
-              ),
-            ),
+        exchange: (request) => endpoint.exchange(request),
+        exchangeBatch: (requests) => endpoint.exchangeBatch(requests),
       }).pipe(Effect.provide(streamingHashLayer))
       return yield* transfer
         .keep(placeContentsStore(input.spaceId), folders, {

@@ -1,5 +1,5 @@
 import type { AuthInfo, ProxyConfig, Session } from "electron"
-import { Deferred, Effect, Schema } from "effect"
+import { Cause, Deferred, Effect, Schema } from "effect"
 import type { LogMetadata } from "@main/services/log"
 import type { RemoteOuter } from "@main/services/server-core"
 
@@ -173,12 +173,14 @@ export const makeNetworkOptionRoutes = (dependencies: {
       }
     }).pipe(
       Effect.catchCause((cause) =>
-        Effect.sync(() =>
-          dependencies.logWarn(
-            "The app stopped reading this computer's network option proxies",
-            { cause: String(cause).slice(0, 400) },
-          ),
-        ),
+        Cause.hasInterruptsOnly(cause)
+          ? Effect.interrupt
+          : Effect.sync(() =>
+              dependencies.logWarn(
+                "The app stopped reading this computer's network option proxies",
+                { cause: String(cause).slice(0, 400) },
+              ),
+            ),
       ),
     )
 

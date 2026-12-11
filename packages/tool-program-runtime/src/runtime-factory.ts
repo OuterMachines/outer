@@ -3,7 +3,7 @@ import {
   type CodeModeRuntimeKernelInput,
   createCodeModeRuntimeKernel,
 } from "@outer/tool-program-runtime/code-mode-runtime"
-import { Effect, Context as EffectContext, Scope } from "effect"
+import { Cause, Effect, Context as EffectContext, Scope } from "effect"
 
 export type ToolProgramRuntimeKernel = Effect.Success<
   ReturnType<typeof createCodeModeRuntimeKernel>
@@ -28,8 +28,10 @@ export function makeToolProgramRuntimeFactoryService(): ToolProgramRuntimeFactor
   return {
     create: (input) =>
       createCodeModeRuntimeKernel(input).pipe(
-        Effect.catchCause(() =>
-          Effect.fail(normalizeToolProgramFailure({ source: "internal" })),
+        Effect.catchCause((cause) =>
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.interrupt
+            : Effect.fail(normalizeToolProgramFailure({ source: "internal" })),
         ),
       ),
   }

@@ -17,22 +17,38 @@ import { findDesktopUpdateChannel } from "@/shared/update-config"
 
 let updateStateBridgeRegistered = false
 
-export function registerPlatformIpc() {
+type FrameEvent = {
+  readonly sender: { readonly id: number; readonly mainFrame: unknown }
+  readonly senderFrame: { readonly url: string } | null
+}
+
+export function registerPlatformIpc(input?: {
+  readonly isAppFrame?: (event: FrameEvent) => boolean
+}) {
+  const requireAppFrame = (event: FrameEvent) => {
+    if (input?.isAppFrame && !input.isAppFrame(event)) {
+      throw new Error("Desktop platform operation is unavailable.")
+    }
+  }
+
   ipcMain.handle(PlatformIpc.getPlatform, () => {
     return os.platform()
   })
 
-  ipcMain.handle(desktopShellCurrentLocationChannel, () =>
-    captureCurrentLocation(),
-  )
+  ipcMain.handle(desktopShellCurrentLocationChannel, (event) => {
+    requireAppFrame(event)
+    return captureCurrentLocation()
+  })
 
-  ipcMain.handle(desktopShellOpenLocationSettingsChannel, () =>
-    openLocationSettings(),
-  )
+  ipcMain.handle(desktopShellOpenLocationSettingsChannel, (event) => {
+    requireAppFrame(event)
+    return openLocationSettings()
+  })
 
   ipcMain.handle(
     desktopShellVerifyTouchIdChannel,
-    async (_event, rawReason): Promise<DesktopTouchIdResult> => {
+    async (event, rawReason): Promise<DesktopTouchIdResult> => {
+      requireAppFrame(event)
       const reason =
         Schema.is(Schema.String)(rawReason) && rawReason.trim().length > 0
           ? rawReason.trim()
@@ -63,18 +79,21 @@ export function registerPlatformIpc() {
     return OuterUpdater.getVersion()
   })
 
-  ipcMain.handle(PlatformIpc.restart, () => {
+  ipcMain.handle(PlatformIpc.restart, (event) => {
+    requireAppFrame(event)
     app.relaunch()
     app.quit()
   })
 
-  ipcMain.handle(PlatformIpc.updateGetState, () => {
+  ipcMain.handle(PlatformIpc.updateGetState, (event) => {
+    requireAppFrame(event)
     return OuterUpdater.getState()
   })
 
-  ipcMain.handle(PlatformIpc.updateSetChannel, async (_event, input) => {
-    const channel = Schema.is(Schema.String)(input)
-      ? findDesktopUpdateChannel(app.getVersion(), input)
+  ipcMain.handle(PlatformIpc.updateSetChannel, async (event, channelInput) => {
+    requireAppFrame(event)
+    const channel = Schema.is(Schema.String)(channelInput)
+      ? findDesktopUpdateChannel(app.getVersion(), channelInput)
       : undefined
     if (channel === undefined) {
       throw new Error("Invalid desktop update channel input.")
@@ -83,15 +102,18 @@ export function registerPlatformIpc() {
     return await OuterUpdater.setChannel(channel)
   })
 
-  ipcMain.handle(PlatformIpc.updateCheck, async () => {
+  ipcMain.handle(PlatformIpc.updateCheck, async (event) => {
+    requireAppFrame(event)
     return await OuterUpdater.checkForUpdates()
   })
 
-  ipcMain.handle(PlatformIpc.updateDownload, async () => {
+  ipcMain.handle(PlatformIpc.updateDownload, async (event) => {
+    requireAppFrame(event)
     return await OuterUpdater.downloadUpdate()
   })
 
-  ipcMain.handle(PlatformIpc.updateInstall, async () => {
+  ipcMain.handle(PlatformIpc.updateInstall, async (event) => {
+    requireAppFrame(event)
     return await OuterUpdater.installUpdate()
   })
 
@@ -100,7 +122,9 @@ export function registerPlatformIpc() {
 
   OuterUpdater.subscribe((state) => {
     for (const window of BrowserWindow.getAllWindows()) {
-      window.webContents.send(PlatformIpc.updateState, state)
+      if (!window.isDestroyed()) {
+        window.webContents.send(PlatformIpc.updateState, state)
+      }
     }
   })
 }

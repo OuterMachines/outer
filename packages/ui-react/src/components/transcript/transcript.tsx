@@ -8,6 +8,7 @@ import {
   type FindEngine,
   type FoundCount,
 } from "#internal/found-text"
+import { unfoldAroundRange } from "#internal/message-fold-reveal"
 import * as stylex from "@stylexjs/stylex"
 import {
   type DependencyList,
@@ -221,9 +222,33 @@ const makeRowWindow = (
   let foundRows = NO_ROWS_FOUND
   let foundRow: string | undefined
   let settling: { readonly rowId: string; readonly frames: number } | undefined
+  let seekFrame: number | undefined
   let painted: ReadonlyArray<Range> = []
+  let unfoldedFor: string | undefined
+  let unfolding = false
   const schedule = () => {
     frame ??= requestAnimationFrame(work)
+  }
+  const clearSeek = () => {
+    seekFrame = undefined
+    if (settling === undefined) delete scroller.dataset.outerSeeking
+  }
+  const stopSettling = () => {
+    settling = undefined
+    if (seekFrame !== undefined) cancelAnimationFrame(seekFrame)
+    seekFrame = undefined
+    delete scroller.dataset.outerSeeking
+  }
+  const seek = (delta: number) => {
+    delete scroller.dataset.outerFollowing
+    delete scroller.dataset.outerEasing
+    scroller.dataset.outerSeeking = ""
+    const before = scroller.scrollTop
+    scroller.scrollTop += delta
+    lastScrollTop = scroller.scrollTop
+    if (seekFrame !== undefined) cancelAnimationFrame(seekFrame)
+    seekFrame = requestAnimationFrame(clearSeek)
+    return scroller.scrollTop !== before
   }
   const rowBox = (current: RowWindowView, index: number) => {
     const position = current.layout.shown.findIndex(
@@ -294,6 +319,19 @@ const makeRowWindow = (
       const ranges = foundRangesIn(element, pattern)
       const highlight = row.rowId === foundRow ? chosen : every
       for (const range of ranges) highlight.add(range)
+      const found = `${row.rowId}\n${pattern.source}`
+      if (
+        row.rowId === foundRow &&
+        ranges.length > 0 &&
+        unfoldedFor !== found
+      ) {
+        unfoldedFor = found
+        if (ranges.filter(unfoldAroundRange).length > 0) {
+          unfolding = true
+          settling = { rowId: row.rowId, frames: FOUND_SETTLE_FRAMES }
+          schedule()
+        }
+      }
       return ranges
     })
   }
@@ -301,12 +339,18 @@ const makeRowWindow = (
     const current = view
     const wanted = settling
     if (current === undefined || wanted === undefined) return
+    if (unfolding) {
+      unfolding = false
+      schedule()
+      return
+    }
     const box = rowBox(
       current,
       current.rows.findIndex((row) => row.rowId === wanted.rowId),
     )
     if (box === undefined || wanted.frames <= 0) {
       settling = undefined
+      if (seekFrame === undefined) delete scroller.dataset.outerSeeking
       return
     }
     const bounds = scroller.getBoundingClientRect()
@@ -333,16 +377,18 @@ const makeRowWindow = (
           }
         : markBounds
     const inView = target.top >= viewTop - 1 && target.bottom <= viewBottom + 1
-    if (!inView)
-      scroller.scrollTop +=
-        (target.top + target.bottom) / 2 - (viewTop + viewBottom) / 2
+    const moved = inView
+      ? false
+      : seek((target.top + target.bottom) / 2 - (viewTop + viewBottom) / 2)
     settling =
-      box.element === undefined || !inView
+      box.element === undefined || (!inView && moved)
         ? { rowId: wanted.rowId, frames: wanted.frames - 1 }
         : undefined
     if (settling !== undefined) schedule()
+    else if (seekFrame === undefined) delete scroller.dataset.outerSeeking
   }
   const bringFoundIntoView = () => {
+    unfoldedFor = undefined
     settling =
       foundRow === undefined
         ? undefined
@@ -365,6 +411,7 @@ const makeRowWindow = (
     const moved = scrollTop - lastScrollTop
     const elapsed = started - lastWorkAt
     const passing =
+      settling === undefined &&
       elapsed <= SPEED_SAMPLE_GAP_MS &&
       Math.abs(moved) * 1000 >
         bounds.height * PASSING_VIEWPORTS_PER_SECOND * elapsed
@@ -432,29 +479,42 @@ const makeRowWindow = (
       const staged = new Set(next)
       flushSync(() => setMounted(staged))
     }
+    let remainingInView = false
     if (passing || entering.length === 0) {
       if (changed) commit()
     } else {
+      const targetRowId = settling?.rowId
       entering.sort(
         (first, second) =>
-          first.weight - second.weight || second.index - first.index,
+          (first.rowId === targetRowId ? -1 : 0) -
+            (second.rowId === targetRowId ? -1 : 0) ||
+          first.weight - second.weight ||
+          second.index - first.index,
       )
       const allowed =
         entering[0]?.weight === 0 ? ROW_WORK_IN_VIEW_MS : ROW_WORK_AHEAD_MS
       const mountStarted = performance.now()
+      let mountedCount = 0
       for (const { rowId } of entering) {
         next.add(rowId)
         commit()
+        mountedCount += 1
         if (performance.now() - mountStarted >= allowed) break
       }
+      remainingInView = entering
+        .slice(mountedCount)
+        .some((row) => row.weight === 0)
     }
+    if (!passing && !remainingInView && settling !== undefined) settleFound()
     if (changed || passing || entering.length > 0) schedule()
-    else settleFound()
   }
   const resized = new ResizeObserver(schedule)
   resized.observe(scroller)
   resized.observe(container)
   scroller.addEventListener("scroll", schedule, { passive: true })
+  scroller.addEventListener("wheel", stopSettling, { passive: true })
+  scroller.addEventListener("touchmove", stopSettling, { passive: true })
+  scroller.addEventListener("pointerdown", stopSettling, { passive: true })
   const rowWindow: RowWindow = {
     scroller,
     show: (shown) => {
@@ -480,8 +540,7 @@ const makeRowWindow = (
       )
       if (box === undefined || box.element !== undefined) return false
       const bounds = scroller.getBoundingClientRect()
-      scroller.scrollTop +=
-        box.top + box.height / 2 - (bounds.top + bounds.height / 2)
+      seek(box.top + box.height / 2 - (bounds.top + bounds.height / 2))
       schedule()
       return true
     },
@@ -508,17 +567,24 @@ const makeRowWindow = (
       finding = undefined
       foundRows = NO_ROWS_FOUND
       foundRow = undefined
-      settling = undefined
+      stopSettling()
       paintFound()
     },
     stop: () => {
       if (frame !== undefined) cancelAnimationFrame(frame)
       frame = undefined
+      if (seekFrame !== undefined) cancelAnimationFrame(seekFrame)
+      seekFrame = undefined
+      settling = undefined
+      delete scroller.dataset.outerSeeking
       finding = undefined
       paintFound()
       view = undefined
       resized.disconnect()
       scroller.removeEventListener("scroll", schedule)
+      scroller.removeEventListener("wheel", stopSettling)
+      scroller.removeEventListener("touchmove", stopSettling)
+      scroller.removeEventListener("pointerdown", stopSettling)
       liveRowWindows.delete(rowWindow)
     },
   }

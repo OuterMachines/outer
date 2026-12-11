@@ -305,6 +305,9 @@ export function parseSharedSpaceInviteLink(raw: string): {
   if (trimmed.length === 0) return null
   try {
     const parsed = new URL(trimmed)
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return null
+    }
     const pinned = parsed.searchParams.get(SHARED_SPACE_INVITE_LINK_PIN)
     const pin =
       pinned !== null && CERTIFICATE_PIN.test(pinned.toLowerCase())

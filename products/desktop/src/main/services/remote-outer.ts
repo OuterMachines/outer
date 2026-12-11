@@ -7,7 +7,7 @@ import {
 import { ComputerKeySchema } from "@outer/gate/contracts/computer-pairing"
 import { createOuterGatewayFetch } from "@outer/sdk/gate/client"
 import { canonicalJson } from "@outer/utils/canonical-json"
-import { Effect, Option, Schema, Semaphore } from "effect"
+import { Cause, Effect, Option, Schema, Semaphore } from "effect"
 import type { CertificatePin } from "@main/services/certificate-pins"
 import { DesktopAppUnavailable } from "@main/services/desktop-windows"
 import type { LogMetadata } from "@main/services/log"
@@ -693,13 +693,18 @@ export const makeRemoteOuter = (dependencies: RemoteOuterDependencies) =>
         }
       }).pipe(
         Effect.catchCause((cause) =>
-          Effect.sync(() => {
-            refreshedAt = 0
-            dependencies.logWarn("An Outer's address list could not be read", {
-              profileID: profileId,
-              cause: String(cause).slice(0, 400),
-            })
-          }),
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.interrupt
+            : Effect.sync(() => {
+                refreshedAt = 0
+                dependencies.logWarn(
+                  "An Outer's address list could not be read",
+                  {
+                    profileID: profileId,
+                    cause: String(cause).slice(0, 400),
+                  },
+                )
+              }),
         ),
       )
 
@@ -753,14 +758,21 @@ export const makeRemoteOuter = (dependencies: RemoteOuterDependencies) =>
       }),
     )
 
-    const check: Effect.Effect<void> = Effect.gen(function* () {
-      if (watching) return
+    const check: Effect.Effect<void> = Effect.suspend(() => {
+      if (watching) return Effect.void
       watching = true
-      for (let attempt = 0; attempt < RECHECKS; attempt += 1) {
-        if ((yield* checkOnce) === "settled" && !lost) break
-        yield* Effect.sleep(RECHECK_AFTER)
-      }
-      watching = false
+      return Effect.gen(function* () {
+        for (let attempt = 0; attempt < RECHECKS; attempt += 1) {
+          if ((yield* checkOnce) === "settled" && !lost) break
+          yield* Effect.sleep(RECHECK_AFTER)
+        }
+      }).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            watching = false
+          }),
+        ),
+      )
     })
 
     const watch = Effect.gen(function* () {

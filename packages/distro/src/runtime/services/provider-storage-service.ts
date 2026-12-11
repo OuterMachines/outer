@@ -18,7 +18,7 @@ import {
   RuntimeProviderStorageService,
 } from "@outer/services/provider-storage"
 import { BunFileSystem, BunPath } from "@effect/platform-bun"
-import { and, asc, eq, like } from "drizzle-orm"
+import { and, asc, eq, sql } from "drizzle-orm"
 import { Effect, Layer, Schema } from "effect"
 import { Path } from "effect/Path"
 import { durableIdentityPathSegment } from "#outer/crypto/hash"
@@ -204,7 +204,10 @@ function makeProviderStorageApi(input: {
         const where =
           request.prefix === undefined
             ? baseWhere
-            : and(baseWhere, like(providerStorageKv.key, `${request.prefix}%`))
+            : and(
+                baseWhere,
+                sql`substr(${providerStorageKv.key}, 1, ${request.prefix.length}) = ${request.prefix}`,
+              )
         const rows = yield* db
           .select({
             key: providerStorageKv.key,

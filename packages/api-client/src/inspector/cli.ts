@@ -1,8 +1,10 @@
 import * as NodeCrypto from "@outer/utils/node-crypto"
 import {
   Cause,
+  Clock,
   Effect,
   FileSystem,
+  Option,
   Path,
   Queue,
   Schema,
@@ -10,6 +12,9 @@ import {
   Stream,
 } from "effect"
 import { FetchHttpClient } from "effect/http"
+import { verifyApiGateway } from "#api-client/authentication"
+import { ApiBrokerTransport } from "#api-client/transport"
+import { canonicalJson } from "@outer/utils/canonical-json"
 import {
   TASK_INSPECTION_MAX_BYTES,
   TaskInspectionSchema,
@@ -217,12 +222,22 @@ function inspectorConnection(
       userId,
     })
     const credential = yield* loadApiCredential(connection, userId)
+    const credentialOrigin = yield* canonicalGatewayOrigin(
+      credential.gatewayUrl,
+    ).pipe(
+      Effect.mapError(() =>
+        apiClientError(
+          "credential_unavailable",
+          "Inspection credentials belong to an invalid Gateway.",
+        ),
+      ),
+    )
     if (
-      credential.gatewayUrl !== connection.gatewayUrl ||
-      JSON.stringify(credential.gatewayContext) !==
-        JSON.stringify(connection.gatewayContext) ||
-      JSON.stringify(credential.entryComputer) !==
-        JSON.stringify(connection.entryComputer)
+      credentialOrigin.origin !== connection.gatewayUrl ||
+      canonicalJson(credential.gatewayContext) !==
+        canonicalJson(connection.gatewayContext) ||
+      canonicalJson(credential.entryComputer) !==
+        canonicalJson(connection.entryComputer)
     )
       return yield* apiClientError(
         "credential_unavailable",
@@ -249,6 +264,10 @@ function inspectorConnection(
           "credential_unavailable",
           "The protected inspection route is unavailable.",
         )
+      yield* verifyApiGateway(
+        connection,
+        `inspect:${globalThis.crypto.randomUUID()}`,
+      ).pipe(Effect.provideService(ApiBrokerTransport, broker))
       return {
         origin: connection.gatewayUrl,
         token: `outer-attempt-api:${credential.grantDigest}`,
@@ -265,62 +284,106 @@ function inspectorConnection(
         "credential_unavailable",
         "Inspection requires an existing owner credential or protected Attempt handle.",
       )
+    if (
+      credential.expiresAt !== null &&
+      Date.parse(credential.expiresAt) <= (yield* Clock.currentTimeMillis)
+    )
+      return yield* apiClientError(
+        "credential_unavailable",
+        "The saved owner inspection session has expired. Sign in again.",
+      )
+    yield* verifyApiGateway(
+      connection,
+      `inspect:${globalThis.crypto.randomUUID()}`,
+    )
     return { origin: connection.gatewayUrl, token: credential.token }
   })
 }
 
+const MAX_CAPTURE_FILE_BYTES = 268_435_456
+
 function readCapture(file: string) {
-  return Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem
-    const info = yield* fs.stat(file)
-    if (info.type !== "File" || info.size > 268435456n)
-      return yield* apiClientError(
-        "invalid_input",
-        "Offline captures must be regular files of at most 256 MiB.",
+  return Effect.scoped(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const isLink = yield* fs.readLink(file).pipe(
+        Effect.as(true),
+        Effect.orElseSucceed(() => false),
       )
-    let count = 0
-    let footer = false
-    let saved = false
-    yield* boundedInspectionLines(fs.stream(file)).pipe(
-      Stream.runForEach((line) =>
-        Effect.gen(function* () {
-          if (footer || saved)
-            return yield* apiClientError(
-              "invalid_input",
-              "Unexpected data after the capture ended.",
-            )
-          if (count === 0) {
-            const capture = Schema.decodeUnknownOption(
-              Schema.fromJsonString(InspectionCaptureSchema),
-            )(line)
-            if (capture._tag === "Some") {
-              saved = true
-              yield* output(JSON.stringify(capture.value))
-              return undefined
+      if (isLink)
+        return yield* apiClientError(
+          "invalid_input",
+          "Offline captures cannot be symbolic links.",
+        )
+      const handle = yield* fs.open(file, { flag: "r" })
+      const info = yield* handle.stat
+      if (info.type !== "File" || info.size > BigInt(MAX_CAPTURE_FILE_BYTES))
+        return yield* apiClientError(
+          "invalid_input",
+          "Offline captures must be regular files of at most 256 MiB.",
+        )
+      let totalBytes = 0
+      const handleStream = Stream.unfold(undefined, () =>
+        handle.readAlloc(65_536).pipe(
+          Effect.flatMap((next) => {
+            if (Option.isNone(next) || next.value.byteLength === 0)
+              return Effect.succeed(undefined)
+            totalBytes += next.value.byteLength
+            if (totalBytes > MAX_CAPTURE_FILE_BYTES)
+              return Effect.fail(
+                apiClientError(
+                  "invalid_input",
+                  "Offline captures must be regular files of at most 256 MiB.",
+                ),
+              )
+            return Effect.succeed([next.value, undefined] as const)
+          }),
+        ),
+      )
+      let count = 0
+      let footer = false
+      let saved = false
+      yield* boundedInspectionLines(handleStream).pipe(
+        Stream.runForEach((line) =>
+          Effect.gen(function* () {
+            if (footer || saved)
+              return yield* apiClientError(
+                "invalid_input",
+                "Unexpected data after the capture ended.",
+              )
+            if (count === 0) {
+              const capture = Schema.decodeUnknownOption(
+                Schema.fromJsonString(InspectionCaptureSchema),
+              )(line)
+              if (capture._tag === "Some") {
+                saved = true
+                yield* output(JSON.stringify(capture.value))
+                return undefined
+              }
             }
-          }
-          const item = yield* Schema.decodeUnknownEffect(
-            Schema.fromJsonString(InspectionRecordingSchema),
-          )(line)
-          if ((count === 0) !== (item.kind === "header"))
-            return yield* apiClientError(
-              "invalid_input",
-              "The recording must begin with exactly one header.",
-            )
-          count++
-          footer = item.kind === "footer"
-          yield* output(JSON.stringify(item))
-          return undefined
-        }),
-      ),
-    )
-    if (!saved && !footer)
-      yield* output(
-        "Recording has no footer; capture completion is unconfirmed.",
-        true,
+            const item = yield* Schema.decodeUnknownEffect(
+              Schema.fromJsonString(InspectionRecordingSchema),
+            )(line)
+            if ((count === 0) !== (item.kind === "header"))
+              return yield* apiClientError(
+                "invalid_input",
+                "The recording must begin with exactly one header.",
+              )
+            count++
+            footer = item.kind === "footer"
+            yield* output(JSON.stringify(item))
+            return undefined
+          }),
+        ),
       )
-    return undefined
-  })
+      if (!saved && !footer)
+        yield* output(
+          "Recording has no footer; capture completion is unconfirmed.",
+          true,
+        )
+      return undefined
+    }),
+  )
 }
 
 function watchInspection(input: {
@@ -440,12 +503,37 @@ export function executeInspectorCli(input: {
       if (options.has("--help")) return yield* output(help)
       const offline = options.get("--read")
       if (offline) return yield* readCapture(offline)
+      const validSegment = (flag: string, value: string | undefined) => {
+        if (value === undefined) return Effect.succeed(undefined)
+        const trimmed = value.trim()
+        if (
+          value !== trimmed ||
+          trimmed.length === 0 ||
+          trimmed === "." ||
+          trimmed === ".."
+        )
+          return Effect.fail(
+            apiClientError(
+              "invalid_input",
+              `${flag} must be a non-empty identifier without dot segments.`,
+            ),
+          )
+        return Effect.succeed(trimmed)
+      }
+      const taskId = yield* validSegment("--task", options.get("--task"))
+      if (taskId === undefined)
+        return yield* apiClientError("invalid_input", "--task is required.")
+      const entryId = yield* validSegment("--entry", options.get("--entry"))
+      const artifact = yield* validSegment(
+        "--artifact",
+        options.get("--artifact"),
+      )
       const connection = yield* inspectorConnection(
         options,
         input.environment,
         input.userId,
       )
-      const base = `/gateway/v1/internal/tasks/${encodeURIComponent(options.get("--task")!)}/inspection`
+      const base = `/gateway/v1/internal/tasks/${encodeURIComponent(taskId)}/inspection`
       const attempt = options.get("--attempt")
       const snapshotPath = `${base}${attempt ? `?attemptId=${encodeURIComponent(attempt)}` : ""}`
       const snapshot = yield* inspectionJson(
@@ -485,8 +573,6 @@ export function executeInspectorCli(input: {
           json: options.has("--json"),
           exclusions,
         })
-      const entryId = options.get("--entry")
-      const artifact = options.get("--artifact")
       const selected = options.has("--history")
         ? yield* inspectionJson(
             connection,
@@ -536,20 +622,22 @@ export function runInspectorCli(argv: ReadonlyArray<string>) {
     userId: process.getuid?.(),
   }).pipe(
     Effect.catchCause((cause) =>
-      output(
-        Cause.findErrorOption(cause).pipe((error) =>
-          error._tag === "Some" && error.value instanceof ApiClientError
-            ? error.value.message
-            : "Inspection could not complete.",
-        ),
-        true,
-      ).pipe(
-        Effect.tap(() =>
-          Effect.sync(() => {
-            process.exitCode = 1
-          }),
-        ),
-      ),
+      Cause.hasInterruptsOnly(cause)
+        ? Effect.interrupt
+        : output(
+            Cause.findErrorOption(cause).pipe((error) =>
+              error._tag === "Some" && error.value instanceof ApiClientError
+                ? error.value.message
+                : "Inspection could not complete.",
+            ),
+            true,
+          ).pipe(
+            Effect.tap(() =>
+              Effect.sync(() => {
+                process.exitCode = 1
+              }),
+            ),
+          ),
     ),
     Effect.provide(FetchHttpClient.layer),
     Effect.provide(BunServices.layer),

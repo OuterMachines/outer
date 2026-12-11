@@ -3,10 +3,10 @@ import { Effect, FileSystem, Path } from "effect"
 import { parseArgs } from "node:util"
 import { CRYO_PACKAGING } from "#outer-standalone-tools"
 import {
+  chooseToolTargets,
   compileTool,
-  isToolTarget,
+  describeTarball,
   packTool,
-  TOOL_TARGETS,
 } from "#outer-tool-packages"
 import * as BunServices from "@outer/utils/bun-services"
 
@@ -30,14 +30,10 @@ const options = Effect.gen(function* () {
   })
   const to = parsed.values.to
   if (to === undefined) return yield* Effect.fail(new Error(USAGE))
-  const named = parsed.values.targets?.split(",") ?? Object.keys(TOOL_TARGETS)
-  const targets = named.filter(isToolTarget)
-  if (targets.length !== named.length || targets.length === 0)
-    return yield* Effect.fail(
-      new Error(
-        `--targets takes ${Object.keys(TOOL_TARGETS).join(", ")}; it was given ${named.join(", ")}`,
-      ),
-    )
+  const targets = yield* chooseToolTargets(
+    CRYO_PACKAGING.targets,
+    parsed.values.targets,
+  )
   return { to, targets }
 })
 
@@ -54,22 +50,24 @@ const program = Effect.gen(function* () {
   const binaries = yield* compileTool(
     CRYO_PACKAGING,
     targets,
-    path.join(to, "bin"),
+    path.join(stage, "bin"),
   )
-  const packed = yield* packTool(
-    CRYO_PACKAGING,
+  yield* fs.makeDirectory(path.join(to, "bin"), { recursive: true })
+  for (const binary of binaries)
+    yield* fs.copyFile(
+      binary.file,
+      path.join(to, "bin", path.basename(binary.file)),
+    )
+  const packed = yield* packTool(CRYO_PACKAGING, {
     binaries,
-    stage,
-    path.join(to, "npm"),
-  )
+    stage: path.join(stage, "packages"),
+    packed: path.join(to, "npm"),
+  })
   yield* fs.writeFileString(
     path.join(to, `cryo-${packed.version}.json`),
     `${JSON.stringify(packed, null, 2)}\n`,
   )
-  for (const entry of packed.tarballs)
-    yield* Effect.log(
-      `${entry.file}: ${(entry.bytes / 1_048_576).toFixed(1)} MiB, sha256 ${entry.sha256}`,
-    )
+  for (const entry of packed.tarballs) yield* Effect.log(describeTarball(entry))
   yield* Effect.log(
     `cryo ${packed.version} is packed in ${path.join(to, "npm")}; nothing was published.`,
   )

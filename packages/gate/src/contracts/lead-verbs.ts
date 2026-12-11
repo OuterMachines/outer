@@ -16,6 +16,8 @@ import {
   LeadWriteSchema,
 } from "@outer/gate/contracts/lead"
 import {
+  LeadDirectSchema,
+  LeadChannelStreamLimitsSchema,
   LeadChannelIdSchema,
   LeadChannelOfferSchema,
   LeadChannelTicketSchema,
@@ -85,6 +87,14 @@ export const LEAD_MAX_HELLO_TERMS = 64
 
 export const LeadHelloSchema = Schema.Struct({
   protocol: LeadProtocolRangeSchema,
+  direct: Schema.optionalKey(
+    Schema.Struct({
+      version: Schema.Int,
+      dial: Schema.Boolean,
+      listen: Schema.Boolean,
+      stream: Schema.optionalKey(LeadChannelStreamLimitsSchema),
+    }),
+  ),
   computer: ComputerIdSchema,
   owner: LeadOwnerSchema,
   heard: LeadCursorSchema,
@@ -506,10 +516,19 @@ export type LeadChannelAddress = Schema.Schema.Type<
 
 export const LeadOpenSchema = Schema.Struct({
   address: LeadChannelAddressSchema,
+  direct: Schema.optionalKey(Schema.Literals(["prefer", "only"])),
+  reverse: Schema.optionalKey(LeadChannelIdSchema),
+  relay: Schema.optionalKey(
+    Schema.Struct({
+      channel: LeadChannelIdSchema,
+      opener: ComputerIdSchema,
+      generation: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
+    }),
+  ),
   use: Schema.Literals(["calls", "port"]),
 }).annotate({
   description:
-    "A request to the lead for a channel to a service another computer offers, and what the channel is for: calls, a lane many calls share, or port, one connection to a port. The lead counts the two apart, so ports never use up the room call lanes need.",
+    "A request for a channel. Protocol 6 can prefer or require a direct connection. When the first dial fails the opener can pass the turn to the other computer early with reverse. Its relay operation rejoins an existing channel by original opener, provider, use and generation. The address names the provider, and what the channel is for: calls, a lane many calls share, or port, one connection to a port. The lead counts the two apart, so ports never use up the room call lanes need.",
 })
 export type LeadOpen = Schema.Schema.Type<typeof LeadOpenSchema>
 
@@ -518,6 +537,7 @@ export const LeadOpenAnswerSchema = Schema.Union([
     outcome: Schema.Literal("opened"),
     channel: LeadChannelIdSchema,
     ticket: LeadChannelTicketSchema,
+    direct: Schema.optionalKey(LeadDirectSchema),
   }),
   Schema.Struct({
     outcome: Schema.Literal("refused"),

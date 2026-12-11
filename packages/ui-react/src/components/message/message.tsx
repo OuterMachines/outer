@@ -24,7 +24,10 @@ import { Tooltip } from "@astryxdesign/core/Tooltip"
 import { Text } from "#components/text/text"
 import { Markdown } from "#components/markdown/markdown"
 import { MessageTime } from "#components/message/message-time"
+import { MessageFold } from "#components/message/message-fold"
 import { TaskRows, type TaskRowLink } from "#components/task-bubble/task-bubble"
+
+export { foldedMessageBodyHeight } from "#components/message/message-fold"
 
 export type MessageStateNote = {
   readonly tone: "critical" | "neutral"
@@ -291,6 +294,7 @@ export function Message({
     [outgoing, deferBody, bodyRendered],
   )
   const attachBubble = focusIncomingField
+  const foldsLongBody = outgoing && !inline && children !== null
   return (
     <article
       ref={articleRef}
@@ -408,6 +412,7 @@ export function Message({
             <div
               ref={attachBubble}
               data-outer-unified-card={unifiedCard ? "" : undefined}
+              data-outer-outgoing-bubble={outgoing ? "" : undefined}
               {...stylex.props(
                 s0.content,
                 unifiedCard && s0.unifiedContent,
@@ -494,7 +499,13 @@ export function Message({
                   <>
                     {bodyRendered ? (
                       callSummary === undefined ? (
-                        children
+                        foldsLongBody ? (
+                          <MessageFold messageId={messageId}>
+                            {children}
+                          </MessageFold>
+                        ) : (
+                          children
+                        )
                       ) : (
                         <div {...stylex.props(s0.callSummary)}>
                           <Icon

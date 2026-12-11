@@ -212,14 +212,30 @@ export type ContractEventStreamTranslator = {
   readonly end: () => string
 }
 
+const MAX_EVENT_STREAM_PENDING_CHARS = 4 * 1024 * 1024
+
 export function makeContractEventStreamTranslator(
   chain: ContractChain,
 ): ContractEventStreamTranslator {
   let pending = ""
+  let overflowed = false
   return {
     push(text) {
-      const frames = `${pending}${text}`.split(EVENT_STREAM_FRAME_END)
-      pending = frames.pop() ?? ""
+      if (overflowed) {
+        const boundary = text.indexOf("\n\n")
+        if (boundary === -1) return ""
+        overflowed = false
+        text = text.slice(boundary + 2)
+      }
+      const combined = `${pending}${text}`
+      const frames = combined.split(EVENT_STREAM_FRAME_END)
+      const tail = frames.pop() ?? ""
+      if (tail.length > MAX_EVENT_STREAM_PENDING_CHARS) {
+        pending = ""
+        overflowed = true
+      } else {
+        pending = tail
+      }
       return frames
         .map((frame) => `${translatedEventFrame(chain, frame)}\n\n`)
         .join("")
@@ -227,6 +243,7 @@ export function makeContractEventStreamTranslator(
     end() {
       const rest = pending
       pending = ""
+      overflowed = false
       return rest.length === 0 ? "" : translatedEventFrame(chain, rest)
     },
   }

@@ -84,6 +84,11 @@ export const LEAD_CLEAR_ENVELOPES = {
       "owner",
       "protocol.newest",
       "protocol.oldest",
+      "direct.version",
+      "direct.dial",
+      "direct.listen",
+      "direct.stream.receiveWindowBytes",
+      "direct.stream.maxMessageBytes",
       "declinesHandOff",
       "terms[*].from",
       "terms[*].fromChain",
@@ -198,7 +203,16 @@ export const LEAD_CLEAR_ENVELOPES = {
   LeadOpenSchema: {
     schema: LeadOpenSchema,
     why: "open: the computer and the service a channel is opened to.",
-    paths: ["address.computer", "address.offer", "use"],
+    paths: [
+      "address.computer",
+      "address.offer",
+      "use",
+      "direct",
+      "reverse",
+      "relay.channel",
+      "relay.opener",
+      "relay.generation",
+    ],
   },
   LeadPutSchema: {
     schema: LeadPutSchema,
@@ -262,6 +276,11 @@ export const LEAD_CLEAR_ENVELOPES = {
     paths: [
       "authorization",
       "hello.computer",
+      "hello.direct.version",
+      "hello.direct.dial",
+      "hello.direct.listen",
+      "hello.direct.stream.receiveWindowBytes",
+      "hello.direct.stream.maxMessageBytes",
       "hello.heard.chain",
       "hello.heard.revision",
       "hello.heard.term.from",
@@ -408,6 +427,23 @@ export const LeadSpaceRulesClearSchema = Schema.Struct({
 })
 
 export const LeadStatusOffersClearSchema = Schema.Struct({
+  addresses: Schema.optionalKey(
+    Schema.NullOr(
+      Schema.Struct({
+        payload: Schema.Struct({
+          addresses: Schema.Array(
+            Schema.Struct({
+              trust: Schema.Literals([
+                "public-certificate",
+                "pinned-certificate",
+                "none",
+              ]),
+            }),
+          ),
+        }),
+      }),
+    ),
+  ),
   offers: Schema.Array(LeadChannelOfferSchema),
 })
 
@@ -498,7 +534,7 @@ export const LEAD_CLEAR_VALUES = [
     on: "write",
     where: "computer/<computer>/status",
     schema: LeadStatusOffersClearSchema,
-    paths: ["offers[*]"],
+    paths: ["offers[*]", "addresses.payload.addresses[*].trust"],
     why: "A computer's status names the services it offers, so the lead opens a channel only to a service the computer offers.",
   },
   {

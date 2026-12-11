@@ -145,7 +145,8 @@ export function SpaceReplyLayer({
   )
   const animateMessages = useCallback(
     (surface: HTMLDivElement | null) => {
-      if (surface === null || source === null || closingStarted.current) return
+      if (surface === null || source === null || closingStarted.current)
+        return undefined
       if (closing) closingStarted.current = true
       const originals = new Map(
         Array.from(
@@ -216,16 +217,34 @@ export function SpaceReplyLayer({
           }
       }
       if (closing) {
-        if (moving.length === 0 || duration === 0) thread.onClose()
-        else {
-          let remaining = moving.length
-          for (const animation of moving)
-            animation.onfinish = () => {
-              remaining -= 1
-              if (remaining === 0) thread.onClose()
-            }
+        if (moving.length === 0 || duration === 0) {
+          thread.onClose()
+          return undefined
+        }
+        let closed = false
+        let disposed = false
+        let remaining = moving.length
+        const finishClose = () => {
+          if (closed || disposed) return
+          closed = true
+          clearTimeout(fallbackTimer)
+          thread.onClose()
+        }
+        const fallbackTimer = setTimeout(finishClose, duration + 120)
+        const onSettled = () => {
+          remaining -= 1
+          if (remaining <= 0) finishClose()
+        }
+        for (const animation of moving) {
+          animation.onfinish = onSettled
+          animation.oncancel = onSettled
+        }
+        return () => {
+          disposed = true
+          clearTimeout(fallbackTimer)
         }
       }
+      return undefined
     },
     [thread.messages, thread.onClose, closing, source, composerHeight],
   )

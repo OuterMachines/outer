@@ -137,22 +137,25 @@ export function makeMcpCalls<A>(input: {
                 inThePlace: placeServers.has(request.serverId),
               }),
             }
-            const remote = yield* remoteRequest(tagged)
-            const sent: RunnerHostMcpPerform = Option.isSome(remote)
-              ? { callId, ...tagged, remote: remote.value.remote }
-              : { callId, ...tagged }
-            if (!(yield* Deferred.succeed(performed, sent)))
-              return yield* Effect.fail(
-                new Error("An MCP call sends one request to its server."),
-              )
-            const outcome = yield* Deferred.await(answer).pipe(
-              Effect.ensuring(
+            return yield* Effect.acquireUseRelease(
+              remoteRequest(tagged),
+              (remote) =>
+                Effect.gen(function* () {
+                  const sent: RunnerHostMcpPerform = Option.isSome(remote)
+                    ? { callId, ...tagged, remote: remote.value.remote }
+                    : { callId, ...tagged }
+                  if (!(yield* Deferred.succeed(performed, sent)))
+                    return yield* Effect.fail(
+                      new Error("An MCP call sends one request to its server."),
+                    )
+                  const outcome = yield* Deferred.await(answer)
+                  return outcome.kind === "answered"
+                    ? outcome.result
+                    : yield* Effect.fail(new Error(outcome.message))
+                }),
+              (remote) =>
                 Option.isSome(remote) ? remote.value.revoke : Effect.void,
-              ),
             )
-            return outcome.kind === "answered"
-              ? outcome.result
-              : yield* Effect.fail(new Error(outcome.message))
           })
         const fiber = yield* Effect.forkIn(
           run({ serves, perform }),

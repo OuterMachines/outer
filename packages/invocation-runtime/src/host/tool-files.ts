@@ -7,7 +7,7 @@ import {
   TURN_IMAGES_MAX,
   TURN_IMAGES_MAX_TOTAL_BYTES,
 } from "@outer/processor"
-import type { ExecutorOwnFile } from "@outer/processor/executor"
+import { Executor, type ExecutorOwnFile } from "@outer/processor/executor"
 import { writeTaskCopyFile } from "@outer/services/sandbox/task-copy-entry"
 import { storedMcpFileItem } from "@outer/tools/mcp-proxy"
 import { Data, Effect, FileSystem, Option, Path, Result, Schema } from "effect"
@@ -34,12 +34,7 @@ const EXTENSION_OF_MEDIA_TYPE = new Map([
   ["text/plain", "txt"],
   ["text/csv", "csv"],
 ])
-const IMAGE_MEDIA_TYPES = new Set([
-  "image/png",
-  "image/jpeg",
-  "image/gif",
-  "image/webp",
-])
+const IMAGE_MEDIA_TYPES = new Set<string>(Executor.imageMediaTypes)
 const STORED_FILE_NAME =
   /^[0-9a-f]{64}(?:\.(?:prompt|glance))?\.[a-z0-9]{1,8}$/u
 const TOOL_FILES_FOLDER = "tool-files"

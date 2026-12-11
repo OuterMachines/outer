@@ -57,6 +57,13 @@ function parseArguments(argv) {
   if (channel !== "beta" && channel !== "stable") throw new Error(USAGE)
   if (!values.has("--repository") && !values.has("--folder"))
     throw new Error(USAGE)
+  const repository = values.get("--repository")
+  if (
+    repository !== undefined &&
+    !/^[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9._-]+$/u.test(repository)
+  ) {
+    throw new Error(`Invalid repository "${repository}".\n${USAGE}`)
+  }
   return { channel, values, githubOutput }
 }
 
@@ -102,25 +109,41 @@ function repositoryReleases(repository) {
     })
 }
 
-function manifestFiles(input) {
+function readManifestPair(input) {
   if (input.folder !== undefined) {
     const download = path.join(input.folder, "releases", "download", input.tag)
-    return MANIFEST_FILES.map((name) => path.join(download, name))
+    return {
+      manifestBytes: fs.readFileSync(path.join(download, MANIFEST_FILES[0])),
+      signatureText: fs.readFileSync(
+        path.join(download, MANIFEST_FILES[1]),
+        "utf8",
+      ),
+    }
   }
   const folder = fs.mkdtempSync(
     path.join(os.tmpdir(), "outer-release-manifest-"),
   )
-  gh([
-    "release",
-    "download",
-    input.tag,
-    "--repo",
-    input.repository,
-    ...MANIFEST_FILES.flatMap((name) => ["--pattern", name]),
-    "--dir",
-    folder,
-  ])
-  return MANIFEST_FILES.map((name) => path.join(folder, name))
+  try {
+    gh([
+      "release",
+      "download",
+      input.tag,
+      "--repo",
+      input.repository,
+      ...MANIFEST_FILES.flatMap((name) => ["--pattern", name]),
+      "--dir",
+      folder,
+    ])
+    return {
+      manifestBytes: fs.readFileSync(path.join(folder, MANIFEST_FILES[0])),
+      signatureText: fs.readFileSync(
+        path.join(folder, MANIFEST_FILES[1]),
+        "utf8",
+      ),
+    }
+  } finally {
+    fs.rmSync(folder, { recursive: true, force: true })
+  }
 }
 
 export function resolveRelease(argv) {
@@ -172,15 +195,15 @@ export function resolveRelease(argv) {
     throw new Error(
       "A stable release reads its beta's signed manifest: pass --public-key-file.",
     )
-  const [manifestFile, signatureFile] = manifestFiles({
+  const { manifestBytes, signatureText } = readManifestPair({
     folder,
     repository,
     tag: beta.tag,
   })
   const source = releaseSourceFromManifest({
     tag: beta.tag,
-    manifestBytes: fs.readFileSync(manifestFile),
-    signatureText: fs.readFileSync(signatureFile, "utf8"),
+    manifestBytes,
+    signatureText,
     publicKeyPem: fs.readFileSync(publicKeyFile, "utf8"),
   })
   return {

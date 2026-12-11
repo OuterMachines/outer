@@ -115,7 +115,7 @@ const EXTENSION_MEDIA_TYPES = new Map<string, string>([
   ["zip", "application/zip"],
 ])
 
-export function inferMediaType(filePath: string): string {
+function inferMediaType(filePath: string): string {
   const dot = filePath.lastIndexOf(".")
   if (dot <= 0) return "application/octet-stream"
   const ext = filePath.slice(dot + 1).toLowerCase()

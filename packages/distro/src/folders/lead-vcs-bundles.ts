@@ -20,7 +20,7 @@ import {
 } from "#outer/database/space-folder-schema"
 import { outerUserSpaces } from "#outer/database/space-ownership-schema"
 
-export const LEAD_BUNDLE_CHAIN_MAX_DEPTH = 16
+const LEAD_BUNDLE_CHAIN_MAX_DEPTH = 16
 const LEAD_BUNDLE_DELTA_RATIO_LIMIT = 0.5
 const LEAD_BUNDLE_COMPACT_MIN_BYTES = 512 * 1024
 const LEAD_BUNDLE_WALK_LIMIT = 256
@@ -61,7 +61,7 @@ export function isLeadBundleAddress(
     )
 }
 
-export type LeadBundleStep = {
+type LeadBundleStep = {
   readonly versionId: string
   readonly bundle: FolderLeadBundleRef
 }
@@ -123,7 +123,7 @@ export function leadBundleChainForVersion(
   })
 }
 
-export type NextLeadBundlePlan =
+type NextLeadBundlePlan =
   | {
       readonly kind: "snapshot"
       readonly baseVersionId: null
@@ -252,7 +252,7 @@ const SCP_SSH_REMOTE =
   /^([A-Za-z0-9._-]+@)?([A-Za-z0-9][A-Za-z0-9.-]*):([^\s]+)$/u
 const MAX_REMOTE_LIST_STDOUT_BYTES = 1024 * 1024
 
-export function sanitizeFolderRemoteUrl(raw: string): string | null {
+function sanitizeFolderRemoteUrl(raw: string): string | null {
   const trimmed = raw.trim()
   if (trimmed.length === 0) return null
   if (
@@ -321,7 +321,7 @@ export function sanitizeFolderRemotes(
 
 const REMOTE_CONFIG_LINE = /^remote\.(.+)\.url\s+(.+)$/u
 
-export function parseGitRemoteConfigLines(
+function parseGitRemoteConfigLines(
   output: string,
 ): ReadonlyArray<{ readonly name: string; readonly url: string }> {
   return output.split(/\r?\n/u).flatMap((line) => {

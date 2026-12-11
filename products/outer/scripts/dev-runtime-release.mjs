@@ -180,48 +180,53 @@ function preparationOwner(lock) {
 async function preparingAlone(releasesRoot, prepare) {
   fs.mkdirSync(releasesRoot, { recursive: true })
   const lock = path.join(releasesRoot, "preparing.lock")
+  const candidate = `${lock}.${process.pid}.${crypto.randomUUID()}.candidate`
   let waited = false
-  for (;;) {
-    try {
-      fs.writeFileSync(lock, `${process.pid}\n`, { flag: "wx" })
-      break
-    } catch (error) {
-      if (error?.code !== "EEXIST") throw error
-    }
-    const held = preparationOwner(lock)
-    if (held.kind === "gone") continue
-    const preparing =
-      held.kind === "named"
-        ? processLives(held.owner)
-        : held.age < UNNAMED_PREPARATION_GRACE_MS
-    if (!preparing) {
-      const stale = `${lock}.${process.pid}.${crypto.randomUUID()}.stale`
+  fs.writeFileSync(candidate, `${process.pid}\n`, { mode: 0o600 })
+  try {
+    for (;;) {
       try {
-        fs.renameSync(lock, stale)
+        fs.linkSync(candidate, lock)
+        break
       } catch (error) {
-        if (error?.code !== "ENOENT") throw error
+        if (error?.code !== "EEXIST") throw error
+      }
+      const held = preparationOwner(lock)
+      if (held.kind === "gone") continue
+      const preparing =
+        held.kind === "named"
+          ? processLives(held.owner)
+          : held.age < UNNAMED_PREPARATION_GRACE_MS
+      if (!preparing) {
+        const stale = `${lock}.${process.pid}.${crypto.randomUUID()}.stale`
+        try {
+          fs.renameSync(lock, stale)
+        } catch (error) {
+          if (error?.code !== "ENOENT") throw error
+          continue
+        }
+        const taken = preparationOwner(stale)
+        if (
+          taken.kind === "named" &&
+          (held.kind !== "named" || taken.owner !== held.owner) &&
+          processLives(taken.owner)
+        ) {
+          try {
+            fs.renameSync(stale, lock)
+          } catch {}
+        }
+        fs.rmSync(stale, { force: true })
         continue
       }
-      const taken = preparationOwner(stale)
-      if (
-        taken.kind === "named" &&
-        (held.kind !== "named" || taken.owner !== held.owner) &&
-        processLives(taken.owner)
-      )
-        try {
-          fs.linkSync(stale, lock)
-        } catch (error) {
-          if (error?.code !== "EEXIST") throw error
-        }
-      fs.rmSync(stale, { force: true })
-      continue
+      if (!waited)
+        console.log(
+          "[gateway:dev] Waiting for the native Runtime Packs another run of this checkout is preparing…",
+        )
+      waited = true
+      await new Promise((resolve) => setTimeout(resolve, PREPARATION_WAIT_MS))
     }
-    if (!waited)
-      console.log(
-        "[gateway:dev] Waiting for the native Runtime Packs another run of this checkout is preparing…",
-      )
-    waited = true
-    await new Promise((resolve) => setTimeout(resolve, PREPARATION_WAIT_MS))
+  } finally {
+    fs.rmSync(candidate, { force: true })
   }
   try {
     return await prepare()
@@ -356,11 +361,29 @@ async function prepareCurrentRuntimeRelease({
       "--output-root",
       releaseRoot,
     ],
-    { cwd: repoRoot, env: environment, stdio: "inherit" },
+    { cwd: repoRoot, env: environment, stdio: "inherit", detached: true },
   )
-  const stop = () => child.kill("SIGTERM")
+  const killChildGroup = (signal) => {
+    if (child.pid !== undefined) {
+      try {
+        process.kill(-child.pid, signal)
+        return
+      } catch {}
+    }
+    try {
+      child.kill(signal)
+    } catch {}
+  }
+  let killTimer
+  const stop = () => {
+    killChildGroup("SIGTERM")
+    killTimer ??= setTimeout(() => killChildGroup("SIGKILL"), 5_000)
+    killTimer.unref()
+  }
   process.once("SIGINT", stop)
   process.once("SIGTERM", stop)
+  const stagedCompletion = path.join(cacheRoot, `${directory}.complete`)
+  let succeededBuild = false
   try {
     await new Promise((resolve, reject) => {
       child.once("error", reject)
@@ -380,10 +403,10 @@ async function prepareCurrentRuntimeRelease({
         "Backend inputs changed during the native build. Restart development to build the current inputs.",
       )
     }
-    const stagedCompletion = path.join(cacheRoot, `${directory}.complete`)
     fs.writeFileSync(stagedCompletion, `${directory}\n`)
     fs.renameSync(stagedCompletion, completed)
     holdRelease(cacheRoot, holder, directory)
+    succeededBuild = true
     await Effect.runPromise(
       pruneDevelopmentRuntimeReleases({
         cacheRoot: path.dirname(cacheRoot),
@@ -392,7 +415,13 @@ async function prepareCurrentRuntimeRelease({
     )
     return releaseRoot
   } finally {
+    if (killTimer !== undefined) clearTimeout(killTimer)
     process.off("SIGINT", stop)
     process.off("SIGTERM", stop)
+    fs.rmSync(coreDistributionPath, { force: true })
+    if (!succeededBuild) {
+      fs.rmSync(stagedCompletion, { force: true })
+      fs.rmSync(releaseRoot, { recursive: true, force: true })
+    }
   }
 }

@@ -4,6 +4,7 @@ import (
 	"net"
 	"net/netip"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/miekg/dns"
@@ -112,18 +113,29 @@ func (r *resolver) answer(request *dns.Msg) *dns.Msg {
 	return reply
 }
 
+const dnsUDPBufferSize = 4096
+
+var dnsBufferPool = sync.Pool{
+	New: func() any {
+		buf := make([]byte, dnsUDPBufferSize)
+		return &buf
+	},
+}
+
 func (r *resolver) exchange(conn net.Conn) {
 	defer conn.Close()
-	buffer := make([]byte, dns.MaxMsgSize)
+	bufPtr := dnsBufferPool.Get().(*[]byte)
+	buffer := *bufPtr
+	defer dnsBufferPool.Put(bufPtr)
 	for {
-		_ = conn.SetReadDeadline(time.Now().Add(30 * time.Second))
+		_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
 		count, err := conn.Read(buffer)
 		if err != nil {
 			return
 		}
 		request := new(dns.Msg)
 		if err := request.Unpack(buffer[:count]); err != nil {
-			continue
+			return
 		}
 		reply := r.answer(request)
 		size := dns.MinMsgSize

@@ -69,7 +69,7 @@ export type FolderPrewarmChoices = {
   readonly places: ReadonlyMap<string, boolean>
 }
 
-export const prewarmPlaceKey = (
+const prewarmPlaceKey = (
   folderId: string,
   placeId: string,
   computerId: string,
@@ -268,7 +268,7 @@ const localVersionHoldsPrewarmScript = (input: {
     return Option.some(holds)
   })
 
-export type HeadPrewarmScript =
+type HeadPrewarmScript =
   | { readonly kind: "known"; readonly holds: boolean }
   | { readonly kind: "arriving"; readonly prior: boolean | null }
 
@@ -314,7 +314,7 @@ export const headPrewarmScript = (input: {
     Effect.orElseSucceed(() => ({ kind: "known" as const, holds: false })),
   )
 
-export const headHoldsPrewarmScript = (input: {
+const headHoldsPrewarmScript = (input: {
   readonly reads: Pick<PrewarmReads, "head" | "getVersion">
   readonly files: PrewarmFiles
   readonly owner: OwnerPrincipalRef
@@ -480,7 +480,7 @@ export const ownerPrewarmOf = (input: {
     ),
   )
 
-export type PrewarmListed = {
+type PrewarmListed = {
   readonly prewarmed: ReadonlyArray<SpaceFolderId>
   readonly prewarmPlaces?: ReadonlyArray<SpaceFolderPrewarmPlaces> | undefined
 }

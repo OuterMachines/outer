@@ -23,6 +23,7 @@ import { LeadStatusOffersClearSchema } from "@outer/gate/contracts/lead-clear"
 import { leadComputerStatusKey } from "@outer/gate/contracts/lead"
 import {
   LeadOpenSchema,
+  type LeadHello,
   type LeadOpen,
   type LeadOpenAnswer,
 } from "@outer/gate/contracts/lead-verbs"
@@ -79,6 +80,7 @@ type Side = {
 }
 
 type Channel = {
+  readonly generation: number
   readonly id: string
   readonly ownerRef: LeadOwner
   readonly owner: string
@@ -97,7 +99,11 @@ type InviteDelivery = (invite: LeadChannelInvite) => Effect.Effect<boolean>
 
 type LeadChannelReach = "connected" | "leaving" | "left"
 
-type Listening = { readonly deliver: InviteDelivery; readonly since: number }
+type Listening = {
+  readonly direct: LeadHello["direct"]
+  readonly deliver: InviteDelivery
+  readonly since: number
+}
 
 type LocalInviteDelivery = (
   owner: LeadOwner,
@@ -134,6 +140,7 @@ type LeadChannelsApi = {
   readonly listen: (
     owner: LeadOwner,
     computer: string,
+    direct: LeadHello["direct"],
     deliver: InviteDelivery,
   ) => Effect.Effect<void, never, Scope.Scope>
   readonly listenHere: (
@@ -284,12 +291,12 @@ export const leadChannelsLayer = Layer.effect(
                 decodeStatus(row.valueJson),
               ),
               {
-                onNone: (): ReadonlyArray<string> => [],
-                onSome: (status) => status.offers,
+                onNone: () => undefined,
+                onSome: (status) => status,
               },
             ),
           ),
-          Effect.orElseSucceed((): ReadonlyArray<string> => []),
+          Effect.orElseSucceed(() => undefined),
         )
     const countOf = (owner: string, computer: string, use: LeadOpen["use"]) => {
       let count = 0
@@ -313,7 +320,13 @@ export const leadChannelsLayer = Layer.effect(
           return local === undefined ? false : yield* local(owner, invite)
         }
         const remote = newest(listeners.get(ownerKey(owner, computer)))
-        return remote === undefined ? false : yield* remote.deliver(invite)
+        if (
+          !remote ||
+          ((invite.direct || invite.resume || invite.reverse) &&
+            remote.direct?.version !== 1)
+        )
+          return false
+        return yield* remote.deliver(invite)
       })
     const reachable = (owner: LeadOwner, computer: string) =>
       Effect.gen(function* () {
@@ -342,12 +355,31 @@ export const leadChannelsLayer = Layer.effect(
             message: "The open request does not decode.",
           } satisfies LeadOpenAnswer
         const { computer: target, offer } = asked.value.address
-        const use = asked.value.use
+        const { use, relay, direct, reverse: reverseChannel } = asked.value
+        const opener = relay?.opener ?? session.computer
+        const other = session.computer === opener ? target : opener
+        if (
+          (session.computer !== opener && session.computer !== target) ||
+          (reverseChannel && (direct || relay)) ||
+          (relay && direct)
+        )
+          return {
+            outcome: "refused",
+            reason: "invalid",
+            message: "A relay must name the original channel participants.",
+          } satisfies LeadOpenAnswer
         const owner = leadOwnerId(session.owner)
+        const removed = yield* members.removedComputers(session.owner)
+        if (removed.includes(opener) || removed.includes(target))
+          return {
+            outcome: "refused",
+            reason: "not_served",
+            message: "A computer has left this account.",
+          } satisfies LeadOpenAnswer
         if (
           Option.isNone(
             yield* members.keyOf({
-              computer: session.computer,
+              computer: opener,
               owner: session.owner,
             }),
           )
@@ -357,24 +389,25 @@ export const leadChannelsLayer = Layer.effect(
             reason: "not_served",
             message: `${session.computer} is not one of the computers of the owner whose lead it asked.`,
           } satisfies LeadOpenAnswer
-        if (target === session.computer)
+        if (target === opener)
           return {
             outcome: "refused",
             reason: "invalid",
             message: "A computer opens no channel to itself.",
           } satisfies LeadOpenAnswer
+        const provider = yield* statusOffers(owner, target)
         if (
           Option.isNone(
             yield* members.keyOf({ computer: target, owner: session.owner }),
           ) ||
-          !(yield* statusOffers(owner, target)).includes(offer)
+          !provider?.offers.includes(offer)
         )
           return {
             outcome: "refused",
             reason: "not_offered",
             message: `${target} offers no ${offer} through this lead.`,
           } satisfies LeadOpenAnswer
-        const before = seen.get(target)
+        const before = seen.get(other)
         const endedAt =
           before === undefined
             ? leadingSince.at
@@ -386,27 +419,153 @@ export const leadChannelsLayer = Layer.effect(
             ? 0
             : LEAD_CHANNEL_LEFT_GRACE_MILLIS -
               ((yield* Clock.currentTimeMillis) - endedAt)
-        if (!(yield* reachable(session.owner, target)) && waitFor > 0)
+        if (
+          !relay &&
+          !reverseChannel &&
+          direct !== "only" &&
+          !(yield* reachable(session.owner, other)) &&
+          waitFor > 0
+        )
           yield* Effect.scoped(
             Effect.gen(function* () {
               const heard = yield* PubSub.subscribe(changes)
-              while (!(yield* reachable(session.owner, target)))
-                if ((yield* PubSub.take(heard)) === target)
+              while (!(yield* reachable(session.owner, other)))
+                if ((yield* PubSub.take(heard)) === other)
                   yield* Effect.sleep(Duration.millis(50))
             }),
           ).pipe(Effect.timeoutOption(Duration.millis(waitFor)))
-        if (!(yield* reachable(session.owner, target)))
+        if (!(yield* reachable(session.owner, other)))
           return {
             outcome: "refused",
             reason: "unreachable",
             message: `${target} holds no connection to its lead now.`,
           } satisfies LeadOpenAnswer
+        const local = yield* self
+        const capabilities = (computer: string): LeadHello["direct"] =>
+          computer === local
+            ? { version: 1, dial: true, listen: true }
+            : newest(listeners.get(ownerKey(session.owner, computer)))?.direct
+        const caller = capabilities(opener)
+        const server = capabilities(target)
+        const compatible = caller?.version === 1 && server?.version === 1
+        if (reverseChannel) {
+          if (compatible && caller.listen && server.dial) {
+            const ticket = yield* randomText(LEAD_CHANNEL_TICKET_BYTES)
+            if (
+              yield* deliverTo(session.owner, target, {
+                channel: reverseChannel,
+                ticket,
+                offer,
+                from: opener,
+                reverse: true,
+              })
+            )
+              return {
+                outcome: "opened",
+                channel: reverseChannel,
+                ticket,
+              } satisfies LeadOpenAnswer
+          }
+          return {
+            outcome: "refused",
+            reason: "unreachable",
+            message: "This computer cannot reverse the dial.",
+          } satisfies LeadOpenAnswer
+        }
+        if (direct && compatible && opener !== local && target !== local) {
+          const source = yield* statusOffers(owner, opener)
+          const forward =
+            caller.dial &&
+            server.listen &&
+            provider.addresses?.payload.addresses.some(
+              (a) => a.trust !== "none",
+            )
+          const reverse =
+            server.dial &&
+            caller.listen &&
+            source?.addresses?.payload.addresses.some((a) => a.trust !== "none")
+          if (forward || reverse) {
+            const channel = `ch_${yield* randomText(16)}`
+            const ticket = yield* randomText(LEAD_CHANNEL_TICKET_BYTES)
+            const plan = {
+              version: 1 as const,
+              dialer: forward ? opener : target,
+              use,
+              reverse: !!(forward && reverse),
+              only: direct === "only",
+              stream: {
+                receiveWindowBytes: Math.min(
+                  LEAD_CHANNEL_WINDOW_BYTES,
+                  caller.stream?.receiveWindowBytes ??
+                    LEAD_CHANNEL_WINDOW_BYTES,
+                  server.stream?.receiveWindowBytes ??
+                    LEAD_CHANNEL_WINDOW_BYTES,
+                ),
+                maxMessageBytes: Math.min(
+                  LEAD_CHANNEL_MESSAGE_BYTES,
+                  caller.stream?.maxMessageBytes ?? LEAD_CHANNEL_MESSAGE_BYTES,
+                  server.stream?.maxMessageBytes ?? LEAD_CHANNEL_MESSAGE_BYTES,
+                ),
+              },
+            }
+            if (
+              yield* deliverTo(session.owner, target, {
+                channel,
+                ticket,
+                offer,
+                from: opener,
+                direct: plan,
+              })
+            )
+              return {
+                outcome: "opened",
+                channel,
+                ticket,
+                direct: plan,
+              } satisfies LeadOpenAnswer
+          }
+        }
+        if (direct === "only" || (relay && !compatible))
+          return {
+            outcome: "refused",
+            reason: "unreachable",
+            message: "The requested channel transport is unavailable.",
+          } satisfies LeadOpenAnswer
+        const sideIndex = session.computer === opener ? 0 : 1
+        const id = relay?.channel ?? `ch_${yield* randomText(16)}`
+        const callerTicket = yield* randomText(LEAD_CHANNEL_TICKET_BYTES)
+        const targetTicket = yield* randomText(LEAD_CHANNEL_TICKET_BYTES)
+        const openedAt = yield* Clock.currentTimeMillis
+        const previous = channels.get(id)
+        if (previous) {
+          const ticket = previous.sides[sideIndex].ticket
+          if (
+            relay &&
+            previous.owner === owner &&
+            previous.offer === offer &&
+            previous.use === use &&
+            previous.generation === relay.generation &&
+            previous.sides[0].computer === opener &&
+            previous.sides[1].computer === target &&
+            ticket !== null
+          )
+            return {
+              outcome: "opened",
+              channel: id,
+              ticket,
+            } satisfies LeadOpenAnswer
+          return {
+            outcome: "refused",
+            reason: "invalid",
+            message: "This channel already has another relay.",
+          } satisfies LeadOpenAnswer
+        }
         const most =
           use === "calls"
             ? LEAD_CHANNELS_PER_COMPUTER
             : LEAD_PORT_CHANNELS_PER_COMPUTER
         if (
-          countOf(owner, session.computer, use) >= most ||
+          countOf(owner, opener, use) >= most ||
           countOf(owner, target, use) >= most
         )
           return {
@@ -417,9 +576,6 @@ export const leadChannelsLayer = Layer.effect(
                 ? `A computer holds at most ${LEAD_CHANNELS_PER_COMPUTER} call channels through its lead at once.`
                 : `A computer holds at most ${LEAD_PORT_CHANNELS_PER_COMPUTER} port connections through its lead at once.`,
           } satisfies LeadOpenAnswer
-        const id = `ch_${yield* randomText(16)}`
-        const callerTicket = yield* randomText(LEAD_CHANNEL_TICKET_BYTES)
-        const targetTicket = yield* randomText(LEAD_CHANNEL_TICKET_BYTES)
         const side = (computer: string, ticket: string): Side => ({
           computer,
           ticket,
@@ -438,11 +594,9 @@ export const leadChannelsLayer = Layer.effect(
           owner,
           offer,
           use,
-          sides: [
-            side(session.computer, callerTicket),
-            side(target, targetTicket),
-          ],
-          openedAt: yield* Clock.currentTimeMillis,
+          sides: [side(opener, callerTicket), side(target, targetTicket)],
+          openedAt,
+          generation: relay?.generation ?? 0,
           joined: false,
           joinedAt: 0,
           droppedAt: null,
@@ -452,9 +606,10 @@ export const leadChannelsLayer = Layer.effect(
         channels.set(id, channel)
         byTicket.set(callerTicket, { channel: id, side: 0 })
         byTicket.set(targetTicket, { channel: id, side: 1 })
-        const delivered = yield* deliverTo(session.owner, target, {
+        const delivered = yield* deliverTo(session.owner, other, {
           channel: id,
-          ticket: targetTicket,
+          ticket: sideIndex === 0 ? targetTicket : callerTicket,
+          ...(relay ? { resume: relay.generation } : {}),
           from: session.computer,
           offer,
         }).pipe(Effect.orElseSucceed(() => false))
@@ -469,7 +624,7 @@ export const leadChannelsLayer = Layer.effect(
         return {
           outcome: "opened",
           channel: id,
-          ticket: callerTicket,
+          ticket: sideIndex === 0 ? callerTicket : targetTicket,
         } satisfies LeadOpenAnswer
       })
     const join = (channel: Channel) =>
@@ -653,7 +808,12 @@ export const leadChannelsLayer = Layer.effect(
         side.welcomed = false
         side.waiting = []
       })
-    const listen: LeadChannelsApi["listen"] = (owner, computer, deliver) =>
+    const listen: LeadChannelsApi["listen"] = (
+      owner,
+      computer,
+      direct,
+      deliver,
+    ) =>
       Effect.acquireRelease(
         Effect.gen(function* () {
           const key = ownerKey(owner, computer)
@@ -664,7 +824,11 @@ export const leadChannelsLayer = Layer.effect(
             before !== undefined && !before.connected ? before.at : now
           seen.set(computer, { connected: true, at: now })
           const held = listeners.get(key) ?? new Map<symbol, Listening>()
-          held.set(id, { deliver, since: yield* Clock.currentTimeMillis })
+          held.set(id, {
+            direct,
+            deliver,
+            since: yield* Clock.currentTimeMillis,
+          })
           listeners.set(key, held)
           for (const channel of Array.from(channels.values()))
             if (

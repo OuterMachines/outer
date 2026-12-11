@@ -90,12 +90,31 @@ export function prepareSidecarPayloads(input: {
           nativeHelper ? nativeHelperRelativePath(expectedHash, ref) : ref,
         )
         if (sourcePath !== targetPath) {
-          yield* fileSystem.makeDirectory(pathApi.dirname(targetPath), {
+          const targetDir = pathApi.dirname(targetPath)
+          let ancestor = targetDir
+          while (!(yield* fileSystem.exists(ancestor))) {
+            const next = pathApi.dirname(ancestor)
+            if (next === ancestor) break
+            ancestor = next
+          }
+          const canonicalAncestor = yield* fileSystem.realPath(ancestor)
+          if (
+            !containedSidecarPayloadPath(
+              pathApi,
+              artifactRoot,
+              canonicalAncestor,
+            )
+          )
+            return yield* Effect.fail(
+              new SidecarPayloadAdmissionError({
+                message:
+                  "Sidecar preparation destination escapes its package root.",
+              }),
+            )
+          yield* fileSystem.makeDirectory(targetDir, {
             recursive: true,
           })
-          const targetParent = yield* fileSystem.realPath(
-            pathApi.dirname(targetPath),
-          )
+          const targetParent = yield* fileSystem.realPath(targetDir)
           if (!containedSidecarPayloadPath(pathApi, artifactRoot, targetParent))
             return yield* Effect.fail(
               new SidecarPayloadAdmissionError({

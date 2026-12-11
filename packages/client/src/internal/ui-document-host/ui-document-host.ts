@@ -475,7 +475,13 @@ const runUpdateWorker = (
     }
     record.updateWorker = undefined
     yield* Effect.void
-  }).pipe(Effect.catchCause((cause) => terminalEvent(host, record, cause)))
+  }).pipe(
+    Effect.catchCause((cause) =>
+      Cause.hasInterruptsOnly(cause)
+        ? Effect.interrupt
+        : terminalEvent(host, record, cause),
+    ),
+  )
 
 const runIntentWorker = (
   host: OuterClientUiDocumentHostRecord,
@@ -518,7 +524,13 @@ const runIntentWorker = (
       }
       publishReady(record)
     }
-  }).pipe(Effect.catchCause((cause) => terminalEvent(host, record, cause)))
+  }).pipe(
+    Effect.catchCause((cause) =>
+      Cause.hasInterruptsOnly(cause)
+        ? Effect.interrupt
+        : terminalEvent(host, record, cause),
+    ),
+  )
 
 const resolveImages = (record: ActiveBindingRecord) => {
   const created = new Set<string>()
@@ -653,7 +665,11 @@ const openBinding = (
           }
           yield* Effect.void
         }).pipe(
-          Effect.catchCause((cause) => terminalEvent(host, record, cause)),
+          Effect.catchCause((cause) =>
+            Cause.hasInterruptsOnly(cause)
+              ? Effect.interrupt
+              : terminalEvent(host, record, cause),
+          ),
         ),
         scope,
       )

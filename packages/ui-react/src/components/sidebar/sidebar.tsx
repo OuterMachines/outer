@@ -1,3 +1,7 @@
+import {
+  scrollEdgeFade,
+  useScrollEdges,
+} from "#hooks/use-scroll-edges/use-scroll-edges"
 import { styles as s0 } from "#components/sidebar/sidebar.stylex"
 import * as stylex from "@stylexjs/stylex"
 import { type ReactNode } from "react"
@@ -25,6 +29,7 @@ export function Sidebar({
   readonly titlebarInset?: boolean
   readonly width?: number
 }) {
+  const [navigationRef, edges] = useScrollEdges<HTMLElement>()
   const showHeader = header !== null || titlebarInset
   return (
     <aside
@@ -67,7 +72,8 @@ export function Sidebar({
         <div {...stylex.props(s0.topSearch)}>{search}</div>
       ) : null}
       <nav
-        {...stylex.props(s0.navigation)}
+        ref={navigationRef}
+        {...stylex.props(s0.navigation, scrollEdgeFade(edges))}
         aria-label={label}
         data-outer-sidebar-navigation="true"
       >

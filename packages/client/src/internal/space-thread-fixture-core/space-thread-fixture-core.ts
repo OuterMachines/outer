@@ -1,3 +1,4 @@
+import { FIXTURE_SPACE_COLORS } from "#internal/client-fixture-spaces"
 import audioDemoUrl from "@outer/client/fixture-audio.wav"
 import pointerDemoUrl from "@outer/client/fixture-video.webm"
 import { currentLocationAttachment } from "@outer/gate/contracts/current-location"
@@ -66,24 +67,10 @@ export const SPACE_THREAD_FIXTURE_VIEWER: SpaceThreadParticipant =
     color: "charcoal",
   })
 
-/**
- * Space colors the gateway will eventually own. The Space's thread speaks in
- * the Space's color, so each transcript's "Outer" sender carries it too.
- * Notes has no color on purpose: it proves the uncolored fallback renders.
- */
-const SPACE_COLORS = new Map<string, OuterIdentityColorId>([
-  ["outer", "charcoal"],
-  ["design", "amber"],
-  ["research", "violet"],
-  ["planning", "coral"],
-  ["personal", "teal"],
-  ["team", "sky"],
-])
-
 const spaceColor = (
   slug: string,
 ): { readonly color?: OuterIdentityColorId } => {
-  const color = SPACE_COLORS.get(slug)
+  const color = FIXTURE_SPACE_COLORS.get(slug)
   return color === undefined ? {} : { color }
 }
 
@@ -896,6 +883,79 @@ const devServerPortMessage: SpaceThreadMessage = {
   links: [devServerPortLink],
 }
 
+const longPrompt = [
+  "Before the release, run a focused review of everything that landed on `main` in the last 24 hours. Don't fix anything yet, I want a report first.",
+  "",
+  "## 1. Pick the commits",
+  "",
+  "- Find the repository root with `git rev-parse --show-toplevel`.",
+  "- List the day's commits:",
+  "",
+  "```bash",
+  'git log --since="24 hours ago" --no-merges --stat',
+  "```",
+  "",
+  "- Skip docs, release notes and pure styling changes.",
+  "- Read each remaining diff in full before judging it, not only the summary line.",
+  "",
+  "## 2. What to look for",
+  "",
+  "1. **Races**: two writers on one record, or a read between a check and a write.",
+  "2. **Boundaries**: a request that skips the membership check, or a path that leaves its folder.",
+  "3. **Recovery**: work that is lost or repeated after a restart.",
+  "",
+  "A guarded write should look like this, with the version checked in the same statement:",
+  "",
+  "```ts",
+  "const saved = await store.update(task.id, {",
+  "  expectedVersion: task.version,",
+  '  status: "running",',
+  "})",
+  "if (!saved.ok) {",
+  "  return retryLater(task.id, saved.reason)",
+  "}",
+  "```",
+  "",
+  "Anything that writes without `expectedVersion` is worth a second look, and so is any handler that reads `request.owner` before it has checked the caller.",
+  "",
+  "## 3. Report",
+  "",
+  "Send one message per finding, in this shape:",
+  "",
+  "```json",
+  "{",
+  '  "commit": "8640b87ea5",',
+  '  "file": "packages/distro/src/tasks/claim.ts",',
+  '  "severity": "high",',
+  '  "summary": "Two computers can claim the same Task"',
+  "}",
+  "```",
+  "",
+  "Keep each summary under two sentences. If nothing turns up, say so and list the commits you read.",
+].join("\n")
+
+const longPromptMessage: SpaceThreadMessage = {
+  id: "outer-long-prompt",
+  sender: SPACE_THREAD_FIXTURE_VIEWER,
+  sentAt: at(17, 3),
+  body: longPrompt,
+  attachments: [],
+}
+
+const longPromptReply: SpaceThreadMessage = {
+  id: "outer-long-prompt-reply",
+  sender: outer,
+  sentAt: at(17, 3),
+  body: [
+    "Understood. I'll read the day's commits first and report before changing anything. Each finding will carry the command I used to confirm it, for example:",
+    "",
+    "```bash",
+    "git show 8640b87ea5 --stat -- packages/distro/src/tasks",
+    "```",
+  ].join("\n"),
+  attachments: [],
+}
+
 const outerTranscript: SpaceThreadTranscript = decodeTranscript({
   version: 1,
   realtimeVoiceEnabled: true,
@@ -1322,6 +1382,8 @@ const outerTranscript: SpaceThreadTranscript = decodeTranscript({
     unifiedReviewMessage,
     officePreviewMessage,
     devServerPortMessage,
+    longPromptMessage,
+    longPromptReply,
   ],
 })
 

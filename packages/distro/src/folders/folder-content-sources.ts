@@ -44,7 +44,7 @@ type FolderContentBundle = {
   readonly into: FolderContentInto
 }
 
-export type FolderContentBundleStep = FolderContentRef & {
+type FolderContentBundleStep = FolderContentRef & {
   readonly versionId: string
 }
 

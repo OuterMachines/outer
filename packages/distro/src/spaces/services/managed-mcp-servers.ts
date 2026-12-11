@@ -504,13 +504,18 @@ function managedMcpServerRecordsForDemands(input: {
             : (input.data.userSpaces.find(
                 (space) => space.slug === resolveInput.spaceSlug,
               )?.id ?? null)
+        const person = personOf(input.data)
         const pinned =
           source.pinnedIn?.find(
             (candidate) =>
               candidate.spaceId === spaceId && candidate.options !== null,
           ) ??
           source.pinnedIn?.find(
-            (candidate) => candidate.account && candidate.options !== null,
+            (candidate) =>
+              candidate.account &&
+              person !== null &&
+              candidate.person === person &&
+              candidate.options !== null,
           )
         const options =
           pinned === undefined || pinned.options === null

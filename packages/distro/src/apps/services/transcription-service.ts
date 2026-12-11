@@ -288,7 +288,12 @@ function transcribeWithRuntime(input: {
     const tempRoot = yield* fileSystem.makeTempDirectory({
       prefix: "outer-transcription-",
     })
-    const filePath = path.join(tempRoot, filename.replace(/[/:\\]/g, "_"))
+    const rawExt = path.extname(filename).replace(/[^a-zA-Z0-9.]/g, "")
+    const safeExt =
+      rawExt.startsWith(".") && rawExt.length > 1 && rawExt.length <= 16
+        ? rawExt.toLowerCase()
+        : `.${fileServiceForMime(mimeType)}`
+    const filePath = path.join(tempRoot, `input${safeExt}`)
     return yield* Effect.gen(function* () {
       yield* fileSystem.writeFile(
         filePath,

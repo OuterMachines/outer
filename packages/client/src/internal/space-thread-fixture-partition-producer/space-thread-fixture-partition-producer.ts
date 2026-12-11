@@ -4,6 +4,7 @@ import {
   type SpaceThreadTranscript,
 } from "#internal/space-thread-contract"
 import { SPACE_THREAD_FIXTURE_VIEWER } from "#internal/space-thread-fixture"
+import type { SpaceThreadFixtureOptions } from "#internal/space-thread-fixture-options"
 import { makeCreationFixtureLayer } from "#internal/creation-fixture"
 import type { OuterClientCreation } from "#creation-data"
 import type { OuterClientProviderConnections } from "#provider-connections-data"
@@ -46,7 +47,8 @@ type SpaceThreadFixtureServices =
  */
 export interface SpaceThreadFixturePartitionProducerOptions {
   /** Options forwarded to the Space Thread fixture; see makeSpaceThreadFixtureLayer. */
-  readonly spaceThread?: Parameters<typeof makeSpaceThreadFixtureLayer>[1]
+  readonly spaceThread?: Parameters<typeof makeSpaceThreadFixtureLayer>[1] &
+    SpaceThreadFixtureOptions
   readonly setup?: Parameters<typeof makeSetupFixtureLayer>[0]
 }
 
@@ -116,25 +118,29 @@ export const makeSpaceThreadFixturePartitionProducer = (
                   voiceLayer,
                   makeAppSettingsFixtureLayer(),
                   makePluginsFixtureLayer(),
-                  makeCreationFixtureLayer((space) => {
-                    createdTranscripts.set(
-                      space.slug,
-                      Schema.decodeUnknownSync(SpaceThreadTranscriptSchema)({
-                        version: 1,
-                        viewer: SPACE_THREAD_FIXTURE_VIEWER,
-                        space: {
-                          slug: space.slug,
-                          name: space.displayName,
-                          avatar: space.spaceAvatar,
-                        },
-                        settings: { description: space.description ?? "" },
-                        runningRoots: 0,
-                        messages: [],
-                        threadRepliesSupported: true,
-                        reactionsSupported: true,
-                      }),
-                    )
-                  }),
+                  makeCreationFixtureLayer(
+                    options?.spaceThread?.spaceCount,
+                    (space) => {
+                      createdTranscripts.set(
+                        space.slug,
+                        Schema.decodeUnknownSync(SpaceThreadTranscriptSchema)({
+                          version: 1,
+                          viewer: SPACE_THREAD_FIXTURE_VIEWER,
+                          space: {
+                            slug: space.slug,
+                            name: space.displayName,
+                            avatar: space.spaceAvatar,
+                            color: space.spaceColor ?? undefined,
+                          },
+                          settings: { description: space.description ?? "" },
+                          runningRoots: 0,
+                          messages: [],
+                          threadRepliesSupported: true,
+                          reactionsSupported: true,
+                        }),
+                      )
+                    },
+                  ),
                   makeComputersFixtureLayer(),
                   makeComputerStorageFixtureLayer(),
                   makeNetworkOptionsFixtureLayer(),

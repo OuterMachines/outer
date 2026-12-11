@@ -390,6 +390,7 @@ export function selectHarnessEgressRoute(input: {
   readonly credentials: ProviderCredentialCatalogApi
   readonly modelRouteId?: string | undefined
   readonly agentId?: string | undefined
+  readonly spaceId?: string | undefined
 }): Effect.Effect<
   SelectedHarnessEgressRoute,
   | HarnessEgressRouteUndeclaredError
@@ -412,6 +413,7 @@ export function selectHarnessEgressRoute(input: {
         personId: input.personId,
         processorId: input.processorId,
         agentId: input.agentId,
+        spaceId: input.spaceId,
       })
       .pipe(
         Effect.map((harness) => harness?.use),
@@ -441,6 +443,7 @@ export function selectHarnessEgressRoute(input: {
               personId: input.personId,
               processorId: input.processorId,
               agentId: input.agentId,
+              spaceId: input.spaceId,
             })
             .pipe(
               credentialReadFailed({
@@ -499,6 +502,7 @@ export function harnessSignIn(input: {
   readonly actingPersonId: string
   readonly agentId: string | undefined
   readonly credentials: ProviderCredentialCatalogApi
+  readonly spaceId?: string | undefined
 }) {
   return Effect.gen(function* () {
     const frozen = yield* admittedHarnessEgressRoutes(input)
@@ -510,6 +514,7 @@ export function harnessSignIn(input: {
       actingPersonId: input.actingPersonId,
       credentials: input.credentials,
       agentId: input.agentId,
+      spaceId: input.spaceId,
     })
     return selected.route.credentialProviderId
   }).pipe(Effect.orElseSucceed(() => undefined))
@@ -522,6 +527,7 @@ export function harnessModelConnectionMissing(input: {
   readonly personId: string
   readonly actingPersonId: string
   readonly credentials: ProviderCredentialCatalogApi
+  readonly spaceId?: string | undefined
 }): Effect.Effect<
   boolean,
   | HarnessEgressRoutesError
@@ -537,6 +543,7 @@ export function harnessModelConnectionMissing(input: {
       personId: input.personId,
       actingPersonId: input.actingPersonId,
       credentials: input.credentials,
+      spaceId: input.spaceId,
     }).pipe(
       Effect.as(false),
       Effect.catchTag("HarnessEgressCredentialMissingError", () =>

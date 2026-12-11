@@ -102,7 +102,8 @@ function CopyableValue({
   readonly label: string
   readonly value: string
 }) {
-  const [copied, setCopied] = useState(false)
+  const [copiedValue, setCopiedValue] = useState<string>()
+  const copied = copiedValue === value
   return (
     <div {...stylex.props(s.well)} role="group" aria-label={label}>
       <span {...stylex.props(s.wellLabel)}>{label}</span>
@@ -111,7 +112,10 @@ function CopyableValue({
         size="settings"
         variant="ghost"
         onPress={() => {
-          void navigator.clipboard?.writeText(value).then(() => setCopied(true))
+          void navigator.clipboard
+            ?.writeText(value)
+            .then(() => setCopiedValue(value))
+            .catch(() => undefined)
         }}
       >
         {copied ? "Copied" : "Copy"}
@@ -161,6 +165,7 @@ function AddressPicker({
           void navigator.clipboard
             ?.writeText(route.address)
             .then(() => setCopied(route.address))
+            .catch(() => undefined)
         }}
       >
         {copied === route.address ? "Copied" : "Copy"}

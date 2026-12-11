@@ -196,6 +196,7 @@ func serveDial(config dialConfiguration, credential visor.DialCredential) error 
 			fmt.Fprintln(os.Stderr, "outer-exec-server dial: a stop signal arrived; this place ends its work and exits.")
 		}
 	}()
+	place.commands.deniedSocketFolders = []string{filepath.Dir(config.socket)}
 	if err := startCommandsIn(ctx, place, filepath.Dir(config.statePath)); err != nil {
 		return err
 	}

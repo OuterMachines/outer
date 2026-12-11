@@ -24,38 +24,58 @@ export class OuterChannelDispatchState extends EffectContext.Service<
 export const outerChannelDispatchStateLayer = Layer.effect(
   OuterChannelDispatchState,
   Effect.gen(function* () {
-    const inFlight = yield* Ref.make(new Set<string>())
-    const pending = yield* Ref.make(new Set<string>())
+    type State = {
+      readonly inFlight: ReadonlySet<string>
+      readonly pending: ReadonlySet<string>
+    }
+    const state = yield* Ref.make<State>({
+      inFlight: new Set<string>(),
+      pending: new Set<string>(),
+    })
 
-    const begin = (chatJid: string) =>
-      Ref.modify(inFlight, (current) => {
-        if (current.has(chatJid)) {
-          return [false, current] as const
+    const enter = (chatJid: string) =>
+      Ref.modify(state, (current) => {
+        if (current.inFlight.has(chatJid)) {
+          const nextPending = cloneSet(current.pending)
+          nextPending.add(chatJid)
+          return [
+            false,
+            { inFlight: current.inFlight, pending: nextPending },
+          ] as const
         }
-        const next = cloneSet(current)
-        next.add(chatJid)
-        return [true, next] as const
+        const nextInFlight = cloneSet(current.inFlight)
+        nextInFlight.add(chatJid)
+        return [
+          true,
+          { inFlight: nextInFlight, pending: current.pending },
+        ] as const
       })
 
-    const markPending = (chatJid: string) =>
-      Ref.update(pending, (current) => {
-        const next = cloneSet(current)
-        next.add(chatJid)
-        return next
+    const finishOrContinue = (chatJid: string) =>
+      Ref.modify(state, (current) => {
+        if (current.pending.has(chatJid)) {
+          const nextPending = cloneSet(current.pending)
+          nextPending.delete(chatJid)
+          return [
+            true,
+            { inFlight: current.inFlight, pending: nextPending },
+          ] as const
+        }
+        const nextInFlight = cloneSet(current.inFlight)
+        nextInFlight.delete(chatJid)
+        return [
+          false,
+          { inFlight: nextInFlight, pending: current.pending },
+        ] as const
       })
 
-    const finish = (chatJid: string) =>
-      Effect.gen(function* () {
-        yield* Ref.update(inFlight, (current) => {
-          const next = cloneSet(current)
-          next.delete(chatJid)
-          return next
-        })
-        return yield* Ref.modify(pending, (current) => {
-          const next = cloneSet(current)
-          const rerun = next.delete(chatJid)
-          return [rerun, next] as const
-        })
+    const release = (chatJid: string) =>
+      Ref.update(state, (current) => {
+        const nextInFlight = cloneSet(current.inFlight)
+        const nextPending = cloneSet(current.pending)
+        nextInFlight.delete(chatJid)
+        nextPending.delete(chatJid)
+        return { inFlight: nextInFlight, pending: nextPending }
       })
 
     return OuterChannelDispatchState.of({
@@ -66,27 +86,26 @@ export const outerChannelDispatchStateLayer = Layer.effect(
             yield* effect
             return { ran: true, reran: false }
           }
-          if (!(yield* begin(key))) {
-            yield* markPending(key)
+          if (!(yield* enter(key))) {
             return { ran: false, reran: true }
           }
 
           let reran = false
-          try {
+          let releasedNormally = false
+          return yield* Effect.gen(function* () {
             for (;;) {
               yield* effect
-              const shouldRerun = yield* finish(key)
+              const shouldRerun = yield* finishOrContinue(key)
               reran = shouldRerun || reran
-              if (!shouldRerun) break
-              if (!(yield* begin(key))) break
+              if (!shouldRerun) {
+                releasedNormally = true
+                break
+              }
             }
             return { ran: true, reran }
-          } catch (error) {
-            yield* finish(key)
-            return yield* Effect.fail(
-              error instanceof Error ? error : new Error(String(error)),
-            )
-          }
+          }).pipe(
+            Effect.ensuring(releasedNormally ? Effect.void : release(key)),
+          )
         }),
     })
   }),

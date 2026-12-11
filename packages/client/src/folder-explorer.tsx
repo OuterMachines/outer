@@ -336,6 +336,11 @@ export function OuterFolderContentsExplorer({
             Effect.sync(() => {
               if (handled.mode === "download") {
                 triggerDownload(value.src, handled.entry.name)
+                if (value.src.startsWith("blob:")) {
+                  setTimeout(() => {
+                    URL.revokeObjectURL(value.src)
+                  }, 60_000)
+                }
               } else {
                 onOpenFile(
                   {

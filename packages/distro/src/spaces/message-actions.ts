@@ -68,7 +68,7 @@ import {
 } from "@outer/gate/contracts/space-folders"
 import { unattachedPrewarmFolders } from "#outer/folders/prewarm"
 import { SpaceFolderRepository } from "#outer/folders/repository"
-import { Data, Effect, Option, Redacted, Schema } from "effect"
+import { Cause, Data, Effect, Option, Redacted, Schema } from "effect"
 import { TaskPlaces } from "#outer/execution-host/task-places"
 import { TaskQueryService } from "#outer/task/queries/service"
 import { compareCanonicalText } from "@outer/utils/canonical-json"
@@ -629,10 +629,12 @@ function withStandingVms(input: {
     )
   }).pipe(
     Effect.catchCause((cause) =>
-      Effect.logWarning(
-        "The VMs a place keeps running for this Space could not be read; the place shows without them until the next read.",
-        cause,
-      ).pipe(Effect.as(input.views)),
+      Cause.hasInterruptsOnly(cause)
+        ? Effect.interrupt
+        : Effect.logWarning(
+            "The VMs a place keeps running for this Space could not be read; the place shows without them until the next read.",
+            cause,
+          ).pipe(Effect.as(input.views)),
     ),
   )
 }

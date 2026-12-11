@@ -24,7 +24,7 @@ services:
       init:
         condition: service_completed_successfully
     env_file:
-      - ${OUTER_GATEWAY_ENV_FILE:-./gateway.self-host.env.template}
+      - ${OUTER_GATEWAY_ENV_FILE:?OUTER_GATEWAY_ENV_FILE is required}
     environment:
       OUTER_BOOT_ENV_CONTRACT: self-host
       OUTER_GATEWAY_HOST: 0.0.0.0
@@ -67,6 +67,13 @@ services:
     environment:
       OUTER_GATEWAY_DNS_NAME: ${OUTER_GATEWAY_DNS_NAME:-localhost}
       OUTER_GATEWAY_FRONT_TOKEN: ${OUTER_GATEWAY_FRONT_TOKEN:?set OUTER_GATEWAY_FRONT_TOKEN to a random token only Caddy and the Gateway hold}
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+      - DAC_OVERRIDE
+    security_opt:
+      - no-new-privileges:true
     ports:
       - "${OUTER_CADDY_BIND:-127.0.0.1}:${OUTER_CADDY_HTTPS_PORT:-8443}:443"
     volumes:

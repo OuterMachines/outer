@@ -18,7 +18,12 @@ import {
 } from "@outer/gate/contracts/contract-revision"
 import { Clock, Effect, Option, Redacted, Schema, Stdio, Stream } from "effect"
 import { Prompt } from "effect/cli"
-import { HttpClient, HttpClientRequest } from "effect/http"
+import {
+  FetchHttpClient,
+  HttpClient,
+  HttpClientRequest,
+  type HttpClientResponse,
+} from "effect/http"
 import { localGateways } from "#cli/gateways"
 import {
   cliError,
@@ -30,7 +35,10 @@ import {
   writeOut,
 } from "#cli/output"
 import { loadSession, recordCall } from "#cli/session"
-import { CLIENT_CONNECTION_SCHEMA_VERSION } from "@outer/api-client/contracts"
+import {
+  API_CLIENT_MAX_RESPONSE_BYTES,
+  CLIENT_CONNECTION_SCHEMA_VERSION,
+} from "@outer/api-client/contracts"
 import * as Crypto from "@outer/utils/crypto"
 
 type CliEnvironment = Readonly<Record<string, string | undefined>>
@@ -61,52 +69,127 @@ const RefusalSchema = Schema.Struct({
   }),
 })
 
+const MAX_STDIN_PASSWORD_BYTES = 4_096
+const LOGIN_REQUEST_TIMEOUT_MS = 20_000
+const LOGOUT_REQUEST_TIMEOUT_MS = 5_000
+
+type ByteChunks = {
+  size: number
+  readonly chunks: Array<Uint8Array>
+}
+
+function emptyChunks(): ByteChunks {
+  return { size: 0, chunks: [] }
+}
+
 const readPasswordFromStdin = Effect.gen(function* () {
   const stdio = yield* Stdio.Stdio
-  const text = yield* stdio.stdin.pipe(
-    Stream.decodeText(),
-    Stream.runFold(
-      () => "",
-      (all, chunk) => all + chunk,
-    ),
+  const state = yield* stdio.stdin.pipe(
+    Stream.takeUntil((chunk) => chunk.includes(0x0a)),
+    Stream.runFoldEffect(emptyChunks, (acc, chunk) => {
+      const newline = chunk.indexOf(0x0a)
+      const slice = newline >= 0 ? chunk.subarray(0, newline) : chunk
+      const nextSize = acc.size + slice.byteLength
+      if (nextSize > MAX_STDIN_PASSWORD_BYTES)
+        return Effect.fail(
+          cliError(
+            "invalid_arguments",
+            `Password on stdin exceeds ${String(MAX_STDIN_PASSWORD_BYTES)} bytes.`,
+          ),
+        )
+      acc.chunks.push(slice)
+      acc.size = nextSize
+      return Effect.succeed(acc)
+    }),
   )
-  const password = text.split("\n")[0]?.replace(/\r$/u, "") ?? ""
+  const bytes = new Uint8Array(state.size)
+  let offset = 0
+  for (const chunk of state.chunks) {
+    bytes.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  const password = new TextDecoder().decode(bytes).replace(/\r$/u, "")
   if (password === "")
     return yield* cliError("invalid_arguments", "No password arrived on stdin.")
   return password
 })
 
-function postJson(url: string, body: Schema.Json, token?: string) {
+function readBoundedJson(response: HttpClientResponse.HttpClientResponse) {
+  return response.stream.pipe(
+    Stream.runFoldEffect(emptyChunks, (state, chunk) => {
+      const nextSize = state.size + chunk.byteLength
+      if (nextSize > API_CLIENT_MAX_RESPONSE_BYTES)
+        return Effect.fail(new Error("response_too_large"))
+      state.chunks.push(chunk)
+      state.size = nextSize
+      return Effect.succeed(state)
+    }),
+    Effect.flatMap((state) => {
+      const bytes = new Uint8Array(state.size)
+      let offset = 0
+      for (const chunk of state.chunks) {
+        bytes.set(chunk, offset)
+        offset += chunk.byteLength
+      }
+      return Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown))(
+        new TextDecoder().decode(bytes),
+      )
+    }),
+    Effect.orElseSucceed(() => null),
+  )
+}
+
+function postJson(
+  url: string,
+  body: Schema.Json,
+  token?: string,
+  timeoutMs: number = LOGIN_REQUEST_TIMEOUT_MS,
+) {
   return Effect.gen(function* () {
     const client = yield* HttpClient.HttpClient
     const route = { method: "POST", pathname: new URL(url).pathname }
     const send = (revision: number) =>
-      Effect.gen(function* () {
-        const request = HttpClientRequest.post(url).pipe(
-          HttpClientRequest.setHeader(
-            CONTRACT_REVISION_HEADER,
-            String(revision),
-          ),
-          HttpClientRequest.bodyJsonUnsafe(
-            revision === CONTRACT_REVISION
-              ? body
-              : requestAtRevision({ ...route, body, revision }),
-          ),
-        )
-        const response = yield* client.execute(
-          token === undefined
-            ? request
-            : HttpClientRequest.setHeader(
-                request,
-                "authorization",
-                `Bearer ${token}`,
-              ),
-        )
-        const json: unknown = yield* response.json.pipe(
-          Effect.orElseSucceed(() => null),
-        )
-        return { status: response.status, json }
-      })
+      Effect.scoped(
+        Effect.gen(function* () {
+          const request = HttpClientRequest.post(url).pipe(
+            HttpClientRequest.setHeader(
+              CONTRACT_REVISION_HEADER,
+              String(revision),
+            ),
+            HttpClientRequest.bodyJsonUnsafe(
+              revision === CONTRACT_REVISION
+                ? body
+                : requestAtRevision({ ...route, body, revision }),
+            ),
+          )
+          const response = yield* client
+            .execute(
+              token === undefined
+                ? request
+                : HttpClientRequest.setHeader(
+                    request,
+                    "authorization",
+                    `Bearer ${token}`,
+                  ),
+            )
+            .pipe(
+              Effect.provideService(FetchHttpClient.RequestInit, {
+                redirect: "error",
+                credentials: "omit",
+              }),
+            )
+          const json: unknown = yield* readBoundedJson(response)
+          return { status: response.status, json }
+        }),
+      ).pipe(
+        Effect.timeoutOption(timeoutMs),
+        Effect.flatMap(
+          Option.match({
+            onNone: () => Effect.fail(new Error("request_timed_out")),
+            onSome: Effect.succeed,
+          }),
+        ),
+      )
     const asked = yield* send(CONTRACT_REVISION)
     const older = olderGatewayRevision({
       status: asked.status,
@@ -126,7 +209,12 @@ function postJson(url: string, body: Schema.Json, token?: string) {
 }
 
 function discardSession(origin: string, token: string) {
-  return postJson(`${origin}/gateway/v1/auth/logout`, {}, token).pipe(
+  return postJson(
+    `${origin}/gateway/v1/auth/logout`,
+    {},
+    token,
+    LOGOUT_REQUEST_TIMEOUT_MS,
+  ).pipe(
     Effect.asVoid,
     Effect.orElseSucceed(() => undefined),
   )
@@ -282,12 +370,46 @@ export function logout(input: {
     }).pipe(Effect.option)
     let signedOutAtGateway = false
     if (Option.isSome(session) && session.value.token !== undefined) {
-      const startedAt = yield* Clock.currentTimeMillis
-      const answer = yield* postJson(
-        `${session.value.connection.gatewayUrl}/gateway/v1/auth/logout`,
-        {},
-        session.value.token,
+      const { connection, credential, token } = session.value
+      const audience = yield* canonicalGatewayOrigin(
+        credential.gatewayUrl,
       ).pipe(Effect.option)
+      const now = yield* Clock.currentTimeMillis
+      const unexpired =
+        credential.kind === "computer_local_owner_session"
+          ? credential.expiresAt === null ||
+            Date.parse(credential.expiresAt) > now
+          : credential.kind === "fleet_device"
+            ? Date.parse(credential.session.payload.expiresAt) > now
+            : false
+      const audienceMatches =
+        !connection.broker &&
+        Option.isSome(audience) &&
+        audience.value.origin === connection.gatewayUrl &&
+        credential.gatewayContext.contextIdentityId ===
+          connection.gatewayContext.contextIdentityId &&
+        credential.entryComputer.computerId ===
+          connection.entryComputer.computerId &&
+        unexpired
+      const verified = audienceMatches
+        ? yield* verifyApiGateway(
+            connection,
+            `outer-logout:${yield* (yield* Crypto.Crypto).randomUUIDv4}`,
+          ).pipe(
+            Effect.timeoutOption(LOGOUT_REQUEST_TIMEOUT_MS),
+            Effect.map(Option.isSome),
+            Effect.orElseSucceed(() => false),
+          )
+        : false
+      const startedAt = yield* Clock.currentTimeMillis
+      const answer = verified
+        ? yield* postJson(
+            `${connection.gatewayUrl}/gateway/v1/auth/logout`,
+            {},
+            token,
+            LOGOUT_REQUEST_TIMEOUT_MS,
+          ).pipe(Effect.option)
+        : Option.none()
       signedOutAtGateway = Option.isSome(answer) && answer.value.status === 200
       yield* recordCall(input.report, {
         operation: "gatewayAuth.logout",

@@ -3,7 +3,10 @@ import {
   RuntimePackProvisionSchema,
   type RuntimePackProvision,
 } from "@outer/services/runtime-executable"
-import { compareCanonicalText } from "@outer/utils/canonical-json"
+import {
+  canonicalJson,
+  compareCanonicalText,
+} from "@outer/utils/canonical-json"
 import { Effect, Schema } from "effect"
 import { FileSystem } from "effect/FileSystem"
 import { Path } from "effect/Path"
@@ -164,7 +167,7 @@ function readRuntimePackProvisionInventory(input: {
           ),
         )
       const fingerprint = digest(
-        JSON.stringify({
+        canonicalJson({
           algorithm: "sha256",
           files: Object.fromEntries(
             Object.entries(integrity.files).sort(([left], [right]) =>
@@ -173,7 +176,9 @@ function readRuntimePackProvisionInventory(input: {
           ),
           manifestHash: integrity.manifestHash,
           contributionsHash: integrity.contributionsHash,
-          triggerSurface: integrity.triggerSurface,
+          ...(integrity.triggerSurface !== undefined
+            ? { triggerSurface: integrity.triggerSurface }
+            : {}),
         }),
       )
       if (integrity.artifactFingerprint !== fingerprint)

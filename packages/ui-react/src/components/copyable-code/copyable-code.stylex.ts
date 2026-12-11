@@ -12,7 +12,7 @@ export const styles = stylex.create({
     paddingBlock: 1,
     paddingInlineStart: 6,
     paddingInlineEnd: 1,
-    borderRadius: 6,
+    borderRadius: 7,
     backgroundColor: t.borderBase,
   },
   code: {
@@ -32,7 +32,7 @@ export const styles = stylex.create({
     flexShrink: 0,
     padding: 0,
     border: 0,
-    borderRadius: 4,
+    borderRadius: 5,
     color: { default: t.foregroundMuted, ":hover": t.foregroundBase },
     backgroundColor: {
       default: "transparent",

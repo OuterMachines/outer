@@ -9,8 +9,25 @@ function requestScheme(
 }
 
 export function requestUrl(request: HttpServerRequest.HttpServerRequest): URL {
-  return new URL(
-    request.url,
-    `${requestScheme(request)}://${request.headers.host ?? "localhost"}`,
-  )
+  const scheme = requestScheme(request)
+  const fallbackBase = `${scheme}://localhost`
+  const rawHost = request.headers.host?.trim()
+  let base = fallbackBase
+  if (
+    rawHost !== undefined &&
+    rawHost.length > 0 &&
+    !/[\s/@\\?#]/u.test(rawHost)
+  ) {
+    const candidate = `${scheme}://${rawHost}`
+    if (URL.canParse(candidate)) {
+      base = candidate
+    }
+  }
+  const rawPath = request.url.startsWith("//")
+    ? `/${request.url.replace(/^\/+/u, "")}`
+    : request.url
+  if (URL.canParse(rawPath, base)) {
+    return new URL(rawPath, base)
+  }
+  return new URL("/", fallbackBase)
 }

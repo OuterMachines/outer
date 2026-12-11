@@ -49,14 +49,26 @@ const unchunked = (body: Buffer) => {
   while (offset < body.length) {
     const end = body.indexOf("\r\n", offset)
     if (end < 0) return Option.none<Buffer>()
-    const size = Number.parseInt(
-      body.subarray(offset, end).toString("latin1").split(";")[0] ?? "",
-      16,
-    )
-    if (!Number.isFinite(size)) return Option.none<Buffer>()
+    const sizeText = (
+      body.subarray(offset, end).toString("latin1").split(";")[0] ?? ""
+    ).trim()
+    if (!/^[0-9a-fA-F]{1,8}$/u.test(sizeText)) return Option.none<Buffer>()
+    const size = Number.parseInt(sizeText, 16)
+    if (!Number.isSafeInteger(size) || size < 0 || size > READ_AT_MOST_BYTES) {
+      return Option.none<Buffer>()
+    }
     if (size === 0) return Option.some(Buffer.concat(parts))
-    parts.push(body.subarray(end + 2, end + 2 + size))
-    offset = end + 2 + size + 2
+    const dataStart = end + 2
+    const dataEnd = dataStart + size
+    if (
+      dataEnd + 2 > body.length ||
+      body[dataEnd] !== 0x0d ||
+      body[dataEnd + 1] !== 0x0a
+    ) {
+      return Option.none<Buffer>()
+    }
+    parts.push(body.subarray(dataStart, dataEnd))
+    offset = dataEnd + 2
   }
   return Option.none<Buffer>()
 }
@@ -144,9 +156,12 @@ export const readUnverifiedAddressList = (
       )
     }
     socket.once("secureConnect", () => {
-      const presented = createHash("sha256")
-        .update(socket.getPeerCertificate().raw)
-        .digest("hex")
+      const peerRaw = socket.getPeerCertificate()?.raw
+      if (!Buffer.isBuffer(peerRaw) || peerRaw.length === 0) {
+        fail(`${url.host} did not present a TLS certificate`)
+        return
+      }
+      const presented = createHash("sha256").update(peerRaw).digest("hex")
       if (heldSha256.has(presented)) {
         settle(Effect.succeed({ kind: "held", presentedSha256: presented }))
         return

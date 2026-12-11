@@ -79,6 +79,7 @@ const ComputerRecordSchema = Schema.Struct({
   label: Schema.optional(NonEmptyString),
   kind: ComputerKindSchema,
   status: ComputerStatusSchema,
+  channelDetail: Schema.optional(Schema.String),
   /** The status detail, such as "macOS" or "2h ago". */
   detail: Schema.String,
   color: Schema.optional(OuterIdentityColorIdSchema),

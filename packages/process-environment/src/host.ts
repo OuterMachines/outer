@@ -10,6 +10,7 @@ import {
   RUNTIME_PACK_CHILD_PLUGIN_PLATFORM_NAMES,
   runtimePackCellEgressEnvironmentName,
   runtimePackDeclarableEnvironmentName,
+  runtimePackNonCredentialReservedName,
   runtimePackReservedEnvironmentName,
 } from "#process-environment/runtime-pack-child"
 
@@ -89,7 +90,6 @@ const hostEnvironmentNames = {
   artifact_builder: [
     ...platformNames,
     "NODE_ENV",
-    "OUTER_TUI_CI_REPORT_ROOT",
     "XDG_CACHE_HOME",
     "NPM_CONFIG_CACHE",
     "CI",
@@ -361,18 +361,21 @@ const admittedName = (
   (purpose === "runtime_pack_child" &&
     (declaredNames.includes(name) ||
       runtimePackCellEgressEnvironmentName(name)))
-const requiresLaunchDeclaration = (purpose: HostProcessPurpose, name: string) =>
+const requiresLaunchDeclaration = (
+  _purpose: HostProcessPurpose,
+  name: string,
+) =>
   name.startsWith("OUTER_") ||
   name === "OTEL_EXPORTER_OTLP_ENDPOINT" ||
   name === "OTEL_BSP_MAX_QUEUE_SIZE" ||
   name === "OTEL_BSP_SCHEDULE_DELAY" ||
-  (purpose === "environment_driver" &&
-    (name === "NODE_EXTRA_CA_CERTS" || name === "BUN_OPTIONS"))
+  name === "NODE_EXTRA_CA_CERTS" ||
+  name === "BUN_OPTIONS"
 const custodyName = (name: string) =>
   /^[A-Za-z_][A-Za-z0-9_]{0,127}$/u.test(name) &&
   name !== "PATH" &&
-  !FORBIDDEN_RUNTIME_ENVIRONMENT_NAMES.has(name) &&
-  !/^(?:LD_|DYLD_|LDR_|GLIBC_|NODE_|BUN_|JSC_|OUTER_)/u.test(name)
+  !runtimePackNonCredentialReservedName(name) &&
+  !/^OUTER_/iu.test(name)
 const declaredNamesValid = (
   purpose: HostProcessPurpose,
   declaredNames: ReadonlyArray<string>,

@@ -35,20 +35,26 @@ const runFrames = <F, A, E, R>(
           }
         }
       })
+      if (options?.endSucceeds === true) {
+        const readUntilCleanClose = read.pipe(
+          Effect.catchIf(
+            (error) =>
+              Socket.isSocketError(error) &&
+              error.reason._tag === "SocketCloseError" &&
+              error.reason.code === 1000,
+            () => Effect.void,
+          ),
+        )
+        yield* Effect.raceFirst(readUntilCleanClose, FiberSet.join(fibers))
+        return yield* Effect.raceFirst(
+          FiberSet.awaitEmpty(fibers),
+          FiberSet.join(fibers),
+        )
+      }
       return yield* Effect.raceFirst(read, FiberSet.join(fibers))
     }),
   )
-  return options?.endSucceeds === true
-    ? run.pipe(
-        Effect.catchIf(
-          (error) =>
-            Socket.isSocketError(error) &&
-            error.reason._tag === "SocketCloseError" &&
-            error.reason.code === 1000,
-          () => Effect.void,
-        ),
-      )
-    : run
+  return run
 }
 
 export const runSocketRaw = <A, E = never, R = never>(

@@ -2,7 +2,6 @@ import { workspaceInstallRequirement } from "#outer-workspace-install"
 import { fileURLToPath } from "node:url"
 
 const repoRoot = fileURLToPath(new URL("../", import.meta.url))
-const desktop = process.argv[2] === "desktop" || process.argv[2] === "rebuild"
 
 async function runBun(args) {
   const child = Bun.spawn([process.execPath, ...args], {
@@ -24,7 +23,7 @@ async function runBun(args) {
 }
 
 try {
-  const requirement = await workspaceInstallRequirement(desktop)
+  const requirement = await workspaceInstallRequirement()
   if (requirement) {
     const installCommand = `bun ${requirement.args.map((arg) => arg.replaceAll("*", "'*'")).join(" ")}`
     console.log(
@@ -36,7 +35,7 @@ try {
       )
       process.exit(1)
     }
-    if (await workspaceInstallRequirement(desktop)) {
+    if (await workspaceInstallRequirement()) {
       console.error(
         `Workspace dependencies remain stale after installation; run ${installCommand}`,
       )

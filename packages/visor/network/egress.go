@@ -114,3 +114,10 @@ func (c *bufferedConn) CloseWrite() error {
 	}
 	return errors.New("the egress connection cannot close only its write side")
 }
+
+func (c *bufferedConn) CloseRead() error {
+	if closer, ok := c.Conn.(interface{ CloseRead() error }); ok {
+		return closer.CloseRead()
+	}
+	return errors.New("the egress connection cannot close only its read side")
+}

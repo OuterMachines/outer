@@ -31,12 +31,17 @@ export function makeStartupProgressReporter(input: {
   return (progress) =>
     Effect.callback<void>((resume) => {
       let settled = false
+      const socket = Net.createConnection({ path: socketPath })
       const complete = () => {
         if (settled) return
         settled = true
+        socket.setTimeout(0)
         resume(Effect.void)
       }
-      const socket = Net.createConnection({ path: socketPath })
+      socket.setTimeout(5_000, () => {
+        socket.destroy()
+        complete()
+      })
       socket.once("error", complete)
       socket.once("close", complete)
       socket.once("connect", () => {
@@ -50,6 +55,10 @@ export function makeStartupProgressReporter(input: {
           })}\n`,
           complete,
         )
+      })
+      return Effect.sync(() => {
+        settled = true
+        socket.destroy()
       })
     })
 }

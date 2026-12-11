@@ -71,7 +71,7 @@ const ProbeActionIdSchema = Schema.Literal("constellation.probe.append-message")
 
 export const ProbeApplicationJourneyInputSchema = Schema.Struct({
   version: Schema.Literal(1),
-  renderer: Schema.Literals(["react-dom", "opentui"]),
+  renderer: Schema.Literals(["react-dom"]),
   runtime: DeterministicTestingOptionsSchema,
   surfaceInput: ProbeSurfaceInputSchema,
   fixture: ProbeFixtureDataSchema,
@@ -232,7 +232,7 @@ const ProbeApplicationActionResultSchema = Schema.Struct({
 
 type ProbeApplicationJourneyResultBoundary = {
   readonly version: 1
-  readonly renderer: "react-dom" | "opentui"
+  readonly renderer: "react-dom"
   readonly surfaceId: "constellation.probe"
   readonly action: Schema.Schema.Type<typeof ProbeApplicationActionResultSchema>
   readonly semanticBefore: SemanticObservation
@@ -245,7 +245,7 @@ type ProbeApplicationJourneyResultBoundary = {
 
 type ProbeApplicationJourneyResultEncodedBoundary = {
   readonly version: 1
-  readonly renderer: "react-dom" | "opentui"
+  readonly renderer: "react-dom"
   readonly surfaceId: "constellation.probe"
   readonly action: Schema.Codec.Encoded<
     typeof ProbeApplicationActionResultSchema
@@ -265,7 +265,7 @@ export const ProbeApplicationJourneyResultSchema: Schema.Codec<
   ProbeApplicationJourneyResultEncodedBoundary
 > = Schema.Struct({
   version: Schema.Literal(1),
-  renderer: Schema.Literals(["react-dom", "opentui"]),
+  renderer: Schema.Literals(["react-dom"]),
   surfaceId: Schema.Literal("constellation.probe"),
   action: ProbeApplicationActionResultSchema,
   semanticBefore: SemanticObservationSchema,

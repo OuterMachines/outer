@@ -1,9 +1,13 @@
 import {
   createHash,
+  createPrivateKey,
   createPublicKey,
+  createSign,
   generateKeyPairSync,
   type KeyObject,
 } from "node:crypto"
+import { createReadStream } from "node:fs"
+import { pipeline } from "node:stream/promises"
 import { Effect, FileSystem, Path, Schema } from "effect"
 import { run } from "#outer-local-release-build"
 
@@ -73,14 +77,9 @@ export const publishPlaceRelease = (input: {
     const targets = PLACE_TARGETS.filter((target) =>
       compiled.has(`bun-${target.platform}-${target.arch}`),
     )
-    const keys = path.join(input.workRoot, "place-signing")
-    yield* fs.makeDirectory(keys, { recursive: true, mode: 0o700 })
     yield* fs.makeDirectory(input.folder, { recursive: true })
-    const privateKey = path.join(keys, "native-private.pem")
+    const privateKey = createPrivateKey(input.signingKey.privateKeyPem)
     const publicKey = path.join(input.folder, "native-signing-public.pem")
-    yield* fs.writeFileString(privateKey, input.signingKey.privateKeyPem, {
-      mode: 0o600,
-    })
     yield* fs.writeFileString(publicKey, input.signingKey.publicKeyPem)
     yield* fs.copyFile(
       path.join(input.repoRoot, "products", "docs", "public", "install.sh"),
@@ -108,14 +107,18 @@ export const publishPlaceRelease = (input: {
         input.folder,
         `outer-place-${target.platform}-${target.arch}.tar.gz`,
       )
-      for (const file of [archive, `${archive}.manifest.json`])
-        yield* run(
-          `Signing ${path.basename(file)}`,
-          "openssl",
-          ["dgst", "-sha256", "-sign", privateKey, "-out", `${file}.sig`, file],
-          { cwd: input.repoRoot, purpose: "artifact_builder" },
-        )
+      for (const file of [archive, `${archive}.manifest.json`]) {
+        const signature = yield* Effect.tryPromise({
+          try: async () => {
+            const signer = createSign("sha256")
+            await pipeline(createReadStream(file), signer)
+            return signer.sign(privateKey)
+          },
+          catch: (cause) =>
+            new Error(`Failed to sign ${path.basename(file)}.`, { cause }),
+        })
+        yield* fs.writeFile(`${file}.sig`, signature)
+      }
     }
-    yield* fs.remove(keys, { recursive: true, force: true })
     return targets.map((target) => `${target.platform}-${target.arch}`)
   })

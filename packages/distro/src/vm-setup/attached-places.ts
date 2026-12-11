@@ -8,7 +8,7 @@ import {
   canonicalJson,
   compareCanonicalText,
 } from "@outer/utils/canonical-json"
-import { Effect, Option, Ref, Stream } from "effect"
+import { Cause, Effect, Option, Ref, Stream } from "effect"
 import { outerUserSpaces } from "#outer/database/space-ownership-schema"
 import { wakeWaitingAttempts } from "#outer/execution-host/attempt-wakes"
 import { PlaceHostBroker } from "#outer/execution-host/host-broker-service"
@@ -144,10 +144,12 @@ const attachedVmSetupPass = (input: {
     }
   }).pipe(
     Effect.catchCause((cause) =>
-      Effect.logWarning(
-        "The VM setups of the Spaces that attach this computer's VMs could not be started; each starts with the Space's next change or Task.",
-        cause,
-      ),
+      Cause.hasInterruptsOnly(cause)
+        ? Effect.interrupt
+        : Effect.logWarning(
+            "The VM setups of the Spaces that attach this computer's VMs could not be started; each starts with the Space's next change or Task.",
+            cause,
+          ),
     ),
   )
 
@@ -208,10 +210,12 @@ export const standingPlaceWait = (key: {
     })
   }).pipe(
     Effect.catchCause((cause) =>
-      Effect.logWarning(
-        "Whether a Space's running VM holds a Task up could not be read, so the Task is placed as if it did not.",
-        { ...key, cause },
-      ).pipe(Effect.as(null)),
+      Cause.hasInterruptsOnly(cause)
+        ? Effect.interrupt
+        : Effect.logWarning(
+            "Whether a Space's running VM holds a Task up could not be read, so the Task is placed as if it did not.",
+            { ...key, cause },
+          ).pipe(Effect.as(null)),
     ),
   )
 
@@ -304,10 +308,12 @@ export const vmSetupStatusElsewhere = (key: {
     })
   }).pipe(
     Effect.catchCause((cause) =>
-      Effect.logWarning(
-        "How another computer is setting up a Space's VM could not be read; the VM's setup reads as this computer's.",
-        cause,
-      ).pipe(Effect.as(Option.none<VmSetupStatus>())),
+      Cause.hasInterruptsOnly(cause)
+        ? Effect.interrupt
+        : Effect.logWarning(
+            "How another computer is setting up a Space's VM could not be read; the VM's setup reads as this computer's.",
+            cause,
+          ).pipe(Effect.as(Option.none<VmSetupStatus>())),
     ),
   )
 
@@ -390,10 +396,12 @@ const stateAttachedVmSetups = Effect.gen(function* () {
     yield* noticeComputerStatusChanged({ spaces: changed })
 }).pipe(
   Effect.catchCause((cause) =>
-    Effect.logWarning(
-      "The person's other computers were not told that this computer's VMs changed how they are set up for a Space; they see it on their next read.",
-      cause,
-    ),
+    Cause.hasInterruptsOnly(cause)
+      ? Effect.interrupt
+      : Effect.logWarning(
+          "The person's other computers were not told that this computer's VMs changed how they are set up for a Space; they see it on their next read.",
+          cause,
+        ),
   ),
 )
 

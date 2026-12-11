@@ -1,5 +1,4 @@
 import { TaskFolderBindingSetSchema } from "@outer/gate/contracts/space-folders"
-import type { TaskRecord } from "@outer/gate/contracts/task"
 import {
   SqliteGatewayDatabase,
   type SqliteGatewayDatabaseService,
@@ -18,8 +17,6 @@ import { taskRowsChanged } from "#outer/task/persistence/task-row-generations"
 const decodeTaskFolderBindingSetJson = Schema.decodeUnknownOption(
   Schema.fromJsonString(TaskFolderBindingSetSchema),
 )
-
-type StoredTaskFolderBindingSet = TaskRecord["folderBindings"]
 
 export function bindingsLeaving<
   T extends {
@@ -63,9 +60,7 @@ export function bindingsLeaving<
   }
 }
 
-export type StoredTaskBindingSet = StoredTaskFolderBindingSet
-
-export type TaskBindingFilterSubject = {
+type TaskBindingFilterSubject = {
   readonly taskId: string
   readonly spaceId: string
   readonly personId: string

@@ -333,16 +333,41 @@ export function taskFollow(
   })
 }
 
+const MAX_STDIN_MESSAGE_BYTES = 2 * 1024 * 1024
+
+type StdinTextState = {
+  readonly chunks: Array<Uint8Array>
+  size: number
+}
+
 const readStdinText = Effect.gen(function* () {
   if (yield* interactive) return ""
   const stdio = yield* Stdio.Stdio
-  return yield* stdio.stdin.pipe(
-    Stream.decodeText(),
-    Stream.runFold(
-      () => "",
-      (all, chunk) => all + chunk,
+  const collected = yield* stdio.stdin.pipe(
+    Stream.runFoldEffect(
+      (): StdinTextState => ({ chunks: [], size: 0 }),
+      (state, chunk) => {
+        const nextSize = state.size + chunk.byteLength
+        if (nextSize > MAX_STDIN_MESSAGE_BYTES)
+          return Effect.fail(
+            cliError(
+              "invalid_arguments",
+              "Standard input exceeds the 2 MiB message limit.",
+            ),
+          )
+        state.chunks.push(chunk)
+        state.size = nextSize
+        return Effect.succeed(state)
+      },
     ),
   )
+  const merged = new Uint8Array(collected.size)
+  let offset = 0
+  for (const chunk of collected.chunks) {
+    merged.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  return new TextDecoder().decode(merged)
 })
 
 function messageText(words: ReadonlyArray<string>, withFiles: boolean) {

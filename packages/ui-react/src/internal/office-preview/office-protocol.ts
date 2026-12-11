@@ -2,7 +2,6 @@ import type { OfficePreviewErrorCode } from "#internal/office-preview/office-err
 
 export type OfficeDocumentKind = "docx" | "xlsx" | "pptx"
 
-export const OFFICE_PREVIEW_MAX_BYTES = 50 * 1024 * 1024
 export const OFFICE_PREVIEW_MAX_EXPANDED_BYTES = 64 * 1024 * 1024
 export const OFFICE_PREVIEW_MAX_SPREADSHEET_EXPANDED_BYTES = 128 * 1024 * 1024
 export const OFFICE_PREVIEW_MAX_ENTRIES = 2048

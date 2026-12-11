@@ -2269,7 +2269,7 @@ const CODEX_PLACE_HOME_SCRIPT =
 const CODEX_PLACE_OUTSIDE_HOME_SCRIPT =
   'CODEX_HOME="${TMPDIR:-/tmp}/outer-codex-place-outside" exec "$@"'
 
-function codexExecServerArgv(argv: ReadonlyArray<PlaceArgument>) {
+export function codexExecServerArgv(argv: ReadonlyArray<PlaceArgument>) {
   const packAt = argv.findIndex((argument) => typeof argument !== "string")
   if (packAt < 0) return false
   const pack = argv[packAt]
@@ -2287,7 +2287,7 @@ function codexExecServerArgv(argv: ReadonlyArray<PlaceArgument>) {
       argv[1] === "-c" &&
       (argv[2] === CODEX_PLACE_HOME_SCRIPT ||
         argv[2] === CODEX_PLACE_OUTSIDE_HOME_SCRIPT) &&
-      argv[3] === "_")
+      (argv[3] === "outer-codex-place" || argv[3] === "_"))
   return (
     wrapped &&
     argv.length === packAt + 4 &&
@@ -5329,18 +5329,30 @@ export const taskPlacesLayer = Layer.effect(
           ? `Outer cannot tell what this Task has on ${computer}, since its seat came to this computer without word of it`
           : `Outer could not read what this Task holds there`
 
-    const nextUpAfter = (taskId: string, asleep: PlaceAt) =>
+    const nextUpAfter = (
+      taskId: string,
+      asleep: PlaceAt,
+      options?: {
+        readonly ownOnly?: boolean
+        readonly attachedOnly?: boolean
+      },
+    ) =>
       Effect.gen(function* () {
         const own = yield* authority
           .launchOrder(taskId)
           .pipe(Effect.orElseSucceed(() => null))
-        const spaceList = yield* authority
-          .launchOrder(taskId, { spaceList: true })
-          .pipe(Effect.orElseSucceed(() => null))
+        const spaceList =
+          options?.ownOnly === true
+            ? null
+            : yield* authority
+                .launchOrder(taskId, { spaceList: true })
+                .pipe(Effect.orElseSucceed(() => null))
         for (const entry of [
           ...launchCandidates(own?.entries ?? []),
           ...launchCandidates(spaceList?.entries ?? []),
         ]) {
+          if (options?.attachedOnly === true && entry.attachment === null)
+            continue
           const at = yield* atOfChoice(taskId, entry.choice)
           if (!samePlace(at, asleep) && !(yield* placeAsleep(at))) return at
         }
@@ -5484,19 +5496,34 @@ export const taskPlacesLayer = Layer.effect(
       Effect.gen(function* () {
         if (!(yield* placeAsleep(place))) return { kind: "awake" }
         const computer = yield* computerNameOf(place.computerId)
+        const task = Option.getOrUndefined(
+          yield* queries
+            .getTask(taskId)
+            .pipe(Effect.orElseSucceed(() => Option.none())),
+        )
+        if (task?.declaration?.plugin === PREWARM_PLUGIN_ID)
+          return {
+            kind: "waits",
+            note: `it is asleep or cannot be reached, and this prewarm builds for that place, so it waits for ${computer}; waking ${computer} lets it start.`,
+          }
         const kept = programKeepsThere(yield* workIn(taskId, place))
         if (kept !== undefined)
           return {
             kind: "waits",
             note: `it is asleep or cannot be reached, and this program keeps ${kept} there, so it waits for ${computer}; waking ${computer} lets it start.`,
           }
-        const sandbox = yield* sandboxOn(taskId)
-        const up = (yield* nextUpAfter(taskId, place)) ?? sandbox.attached
+        const pinned = task?.place?.list !== undefined
+        const sandbox = pinned ? undefined : yield* sandboxOn(taskId)
+        const up = pinned
+          ? yield* nextUpAfter(taskId, place, { ownOnly: true })
+          : ((yield* nextUpAfter(taskId, place, { attachedOnly: true })) ??
+            sandbox?.attached)
         if (up === undefined)
           return {
             kind: "waits",
-            note:
-              sandbox.offered === undefined
+            note: pinned
+              ? `it is asleep or cannot be reached, and no other place named for this program is up; waking ${computer} lets it start.`
+              : sandbox?.offered === undefined
                 ? `it is asleep or cannot be reached, and no other place this Space attaches is up; waking ${computer} lets this program start.`
                 : `it is asleep or cannot be reached, and no other place this Space attaches is up; waking ${computer}, or attaching ${sandbox.offered} on this computer to the Space, lets this program start.`,
           }

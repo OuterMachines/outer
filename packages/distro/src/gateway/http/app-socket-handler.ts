@@ -14,7 +14,10 @@ import {
   type RuntimeRpcClientMessage,
 } from "@outer/gate"
 import { FleetSessionVerificationService } from "#outer/fleet/session-verification-service"
-import { superviseFleetSocketAuthority } from "#outer/gateway/http/fleet-socket-lifetime"
+import {
+  SOCKET_AUTHORITY_TABLES,
+  superviseFleetSocketAuthority,
+} from "#outer/gateway/http/fleet-socket-lifetime"
 import {
   fleetSessionAuthContext,
   fleetSessionAppConnection,
@@ -227,11 +230,21 @@ export function serveAppSocket(input: {
         }
         return current
       })
+    const authorityTables = new Set(SOCKET_AUTHORITY_TABLES)
     let committedWrites = 0
     yield* Effect.acquireRelease(
       Effect.sync(() =>
-        database.onCommittedWrites(() => {
-          committedWrites += 1
+        database.onCommittedWrites((tables) => {
+          if (tables.has("*")) {
+            committedWrites += 1
+            return
+          }
+          for (const table of tables) {
+            if (authorityTables.has(table)) {
+              committedWrites += 1
+              return
+            }
+          }
         }),
       ),
       (stop) => Effect.sync(stop),

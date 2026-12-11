@@ -120,29 +120,47 @@ export function canonicalJson(
   return encodeValue(value, new Set(), { known: undefined })
 }
 
+function isPlainRecord(value: CanonicalJsonInput): boolean {
+  if (typeof value !== "object" || value === null) return false
+  const prototype = Object.getPrototypeOf(value)
+  return prototype === Object.prototype || prototype === null
+}
+
 function sameEncodedValue(
   left: Schema.Schema.Type<typeof CanonicalJsonInputSchema>,
   right: Schema.Schema.Type<typeof CanonicalJsonInputSchema>,
   ancestors: Set<object>,
 ): boolean {
+  if (typeof left === "number" || typeof right === "number") {
+    return (
+      typeof left === "number" &&
+      typeof right === "number" &&
+      Number.isFinite(left) &&
+      Number.isFinite(right) &&
+      left === right
+    )
+  }
   if (left === right) return true
   if (!Predicate.isObjectOrArray(left) || !Predicate.isObjectOrArray(right))
     return false
   if (ancestors.has(left)) return false
   if (Array.isArray(left) || Array.isArray(right)) {
     if (!Array.isArray(left) || !Array.isArray(right)) return false
+    if (left.length !== right.length) return false
     ancestors.add(left)
     try {
-      return (
-        left.length === right.length &&
-        left.every((entry, index) =>
-          sameEncodedValue(entry, right[index], ancestors),
-        )
-      )
+      for (let index = 0; index < left.length; index += 1) {
+        if (!Object.hasOwn(left, index) || !Object.hasOwn(right, index))
+          return false
+        if (!sameEncodedValue(left[index], right[index], ancestors))
+          return false
+      }
+      return true
     } finally {
       ancestors.delete(left)
     }
   }
+  if (!isPlainRecord(left) || !isPlainRecord(right)) return false
   const keys = Object.keys(left).filter((key) => left[key] !== undefined)
   if (
     keys.length !==

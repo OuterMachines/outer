@@ -50,9 +50,10 @@ var commandPrivateAliases = []string{"/tmp", "/var", "/etc"}
 const commandDeveloperToolCache = `(allow file-write* (regex #"^(/private)?/var/folders/[^/]+/[^/]+/T/xcrun_db(-[^/]+)?$"))`
 
 type commandRules struct {
-	Profile       string   `json:"profile"`
-	ReadViews     []string `json:"readViews"`
-	WritablePaths []string `json:"writablePaths"`
+	Profile             string   `json:"profile"`
+	ReadViews           []string `json:"readViews"`
+	WritablePaths       []string `json:"writablePaths"`
+	DeniedSocketFolders []string `json:"deniedSocketFolders,omitempty"`
 }
 
 type mcpServerRules struct {
@@ -84,10 +85,11 @@ type commandResult struct {
 }
 
 type execCommandState struct {
-	mu         sync.Mutex
-	socket     string
-	executable string
-	groups     map[int]struct{}
+	mu                  sync.Mutex
+	socket              string
+	executable          string
+	deniedSocketFolders []string
+	groups              map[int]struct{}
 }
 
 var errCommandRefused = errors.New("command_refused")
@@ -241,8 +243,26 @@ func commandViewsBelow(views []string, roots []string) []string {
 	return below
 }
 
-func commandProfile(request commandRequest, rules commandRules) string {
+func commandProfile(request commandRequest, rules commandRules, extraDeniedSocketFolders []string) string {
+	deniedSockets := []string{}
+	seenDenied := map[string]bool{}
+	for _, folder := range slices.Concat(rules.DeniedSocketFolders, extraDeniedSocketFolders) {
+		if folder == "" || !visor.ValidAbsolutePath(folder) {
+			continue
+		}
+		if !seenDenied[folder] {
+			seenDenied[folder] = true
+			deniedSockets = append(deniedSockets, folder)
+		}
+	}
+	deniedSocketClause := ""
+	if len(deniedSockets) > 0 {
+		deniedSocketClause = "(deny file-write* network-outbound network-inbound network-bind " + commandSubpaths(deniedSockets) + ")"
+	}
 	if rules.Profile != "" {
+		if deniedSocketClause != "" {
+			return rules.Profile + " " + deniedSocketClause
+		}
 		return rules.Profile
 	}
 	devices := []string{}
@@ -278,6 +298,9 @@ func commandProfile(request commandRequest, rules commandRules) string {
 	}
 	if !request.Network {
 		profile = append(profile, "(deny network*)", "(allow network* (remote unix-socket))", "(allow network* (local unix-socket))")
+	}
+	if deniedSocketClause != "" {
+		profile = append(profile, deniedSocketClause)
 	}
 	return strings.Join(profile, " ")
 }
@@ -457,7 +480,7 @@ func (place *outerServer) confinedCommand(connection *net.UnixConn) func([]byte)
 		if !found {
 			return nil, "The exec server starts commands only for the processes it started under this environment's profile."
 		}
-		command := exec.Command(commandSandboxExecutable, append([]string{"-p", commandProfile(request, rules)}, request.Arguments...)...)
+		command := exec.Command(commandSandboxExecutable, append([]string{"-p", commandProfile(request, rules, place.commands.deniedSocketFolders)}, request.Arguments...)...)
 		command.Dir, command.Env = request.Cwd, request.Environment
 		return command, ""
 	}
@@ -535,6 +558,10 @@ func mcpServerPackProfile(packs []string, seatbelt []string) string {
 	}, seatbelt...), " ")
 }
 
+func isBwrapBoundary(launch []string) bool {
+	return len(launch) > 0 && launch[len(launch)-1] == "--" && slices.Contains(launch[:len(launch)-1], "/usr/bin/bwrap")
+}
+
 func mcpServerBoundary(boundary []string, packs []string, seatbelt []string) ([]string, bool) {
 	launch := slices.Clone(boundary)
 	if len(packs) == 0 || len(launch) == 0 {
@@ -544,10 +571,10 @@ func mcpServerBoundary(boundary []string, packs []string, seatbelt []string) ([]
 		launch[2] = launch[2] + " " + mcpServerPackProfile(packs, seatbelt)
 		return launch, true
 	}
-	last := len(launch) - 1
-	if launch[last] != "--" || !slices.Contains(launch[:last], "/usr/bin/bwrap") {
+	if !isBwrapBoundary(launch) {
 		return nil, false
 	}
+	last := len(launch) - 1
 	binds := []string{}
 	for _, pack := range packs {
 		binds = append(binds, "--ro-bind", pack, pack)
@@ -575,6 +602,23 @@ func mcpServerCommand(rules mcpServerRules) func([]byte) (*exec.Cmd, string) {
 		boundary, admitted := mcpServerBoundary(rules.Boundary, request.Packs, seatbelt)
 		if !admitted {
 			return nil, "This environment's boundary cannot admit an MCP server's runtime packs."
+		}
+		if isBwrapBoundary(boundary) {
+			last := len(boundary) - 1
+			bwrapExtra := []string{"--clearenv", "--chdir", request.Cwd}
+			for _, entry := range request.Environment {
+				name, value, ok := strings.Cut(entry, "=")
+				if !ok || name == "" {
+					continue
+				}
+				bwrapExtra = append(bwrapExtra, "--setenv", name, value)
+			}
+			bwrapExtra = append(bwrapExtra, "--setenv", mcpServerConfinedEnvironment, "1")
+			launch := slices.Concat(boundary[:last], bwrapExtra, boundary[last:], request.Arguments)
+			command := exec.Command(launch[0], launch[1:]...)
+			command.Dir = "/"
+			command.Env = []string{"PATH=/usr/bin:/bin", "LANG=C"}
+			return command, ""
 		}
 		launch := append(boundary, request.Arguments...)
 		command := exec.Command(launch[0], launch[1:]...)

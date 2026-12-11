@@ -1,4 +1,6 @@
 import { SqliteGatewayDatabase } from "@outer/gate-adapters/sqlite"
+import { eq } from "drizzle-orm"
+import { taskRows } from "#outer/execution-core/task-row-schema"
 import { readRulesSpace } from "#outer/spaces/space-rules-read"
 import { personRef } from "@outer/gate/contracts/context-identity"
 import { taskExecutionIdentity } from "#outer/roots/runtime-identity"
@@ -299,6 +301,17 @@ export const outerCommandRegistryServiceLayer = Layer.effect(
                 runtimeSourceRevision
             ) {
               const createdAtMs = Date.now()
+              if (providerCommandCache.size >= 512) {
+                for (const [cachedKey, entry] of providerCommandCache) {
+                  if (entry.expiresAtMs <= createdAtMs)
+                    providerCommandCache.delete(cachedKey)
+                }
+                while (providerCommandCache.size >= 512) {
+                  const oldest = providerCommandCache.keys().next().value
+                  if (oldest === undefined) break
+                  providerCommandCache.delete(oldest)
+                }
+              }
               providerCommandCache.set(key, {
                 projectionRevision,
                 runtimeSourceRevision,
@@ -548,7 +561,7 @@ const runtimeCommandOperations = {
         const input = yield* Schema.decodeUnknownEffect(
           RuntimeRpcWorkspaceGrantsRevokeParamsSchema,
         )(payload ?? {})
-        yield* resolveWorkspaceCommandContext({
+        const context = yield* resolveWorkspaceCommandContext({
           action,
           personId,
           threadId: input.threadId,
@@ -556,6 +569,13 @@ const runtimeCommandOperations = {
           runId: input.runId,
         })
         const workspace = yield* WorkspaceAuthorityService
+        const ownedGrants = yield* workspace.listGrants({
+          personId,
+          spaceId: context.spaceId,
+        })
+        if (!ownedGrants.some((candidate) => candidate.id === input.grantId)) {
+          return { grant: null, revoked: false }
+        }
         const grant = yield* workspace.revokeGrant({
           grantId: input.grantId,
           revokedAt: input.revokedAt,
@@ -567,7 +587,18 @@ const runtimeCommandOperations = {
         const input = yield* Schema.decodeUnknownEffect(
           RuntimeRpcTurnsSubmitParamsSchema,
         )(payload ?? {}, { onExcessProperty: "error" })
-        yield* assertRuntimeCommandAppAccess({ action })
+        const targetSpaceId =
+          input.to.kind === "space"
+            ? input.to.spaceId
+            : input.to.kind === "task"
+              ? Option.getOrUndefined(
+                  yield* (yield* TaskQueryService).getTask(input.to.taskId),
+                )?.spaceRef.spaceId
+              : undefined
+        yield* assertRuntimeCommandAppAccess({
+          action,
+          spaceId: targetSpaceId ?? null,
+        })
         const author = personRef(personId)
         const request = yield* Effect.serviceOption(GatewayRequestAuth)
         const outcome = yield* (yield* TurnIntake)
@@ -635,12 +666,51 @@ const runtimeCommandOperations = {
           return yield* Effect.fail(
             new Error("The addressed interaction was not found."),
           )
+        yield* assertRuntimeCommandAppAccess({
+          action,
+          spaceId: interaction.spaceId,
+        })
         return { interaction }
       }
 
       if (action === "interactions.list") {
         const viewer = personRef(personId)
-        const interactions = yield* listAddressedInteractions({ viewer })
+        const requestAuth = yield* Effect.serviceOption(GatewayRequestAuth)
+        const auth = Option.getOrUndefined(requestAuth)?.auth
+        const restrictedSpaces =
+          auth?.authPrincipal === "app_token" &&
+          (auth.fleetSession || auth.appSpaceIds != null)
+            ? new Set(auth.appSpaceIds ?? [])
+            : null
+        const interactions = (yield* listAddressedInteractions({
+          viewer,
+        })).filter(
+          (interaction) =>
+            restrictedSpaces === null ||
+            restrictedSpaces.has(interaction.spaceId),
+        )
+        const database = yield* SqliteGatewayDatabase
+        const allBlockers = yield* listPersonAddressedBlockers({
+          viewer,
+        })
+        const blockers =
+          restrictedSpaces === null
+            ? allBlockers
+            : (yield* Effect.forEach(allBlockers, (blocker) =>
+                database.db
+                  .select({ spaceId: taskRows.spaceId })
+                  .from(taskRows)
+                  .where(eq(taskRows.taskId, blocker.taskId))
+                  .get()
+                  .pipe(
+                    Effect.map((row) =>
+                      row !== undefined && restrictedSpaces.has(row.spaceId)
+                        ? [blocker]
+                        : [],
+                    ),
+                    Effect.orElseSucceed(() => []),
+                  ),
+              )).flat()
         return {
           interactions: yield* Effect.forEach(interactions, (interaction) =>
             Effect.gen(function* () {
@@ -668,7 +738,7 @@ const runtimeCommandOperations = {
               }
             }),
           ),
-          blockers: yield* listPersonAddressedBlockers({ viewer }),
+          blockers,
         }
       }
 
@@ -738,6 +808,19 @@ const runtimeCommandOperations = {
             code: "not_sent_here",
             message: `Request ${requestId} was not sent to a chat this caller serves, so no press answers it.`,
           })
+        if (Option.isNone(fromChannel)) {
+          const viewer = personRef(personId)
+          const interaction = yield* readAddressedInteraction({
+            viewer,
+            requestId,
+          })
+          if (interaction !== null) {
+            yield* assertRuntimeCommandAppAccess({
+              action,
+              spaceId: interaction.spaceId,
+            })
+          }
+        }
         const { answerer, replied } =
           Option.isSome(caller) && Option.isSome(fromChannel)
             ? yield* replyFromChannel({

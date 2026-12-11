@@ -389,8 +389,12 @@ const explainRuntimeNotStarted = (
     }),
   )
 
+const MAX_PREPARE_RUNTIME_ATTEMPTS = 5
+const PREPARE_RUNTIME_RETRY_DELAY_MS = 250
+
 const prepareRuntimeOnceStarted = (
   client: OuterClient,
+  attempt = 1,
 ): Effect.Effect<
   void,
   OuterClientLiveGatewaySessionError | OuterContractUpdateRequired
@@ -400,9 +404,21 @@ const prepareRuntimeOnceStarted = (
       prepared === "ready"
         ? Effect.void
         : explainRuntimeNotStarted(client).pipe(
-            Effect.flatMap((ready) =>
-              ready ? prepareRuntimeOnceStarted(client) : Effect.void,
-            ),
+            Effect.flatMap((ready) => {
+              if (!ready) return Effect.void
+              if (attempt >= MAX_PREPARE_RUNTIME_ATTEMPTS) {
+                return Effect.fail(
+                  sessionError(
+                    "runtime-readiness-failed",
+                    runtimeNotStartedMessage,
+                    runtimeNotStartedMessage,
+                  ),
+                )
+              }
+              return Effect.sleep(PREPARE_RUNTIME_RETRY_DELAY_MS).pipe(
+                Effect.andThen(prepareRuntimeOnceStarted(client, attempt + 1)),
+              )
+            }),
           ),
     ),
   )
@@ -1588,6 +1604,9 @@ const makeOuterClientLiveGatewaySessionCore = (
               },
             }).pipe(
               Effect.catchCause((cause) => {
+                if (Cause.hasInterruptsOnly(cause)) {
+                  return Effect.interrupt
+                }
                 if (accepting) {
                   return refusedAfterSourceEnded.pipe(
                     Effect.flatMap((refused) =>

@@ -72,9 +72,15 @@ export function validateApiInput(
       onExcessProperty: "error",
     })(value)
     if (
-      Object.values(input.path ?? {}).some(
-        (value) => value.length === 0 || value === "." || value === "..",
-      )
+      Object.values(input.path ?? {}).some((raw) => {
+        const trimmed = raw.trim()
+        return (
+          raw !== trimmed ||
+          trimmed.length === 0 ||
+          trimmed === "." ||
+          trimmed === ".."
+        )
+      })
     )
       return yield* apiClientError(
         "invalid_input",
@@ -133,6 +139,11 @@ export function validateApiInput(
           "A required path parameter is missing.",
         ),
     })
+    if (new URL(pathname, "http://localhost").pathname !== pathname)
+      return yield* apiClientError(
+        "invalid_input",
+        "Path parameters cannot traverse outside the target route.",
+      )
     return { input, pathname }
   }).pipe(
     Effect.mapError((error) =>

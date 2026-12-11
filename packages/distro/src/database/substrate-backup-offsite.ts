@@ -683,20 +683,38 @@ function listObjects(input: {
   readonly delimiter?: string
 }): Effect.Effect<ReadonlyArray<string>, Error> {
   return Effect.gen(function* () {
-    const query: Array<readonly [string, string]> = [
-      ["list-type", "2"],
-      ["prefix", input.prefix],
-    ]
-    if (input.delimiter) {
-      query.push(["delimiter", input.delimiter])
+    const collected: Array<string> = []
+    let continuationToken: string | undefined
+    for (let page = 0; page < 1_000; page += 1) {
+      const query: Array<readonly [string, string]> = [
+        ["list-type", "2"],
+        ["prefix", input.prefix],
+      ]
+      if (input.delimiter) {
+        query.push(["delimiter", input.delimiter])
+      }
+      if (continuationToken) {
+        query.push(["continuation-token", continuationToken])
+      }
+      const response = yield* s3Request({
+        method: "GET",
+        config: input.config,
+        query,
+      })
+      const xml = new TextDecoder().decode(response)
+      if (input.delimiter) {
+        for (const common of xmlValues(xml, "CommonPrefixes")) {
+          collected.push(...xmlValues(common, "Prefix"))
+        }
+      } else {
+        collected.push(...xmlValues(xml, "Key"))
+      }
+      const truncated = xmlValues(xml, "IsTruncated")[0] === "true"
+      const nextToken = xmlValues(xml, "NextContinuationToken")[0]
+      if (!truncated || !nextToken) break
+      continuationToken = nextToken
     }
-    const response = yield* s3Request({
-      method: "GET",
-      config: input.config,
-      query,
-    })
-    const xml = new TextDecoder().decode(response)
-    return input.delimiter ? xmlValues(xml, "Prefix") : xmlValues(xml, "Key")
+    return collected
   })
 }
 
@@ -807,11 +825,12 @@ function listOffsiteSubstrateSnapshots(input?: {
       if (!manifestBytes) continue
       const manifest = yield* decodeSnapshotManifestJson(
         new TextDecoder().decode(manifestBytes),
-      ).pipe(Effect.mapError(normalizeOffsiteError))
+      ).pipe(Effect.option)
+      if (Option.isNone(manifest)) continue
       records.push({
         snapshotId,
-        createdAt: manifest.createdAt,
-        manifest,
+        createdAt: manifest.value.createdAt,
+        manifest: manifest.value,
       })
     }
     return records.sort(

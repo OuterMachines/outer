@@ -95,17 +95,21 @@ export const checkpointExecWorkspace = (input: {
       })
       const previous = `${input.hostPath}.previous`
       yield* fs.remove(previous, { force: true, recursive: true })
-      const hadPrevious = yield* fs.exists(input.hostPath)
-      if (hadPrevious) yield* fs.rename(input.hostPath, previous)
-      yield* fs
-        .rename(temporary, input.hostPath)
-        .pipe(
-          Effect.onError(() =>
-            hadPrevious
-              ? fs.rename(previous, input.hostPath).pipe(Effect.orDie)
-              : Effect.void,
-          ),
-        )
+      yield* Effect.uninterruptible(
+        Effect.gen(function* () {
+          const hadPrevious = yield* fs.exists(input.hostPath)
+          if (hadPrevious) yield* fs.rename(input.hostPath, previous)
+          yield* fs
+            .rename(temporary, input.hostPath)
+            .pipe(
+              Effect.onError(() =>
+                hadPrevious
+                  ? fs.rename(previous, input.hostPath).pipe(Effect.orDie)
+                  : Effect.void,
+              ),
+            )
+        }),
+      )
       yield* fs.remove(previous, { force: true, recursive: true })
     }),
   )

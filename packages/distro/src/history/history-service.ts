@@ -29,6 +29,7 @@ import {
 import * as SqlClientContext from "effect/sql/SqlClient"
 import { ConversationReader } from "#outer/conversation/conversation-reader"
 import { asReadOnlySqliteWork } from "#outer/database/sqlite-transaction"
+import { watchTableWrites } from "#outer/database/table-writes"
 import { hasUnreadInputs, liveAttemptOf } from "#outer/execution-core/rows"
 import { heldElsewhereOf } from "#outer/conversation/held-elsewhere"
 import type { ConversationItem } from "#outer/conversation/conversation-reader"
@@ -86,6 +87,8 @@ import {
 } from "@outer/utils/credential-text"
 
 const MEMBERSHIP_KIND = "space.membership.recorded"
+const COLLECTIVE_PERSON_SET_KIND = "collective.person.set"
+const COLLECTIVE_INVITE_ANSWERED_KIND = "collective.invite.answered"
 const RECORDS_PER_READ = 2_000
 const ROWS_PER_INSERT = 200
 const BACKFILL_TASKS_PER_STEP = 8
@@ -96,7 +99,6 @@ const CATCH_UP_WITHIN = Duration.seconds(3)
 const HELD_LOOK_AGAIN = Duration.millis(500)
 const HELD_AT_MOST_MS = 10_000
 const GIVE_WAY_AT_MOST_MS = 10_000
-const GIVE_WAY_LOOK = Duration.millis(50)
 const BETWEEN_REFRESHES = Duration.millis(5)
 const WAL_KEPT_BYTES = 4 * 1024 * 1024
 const DRAWN_KEPT = 128
@@ -398,6 +400,11 @@ export const historyLayer = Layer.effect(
     const roundHidden = new Map<string, boolean>()
     const wake = yield* Queue.sliding<void>(1)
     const urgent = yield* Queue.sliding<void>(1)
+    const searchWake = yield* Queue.sliding<void>(1)
+    const attemptWrites = yield* watchTableWrites(database, [
+      "outer_execution_attempts",
+      "outer_tasks",
+    ])
     const settled = yield* PubSub.unbounded<void>()
     const spacesSeen = new Set<string>()
     const changedAt = new Map<string, number>()
@@ -477,27 +484,35 @@ export const historyLayer = Layer.effect(
       Effect.gen(function* () {
         yield* remove(file)
         const connection = yield* connect(file)
-        const through = yield* newestRecord
-        yield* connection.db.transaction((tx) =>
-          Effect.forEach(
-            historyFileStatements,
-            (statement) => tx.run(statement),
-            {
-              discard: true,
-            },
+        return yield* Effect.gen(function* () {
+          const through = yield* newestRecord
+          yield* connection.db.transaction((tx) =>
+            Effect.forEach(
+              historyFileStatements,
+              (statement) => tx.run(statement),
+              {
+                discard: true,
+              },
+            ),
+          )
+          yield* setMeta(connection.db, {
+            person_id: personId,
+            cursor_rowid: String(through),
+            cursor_fact: yield* recordAt(through),
+            backfill_after: "",
+            backfill_left: "0",
+          })
+          yield* setMeta(connection.db, {
+            schema_version: HISTORY_SCHEMA_VERSION,
+          })
+          return { personId, folder, file, ...connection }
+        }).pipe(
+          Effect.onExit((exit) =>
+            Exit.isSuccess(exit)
+              ? Effect.void
+              : Scope.close(connection.scope, Exit.void),
           ),
         )
-        yield* setMeta(connection.db, {
-          person_id: personId,
-          cursor_rowid: String(through),
-          cursor_fact: yield* recordAt(through),
-          backfill_after: "",
-          backfill_left: "0",
-        })
-        yield* setMeta(connection.db, {
-          schema_version: HISTORY_SCHEMA_VERSION,
-        })
-        return { personId, folder, file, ...connection }
       })
 
     const open = (personId: string) =>
@@ -508,18 +523,27 @@ export const historyLayer = Layer.effect(
         const existing = yield* fs.exists(file)
         if (existing) {
           const connection = yield* connect(file)
-          const meta = yield* metaOf(connection.db).pipe(
-            Effect.orElseSucceed(() => new Map<string, string>()),
+          const reusable = yield* Effect.gen(function* () {
+            const meta = yield* metaOf(connection.db).pipe(
+              Effect.orElseSucceed(() => new Map<string, string>()),
+            )
+            const cursor = Number(meta.get("cursor_rowid") ?? "-1")
+            const sameRun =
+              cursor >= 0 &&
+              (yield* recordAt(cursor)) === meta.get("cursor_fact")
+            return (
+              meta.get("schema_version") === HISTORY_SCHEMA_VERSION &&
+              meta.get("person_id") === personId &&
+              (cursor === 0 || sameRun)
+            )
+          }).pipe(
+            Effect.onExit((exit) =>
+              Exit.isSuccess(exit)
+                ? Effect.void
+                : Scope.close(connection.scope, Exit.void),
+            ),
           )
-          const cursor = Number(meta.get("cursor_rowid") ?? "-1")
-          const sameRun =
-            cursor >= 0 && (yield* recordAt(cursor)) === meta.get("cursor_fact")
-          if (
-            meta.get("schema_version") === HISTORY_SCHEMA_VERSION &&
-            meta.get("person_id") === personId &&
-            (cursor === 0 || sameRun)
-          )
-            return { personId, folder, file, ...connection }
+          if (reusable) return { personId, folder, file, ...connection }
           yield* Effect.logInfo(
             "A person's history file was made by another version of Outer or for another store, so it is made again from the Journal.",
             { personId, file },
@@ -535,8 +559,14 @@ export const historyLayer = Layer.effect(
           const held = handles.get(personId)
           if (held !== undefined) return held
           const made = yield* open(personId)
+          yield* backfillStart(made).pipe(
+            Effect.onExit((exit) =>
+              Exit.isSuccess(exit)
+                ? Effect.void
+                : Scope.close(made.scope, Exit.void),
+            ),
+          )
           handles.set(personId, made)
-          yield* backfillStart(made)
           return made
         }),
       )
@@ -622,22 +652,55 @@ export const historyLayer = Layer.effect(
               }),
           )
           yield* Queue.offer(urgent, undefined)
+          yield* Queue.offer(searchWake, undefined)
           yield* Queue.offer(wake, undefined)
           while ((yield* cursorOf(handle)) < target) yield* PubSub.take(rounds)
           return true
         }),
       ).pipe(Effect.timeoutOption(CATCH_UP_WITHIN), Effect.map(Option.isSome))
 
+    const visibleHeldTasksFor = (
+      personId: string,
+      taskIds: ReadonlyArray<string>,
+    ) =>
+      Effect.gen(function* () {
+        const empty: ReadonlyArray<string> = []
+        if (taskIds.length === 0) return empty
+        const spaces = new Set(yield* readableSpaces(personId))
+        if (spaces.size === 0) return empty
+        const rows = yield* database.db
+          .select({
+            taskId: taskRows.taskId,
+            spaceId: taskRows.spaceId,
+            rootId: taskRows.rootId,
+          })
+          .from(taskRows)
+          .where(inArray(taskRows.taskId, [...taskIds]))
+          .all()
+        const visible: Array<string> = []
+        for (const row of rows) {
+          if (!spaces.has(row.spaceId)) continue
+          if (
+            yield* privateRootHiddenFromPerson({
+              personId,
+              rootId: row.rootId,
+            }).pipe(Effect.provideService(SqliteGatewayDatabase, database))
+          )
+            continue
+          visible.push(row.taskId)
+        }
+        return visible
+      })
+
     const fileOf: HistoryApi["fileOf"] = (personId, wait) =>
       Effect.gen(function* () {
         const handle = yield* handleOf(personId)
         const current = yield* caughtUp(handle, wait)
+        const visibleHeld = yield* visibleHeldTasksFor(personId, [...heldTasks])
         return {
           file: handle.file,
           folder: handle.folder,
-          progress: progressOf(yield* metaOf(handle.db), current, [
-            ...heldTasks,
-          ]),
+          progress: progressOf(yield* metaOf(handle.db), current, visibleHeld),
         }
       }).pipe(
         Effect.mapError(
@@ -1120,10 +1183,12 @@ export const historyLayer = Layer.effect(
 
     const unreadable =
       (taskId: string, personId: string) => (cause: Cause.Cause<unknown>) =>
-        Effect.logWarning(
-          "A Task's transcript could not be read for a person's history, so its rows there are left as they were.",
-          { taskId, personId, cause: Cause.pretty(cause) },
-        ).pipe(Effect.as(undefined))
+        Cause.hasInterruptsOnly(cause)
+          ? Effect.interrupt
+          : Effect.logWarning(
+              "A Task's transcript could not be read for a person's history, so its rows there are left as they were.",
+              { taskId, personId, cause: Cause.pretty(cause) },
+            ).pipe(Effect.as(undefined))
 
     const readersOf = (spaceId: string) =>
       Effect.gen(function* () {
@@ -1336,7 +1401,8 @@ export const historyLayer = Layer.effect(
         let through: { rowid: number; recordId: string } | undefined
         const now = yield* Clock.currentTimeMillis
         if (seenThrough < 0) seenThrough = yield* newestRecord
-        let after = Math.min(seenThrough, ...held)
+        const floor = Math.min(seenThrough, ...held)
+        let after = floor
         while (true) {
           const read = yield* database.db
             .select({
@@ -1355,6 +1421,35 @@ export const historyLayer = Layer.effect(
             .limit(RECORDS_PER_READ)
             .all()
           if (read.length === 0) break
+          const collectiveIds = [
+            ...new Set(
+              read
+                .filter(
+                  (fact) =>
+                    fact.scopeKind === "collective" &&
+                    (fact.version.startsWith(
+                      `${COLLECTIVE_PERSON_SET_KIND}.`,
+                    ) ||
+                      fact.version.startsWith(
+                        `${COLLECTIVE_INVITE_ANSWERED_KIND}.`,
+                      )),
+                )
+                .map((fact) => fact.spaceId),
+            ),
+          ]
+          if (collectiveIds.length > 0) {
+            const collectiveSpaces = yield* database.db
+              .select({ spaceId: outerUserSpaces.id })
+              .from(outerUserSpaces)
+              .where(
+                and(
+                  eq(outerUserSpaces.ownerPrincipalKind, "collective"),
+                  inArray(outerUserSpaces.ownerPrincipalId, collectiveIds),
+                ),
+              )
+              .all()
+            for (const row of collectiveSpaces) spacesToRebuild.add(row.spaceId)
+          }
           const facts = read.filter((fact) => fact.scopeKind === "space")
           for (const spaceId of new Set(facts.map((fact) => fact.spaceId))) {
             if (spacesSeen.has(spaceId)) continue
@@ -1383,7 +1478,7 @@ export const historyLayer = Layer.effect(
           through = { rowid: last.rowid, recordId: last.recordId }
           if (read.length < RECORDS_PER_READ) break
         }
-        return through
+        return { through, floor }
       })
 
     const readChanges = readChangesAfter("cursors")
@@ -1434,7 +1529,7 @@ export const historyLayer = Layer.effect(
     const turnsStarted = Effect.gen(function* () {
       if (!recordsMoved) return undefined
       recordsMoved = false
-      const through = yield* readChangesAfter("seen")
+      const { through } = yield* readChangesAfter("seen")
       for (const taskId of dirty) {
         if (lookedForTurns.has(taskId)) continue
         lookedForTurns.add(taskId)
@@ -1450,12 +1545,13 @@ export const historyLayer = Layer.effect(
       while (answering.size > 0 && !searchWaiting()) {
         for (const taskId of answering)
           if (!(yield* answerRunning(taskId))) answering.delete(taskId)
-        if (
-          answering.size === 0 ||
-          (yield* Clock.currentTimeMillis) - started >= GIVE_WAY_AT_MOST_MS
+        const remaining =
+          GIVE_WAY_AT_MOST_MS - ((yield* Clock.currentTimeMillis) - started)
+        if (answering.size === 0 || remaining <= 0) break
+        yield* Effect.raceFirst(
+          attemptWrites.wait(remaining),
+          Queue.take(searchWake),
         )
-          break
-        yield* Effect.sleep(GIVE_WAY_LOOK)
       }
       return through
     })
@@ -1484,7 +1580,9 @@ export const historyLayer = Layer.effect(
       roundHidden.clear()
       lookedForTurns.clear()
       recordsMoved = false
-      let through = yield* readChanges
+      const initialRead = yield* readChanges
+      let through = initialRead.through
+      const floor = initialRead.floor
       const gone = [...erased]
       erased.clear()
       if (gone.length > 0) {
@@ -1508,10 +1606,12 @@ export const historyLayer = Layer.effect(
           through = (yield* giveWay) ?? through
           yield* refresh(taskId).pipe(
             Effect.catchCause((cause) =>
-              Effect.logWarning(
-                "A Task's history rows could not be brought up to date; the next change to it tries again.",
-                { taskId, cause: Cause.pretty(cause) },
-              ),
+              Cause.hasInterruptsOnly(cause)
+                ? Effect.interrupt
+                : Effect.logWarning(
+                    "A Task's history rows could not be brought up to date; the next change to it tries again.",
+                    { taskId, cause: Cause.pretty(cause) },
+                  ),
             ),
           )
           yield* Effect.sleep(BETWEEN_REFRESHES)
@@ -1522,19 +1622,31 @@ export const historyLayer = Layer.effect(
       heldTasks.clear()
       for (const taskId of held) heldTasks.add(taskId)
       const heldNow = JSON.stringify([...heldTasks])
+      let needsReplay = false
       for (const handle of handles.values()) {
+        const currentCursor = yield* cursorOf(handle)
+        if (currentCursor < floor) {
+          needsReplay = true
+        }
         const moved =
-          through !== undefined && (yield* cursorOf(handle)) < through.rowid
+          through !== undefined &&
+          currentCursor >= floor &&
+          currentCursor < through.rowid
         const values: Record<string, string> = {}
         if (moved && through !== undefined) {
           values["cursor_rowid"] = String(through.rowid)
           values["cursor_fact"] = through.recordId
         }
-        if (heldNow !== heldBefore) values["held_tasks"] = heldNow
+        if (heldNow !== heldBefore) {
+          values["held_tasks"] = JSON.stringify(
+            yield* visibleHeldTasksFor(handle.personId, [...heldTasks]),
+          )
+        }
         yield* setMeta(handle.db, values)
         if (moved && through !== undefined)
           cursors.set(handle.personId, through.rowid)
       }
+      if (needsReplay) yield* Queue.offer(wake, undefined)
       yield* PubSub.publish(settled, undefined)
     })
 
@@ -1570,10 +1682,12 @@ export const historyLayer = Layer.effect(
           yield* giveWay
           yield* refresh(task.taskId).pipe(
             Effect.catchCause((cause) =>
-              Effect.logWarning(
-                "A Task's history rows could not be filled; the history goes on without them until the Task changes again.",
-                { taskId: task.taskId, cause: Cause.pretty(cause) },
-              ),
+              Cause.hasInterruptsOnly(cause)
+                ? Effect.interrupt
+                : Effect.logWarning(
+                    "A Task's history rows could not be filled; the history goes on without them until the Task changes again.",
+                    { taskId: task.taskId, cause: Cause.pretty(cause) },
+                  ),
             ),
           )
         }
@@ -1635,10 +1749,12 @@ export const historyLayer = Layer.effect(
         ),
       ),
       Effect.catchCause((cause) =>
-        Effect.logWarning(
-          "The search index kept from before the history could not be cleared; it is tried again at the next start.",
-          { cause: Cause.pretty(cause) },
-        ),
+        Cause.hasInterruptsOnly(cause)
+          ? Effect.interrupt
+          : Effect.logWarning(
+              "The search index kept from before the history could not be cleared; it is tried again at the next start.",
+              { cause: Cause.pretty(cause) },
+            ),
       ),
     )
 
@@ -1708,10 +1824,12 @@ export const historyLayer = Layer.effect(
         )
       }).pipe(
         Effect.catchCause((cause) =>
-          Effect.logWarning(
-            "The history files could not be brought up to date this round; they are tried again shortly.",
-            { cause: Cause.pretty(cause) },
-          ).pipe(Effect.andThen(Effect.sleep(LOOK_AGAIN))),
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.interrupt
+            : Effect.logWarning(
+                "The history files could not be brought up to date this round; they are tried again shortly.",
+                { cause: Cause.pretty(cause) },
+              ).pipe(Effect.andThen(Effect.sleep(LOOK_AGAIN))),
         ),
       )
       yield* round.pipe(asReadOnlySqliteWork, Effect.forever)
@@ -1729,10 +1847,12 @@ export const historyLayer = Layer.effect(
       fill: fill.pipe(
         Effect.provideService(SqliteGatewayDatabase, database),
         Effect.catchCause((cause) =>
-          Effect.logError(
-            "The history files stopped being filled; search_history and query_history read what they hold.",
-            { cause: Cause.pretty(cause) },
-          ),
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.interrupt
+            : Effect.logError(
+                "The history files stopped being filled; search_history and query_history read what they hold.",
+                { cause: Cause.pretty(cause) },
+              ),
         ),
         Effect.forkScoped,
         Effect.asVoid,

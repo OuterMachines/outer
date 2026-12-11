@@ -8,9 +8,10 @@ import {
   type ReactNode,
   type RefObject,
 } from "react"
+import { WorkerClosedError } from "#internal/office-preview/worker-rpc"
 import { styles as s } from "#components/document-preview/office/office-preview.stylex"
 
-export type PageSize = {
+type PageSize = {
   readonly width: number
   readonly height: number
   readonly background?: string | undefined
@@ -132,6 +133,24 @@ export function OfficePages({
     [pages, scrollToRow],
   )
 
+  const registerRow = useCallback(
+    (index: number, element: HTMLDivElement | null) => {
+      if (!element) {
+        rows.current.delete(index)
+        return
+      }
+      rows.current.set(index, element)
+      const pending = pendingScroll.current
+      if (pending?.index !== index) return
+      pendingScroll.current = undefined
+      const page = pages[index]
+      if (page && scrollerRef.current?.scrollTop === pending.top) {
+        scrollToRow(element, page, pending.y)
+      }
+    },
+    [pages, scrollToRow],
+  )
+
   return (
     <div
       ref={attachScroller}
@@ -194,19 +213,7 @@ export function OfficePages({
               page={page}
               index={index}
               root={scrollerRef}
-              register={(element) => {
-                if (!element) {
-                  rows.current.delete(index)
-                  return
-                }
-                rows.current.set(index, element)
-                const pending = pendingScroll.current
-                if (pending?.index !== index) return
-                pendingScroll.current = undefined
-                if (scrollerRef.current?.scrollTop === pending.top) {
-                  scrollToRow(element, page, pending.y)
-                }
-              }}
+              register={registerRow}
               scale={scale}
               rasterScale={rasterScale}
               paint={paint}
@@ -238,7 +245,7 @@ function OfficePage({
   readonly page: PageSize
   readonly index: number
   readonly root: RefObject<HTMLDivElement | null>
-  readonly register: (element: HTMLDivElement | null) => void
+  readonly register: (index: number, element: HTMLDivElement | null) => void
   readonly scale: number
   readonly rasterScale: number
   readonly paint: PaintPage
@@ -252,7 +259,7 @@ function OfficePage({
 
   const attachRow = useCallback(
     (element: HTMLDivElement | null) => {
-      register(element)
+      register(index, element)
       if (!element) return undefined
       const observer = new IntersectionObserver(
         ([entry]) => setNear(entry?.isIntersecting ?? false),
@@ -265,9 +272,10 @@ function OfficePage({
       return () => {
         observer.disconnect()
         query.removeEventListener("change", onRatioChange)
+        register(index, null)
       }
     },
-    [ratio, register, root],
+    [index, ratio, register, root],
   )
 
   const attachCanvas = useCallback(
@@ -282,7 +290,10 @@ function OfficePage({
       const controller = new AbortController()
       void paint(index, target, rasterScale, controller.signal).catch(
         (cause) => {
-          if (!controller.signal.aborted) {
+          if (
+            !controller.signal.aborted &&
+            !(cause instanceof WorkerClosedError)
+          ) {
             onError(cause instanceof Error ? cause : new Error(String(cause)))
           }
         },

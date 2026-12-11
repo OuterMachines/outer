@@ -2,7 +2,7 @@ import {
   SqliteGatewayDatabase,
   type SqliteGatewayDatabaseService,
 } from "@outer/gate-adapters/sqlite"
-import { Effect, Option, PubSub, Stream } from "effect"
+import { Cause, Effect, Option, PubSub, Stream } from "effect"
 import { afterSqliteTransactionCommit } from "#outer/database/sqlite-transaction"
 import { PluginRuntimeLifecycleService } from "#outer/runtime/services/plugin-runtime-service"
 import { forgetManagedMcpConfigs } from "#outer/spaces/services/managed-mcp-servers"
@@ -54,10 +54,12 @@ export const startMovedSpaceSlugFollowers = Effect.gen(function* () {
         })
       }).pipe(
         Effect.catchCause((cause) =>
-          Effect.logWarning(
-            "A plugin app bound to a Space that moved to a new address could not be restarted; it follows on its next start.",
-            { spaceId: move.spaceId, cause },
-          ),
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.interrupt
+            : Effect.logWarning(
+                "A plugin app bound to a Space that moved to a new address could not be restarted; it follows on its next start.",
+                { spaceId: move.spaceId, cause },
+              ),
         ),
       ),
     ),

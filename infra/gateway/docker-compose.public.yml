@@ -15,6 +15,13 @@ services:
     environment:
       OUTER_GATEWAY_DNS_NAME: ${OUTER_GATEWAY_DNS_NAME:?set OUTER_GATEWAY_DNS_NAME to the public DNS name}
       OUTER_GATEWAY_FRONT_TOKEN: ${OUTER_GATEWAY_FRONT_TOKEN:?set OUTER_GATEWAY_FRONT_TOKEN to a random token only Caddy and the Gateway hold}
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+      - DAC_OVERRIDE
+    security_opt:
+      - no-new-privileges:true
     networks:
       - outer-outbound
     ports:

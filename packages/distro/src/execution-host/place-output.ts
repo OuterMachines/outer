@@ -2,7 +2,6 @@ import type {
   PlaceOutputOffsets,
   PlaceOutputPiece,
 } from "@outer/gate/contracts/place-call"
-import * as Base64 from "effect/encoding/Base64"
 
 const PLACE_OUTPUT_HELD_MAX_BYTES = 8_388_608
 const PLACE_OUTPUT_STORE_BYTES = 65_536
@@ -149,7 +148,11 @@ export const readPlaceOutput = (held: HeldPlaceOutput, maxBytes: number) => {
     output.push({
       stream: segment.stream,
       offset: segment.offset,
-      data: Base64.encode(bytes),
+      data: Buffer.from(
+        bytes.buffer,
+        bytes.byteOffset,
+        bytes.byteLength,
+      ).toString("base64"),
     })
   }
   const read = maxBytes - room

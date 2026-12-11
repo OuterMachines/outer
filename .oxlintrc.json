@@ -418,7 +418,6 @@
                   "!@outer/constellation/presentation-cell-driver",
                   "!@outer/constellation/react-dom",
                   "!@outer/constellation/react-native",
-                  "!@outer/constellation/opentui",
                   "!@outer/constellation/testing"
                 ]
               }

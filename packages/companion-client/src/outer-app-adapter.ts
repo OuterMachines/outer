@@ -7,6 +7,7 @@ import type { OuterApp, OuterCreateSpaceInput } from "@outer/sdk/apps"
 import {
   type CompanionErrorClassificationContext,
   classifyCompanionClientError,
+  companionClientError,
 } from "#errors"
 import type { CompanionClient } from "#protocol"
 import {
@@ -44,17 +45,26 @@ export function makeOuterAppCompanionClient(
     }
   }
 
-  const authorTaskCommand = (
+  const authorTaskCommand = async (
     rootId: string,
     action: OuterTaskCommandAction,
     recordedAt?: string,
     reason?: string,
-  ) =>
-    Effect.runPromise(
+    expectedArchivedAt?: string,
+  ) => {
+    const observed = await app.task.snapshot(rootId)
+    if (expectedArchivedAt !== undefined) {
+      const viewer = observed.snapshot.viewer
+      if (
+        viewer === null ||
+        !viewer.archived ||
+        viewer.updatedAt !== expectedArchivedAt
+      ) {
+        throw companionClientError("conflict_or_stale_precondition")
+      }
+    }
+    return await Effect.runPromise(
       Effect.gen(function* () {
-        const observed = yield* Effect.tryPromise(() =>
-          app.task.snapshot(rootId),
-        )
         const commandId = yield* Effect.sync(() =>
           globalThis.crypto.randomUUID(),
         )
@@ -70,6 +80,7 @@ export function makeOuterAppCompanionClient(
         })
       }),
     )
+  }
 
   return {
     pair: (pairOptions) => invoke(() => app.pair(pairOptions)),
@@ -102,77 +113,84 @@ export function makeOuterAppCompanionClient(
         invoke(() => app.task.get(decodeCompanionIdentifier(taskId))),
       snapshot: (taskId) =>
         invoke(() => app.task.snapshot(decodeCompanionIdentifier(taskId))),
-      markViewed: (rootId, input = {}) =>
-        invoke(
-          async () => {
-            const targetRootId = decodeCompanionIdentifier(rootId)
-            const decoded = decodeCompanionTaskViewedInput(input)
-            const command = await authorTaskCommand(
-              targetRootId,
-              { kind: "viewed" },
-              decoded.viewedAt,
-            )
-            return await app.task.command(targetRootId, { command })
-          },
-          { acceptanceMayBeUnknown: true },
-        ),
-      rename: (rootId, input) =>
-        invoke(
-          async () => {
-            const targetRootId = decodeCompanionIdentifier(rootId)
-            const decoded = decodeCompanionTaskRenameInput(input)
-            const command = await authorTaskCommand(
-              targetRootId,
-              { kind: "rename", title: decoded.title },
-              decoded.recordedAt,
-            )
-            return await app.task.command(targetRootId, { command })
-          },
-          { acceptanceMayBeUnknown: true },
-        ),
-      archive: (rootId, input = {}) =>
-        invoke(
-          async () => {
-            const targetRootId = decodeCompanionIdentifier(rootId)
-            const decoded = decodeCompanionTaskArchiveInput(input)
-            const command = await authorTaskCommand(
-              targetRootId,
-              { kind: "archive" },
-              decoded.archivedAt,
-            )
-            return await app.task.command(targetRootId, { command })
-          },
-          { acceptanceMayBeUnknown: true },
-        ),
-      unarchive: (rootId, input) =>
-        invoke(
-          async () => {
-            const targetRootId = decodeCompanionIdentifier(rootId)
-            const decoded = decodeCompanionTaskUnarchiveInput(input)
-            const command = await authorTaskCommand(
-              targetRootId,
-              { kind: "unarchive" },
-              decoded.unarchivedAt,
-            )
-            return await app.task.command(targetRootId, { command })
-          },
-          { acceptanceMayBeUnknown: true },
-        ),
-      cancel: (rootId, input = {}) =>
-        invoke(
-          async () => {
-            const targetRootId = decodeCompanionIdentifier(rootId)
-            const decoded = decodeCompanionTaskCancelInput(input)
-            const command = await authorTaskCommand(
-              targetRootId,
-              { kind: "cancel" },
-              undefined,
-              decoded.reason,
-            )
-            return await app.task.command(targetRootId, { command })
-          },
-          { acceptanceMayBeUnknown: true },
-        ),
+      markViewed: async (rootId, input = {}) => {
+        const { targetRootId, command } = await invoke(async () => {
+          const targetRootId = decodeCompanionIdentifier(rootId)
+          const decoded = decodeCompanionTaskViewedInput(input)
+          const command = await authorTaskCommand(
+            targetRootId,
+            { kind: "viewed" },
+            decoded.viewedAt,
+          )
+          return { targetRootId, command }
+        })
+        return await invoke(() => app.task.command(targetRootId, { command }), {
+          acceptanceMayBeUnknown: true,
+        })
+      },
+      rename: async (rootId, input) => {
+        const { targetRootId, command } = await invoke(async () => {
+          const targetRootId = decodeCompanionIdentifier(rootId)
+          const decoded = decodeCompanionTaskRenameInput(input)
+          const command = await authorTaskCommand(
+            targetRootId,
+            { kind: "rename", title: decoded.title },
+            decoded.recordedAt,
+          )
+          return { targetRootId, command }
+        })
+        return await invoke(() => app.task.command(targetRootId, { command }), {
+          acceptanceMayBeUnknown: true,
+        })
+      },
+      archive: async (rootId, input = {}) => {
+        const { targetRootId, command } = await invoke(async () => {
+          const targetRootId = decodeCompanionIdentifier(rootId)
+          const decoded = decodeCompanionTaskArchiveInput(input)
+          const command = await authorTaskCommand(
+            targetRootId,
+            { kind: "archive" },
+            decoded.archivedAt,
+          )
+          return { targetRootId, command }
+        })
+        return await invoke(() => app.task.command(targetRootId, { command }), {
+          acceptanceMayBeUnknown: true,
+        })
+      },
+      unarchive: async (rootId, input) => {
+        const { targetRootId, command } = await invoke(async () => {
+          const targetRootId = decodeCompanionIdentifier(rootId)
+          const decoded = decodeCompanionTaskUnarchiveInput(input)
+          const command = await authorTaskCommand(
+            targetRootId,
+            { kind: "unarchive" },
+            decoded.unarchivedAt,
+            undefined,
+            decoded.archivedAt,
+          )
+          return { targetRootId, command }
+        })
+        return await invoke(() => app.task.command(targetRootId, { command }), {
+          acceptanceMayBeUnknown: true,
+        })
+      },
+      cancel: async (rootId, input = {}) => {
+        const { targetRootId, command } = await invoke(async () => {
+          const targetRootId = decodeCompanionIdentifier(rootId)
+          const decoded = decodeCompanionTaskCancelInput(input)
+          const command = await authorTaskCommand(
+            targetRootId,
+            { kind: "cancel" },
+            undefined,
+            decoded.reason,
+          )
+          return { targetRootId, command }
+        })
+        return await invoke(() => app.task.command(targetRootId, { command }), {
+          acceptanceMayBeUnknown: true,
+        })
+      },
     },
     evidence: {
       list: (taskId, input = {}) =>

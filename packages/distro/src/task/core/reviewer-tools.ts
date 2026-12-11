@@ -206,6 +206,10 @@ export class ReviewerSessions extends Context.Service<
       readonly input: Uint8Array
       readonly yieldMs: number
     }) => Effect.Effect<Collected, PlaceError | Error>
+    readonly stopSession: (input: {
+      readonly reviewTaskId: string
+      readonly sessionId: number
+    }) => Effect.Effect<void>
     readonly watch: (input: {
       readonly reviewTaskId: string
       readonly ended: Effect.Effect<ReviewEnd | null>
@@ -247,15 +251,34 @@ export const reviewerSessionsLayer = Layer.effect(
   Effect.gen(function* () {
     const scope = yield* Effect.scope
     const database = yield* SqliteGatewayDatabase
+    const MAX_TRACKED_REVIEW_HISTORY = 2048
     const reviews = new Map<string, Review>()
     const watched = new Set<string>()
     const finished = new Set<string>()
     const scores = new Map<string, ReviewedTurn>()
     const closedReasons = new Map<string, string>()
     const closed = yield* Queue.unbounded<string>()
+    const rememberFinished = (reviewTaskId: string) => {
+      finished.delete(reviewTaskId)
+      finished.add(reviewTaskId)
+      while (finished.size > MAX_TRACKED_REVIEW_HISTORY) {
+        const oldest = finished.values().next().value
+        if (oldest === undefined) break
+        finished.delete(oldest)
+      }
+    }
+    const rememberClosedReason = (reviewTaskId: string, reason: string) => {
+      closedReasons.delete(reviewTaskId)
+      closedReasons.set(reviewTaskId, reason)
+      while (closedReasons.size > MAX_TRACKED_REVIEW_HISTORY) {
+        const oldest = closedReasons.keys().next().value
+        if (oldest === undefined) break
+        closedReasons.delete(oldest)
+      }
+    }
     const endReview = (reviewTaskId: string) =>
       Effect.suspend(() => {
-        finished.add(reviewTaskId)
+        rememberFinished(reviewTaskId)
         const review = reviews.get(reviewTaskId)
         if (review === undefined) return Effect.void
         review.ended = true
@@ -269,7 +292,7 @@ export const reviewerSessionsLayer = Layer.effect(
     const close: ReviewerSessions["Service"]["close"] = (input) =>
       Effect.gen(function* () {
         if (closedReasons.has(input.reviewTaskId)) return
-        closedReasons.set(input.reviewTaskId, input.reason)
+        rememberClosedReason(input.reviewTaskId, input.reason)
         yield* endReview(input.reviewTaskId)
         yield* Queue.offer(closed, input.reviewTaskId)
       })
@@ -413,9 +436,18 @@ export const reviewerSessionsLayer = Layer.effect(
         }
         return { output, exitCode: session.exitCode }
       })
+    const stopSession: ReviewerSessions["Service"]["stopSession"] = (input) =>
+      Effect.suspend(() => {
+        const review = reviews.get(input.reviewTaskId)
+        const session = review?.sessions.get(input.sessionId)
+        if (review === undefined || session === undefined) return Effect.void
+        review.sessions.delete(input.sessionId)
+        return Scope.close(session.scope, Exit.void)
+      })
     return ReviewerSessions.of({
       start,
       collect,
+      stopSession,
       watch,
       scoring: (input) =>
         Effect.sync(() => {
@@ -838,34 +870,43 @@ export function reviewerToolHandler(dependencies: ReviewerToolDependencies) {
             `head -c ${MAX_IMAGE_BYTES + 1} -- ${shellQuoted(within(cwd, request.path))}`,
           workdir: undefined,
         })
-        let collected = yield* collectIn({
-          ...started,
-          input: new Uint8Array(),
-          yieldMs: EXEC_YIELD.maximum,
-        })
-        const chunks = [collected.output]
-        let totalBytes = collected.output.byteLength
-        const maxImageReadPolls = 12
-        let polls = 0
-        while (collected.exitCode === undefined) {
-          polls += 1
-          if (polls > maxImageReadPolls || totalBytes > MAX_IMAGE_BYTES + 1)
-            return yield* Effect.fail(
-              new Error(`${request.path} took too long to read.`),
-            )
-          collected = yield* collectIn({
+        const bytes = yield* Effect.gen(function* () {
+          let collected = yield* collectIn({
             ...started,
             input: new Uint8Array(),
             yieldMs: EXEC_YIELD.maximum,
           })
-          totalBytes += collected.output.byteLength
-          chunks.push(collected.output)
-        }
-        const bytes = joined(chunks)
-        if (collected.exitCode !== 0)
-          return yield* Effect.fail(
-            new Error(`${request.path} could not be read.`),
-          )
+          const chunks = [collected.output]
+          let totalBytes = collected.output.byteLength
+          const maxImageReadPolls = 12
+          let polls = 0
+          while (collected.exitCode === undefined) {
+            polls += 1
+            if (polls > maxImageReadPolls || totalBytes > MAX_IMAGE_BYTES + 1)
+              return yield* Effect.fail(
+                new Error(`${request.path} took too long to read.`),
+              )
+            collected = yield* collectIn({
+              ...started,
+              input: new Uint8Array(),
+              yieldMs: EXEC_YIELD.maximum,
+            })
+            totalBytes += collected.output.byteLength
+            chunks.push(collected.output)
+          }
+          if (collected.exitCode !== 0)
+            return yield* Effect.fail(
+              new Error(`${request.path} could not be read.`),
+            )
+          return joined(chunks)
+        }).pipe(
+          Effect.ensuring(
+            sessions.stopSession({
+              reviewTaskId: invocation.task.taskId,
+              sessionId: started.sessionId,
+            }),
+          ),
+        )
         if (bytes.byteLength > MAX_IMAGE_BYTES)
           return yield* Effect.fail(
             new Error(`${request.path} is larger than 10 MiB.`),

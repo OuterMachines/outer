@@ -45,6 +45,30 @@
     app-region: initial;
   }
 
+  [data-outer-outgoing-bubble] :is([popover], dialog) {
+    /* Outgoing bubbles override foreground, accent, and border tokens to
+       contrast with the bubble's own fill. Top-layer overlays mounted inside
+       a bubble (tooltips, hover cards, menus, dialogs) sit over the thread
+       canvas rather than the bubble fill, so restore the thread's tokens. */
+    --outer-foreground-base: var(--outer-thread-foreground-base);
+    --outer-foreground-muted: var(--outer-thread-foreground-muted);
+    --outer-foreground-subtle: var(--outer-thread-foreground-subtle);
+    --outer-accent-on-surface: var(--outer-thread-accent-on-surface);
+    --outer-border-base: var(--outer-thread-border-base);
+    --outer-border-strong: var(--outer-thread-border-strong);
+    --color-text-primary: var(--outer-thread-foreground-base);
+    --color-text-secondary: var(--outer-thread-foreground-muted);
+    --color-text-disabled: var(--outer-thread-foreground-subtle);
+    --color-text-accent: var(--outer-thread-accent-on-surface);
+    --color-icon-primary: var(--outer-thread-foreground-base);
+    --color-icon-secondary: var(--outer-thread-foreground-muted);
+    --color-icon-disabled: var(--outer-thread-foreground-subtle);
+    --color-icon-accent: var(--outer-thread-accent-on-surface);
+    --color-border: var(--outer-thread-border-base);
+    --color-border-emphasized: var(--outer-thread-border-strong);
+    color: var(--outer-thread-foreground-base);
+  }
+
   [popover]:has(> .astryx-selector-popup) {
     width: max-content;
     min-width: anchor-size(width);

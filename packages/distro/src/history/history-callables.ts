@@ -64,10 +64,12 @@ type HistoryToolDependencies = {
   readonly recordTasksRead: (input: {
     readonly reader: Reader
     readonly taskIds: ReadonlyArray<string>
+    readonly processorId?: string
   }) => Effect.Effect<void, Error, Crypto.Crypto>
   readonly recordSpacesRead: (input: {
     readonly reader: Reader
     readonly spaceIds: ReadonlyArray<string>
+    readonly processorId?: string
   }) => Effect.Effect<void, Error, Crypto.Crypto>
 }
 
@@ -204,16 +206,29 @@ function searchHistory(
     const match = historyMatch(request.query)
     if (match.length === 0)
       return yield* Effect.fail(new Error("The query holds no words to find."))
-    const spaces = yield* resolveSpaces({
-      dependencies,
-      reader,
-      named: request.spaces,
-    })
+    const readable = yield* dependencies.readableSpaces(
+      reader.identity.personId,
+    )
+    const spaces =
+      request.spaces === undefined
+        ? readable.map((space) => space.spaceId)
+        : yield* resolveSpaces({
+            dependencies,
+            reader,
+            named: request.spaces,
+          })
+    if (spaces !== undefined && spaces.length === 0) {
+      return {
+        summary: "Found 0 entries in 0 ms.",
+        evidenceRefs: [],
+        output: { hits: [], history: { filled: true } },
+      }
+    }
     const run = yield* dependencies.run({
       personId: reader.identity.personId,
       ask: {
         mode: "search",
-        spaces: spaces ?? null,
+        spaces: spaces ?? [],
         audience: "person",
         match,
         taskIds: request.taskId === undefined ? null : [request.taskId],
@@ -250,6 +265,9 @@ function searchHistory(
           ),
         ),
       ],
+      ...(invocation.caller.processorId === undefined
+        ? {}
+        : { processorId: invocation.caller.processorId }),
     })
     return {
       summary: `Found ${hits.length} entr${hits.length === 1 ? "y" : "ies"} in ${run.elapsedMs} ms.${partialNotice(run.progress)}`,
@@ -288,7 +306,13 @@ function queryHistory(
       waitForFill: true,
     })
     const found = yield* answered(run)
-    yield* dependencies.recordSpacesRead({ reader, spaceIds: spaces })
+    yield* dependencies.recordSpacesRead({
+      reader,
+      spaceIds: spaces,
+      ...(invocation.caller.processorId === undefined
+        ? {}
+        : { processorId: invocation.caller.processorId }),
+    })
     return {
       summary: `Read ${found.rows.length} row${found.rows.length === 1 ? "" : "s"}${found.truncated ? ", cut short" : ""} in ${run.elapsedMs} ms.${partialNotice(run.progress)}`,
       evidenceRefs: [],

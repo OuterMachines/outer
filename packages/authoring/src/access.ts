@@ -15,16 +15,36 @@ export type ServiceAccessCoverage =
       state: "uncovered"
     }
 
-function resolveCanonicalPath(candidatePath: string): string {
+function resolveRealPathIfExists(candidatePath: string): string | undefined {
   try {
     return fs.realpathSync.native(candidatePath)
   } catch {
     try {
       return fs.realpathSync(candidatePath)
     } catch {
-      return path.resolve(candidatePath)
+      return undefined
     }
   }
+}
+
+function resolveCanonicalPath(candidatePath: string): string {
+  const resolved = path.resolve(candidatePath)
+  const direct = resolveRealPathIfExists(resolved)
+  if (direct !== undefined) return direct
+
+  const trailingSegments: string[] = []
+  let current = resolved
+  while (true) {
+    const parent = path.dirname(current)
+    if (parent === current) break
+    trailingSegments.push(path.basename(current))
+    current = parent
+    const canonicalAncestor = resolveRealPathIfExists(current)
+    if (canonicalAncestor !== undefined) {
+      return path.join(canonicalAncestor, ...trailingSegments.reverse())
+    }
+  }
+  return resolved
 }
 
 function containsPath(rootPath: string, targetPath: string): boolean {

@@ -197,29 +197,30 @@ export const channelReceiveSocketsLayer = Layer.effect(
               ),
             ),
           )
-          yield* connection.start({
-            receiveId,
-            channelId: input.channelId,
-            spaceId: input.spaceId,
-            windowMs: input.windowMs,
-            ...(input.since === undefined ? {} : { since: input.since }),
-          })
-          return yield* Deferred.await(ended).pipe(
-            Effect.timeoutOrElse({
-              duration: input.windowMs + LATE_ANSWER_ALLOWANCE_MS,
-              orElse: () =>
-                stopped.pipe(
-                  Effect.as<ChannelReceiveEnded>({
-                    outcome: "failed",
-                    received: 0,
-                    message:
-                      "The app did not say when its receive window ended, so Outer stopped it.",
-                  }),
-                ),
-            }),
-            Effect.onInterrupt(() => stopped),
-            Effect.ensuring(Effect.sync(() => windows.delete(receiveId))),
-          )
+          return yield* Effect.gen(function* () {
+            yield* connection.start({
+              receiveId,
+              channelId: input.channelId,
+              spaceId: input.spaceId,
+              windowMs: input.windowMs,
+              ...(input.since === undefined ? {} : { since: input.since }),
+            })
+            return yield* Deferred.await(ended).pipe(
+              Effect.timeoutOrElse({
+                duration: input.windowMs + LATE_ANSWER_ALLOWANCE_MS,
+                orElse: () =>
+                  stopped.pipe(
+                    Effect.as<ChannelReceiveEnded>({
+                      outcome: "failed",
+                      received: 0,
+                      message:
+                        "The app did not say when its receive window ended, so Outer stopped it.",
+                    }),
+                  ),
+              }),
+              Effect.onInterrupt(() => stopped),
+            )
+          }).pipe(Effect.ensuring(Effect.sync(() => windows.delete(receiveId))))
         }),
     })
   }),

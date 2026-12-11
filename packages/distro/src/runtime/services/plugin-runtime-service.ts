@@ -1,4 +1,4 @@
-import { Context, Effect, Layer } from "effect"
+import { Cause, Context, Effect, Layer } from "effect"
 import {
   placePluginManagedApps,
   reloadPluginUserRuntime,
@@ -32,11 +32,13 @@ const retireReplacedPluginBuilds = (input: {
       for (const personId of yield* (yield* OuterUsersRepository).listActivePersons())
         yield* registerPluginUserPlaces({ personId }).pipe(
           Effect.catchCause((cause) =>
-            Effect.logWarning(
-              "A person's places could not be recorded after a plugin build was replaced; the next pass records them.",
-              { personId },
-              cause,
-            ),
+            Cause.hasInterruptsOnly(cause)
+              ? Effect.interrupt
+              : Effect.logWarning(
+                  "A person's places could not be recorded after a plugin build was replaced; the next pass records them.",
+                  { personId },
+                  cause,
+                ),
           ),
         )
     yield* retirePluginBuilds({ pluginKeys: input.pluginKeys })

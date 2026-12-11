@@ -25,6 +25,14 @@ export function registerIpcHandlers(input: {
   clientLocalStateHost: DesktopClientLocalStateHostApi
   clientRouteDirectives: DesktopClientRouteDirectivesApi
   desktopWindows: DesktopWindowServiceApi
+  isAppFrame: (event: {
+    readonly sender: { readonly id: number; readonly mainFrame: unknown }
+    readonly senderFrame: { readonly url: string } | null
+  }) => boolean
+  localGateway: (event: {
+    readonly sender: { readonly id: number; readonly mainFrame: unknown }
+    readonly senderFrame: { readonly url: string } | null
+  }) => boolean
   onServerProfilesChanged?: RegisterServerIpcInput["onProfilesChanged"]
 }) {
   registerClientRouteDirectiveIpc(input.clientRouteDirectives)
@@ -38,14 +46,22 @@ export function registerIpcHandlers(input: {
   )
   registerDesktopSettingsIpc()
   registerDialogIpc()
-  registerWindowIpc({ desktopWindows: input.desktopWindows })
-  registerPlatformIpc()
+  registerWindowIpc({
+    desktopWindows: input.desktopWindows,
+    isAppFrame: input.isAppFrame,
+    localGateway: input.localGateway,
+  })
+  registerPlatformIpc({ isAppFrame: input.isAppFrame })
   return Effect.all(
     [
       registerClientAppearanceTransferHostIpc(
         input.clientAppearanceTransferHost,
+        { ipcMain, isAppFrame: input.isAppFrame },
       ),
-      registerClientLocalStateHostIpc(input.clientLocalStateHost),
+      registerClientLocalStateHostIpc(input.clientLocalStateHost, {
+        ipcMain,
+        isAppFrame: input.isAppFrame,
+      }),
       registerClientAppearanceEnvironmentIpc(input.clientAppearanceEnvironment),
       registerClientWindowEnvironmentIpc(input.clientWindowEnvironment),
     ],

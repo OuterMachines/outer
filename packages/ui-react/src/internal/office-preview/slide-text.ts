@@ -251,6 +251,9 @@ function withoutMedia(bytes: Uint8Array): Uint8Array {
   const starts = entries
     .map((entry) => entry.local)
     .sort((left, right) => left - right)
+  for (let index = 1; index < starts.length; index += 1) {
+    if (starts[index - 1] === starts[index]) return bytes
+  }
 
   const kept = entries
     .filter((entry) => !entry.name.startsWith("ppt/media/"))
@@ -264,6 +267,9 @@ function withoutMedia(bytes: Uint8Array): Uint8Array {
   const records = offsets(kept.map((part) => part.entry.length))
   const size = locals[locals.length - 1] ?? 0
   const directorySize = records[records.length - 1] ?? 0
+  if (size > bytes.byteLength || size + directorySize + 22 > bytes.byteLength) {
+    return bytes
+  }
   const out = new Uint8Array(size + directorySize + 22)
   const writer = new DataView(out.buffer)
 

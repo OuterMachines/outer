@@ -22,62 +22,55 @@ function parseArgs(argv) {
   return { platform, primaryPath, secondaryPath, outputPath }
 }
 
+const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"])
+
 export function parseUpdateManifest(raw, sourcePath) {
-  const manifest = {
-    version: "",
-    files: [],
-    path: "",
-    sha512: "",
-    releaseDate: "",
+  let parsed
+  try {
+    parsed = Bun.YAML.parse(raw)
+  } catch (error) {
+    throw new Error(
+      `Malformed updater manifest: ${sourcePath}: ${error instanceof Error ? error.message : String(error)}`,
+      { cause: error },
+    )
   }
-  let currentFile = null
-
-  for (const rawLine of raw.split(/\r?\n/)) {
-    const line = rawLine.replace(/\s+$/, "")
-    if (!line) continue
-
-    if (line.startsWith("version: ")) {
-      manifest.version = parseScalar(line.slice("version: ".length))
-      continue
-    }
-    if (line === "files:") {
-      currentFile = null
-      continue
-    }
-    if (line.startsWith("  - ")) {
-      const file = {}
-      const [key, value] = line.slice(4).split(/:\s+/, 2)
-      file[key] = parseScalar(value)
-      manifest.files.push(file)
-      currentFile = file
-      continue
-    }
-    if (line.startsWith("    ")) {
-      if (!currentFile) {
-        throw new Error(`Malformed updater manifest: ${sourcePath}`)
-      }
-      const [key, value] = line.trim().split(/:\s+/, 2)
-      currentFile[key] = parseScalar(value)
-      continue
-    }
-    if (line.startsWith("path: ")) {
-      manifest.path = parseScalar(line.slice("path: ".length))
-      continue
-    }
-    if (line.startsWith("sha512: ")) {
-      manifest.sha512 = parseScalar(line.slice("sha512: ".length))
-      continue
-    }
-    if (line.startsWith("releaseDate: ")) {
-      manifest.releaseDate = parseScalar(line.slice("releaseDate: ".length))
-    }
-  }
-
-  if (!manifest.version || manifest.files.length === 0) {
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
     throw new Error(`Invalid updater manifest: ${sourcePath}`)
   }
-
-  return manifest
+  const version =
+    typeof parsed.version === "string" || typeof parsed.version === "number"
+      ? String(parsed.version).trim()
+      : ""
+  if (!version || !Array.isArray(parsed.files) || parsed.files.length === 0) {
+    throw new Error(`Invalid updater manifest: ${sourcePath}`)
+  }
+  const files = parsed.files.map((entry) => {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+      throw new Error(`Invalid file entry in updater manifest: ${sourcePath}`)
+    }
+    const clean = Object.create(null)
+    for (const [key, value] of Object.entries(entry)) {
+      if (FORBIDDEN_KEYS.has(key)) {
+        throw new Error(
+          `Forbidden key "${key}" in updater manifest: ${sourcePath}`,
+        )
+      }
+      clean[key] = value
+    }
+    return clean
+  })
+  return {
+    version,
+    files,
+    path: typeof parsed.path === "string" ? parsed.path : "",
+    sha512: typeof parsed.sha512 === "string" ? parsed.sha512 : "",
+    releaseDate:
+      parsed.releaseDate instanceof Date
+        ? parsed.releaseDate.toISOString()
+        : typeof parsed.releaseDate === "string"
+          ? parsed.releaseDate
+          : "",
+  }
 }
 
 export function mergeUpdateManifests(primary, secondary) {
@@ -88,14 +81,23 @@ export function mergeUpdateManifests(primary, secondary) {
   }
 
   const mergedFiles = []
-  const seenUrls = new Set()
+  const seenByUrl = new Map()
 
   for (const file of [...primary.files, ...secondary.files]) {
     const url = file?.url
-    if (typeof url !== "string" || seenUrls.has(url)) {
+    if (typeof url !== "string" || !url) {
       continue
     }
-    seenUrls.add(url)
+    const existing = seenByUrl.get(url)
+    if (existing !== undefined) {
+      if (existing.sha512 !== file.sha512 || existing.size !== file.size) {
+        throw new Error(
+          `Conflicting updater manifest entries for ${url} (sha512/size mismatch).`,
+        )
+      }
+      continue
+    }
+    seenByUrl.set(url, file)
     mergedFiles.push(file)
   }
 
@@ -106,7 +108,7 @@ export function mergeUpdateManifests(primary, secondary) {
 }
 
 export function serializeUpdateManifest(manifest) {
-  const lines = [`version: ${manifest.version}`, "files:"]
+  const lines = [`version: ${serializeScalar(manifest.version)}`, "files:"]
 
   for (const file of manifest.files) {
     const entries = Object.entries(file)
@@ -129,27 +131,19 @@ export function serializeUpdateManifest(manifest) {
   return `${lines.join("\n")}\n`
 }
 
-function parseScalar(value) {
-  if (value === undefined) {
-    return ""
-  }
-  if (/^".*"$/.test(value) || /^'.*'$/.test(value)) {
-    return value.slice(1, -1)
-  }
-  if (/^\d+$/.test(value)) {
-    return Number(value)
-  }
-  return value
-}
-
 function serializeScalar(value) {
-  if (typeof value === "number") {
+  if (typeof value === "number" && Number.isFinite(value)) {
     return String(value)
   }
-  if (typeof value === "string" && value.includes(":")) {
-    return JSON.stringify(value)
+  const text = String(value)
+  if (
+    text === "" ||
+    /[\r\n:#"'`\\{}[\],&*?|>!%@]|^\s|\s$/u.test(text) ||
+    /^(?:true|false|null|~|yes|no|on|off)$/iu.test(text)
+  ) {
+    return JSON.stringify(text)
   }
-  return String(value)
+  return text
 }
 
 function main() {

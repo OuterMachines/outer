@@ -34,6 +34,7 @@ function actionAllowedForAppScopes(
 export function assertRuntimeCommandAppAccess(input: {
   readonly action: string
   readonly spaceSlug?: string | null
+  readonly spaceId?: string | null
 }) {
   return Effect.gen(function* () {
     const requestAuth = yield* Effect.serviceOption(GatewayRequestAuth)
@@ -53,13 +54,30 @@ export function assertRuntimeCommandAppAccess(input: {
       )
     }
 
-    const spaceSlug = input.spaceSlug?.trim()
-    if (!spaceSlug || (!auth.fleetSession && auth.appSpaceIds == null))
+    if (!auth.fleetSession && auth.appSpaceIds == null)
       return yield* Effect.void
+    const allowedSpaceIds = auth.appSpaceIds ?? []
+    const spaceId = input.spaceId?.trim()
+    if (spaceId) {
+      if (allowedSpaceIds.includes(spaceId)) return yield* Effect.void
+      if (
+        yield* appReachesSpace({
+          personId: auth.personId,
+          spaceIds: allowedSpaceIds,
+          spaceSlug: spaceId,
+        })
+      )
+        return yield* Effect.void
+      return yield* Effect.fail(
+        new Error(`App connection is not approved for space "${spaceId}"`),
+      )
+    }
+    const spaceSlug = input.spaceSlug?.trim()
+    if (!spaceSlug) return yield* Effect.void
     if (
       yield* appReachesSpace({
         personId: auth.personId,
-        spaceIds: auth.appSpaceIds ?? [],
+        spaceIds: allowedSpaceIds,
         spaceSlug,
       })
     )

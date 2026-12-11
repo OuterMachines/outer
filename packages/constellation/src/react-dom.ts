@@ -2114,6 +2114,7 @@ export const admitResidentSurface = <PartitionError, Requirements>(options: {
         Effect.gen(function* () {
           const changes = yield* residence.subscribe
           yield* Deferred.succeed(subscribed, undefined)
+          if (!(yield* reconcileOnce)) return
           yield* changes.pipe(
             Stream.mapEffect(() => reconcileOnce),
             Stream.takeWhile((live) => live),

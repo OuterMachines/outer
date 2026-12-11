@@ -6,10 +6,10 @@ import type {
 import { Predicate, Schema } from "effect"
 import {
   type Conversation,
-  type ConversationImage,
+  type ConversationMedia,
   type ConversationMessage,
   type ConversationPart,
-  dataUrlImage,
+  dataUrlMedia,
   estimateTokens,
   type ScriptedStep,
   type StatedUsage,
@@ -76,12 +76,12 @@ function textOf(content: Schema.Schema.Type<typeof ContentSchema> | undefined) {
 
 function imagesOf(
   content: Schema.Schema.Type<typeof ContentSchema> | undefined,
-): ReadonlyArray<ConversationImage> {
+): ReadonlyArray<ConversationMedia> {
   if (content === undefined || content === null) return []
   if (Predicate.isString(content)) return []
   return content.flatMap((part) => {
     if (part.type !== "image_url" || part.image_url === undefined) return []
-    const image = dataUrlImage(part.image_url.url)
+    const image = dataUrlMedia(part.image_url.url)
     return image === undefined ? [] : [image]
   })
 }

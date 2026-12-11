@@ -177,11 +177,6 @@
       "development": "./src/contracts/space-subtree-command.ts",
       "default": "./dist/contracts/space-subtree-command.js"
     },
-    "./contracts/terminal-companion-release": {
-      "types": "./src/contracts/terminal-companion-release.ts",
-      "development": "./src/contracts/terminal-companion-release.ts",
-      "default": "./dist/contracts/terminal-companion-release.js"
-    },
     "./contracts/desktop-startup-progress": {
       "types": "./src/contracts/desktop-startup-progress.ts",
       "development": "./src/contracts/desktop-startup-progress.ts",
@@ -1430,10 +1425,6 @@
       "./contracts/space-subtree-command": {
         "types": "./dist/contracts/space-subtree-command.d.ts",
         "default": "./dist/contracts/space-subtree-command.js"
-      },
-      "./contracts/terminal-companion-release": {
-        "types": "./dist/contracts/terminal-companion-release.d.ts",
-        "default": "./dist/contracts/terminal-companion-release.js"
       },
       "./contracts/desktop-startup-progress": {
         "types": "./dist/contracts/desktop-startup-progress.d.ts",

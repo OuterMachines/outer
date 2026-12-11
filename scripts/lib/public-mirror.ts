@@ -82,6 +82,7 @@ const git = (
       {
         cwd,
         purpose: "release_publisher",
+        launchDeclaration: { GIT_INDEX_FILE: undefined },
         ...(options.input === undefined ? {} : { input: options.input }),
       },
     )
@@ -128,27 +129,43 @@ export const trialMirrorDestination = (input: {
     const [bare, gitDir] = repository.stdout.trim().split("\n")
     if (repository.status !== 0 || bare !== "true" || gitDir !== real)
       return yield* refused("is not the folder of a bare repository")
-    const fetchedFrom = yield* git(input.repoRoot, [
-      "ls-remote",
-      "--get-url",
-      real,
-    ])
-    if (fetchedFrom.stdout.trim() !== real)
-      return yield* refused(
-        `is rewritten by a url.<base>.insteadOf setting to ${fetchedFrom.stdout.trim()}`,
-      )
-    const pushRewrites = yield* git(
-      input.repoRoot,
-      ["config", "--get-regexp", "^url\\..*\\.pushinsteadof$"],
-      { allowed: [0, 1] },
-    )
-    for (const line of pushRewrites.stdout.split("\n")) {
-      const prefix = line.slice(line.indexOf(" ") + 1)
-      if (line.includes(" ") && prefix !== "" && real.startsWith(prefix))
-        return yield* refused(
-          `is rewritten for pushing by ${line.slice(0, line.indexOf(" "))}`,
+    const checkRewritesIn = (checkCwd: string) =>
+      Effect.gen(function* () {
+        const fetchedFrom = yield* git(checkCwd, [
+          "ls-remote",
+          "--get-url",
+          real,
+        ])
+        if (fetchedFrom.stdout.trim() !== real)
+          return yield* refused(
+            `is rewritten by a url.<base>.insteadOf setting to ${fetchedFrom.stdout.trim()}`,
+          )
+        const pushRewrites = yield* git(
+          checkCwd,
+          ["config", "--null", "--get-regexp", "^url\\..*\\.pushinsteadof$"],
+          { allowed: [0, 1] },
         )
-    }
+        for (const entry of pushRewrites.stdout.split("\0")) {
+          if (entry === "") continue
+          const sep = entry.indexOf("\n")
+          if (sep === -1) continue
+          const key = entry.slice(0, sep)
+          const prefix = entry.slice(sep + 1)
+          if (prefix !== "" && real.startsWith(prefix))
+            return yield* refused(`is rewritten for pushing by ${key}`)
+        }
+        return yield* Effect.void
+      })
+    yield* checkRewritesIn(input.repoRoot)
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        const scratch = yield* fs.makeTempDirectoryScoped({
+          prefix: "outer-mirror-check-",
+        })
+        yield* git(scratch, ["init", "--quiet"])
+        yield* checkRewritesIn(scratch)
+      }),
+    )
     return real
   })
 
@@ -360,7 +377,7 @@ const SECRET_LINE_RULES: ReadonlyArray<{
 ]
 
 const PRIVATE_KEY_BODY_PATTERN =
-  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\r\n]+[A-Za-z0-9+/=\r\n]{24,}/u
+  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----[\r\n]+(?:[A-Za-z0-9-]+:[^\r\n]*[\r\n]+)*[\r\n]*[A-Za-z0-9+/=\r\n]{24,}/u
 
 const LOCAL_USER_PATH_PATTERN = /\/(Users|home)\/([A-Za-z0-9._-]+)/gu
 
@@ -430,7 +447,7 @@ const assertNoSensitiveMirrorContent = (input: {
         "-z",
         "-E",
         "--",
-        "-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----",
+        "-----BEGIN [A-Z0-9 ]*PRIVATE KEY( BLOCK)?-----",
       ],
       { allowed: [0, 1] },
     )
@@ -540,11 +557,13 @@ export const updatePublicMirror = (input: {
         "--end-of-options",
         `${input.sourceCommit}^{commit}`,
       ])).stdout.trim()
+      const ignoreRules = (yield* git(input.repoRoot, [
+        "show",
+        `${source}:${input.source.ignoreFile}`,
+      ])).stdout
       yield* fs.writeFileString(
         path.join(mirror, ".git", "info", "exclude"),
-        yield* fs.readFileString(
-          path.join(input.repoRoot, input.source.ignoreFile),
-        ),
+        ignoreRules,
       )
       yield* git(mirror, [
         "read-tree",

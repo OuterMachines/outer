@@ -8,6 +8,12 @@ type GatewayUnauthenticatedHttpRoute = {
 const GATEWAY_UNAUTHENTICATED_HTTP_ROUTES = [
   {
     method: "GET",
+    pathname: "/gateway/v1/lead/direct",
+    description:
+      "The direct channel handler consumes a single-use invitation before upgrading, then both members sign the channel handshake.",
+  },
+  {
+    method: "GET",
     pathname: "/",
     description: "served web shell",
   },

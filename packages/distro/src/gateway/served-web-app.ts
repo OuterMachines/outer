@@ -197,15 +197,23 @@ function serveEmbeddedWebApp(
     ) {
       return HttpServerResponse.empty({ status: 404 })
     }
+    const webShellCsp =
+      "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https: http:; media-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ws: wss: https: http:; worker-src 'self' blob:; frame-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
     return HttpServerResponse.uint8Array(
       yield* readVerifiedEmbeddedWebAsset(routePath),
       {
-        headers: {
-          "cache-control":
-            routePath === "/index.html"
-              ? "no-store"
-              : "public, max-age=31536000, immutable",
-        },
+        headers:
+          routePath === "/index.html"
+            ? {
+                "cache-control": "no-store",
+                "content-security-policy": webShellCsp,
+                "x-frame-options": "DENY",
+                "x-content-type-options": "nosniff",
+              }
+            : {
+                "cache-control": "public, max-age=31536000, immutable",
+                "x-content-type-options": "nosniff",
+              },
         contentType: contentTypeForPath(path, routePath),
       },
     )

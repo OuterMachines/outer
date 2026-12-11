@@ -1,5 +1,8 @@
 import type { ExecutionSurfaceRuntimePackSupplyBoundary } from "@outer/gate/contracts/execution-surface-placement"
-import { spacePluginAccountBearer } from "#outer/plugins/plugin-accounts"
+import {
+  refreshSpacePluginAccountBearer,
+  spacePluginAccountBearer,
+} from "#outer/plugins/plugin-accounts"
 import { spaceIdOrMain } from "#outer/spaces/designations"
 import { spaceAvatarForScreen } from "#outer/spaces/space-avatar"
 import { SpaceRulesStore } from "#outer/spaces/space-rules"
@@ -647,28 +650,6 @@ export function callMcpTool(input: McpToolCallInput, place?: McpInThePlace) {
     const threadId = nullableStringField(decoded, "threadId") ?? undefined
     const chatJid = nullableStringField(decoded, "chatJid") ?? undefined
     const toolCallId = nullableStringField(decoded, "toolCallId") ?? undefined
-    const appPlaced = yield* callAppPlaceTool({
-      taskId,
-      attemptId,
-      serverId,
-      toolName,
-      args,
-      toolCallId,
-    })
-    if (Option.isSome(appPlaced))
-      return yield* normalizeMcpToolResult({
-        spaceSlug,
-        taskId,
-        runId,
-        attemptId,
-        toolCallId,
-        result: {
-          serverId,
-          toolName,
-          content: appPlaced.value.content.map(mcpToolContent),
-          isError: appPlaced.value.isError ?? false,
-        },
-      })
     const personId = yield* (yield* UsersAuthService).currentPersonId()
     const appTools = yield* OuterAppToolProviderRegistry
     const actor = personRef(personId)
@@ -790,9 +771,35 @@ export function callMcpTool(input: McpToolCallInput, place?: McpInThePlace) {
     )
     return (yield* untilAttemptEnds(
       yield* watchedByGrant(caller.attemptId),
-      authorize(publishedCallableAnnotations(admitted.callable)).pipe(
-        Effect.andThen(run),
-      ),
+      Effect.gen(function* () {
+        const appPlaced = yield* callAppPlaceTool({
+          taskId,
+          attemptId,
+          serverId,
+          toolName,
+          args,
+          toolCallId,
+        })
+        if (Option.isSome(appPlaced)) {
+          const normalized = yield* normalizeMcpToolResult({
+            spaceSlug,
+            taskId,
+            runId,
+            attemptId,
+            toolCallId,
+            result: {
+              serverId,
+              toolName,
+              content: appPlaced.value.content.map(mcpToolContent),
+              isError: appPlaced.value.isError ?? false,
+            },
+          })
+          return { normalized }
+        }
+        return yield* authorize(
+          publishedCallableAnnotations(admitted.callable),
+        ).pipe(Effect.andThen(run))
+      }),
     )).normalized
   })
 }
@@ -989,11 +996,6 @@ function answerServerStopped(input: {
       return yield* Effect.fail(
         new Error("A stopped server's report answers only its own call."),
       )
-    yield* Effect.logWarning("A place MCP server stopped before it answered.", {
-      serverId: input.serverId,
-      taskId: input.caller.taskId,
-      output: request.output,
-    })
     const held = yield* Effect.serviceOption(McpServerSecrets)
     const swaps = Option.isNone(held)
       ? []
@@ -1010,6 +1012,11 @@ function answerServerStopped(input: {
           .join("[redacted]"),
       redactCredentialText(request.output),
     )
+    yield* Effect.logWarning("A place MCP server stopped before it answered.", {
+      serverId: input.serverId,
+      taskId: input.caller.taskId,
+      output: withoutSecrets,
+    })
     const reason = withoutSecrets
       .split("\n")
       .map((line) => line.trim())
@@ -1081,8 +1088,10 @@ export function answerPlaceMcpRequest(
         })
         .pipe(
           Effect.provideService(RequestTaskService, interactions),
-          Effect.catchCause(() =>
-            Effect.succeed({ decision: "cancel" as const }),
+          Effect.catchCause((cause) =>
+            Cause.hasInterruptsOnly(cause)
+              ? Effect.interrupt
+              : Effect.succeed({ decision: "cancel" as const }),
           ),
         )
       const answered: RunnerHostMcpRequestResult = {
@@ -1093,10 +1102,30 @@ export function answerPlaceMcpRequest(
       }
       return answered
     }
-    const owner = yield* placeMcpServerOwner({
+    const spaceScope = yield* pluginScopeForSpace({
+      spaceId: caller.spaceId,
       personId,
-      serverId: input.serverId,
     })
+    const userServerOverride = yield* (yield* OuterMcpRepository)
+      .listMcpServers({ personId })
+      .pipe(
+        Effect.map((servers) =>
+          servers.some(
+            (server) =>
+              server.serverId === input.serverId &&
+              server.ownerPluginId === undefined &&
+              (server.source === undefined || server.source === "user"),
+          ),
+        ),
+        Effect.orElseSucceed(() => false),
+      )
+    const owner = userServerOverride
+      ? undefined
+      : yield* placeMcpServerOwner({
+          personId,
+          serverId: input.serverId,
+          scope: spaceScope,
+        })
     const ownerPluginId = owner?.pluginId
     if (input.method === MCP_SERVER_STOPPED_METHOD)
       return yield* answerServerStopped({
@@ -1785,15 +1814,17 @@ function learnOwnPlaceMcpTools(input: {
             } satisfies OwnPlaceListing)
       }).pipe(
         Effect.catchCause((cause) =>
-          Effect.logWarning(
-            "An MCP server of this computer did not list its tools for the Tasks that run here.",
-            Cause.squash(cause),
-          ).pipe(
-            Effect.as({
-              learned: false,
-              reason: messageFromUnknown(Cause.squash(cause)),
-            } satisfies OwnPlaceListing),
-          ),
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.interrupt
+            : Effect.logWarning(
+                "An MCP server of this computer did not list its tools for the Tasks that run here.",
+                Cause.squash(cause),
+              ).pipe(
+                Effect.as({
+                  learned: false,
+                  reason: messageFromUnknown(Cause.squash(cause)),
+                } satisfies OwnPlaceListing),
+              ),
         ),
         Effect.flatMap((outcome) => Deferred.succeed(listing, outcome)),
         Effect.ensuring(Effect.sync(() => learningOwnPlaceTools.delete(key))),
@@ -2156,22 +2187,44 @@ export function remoteMcpGrantsFor(input: {
               }),
             ),
           ),
-          Effect.catchCause(() =>
-            Effect.succeed<RemoteMcpCredential>({
-              kind: "refused",
-              refusal: "remote_mcp_credential_unreadable",
-              message:
-                "The server's credential could not be read on this computer.",
-            }),
+          Effect.catchCause((cause) =>
+            Cause.hasInterruptsOnly(cause)
+              ? Effect.interrupt
+              : Effect.succeed<RemoteMcpCredential>({
+                  kind: "refused",
+                  refusal: "remote_mcp_credential_unreadable",
+                  message:
+                    "The server's credential could not be read on this computer.",
+                }),
           ),
         ),
         rejected: withConfig((runtime, prepared) =>
-          runtime.refreshRemoteCredential(prepared.config),
-        ).pipe(Effect.catchCause(() => Effect.void)),
+          prepared.accountPluginId !== undefined
+            ? refreshSpacePluginAccountBearer({
+                spaceId: input.spaceId,
+                pluginId: prepared.accountPluginId,
+                name: prepared.config.name,
+              }).pipe(Effect.provide(input.services))
+            : runtime.refreshRemoteCredential(prepared.config),
+        ).pipe(
+          Effect.catchCause((cause) =>
+            Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.void,
+          ),
+        ),
         stepUp: (scope) =>
           withConfig((runtime, prepared) =>
-            runtime.stepUpRemoteCredential(prepared.config, scope),
-          ).pipe(Effect.catchCause(() => Effect.void)),
+            prepared.accountPluginId !== undefined
+              ? refreshSpacePluginAccountBearer({
+                  spaceId: input.spaceId,
+                  pluginId: prepared.accountPluginId,
+                  name: prepared.config.name,
+                }).pipe(Effect.provide(input.services))
+              : runtime.stepUpRemoteCredential(prepared.config, scope),
+          ).pipe(
+            Effect.catchCause((cause) =>
+              Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.void,
+            ),
+          ),
       },
     ]
   })
@@ -2247,10 +2300,12 @@ export function prepareSpaceMcpUnlessConfigured(input: {
       ),
       Effect.asVoid,
       Effect.catchCause((cause) =>
-        Effect.logWarning(
-          "The Space's MCP servers could not be prepared, so this Attempt is offered none of their tools.",
-          { spaceId: input.spaceId, cause: Cause.pretty(cause) },
-        ),
+        Cause.hasInterruptsOnly(cause)
+          ? Effect.interrupt
+          : Effect.logWarning(
+              "The Space's MCP servers could not be prepared, so this Attempt is offered none of their tools.",
+              { spaceId: input.spaceId, cause: Cause.pretty(cause) },
+            ),
       ),
       Effect.forkDetach,
     )

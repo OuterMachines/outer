@@ -8,7 +8,6 @@ import * as BunServices from "@outer/utils/bun-services"
 const SOURCE_ROOTS = ["packages", "capabilities/plugins", "products"]
 const OUTSIDE_THE_GATEWAY = new Map([
   ["products/desktop/", "the desktop app's Electron main process"],
-  ["products/tui/", "the terminal app's own process"],
   ["products/mobile/", "the phone app"],
   ["packages/flauxde/", "flauxde's own command line"],
   ["packages/holo/", "the standalone holo tool"],

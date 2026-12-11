@@ -1,19 +1,25 @@
 const startsWith = (bytes: Uint8Array, prefix: number[]) =>
   prefix.every((value, index) => bytes[index] === value)
 
+function mimeEssence(mime: string): string {
+  return mime.split(";", 1)[0]?.trim().toLowerCase() ?? ""
+}
+
 export function isPdfAttachment(mime: string): boolean {
-  return mime === "application/pdf"
+  return mimeEssence(mime) === "application/pdf"
 }
 
 export function isMedia(mime: string): boolean {
-  return mime.startsWith("image/") || isPdfAttachment(mime)
+  const essence = mimeEssence(mime)
+  return essence.startsWith("image/") || essence === "application/pdf"
 }
 
 export function isImageAttachment(mime: string): boolean {
+  const essence = mimeEssence(mime)
   return (
-    mime.startsWith("image/") &&
-    mime !== "image/svg+xml" &&
-    mime !== "image/vnd.fastbidsheet"
+    essence.startsWith("image/") &&
+    essence !== "image/svg+xml" &&
+    essence !== "image/vnd.fastbidsheet"
   )
 }
 

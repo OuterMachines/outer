@@ -1,8 +1,21 @@
 import { CONTRACT_DIGEST_HEADER } from "@outer/gate/contracts/contract-revision"
 import { Clock, Context, Effect, Option, Schema, Stream } from "effect"
-import { HttpClient, HttpClientRequest, FetchHttpClient } from "effect/http"
+import {
+  FetchHttpClient,
+  Headers,
+  HttpClient,
+  HttpClientRequest,
+} from "effect/http"
 import { API_CLIENT_MAX_RESPONSE_BYTES } from "#api-client/contracts"
 import { ApiClientError, apiClientError } from "#api-client/errors"
+
+export const API_REDACTED_HEADERS = [
+  "authorization",
+  "proxy-authorization",
+  "cookie",
+  "set-cookie",
+  "x-api-key",
+] as const
 
 export class ApiBrokerTransport extends Context.Service<
   ApiBrokerTransport,
@@ -49,8 +62,8 @@ type ApiHttpRequest = {
 }
 
 type ApiResponseChunks = {
-  readonly size: number
-  readonly chunks: ReadonlyArray<Uint8Array>
+  size: number
+  readonly chunks: Array<Uint8Array>
 }
 
 function emptyResponseChunks(): ApiResponseChunks {
@@ -91,7 +104,13 @@ export function apiHttpRequest(input: ApiHttpRequest) {
       }
       const response = yield* client
         .execute(request)
-        .pipe(Effect.provideService(FetchHttpClient.RequestInit, init))
+        .pipe(
+          Effect.provideService(FetchHttpClient.RequestInit, init),
+          Effect.provideService(
+            Headers.CurrentRedactedNames,
+            API_REDACTED_HEADERS,
+          ),
+        )
       if (response.headers["x-request-id"] !== input.correlationId)
         return yield* new ApiClientError({
           code: "correlation_mismatch",
@@ -101,19 +120,19 @@ export function apiHttpRequest(input: ApiHttpRequest) {
           status: response.status,
         })
       const chunks = yield* response.stream.pipe(
-        Stream.runFoldEffect(emptyResponseChunks, (state, chunk) =>
-          state.size + chunk.byteLength > API_CLIENT_MAX_RESPONSE_BYTES
-            ? Effect.fail(
-                apiClientError(
-                  "response_too_large",
-                  "The Gateway response exceeds the client byte limit.",
-                ),
-              )
-            : Effect.succeed({
-                size: state.size + chunk.byteLength,
-                chunks: [...state.chunks, chunk],
-              }),
-        ),
+        Stream.runFoldEffect(emptyResponseChunks, (state, chunk) => {
+          const nextSize = state.size + chunk.byteLength
+          if (nextSize > API_CLIENT_MAX_RESPONSE_BYTES)
+            return Effect.fail(
+              apiClientError(
+                "response_too_large",
+                "The Gateway response exceeds the client byte limit.",
+              ),
+            )
+          state.chunks.push(chunk)
+          state.size = nextSize
+          return Effect.succeed(state)
+        }),
       )
       const bytes = new Uint8Array(chunks.size)
       let offset = 0

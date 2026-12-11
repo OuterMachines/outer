@@ -9,7 +9,6 @@ export const SHIPPED_WORKSPACES = Object.freeze([
   "products/outer",
   "products/desktop",
   "products/web",
-  "products/tui",
 ])
 
 const PLUGINS_FOLDER = "capabilities/plugins"

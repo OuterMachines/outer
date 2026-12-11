@@ -342,15 +342,27 @@ export const spaceViewMovedOrder = (
 
 const unencodedDigestPrefix = "unencoded:"
 
-const digestOfText = (text: string) =>
-  Base64Url.encode(sha256(utf8ToBytes(text)).subarray(0, 16))
+const nativeSha256Bytes = (text: string): Uint8Array => {
+  if (typeof Bun !== "undefined" && typeof Bun.CryptoHasher === "function") {
+    const hasher = new Bun.CryptoHasher("sha256")
+    hasher.update(text)
+    return hasher.digest()
+  }
+  return sha256(utf8ToBytes(text))
+}
 
-const digestOf = <A, I>(schema: Schema.Codec<A, I>, value: A): string =>
-  Option.match(Schema.encodeOption(schema)(value), {
-    onNone: () =>
-      `${unencodedDigestPrefix}${digestOfText(JSON.stringify(value))}`,
-    onSome: (encoded) => digestOfText(JSON.stringify(encoded)),
-  })
+const digestOfText = (text: string) =>
+  Base64Url.encode(nativeSha256Bytes(text).subarray(0, 16))
+
+const makeDigest = <A, I>(schema: Schema.Codec<A, I>) => {
+  const encode = Schema.encodeOption(schema)
+  return (value: A): string =>
+    Option.match(encode(value), {
+      onNone: () =>
+        `${unencodedDigestPrefix}${digestOfText(JSON.stringify(value))}`,
+      onSome: (encoded) => digestOfText(JSON.stringify(encoded)),
+    })
+}
 
 const ThreadSummarySchema = Schema.Struct({
   anchor: TaskTranscriptSchema.fields.anchor,
@@ -360,33 +372,48 @@ const ThreadSummarySchema = Schema.Struct({
 })
 
 const GroupHeldSchema = Schema.NullOr(SpaceThreadGroupConversationSchema)
+const IndexHeldSchema = Schema.NullOr(SpaceThreadTaskIndexSchema)
+const WindowHeldSchema = Schema.NullOr(SpaceThreadWindowedSchema)
+
+const digestSpaceViewTask = makeDigest(SpaceViewTaskSchema)
+const digestTaskContentProjection = makeDigest(TaskContentProjectionSchema)
+const digestSpaceThreadRow = makeDigest(SpaceThreadRowSchema)
+const digestGroupHeld = makeDigest(GroupHeldSchema)
+const digestSpaceThreadTaskFacts = makeDigest(SpaceThreadTaskFactsSchema)
+const digestIndexHeld = makeDigest(IndexHeldSchema)
+const digestWindowHeld = makeDigest(WindowHeldSchema)
+const digestThreadSummary = makeDigest(ThreadSummarySchema)
+const digestSpaceList = makeDigest(SpaceListResultSchema)
+const decodeSpacePersonalTree = Schema.decodeUnknownOption(
+  SpacePersonalTreeResultSchema,
+)
 
 export const spaceViewRecordDigest = (record: SpaceViewTask) =>
-  digestOf(SpaceViewTaskSchema, { ...record, content: undefined })
+  digestSpaceViewTask({ ...record, content: undefined })
 
 export const spaceViewContentDigest = (
   content: typeof TaskContentProjectionSchema.Type,
-) => digestOf(TaskContentProjectionSchema, content)
+) => digestTaskContentProjection(content)
 
 export const spaceViewRowDigest = (row: SpaceThreadRow) =>
-  digestOf(SpaceThreadRowSchema, spaceViewRowOf(row))
+  digestSpaceThreadRow(spaceViewRowOf(row))
 
 export const spaceViewGroupDigest = (
   group: SpaceThreadGroupConversation | undefined,
-) => digestOf(GroupHeldSchema, group ?? null)
+) => digestGroupHeld(group ?? null)
 
 export const spaceViewStartedDigest = (facts: SpaceThreadTaskFacts) =>
-  digestOf(SpaceThreadTaskFactsSchema, facts)
+  digestSpaceThreadTaskFacts(facts)
 
 export const spaceViewIndexDigest = (index: SpaceThreadTaskIndex | undefined) =>
-  digestOf(Schema.NullOr(SpaceThreadTaskIndexSchema), index ?? null)
+  digestIndexHeld(index ?? null)
 
 export const spaceViewWindowDigest = (
   window: SpaceThreadWindowed | undefined,
-) => digestOf(Schema.NullOr(SpaceThreadWindowedSchema), window ?? null)
+) => digestWindowHeld(window ?? null)
 
 export const spaceViewThreadSummaryDigest = (transcript: TaskTranscript) =>
-  digestOf(ThreadSummarySchema, {
+  digestThreadSummary({
     anchor: transcript.anchor,
     tasks: transcript.tasks,
     resolved: transcript.resolved,
@@ -394,19 +421,13 @@ export const spaceViewThreadSummaryDigest = (transcript: TaskTranscript) =>
   })
 
 const treeDigest = (tree: typeof SpacePersonalTreeResultSchema.Type) =>
-  Option.match(
-    Schema.decodeUnknownOption(SpacePersonalTreeResultSchema)(tree),
-    {
-      onNone: () =>
-        `${unencodedDigestPrefix}${digestOfText(JSON.stringify(tree))}`,
-      onSome: (decoded) => digestOfText(JSON.stringify(decoded)),
-    },
-  )
+  Option.match(decodeSpacePersonalTree(tree), {
+    onNone: () =>
+      `${unencodedDigestPrefix}${digestOfText(JSON.stringify(tree))}`,
+    onSome: (decoded) => digestOfText(JSON.stringify(decoded)),
+  })
 
 export const spaceViewCatalogDigest = (
   spaces: typeof SpaceListResultSchema.Type,
   tree: typeof SpacePersonalTreeResultSchema.Type,
-) =>
-  digestOfText(
-    JSON.stringify([digestOf(SpaceListResultSchema, spaces), treeDigest(tree)]),
-  )
+) => digestOfText(JSON.stringify([digestSpaceList(spaces), treeDigest(tree)]))

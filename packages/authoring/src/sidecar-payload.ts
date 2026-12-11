@@ -84,16 +84,15 @@ export function hashSidecarPayload(input: {
               "Sidecar payload contains a path outside its admitted tree.",
           }),
         )
-      const stat = yield* input.fileSystem.stat(absolutePath)
-
-      if (stat.type === "SymbolicLink") {
-        treeEntries.push([
-          "symlink",
-          relativePath,
-          yield* input.fileSystem.readLink(absolutePath),
-        ])
+      const linkTarget = yield* input.fileSystem
+        .readLink(absolutePath)
+        .pipe(Effect.option)
+      if (Option.isSome(linkTarget)) {
+        treeEntries.push(["symlink", relativePath, linkTarget.value])
         return yield* Effect.void
       }
+
+      const stat = yield* input.fileSystem.stat(absolutePath)
 
       if (stat.type === "Directory") {
         if (visitedDirectories.has(canonicalPath))

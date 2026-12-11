@@ -24,12 +24,6 @@ export class OfficePreviewError extends Error {
   }
 }
 
-export function isOfficePreviewError(
-  error: Error | string | number | boolean | null | undefined,
-): error is OfficePreviewError {
-  return error instanceof OfficePreviewError
-}
-
 const OFFICE_ERROR_MESSAGES = {
   "office-invalid": "This Office file appears damaged or unsupported.",
   "office-not-open-xml":

@@ -152,7 +152,7 @@ const decodeRemoteDescriptorOption = Schema.decodeUnknownOption(
   Schema.Struct({ remote: Schema.String }),
 )
 
-export function effectiveRegisteredAuthority(input: {
+function effectiveRegisteredAuthority(input: {
   readonly authority?: FolderAuthority | undefined
   readonly role: "space_folder" | "owner_folder" | null
   readonly descriptor: unknown

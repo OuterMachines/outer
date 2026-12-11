@@ -380,6 +380,20 @@ export const LeadConnectionViewSchema = Schema.Struct({
   resumedFrom: Schema.NullOr(LeadRevisionSchema),
   received: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   connected: Schema.Array(ComputerIdSchema),
+  channels: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        peer: ComputerIdSchema,
+        offer: Schema.String,
+        transport: Schema.Literals(["direct", "relay", "reconnecting"]),
+        route: Schema.String,
+        sent: Schema.Number,
+        received: Schema.Number,
+        resumes: Schema.Number,
+        latencyMs: Schema.NullOr(Schema.Number),
+      }),
+    ),
+  ),
   message: Schema.optionalKey(Schema.String),
   syncFaults: Schema.optionalKey(Schema.Array(LeadComputerSyncFaultSchema)),
   syncCatchingUp: Schema.optionalKey(LeadComputerSyncCatchingUpSchema),

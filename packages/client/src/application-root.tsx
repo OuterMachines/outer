@@ -17,7 +17,7 @@ import {
   WindowBackground,
 } from "@outer/ui-react"
 import { DEFAULT_APP_SIDEBAR_WIDTH_PX } from "@outer/design-contract"
-import { useRef, useState, type ReactNode } from "react"
+import { useRef, useState, type ComponentProps, type ReactNode } from "react"
 
 import {
   type OuterClientGateState,
@@ -27,6 +27,8 @@ import {
   type OuterClientApplicationAppearanceBinding,
   OuterClientApplicationAppearanceProviders,
 } from "#internal/application-appearance"
+import { identityColorValue } from "#internal/identity-palette"
+import { spaceThreadOutgoingColor } from "#internal/space-thread-contract"
 import { OuterClientRoutePresentationOverlayOutlet } from "#internal/route-presentation"
 import type { OuterClientConnectionNotice } from "#internal/host-connectivity"
 import { ClientRouteCatalogShell } from "#route-catalog-shell"
@@ -40,6 +42,7 @@ import {
   OuterSpaceThreadResource,
   SpaceDocumentsResource,
   rememberSpaceThreadTranscript,
+  rememberedSpaceThreadTranscript,
 } from "#internal/space-thread"
 import type { OuterCommandPaletteState } from "#internal/command-palette"
 import { useOuterClientCommandChord } from "#internal/command-shortcut-presentation"
@@ -140,6 +143,25 @@ const SpacePreloads = ({
   ))
 }
 
+function SpaceNavigationRail({
+  space,
+  ...rail
+}: ComponentProps<typeof NavigationRail> & { readonly space: string }) {
+  const thread = useResource(OuterSpaceThreadResource, { version: 1, space })
+  const loaded =
+    thread.status === "ready" || thread.status === "refreshing"
+      ? thread.value
+      : undefined
+  const current =
+    loaded?.space.slug === space
+      ? loaded
+      : rememberedSpaceThreadTranscript(space)
+  const accent = current
+    ? identityColorValue(spaceThreadOutgoingColor(current))
+    : (rail.accent ?? identityColorValue(loaded?.viewer?.color))
+  return <NavigationRail {...rail} accent={accent} />
+}
+
 export function OuterClientApplicationRoot(props: {
   readonly items?: OuterClientSpaceCatalog
   readonly defaultSpaceId?: string
@@ -178,8 +200,6 @@ export function OuterClientApplicationRoot(props: {
   readonly appSidebarOpen?: boolean
   readonly hideSidebar?: boolean
   readonly onToggleSpaces?: () => void
-  readonly onOpenSpaces?: () => void
-  readonly sidebarShortcut?: { readonly label: string; readonly aria: string }
   readonly commandPaletteShortcut?: string
   readonly commandPaletteShortcutKeys?: {
     readonly label: string
@@ -215,9 +235,7 @@ export function OuterClientApplicationRoot(props: {
         spaceChord.alt === altHeld
   const [settingsFilter, setSettingsFilter] = useState("")
   const sidebarOpen = props.appSidebarOpen ?? false
-  const [sidebarPeek, setSidebarPeek] = useState(false)
   const [sidebarRevealed, setSidebarRevealed] = useState(false)
-  const [focusSidebarSearch, setFocusSidebarSearch] = useState(false)
   const items = props.items ?? []
   const [hoveredSpaces, setHoveredSpaces] = useState<ReadonlyArray<string>>([])
   const hoverPreload = useRef<ReturnType<typeof setTimeout>>(undefined)
@@ -265,11 +283,6 @@ export function OuterClientApplicationRoot(props: {
           : folders?.open
             ? "Folders"
             : undefined
-  const [previousPage, setPreviousPage] = useState(page)
-  if (previousPage !== page) {
-    setPreviousPage(page)
-    setSidebarPeek(false)
-  }
   const routeKey = [
     page ?? "",
     settings?.section ?? "",
@@ -278,9 +291,6 @@ export function OuterClientApplicationRoot(props: {
     folders?.open ? folders.kind : "",
     props.selectedItemId ?? "",
   ].join("\n")
-  const spacesRouteKey = ["", "", "", "", "", props.selectedItemId ?? ""].join(
-    "\n",
-  )
   const [drawerRoute, setDrawerRoute] = useState<string>()
   const drawerOpen = drawerRoute === routeKey
   const closeDrawer = () => setDrawerRoute(undefined)
@@ -295,19 +305,16 @@ export function OuterClientApplicationRoot(props: {
   const sidebarHidden =
     props.hideSidebar === true && page === undefined && !drawerOpen
   const spacesDocked = (sidebarOpen || drawerOpen) && !sidebarHidden
-  const spacesFloating = sidebarPeek || sidebarRevealed
   const [previousSidebarHidden, setPreviousSidebarHidden] =
     useState(sidebarHidden)
   if (previousSidebarHidden !== sidebarHidden) {
     setPreviousSidebarHidden(sidebarHidden)
-    setSidebarPeek(false)
     setSidebarRevealed(false)
   }
   const [previousSidebarOpen, setPreviousSidebarOpen] = useState(sidebarOpen)
   if (previousSidebarOpen !== sidebarOpen) {
     setPreviousSidebarOpen(sidebarOpen)
-    setSidebarPeek(false)
-    if (sidebarHidden) setSidebarRevealed(!spacesFloating)
+    if (sidebarHidden) setSidebarRevealed(!sidebarRevealed)
   }
   const pageSidebarWidth =
     props.appSidebarWidthPx ?? DEFAULT_APP_SIDEBAR_WIDTH_PX
@@ -340,56 +347,24 @@ export function OuterClientApplicationRoot(props: {
           onSidebarWidthChange={props.onAppSidebarWidthChange}
           sidebarOpen={spacesDocked}
           hideSidebar={sidebarHidden}
-          focusSidebarSearch={focusSidebarSearch}
-          onSidebarSearchFocus={() => {
-            // A page's peeked Spaces search in place instead of leaving it.
-            if (page !== undefined || sidebarHidden) return
-            setFocusSidebarSearch(!sidebarOpen)
-            if (!sidebarOpen) props.onOpenSpaces?.()
-          }}
-          sidebarPeek={sidebarPeek || (sidebarHidden && sidebarRevealed)}
+          onCollapseSidebar={drawerOpen ? undefined : props.onToggleSpaces}
           sidebarRevealed={sidebarRevealed}
           onSidebarRevealEnd={() => setSidebarRevealed(false)}
-          onSidebarPeekEnd={() => setSidebarPeek(false)}
           drawer={{
             open: drawerOpen,
             onOpenChange: (open) => setDrawerRoute(open ? routeKey : undefined),
           }}
-          navigationRail={
-            <NavigationRail
-              items={[
-                {
-                  id: "spaces",
-                  onPreview: () => {
-                    if (drawerOpen) return
-                    if (page !== undefined || !spacesDocked)
-                      setSidebarPeek(true)
-                  },
-                  label: "Spaces",
-                  icon: "spaces",
-                  selected: spacesDocked && page === undefined,
-                  expanded: sidebarHidden
-                    ? spacesFloating
-                    : spacesDocked && page === undefined,
-                  shortcut: props.sidebarShortcut,
-                  onPress: () => {
-                    setSidebarPeek(false)
-                    if (drawerOpen) {
-                      if (page === undefined) return
-                      setDrawerRoute(spacesRouteKey)
-                      props.onOpenSpaces?.()
-                    } else if (page !== undefined) props.onOpenSpaces?.()
-                    else if (sidebarHidden) setSidebarRevealed(!sidebarRevealed)
-                    else props.onToggleSpaces?.()
-                  },
-                },
+          navigationRail={(spaces, expanded) => {
+            const rail: ComponentProps<typeof NavigationRail> = {
+              spaces,
+              expanded,
+              items: [
                 {
                   id: "search",
                   label: "Search",
                   icon: "search",
                   shortcut: props.commandPaletteShortcutKeys,
                   onPress: () => {
-                    setSidebarPeek(false)
                     closeDrawer()
                     props.commandPalette?.open()
                   },
@@ -403,7 +378,6 @@ export function OuterClientApplicationRoot(props: {
                         icon: "folder" as const,
                         selected: page === "Folders",
                         onPress: () => {
-                          setSidebarPeek(false)
                           closeDrawer()
                           props.folders?.onOpen()
                         },
@@ -431,9 +405,9 @@ export function OuterClientApplicationRoot(props: {
                     )
                   },
                 },
-              ]}
-              action={outerUpdates.action}
-              footer={[
+              ],
+              action: outerUpdates.action,
+              footer: [
                 {
                   id: "settings",
                   label: "Settings",
@@ -445,9 +419,21 @@ export function OuterClientApplicationRoot(props: {
                       ? undefined
                       : closingDrawer(props.onOpenSettings),
                 },
-              ]}
-            />
-          }
+              ],
+            }
+            const current = items.find(
+              (item) => item.id === props.selectedItemId,
+            )
+            return current === undefined ? (
+              <NavigationRail {...rail} />
+            ) : (
+              <SpaceNavigationRail
+                {...rail}
+                space={current.id}
+                accent={current.color}
+              />
+            )
+          }}
           pageSidebar={
             computers !== undefined ? (
               <OuterComputersSidebar

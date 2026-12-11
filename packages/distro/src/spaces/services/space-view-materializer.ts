@@ -46,7 +46,7 @@ import {
   SpacePromptContextBaseProjectionSchema,
   SpaceResultSchema,
 } from "@outer/gate"
-import { Deferred, Effect, Exit, Schema, SchemaIssue } from "effect"
+import { Deferred, Effect, Exit, Schema } from "effect"
 
 export const makeSpaceViewMaterializer = Effect.sync(() => {
   const makeViewCache = <A, E>() => ({
@@ -92,31 +92,16 @@ export const makeSpaceViewMaterializer = Effect.sync(() => {
   }) =>
     Effect.gen(function* () {
       const key = materializedViewCacheKey(input)
-      const currentView = Schema.is(
-        Schema.Struct({
-          ...SpaceMaterializedViewSchema.fields,
-          value: input.valueSchema,
-        }),
-      )
-      const requireCurrentView = Effect.filterOrFail(
-        currentView,
-        () =>
-          new Schema.SchemaError(
-            new SchemaIssue.InvalidValue({
-              message: `Cached ${input.viewKind} does not match its projection contract.`,
-            }),
-          ),
-      )
       const live =
         input.viewKind === "mcp-servers" ||
         input.viewKind === "mcp-capabilities"
       const cached = live ? undefined : input.cache.views.get(key)
       if (cached) {
-        return yield* Effect.succeed(cached).pipe(requireCurrentView)
+        return cached
       }
       const inflight = live ? undefined : input.cache.inflight.get(key)
       if (inflight) {
-        return yield* Deferred.await(inflight).pipe(requireCurrentView)
+        return yield* Deferred.await(inflight)
       }
       const deferred = yield* Deferred.make<
         SpaceMaterializedView<A>,

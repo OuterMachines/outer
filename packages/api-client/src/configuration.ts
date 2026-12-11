@@ -56,16 +56,20 @@ export function readPrivateJsonFile(file: string, userId: number | undefined) {
           "invalid_configuration",
           "Client configuration and credential paths must be absolute.",
         )
+      const isLink = yield* fileSystem.readLink(file).pipe(
+        Effect.as(true),
+        Effect.orElseSucceed(() => false),
+      )
+      if (isLink)
+        return yield* apiClientError(
+          "credential_unavailable",
+          "Protected client files cannot be symbolic links.",
+        )
       const resolved = yield* fileSystem.realPath(file)
       if (resolved !== path.normalize(file))
         return yield* apiClientError(
           "credential_unavailable",
           "Protected client files cannot be symbolic links.",
-        )
-      if ((yield* fileSystem.stat(file)).type !== "File")
-        return yield* apiClientError(
-          "credential_unavailable",
-          "The protected client path must be a regular file.",
         )
       const handle = yield* fileSystem.open(file, { flag: "r" })
       const info = yield* handle.stat
@@ -200,7 +204,12 @@ export function loadApiBrokerTransport(connection: ApiConnection) {
     const fs = yield* FileSystem.FileSystem
     const path = yield* Path.Path
     const crypto = yield* Crypto.Crypto
+    const caIsLink = yield* fs.readLink(broker.certificateAuthorityFile).pipe(
+      Effect.as(true),
+      Effect.orElseSucceed(() => false),
+    )
     if (
+      caIsLink ||
       !path.isAbsolute(broker.certificateAuthorityFile) ||
       (yield* fs.realPath(broker.certificateAuthorityFile)) !==
         path.normalize(broker.certificateAuthorityFile)
@@ -209,14 +218,38 @@ export function loadApiBrokerTransport(connection: ApiConnection) {
         "credential_unavailable",
         "The protected route trust path is invalid.",
       )
-    const info = yield* fs.stat(broker.certificateAuthorityFile)
-    if (info.type !== "File" || info.size > 262_144n)
-      return yield* apiClientError(
-        "credential_unavailable",
-        "The protected route trust is unavailable.",
-      )
-    const certificateAuthority = yield* fs.readFileString(
-      broker.certificateAuthorityFile,
+    const certificateAuthority = yield* Effect.scoped(
+      Effect.gen(function* () {
+        const handle = yield* fs.open(broker.certificateAuthorityFile, {
+          flag: "r",
+        })
+        const info = yield* handle.stat
+        if (info.type !== "File" || info.size > 262_144n)
+          return yield* apiClientError(
+            "credential_unavailable",
+            "The protected route trust is unavailable.",
+          )
+        const chunks: Array<Uint8Array> = []
+        let size = 0
+        while (true) {
+          const next = yield* handle.readAlloc(65_536)
+          if (Option.isNone(next)) break
+          size += next.value.byteLength
+          if (size > 262_144)
+            return yield* apiClientError(
+              "credential_unavailable",
+              "The protected route trust is too large.",
+            )
+          chunks.push(next.value)
+        }
+        const merged = new Uint8Array(size)
+        let offset = 0
+        for (const chunk of chunks) {
+          merged.set(chunk, offset)
+          offset += chunk.byteLength
+        }
+        return new TextDecoder().decode(merged)
+      }),
     )
     const decodedCertificate = Base64.decode(
       certificateAuthority.replace(

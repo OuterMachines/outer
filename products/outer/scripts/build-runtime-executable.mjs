@@ -1,4 +1,4 @@
-import { spawnSync } from "@outer/process-environment/native"
+import { spawn } from "@outer/process-environment/native"
 import { makeHostProcessEnvironment } from "@outer/process-environment/host"
 import { releaseSourceRevision } from "#outer-product-dev-runtime-release"
 import { DEFAULT_PRODUCT_RUNTIME_TARGETS } from "#outer-product-runtime-targets"
@@ -61,7 +61,7 @@ const args = [
   ...forwarded,
 ]
 
-const result = spawnSync("bun", args, {
+const child = spawn("bun", args, {
   cwd: productRoot,
   env: Effect.runSync(
     makeHostProcessEnvironment({
@@ -72,5 +72,22 @@ const result = spawnSync("bun", args, {
   stdio: "inherit",
 })
 
-if (result.error) throw result.error
-process.exitCode = result.status ?? 1
+const forwardSignal = (signal) => {
+  if (!child.killed) child.kill(signal)
+}
+process.on("SIGINT", forwardSignal)
+process.on("SIGTERM", forwardSignal)
+
+try {
+  const exitCode = await new Promise((resolve, reject) => {
+    child.once("error", reject)
+    child.once("exit", (code, signal) => {
+      if (signal) resolve(1)
+      else resolve(code ?? 1)
+    })
+  })
+  process.exitCode = exitCode
+} finally {
+  process.off("SIGINT", forwardSignal)
+  process.off("SIGTERM", forwardSignal)
+}

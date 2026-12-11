@@ -18,6 +18,7 @@ export const outerCommandOutbox = sqliteTable(
   },
   (table) => [
     index("outer_command_outbox_due").on(table.nextAttemptAt, table.commandId),
+    index("outer_command_outbox_kind_target_idx").on(table.kind, table.target),
   ],
 )
 

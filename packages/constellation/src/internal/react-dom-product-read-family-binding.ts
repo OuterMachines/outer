@@ -1,4 +1,4 @@
-import { Cause, Effect, Exit, Fiber, Schema } from "effect"
+import { Cause, Deferred, Effect, Exit, Fiber, Schema } from "effect"
 
 import type { Projection, ProjectionSnapshot } from "#contracts/projection"
 import {
@@ -50,6 +50,9 @@ class ReactDomProductReadFamilyReceiptImplementation implements ReceiptTask {
   readonly #listeners = new Set<() => void>()
   readonly #operations: Array<ReceiptOperation> = []
   readonly #signal: () => void
+  readonly #onMount: (
+    receipt: ReactDomProductReadFamilyReceiptImplementation,
+  ) => void
   readonly #projection: Projection<
     ReturnType<
       typeof ProductReadFamilyReadStateSchema<
@@ -75,11 +78,15 @@ class ReactDomProductReadFamilyReceiptImplementation implements ReceiptTask {
     readonly family: ProductReadFamilyDefinition
     readonly encodedKey: string
     readonly signal: () => void
+    readonly onMount: (
+      receipt: ReactDomProductReadFamilyReceiptImplementation,
+    ) => void
   }) {
     this.#access = options.access
     this.#family = options.family
     this.#encodedKey = options.encodedKey
     this.#signal = options.signal
+    this.#onMount = options.onMount
     this.#schema = ProductReadFamilyReadStateSchema(options.family.value)
     const pending = Schema.decodeUnknownSync(this.#schema)(
       { status: "pending" },
@@ -132,6 +139,7 @@ class ReactDomProductReadFamilyReceiptImplementation implements ReceiptTask {
 
   mount(): void {
     if (this.#closing) return
+    this.#onMount(this)
     this.#mounted = true
     this.#enqueue({ _tag: "active" })
   }
@@ -273,8 +281,15 @@ export const makeReactDomProductReadFamilyBinding = (options: {
       )
     }
     const receipts = new Set<ReactDomProductReadFamilyReceiptImplementation>()
+    const closeGate = Deferred.makeUnsafe<Exit.Exit<void>>()
     let worker: Fiber.Fiber<void> | undefined
     let closing = false
+    const onMount = (
+      receipt: ReactDomProductReadFamilyReceiptImplementation,
+    ): void => {
+      if (closing) return
+      receipts.add(receipt)
+    }
     const drain = (): Effect.Effect<void> =>
       Effect.gen(function* () {
         while (true) {
@@ -310,38 +325,54 @@ export const makeReactDomProductReadFamilyBinding = (options: {
           family,
           encodedKey,
           signal,
+          onMount,
         })
-        receipts.add(receipt)
         return receipt
       },
       close: Effect.uninterruptible(
         Effect.gen(function* () {
-          if (closing) return
+          if (closing) {
+            const completion = yield* Deferred.await(closeGate)
+            return yield* Exit.isSuccess(completion)
+              ? Effect.void
+              : Effect.failCause(completion.cause)
+          }
           closing = true
           for (const receipt of receipts) receipt.beginClose()
           const activeWorker = worker
           worker = undefined
-          if (activeWorker !== undefined) yield* Fiber.interrupt(activeWorker)
+          const workerExit =
+            activeWorker === undefined
+              ? Exit.void
+              : yield* Fiber.interrupt(activeWorker).pipe(
+                  Effect.andThen(Fiber.await(activeWorker)),
+                )
           const exits = yield* Effect.all(
             [...receipts]
               .toReversed()
               .map((receipt) => Effect.exit(receipt.releaseAfterWorker())),
           )
           receipts.clear()
-          const causes = exits.flatMap((exit) =>
+          const causes = [workerExit, ...exits].flatMap((exit) =>
             Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause)
               ? [exit.cause]
               : [],
           )
           const [first, ...rest] = causes
-          if (first !== undefined) {
-            yield* Effect.failCause(
-              rest.reduce(
-                (combined, cause) => Cause.combine(combined, cause),
-                first,
-              ),
-            )
+          const completion =
+            first === undefined
+              ? Exit.void
+              : Exit.failCause(
+                  rest.reduce(
+                    (combined, cause) => Cause.combine(combined, cause),
+                    first,
+                  ),
+                )
+          yield* Deferred.succeed(closeGate, completion)
+          if (Exit.isFailure(completion)) {
+            yield* Effect.failCause(completion.cause)
           }
+          return undefined
         }),
       ),
     })

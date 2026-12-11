@@ -107,11 +107,6 @@ export const setIntakeLookedThrough = (
       yield* PubSub.publish(yield* lookedFurtherHub(database), owner)
   })
 
-export const intakeLookedThroughRevision = (
-  database: SqliteGatewayDatabaseService,
-  owner: string,
-) => Effect.sync(() => lookedThroughOf(database, owner))
-
 export const intakeLookedThrough = (
   database: SqliteGatewayDatabaseService,
   owner: string,

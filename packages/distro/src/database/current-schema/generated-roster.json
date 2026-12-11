@@ -1,7 +1,7 @@
 {
   "schemaId": "outer.product-store",
-  "generation": 19,
-  "objectCount": 631,
+  "generation": 20,
+  "objectCount": 643,
   "generations": [
     {
       "generation": 1,
@@ -215,6 +215,25 @@
         "DROP TABLE `outer_place_vm_holds`;",
         "DROP TABLE `outer_place_handles`;"
       ]
+    },
+    {
+      "generation": 20,
+      "name": "20261211182725_gateway_cpu_indexes",
+      "catalogFingerprint": "sha256:f603d112e6acf1fab0a6abafcd0b80089a15eb5207ded179eee15a1c679ad175",
+      "statements": [
+        "CREATE INDEX `outer_command_outbox_kind_target_idx` ON `outer_command_outbox` (`kind`,`target`);",
+        "CREATE INDEX `outer_app_connections_token_idx` ON `outer_app_connections` (`token`);",
+        "CREATE INDEX `outer_app_connections_person_idx` ON `outer_app_connections` (`person_id`);",
+        "CREATE INDEX `outer_fleet_local_sessions_slot_status_idx` ON `outer_fleet_local_sessions` (`slot_key`,`status`);",
+        "CREATE INDEX `outer_fleet_local_sessions_slot_source_generation_idx` ON `outer_fleet_local_sessions` (`slot_key`,`source_generation`);",
+        "CREATE INDEX `outer_fleet_local_sessions_disposed_idx` ON `outer_fleet_local_sessions` (`status`,`disposed_at`);",
+        "CREATE INDEX `outer_space_mounts_space_idx` ON `outer_space_mounts` (`space_id`);",
+        "CREATE INDEX `outer_runtime_events_person_sequence_idx` ON `outer_runtime_events` (`person_id`,`sequence`);",
+        "CREATE INDEX `outer_task_resource_ledger_task_created_idx` ON `outer_task_resource_ledger` (`task_id`,`created_at`,`entry_id`);",
+        "CREATE INDEX `outer_task_resource_ledger_reservation_idx` ON `outer_task_resource_ledger` (`reservation_ref`);",
+        "CREATE INDEX `outer_workspace_access_grants_person_status_space_idx` ON `outer_workspace_access_grants` (`person_id`,`status`,`space_id`);",
+        "CREATE INDEX `outer_workspace_access_grants_status_space_idx` ON `outer_workspace_access_grants` (`status`,`space_id`);"
+      ]
     }
   ],
   "modules": [
@@ -285,6 +304,12 @@
           "name": "outer_command_outbox_due",
           "tableName": "outer_command_outbox",
           "sql": "CREATE INDEX \"outer_command_outbox_due\" ON \"outer_command_outbox\" (\"next_attempt_at\", \"command_id\")"
+        },
+        {
+          "type": "index",
+          "name": "outer_command_outbox_kind_target_idx",
+          "tableName": "outer_command_outbox",
+          "sql": "CREATE INDEX `outer_command_outbox_kind_target_idx` ON `outer_command_outbox` (`kind`,`target`)"
         },
         {
           "type": "table",
@@ -505,6 +530,18 @@
       "owner": "identity",
       "source": "database/identity-auth-schema",
       "objects": [
+        {
+          "type": "index",
+          "name": "outer_app_connections_person_idx",
+          "tableName": "outer_app_connections",
+          "sql": "CREATE INDEX `outer_app_connections_person_idx` ON `outer_app_connections` (`person_id`)"
+        },
+        {
+          "type": "index",
+          "name": "outer_app_connections_token_idx",
+          "tableName": "outer_app_connections",
+          "sql": "CREATE INDEX `outer_app_connections_token_idx` ON `outer_app_connections` (`token`)"
+        },
         {
           "type": "table",
           "name": "outer_app_connections",
@@ -2073,6 +2110,12 @@
         },
         {
           "type": "index",
+          "name": "outer_space_mounts_space_idx",
+          "tableName": "outer_space_mounts",
+          "sql": "CREATE INDEX `outer_space_mounts_space_idx` ON `outer_space_mounts` (`space_id`)"
+        },
+        {
+          "type": "index",
           "name": "outer_space_mounts_viewer_parent_order_idx",
           "tableName": "outer_space_mounts",
           "sql": "CREATE INDEX \"outer_space_mounts_viewer_parent_order_idx\" ON \"outer_space_mounts\" (\"viewer_principal_kind\", \"viewer_principal_id\", \"parent_mount_id\", \"position\", \"mount_id\")"
@@ -2436,6 +2479,12 @@
         },
         {
           "type": "index",
+          "name": "outer_runtime_events_person_sequence_idx",
+          "tableName": "outer_runtime_events",
+          "sql": "CREATE INDEX `outer_runtime_events_person_sequence_idx` ON `outer_runtime_events` (`person_id`,`sequence`)"
+        },
+        {
+          "type": "index",
           "name": "outer_runtime_events_user_order_idx",
           "tableName": "outer_runtime_events",
           "sql": "CREATE INDEX \"outer_runtime_events_user_order_idx\" ON \"outer_runtime_events\" (\"person_id\", \"occurred_at\", \"sequence\")"
@@ -2465,6 +2514,18 @@
       "owner": "task",
       "source": "database/task-current-schema",
       "objects": [
+        {
+          "type": "index",
+          "name": "outer_task_resource_ledger_reservation_idx",
+          "tableName": "outer_task_resource_ledger",
+          "sql": "CREATE INDEX `outer_task_resource_ledger_reservation_idx` ON `outer_task_resource_ledger` (`reservation_ref`)"
+        },
+        {
+          "type": "index",
+          "name": "outer_task_resource_ledger_task_created_idx",
+          "tableName": "outer_task_resource_ledger",
+          "sql": "CREATE INDEX `outer_task_resource_ledger_task_created_idx` ON `outer_task_resource_ledger` (`task_id`,`created_at`,`entry_id`)"
+        },
         {
           "type": "table",
           "name": "outer_task_resource_ledger",
@@ -3244,6 +3305,18 @@
       "source": "database/workspace-schema",
       "objects": [
         {
+          "type": "index",
+          "name": "outer_workspace_access_grants_person_status_space_idx",
+          "tableName": "outer_workspace_access_grants",
+          "sql": "CREATE INDEX `outer_workspace_access_grants_person_status_space_idx` ON `outer_workspace_access_grants` (`person_id`,`status`,`space_id`)"
+        },
+        {
+          "type": "index",
+          "name": "outer_workspace_access_grants_status_space_idx",
+          "tableName": "outer_workspace_access_grants",
+          "sql": "CREATE INDEX `outer_workspace_access_grants_status_space_idx` ON `outer_workspace_access_grants` (`status`,`space_id`)"
+        },
+        {
           "type": "table",
           "name": "outer_workspace_access_grants",
           "tableName": "outer_workspace_access_grants",
@@ -3674,6 +3747,12 @@
         },
         {
           "type": "index",
+          "name": "outer_fleet_local_sessions_disposed_idx",
+          "tableName": "outer_fleet_local_sessions",
+          "sql": "CREATE INDEX `outer_fleet_local_sessions_disposed_idx` ON `outer_fleet_local_sessions` (`status`,`disposed_at`)"
+        },
+        {
+          "type": "index",
           "name": "outer_fleet_local_sessions_expiry_idx",
           "tableName": "outer_fleet_local_sessions",
           "sql": "CREATE INDEX \"outer_fleet_local_sessions_expiry_idx\" ON \"outer_fleet_local_sessions\" (\"status\", \"expires_at\")"
@@ -3683,6 +3762,18 @@
           "name": "outer_fleet_local_sessions_slot_generation_unique",
           "tableName": "outer_fleet_local_sessions",
           "sql": "CREATE UNIQUE INDEX \"outer_fleet_local_sessions_slot_generation_unique\" ON \"outer_fleet_local_sessions\" (\"slot_key\", \"session_generation\")"
+        },
+        {
+          "type": "index",
+          "name": "outer_fleet_local_sessions_slot_source_generation_idx",
+          "tableName": "outer_fleet_local_sessions",
+          "sql": "CREATE INDEX `outer_fleet_local_sessions_slot_source_generation_idx` ON `outer_fleet_local_sessions` (`slot_key`,`source_generation`)"
+        },
+        {
+          "type": "index",
+          "name": "outer_fleet_local_sessions_slot_status_idx",
+          "tableName": "outer_fleet_local_sessions",
+          "sql": "CREATE INDEX `outer_fleet_local_sessions_slot_status_idx` ON `outer_fleet_local_sessions` (`slot_key`,`status`)"
         },
         {
           "type": "index",

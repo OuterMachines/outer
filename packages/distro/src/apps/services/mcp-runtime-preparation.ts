@@ -463,6 +463,7 @@ function currentSpaceRulesView(spaceId: string) {
 
 function spaceMcpServersUnder(input: {
   readonly data: Effect.Success<ReturnType<typeof buildProjectionData>>
+  readonly spaceId?: string
   readonly spaceSlug: string
   readonly among?: (server: GatewayMcpServerRecord) => boolean
 }) {
@@ -480,7 +481,7 @@ function spaceMcpServersUnder(input: {
     )
     return yield* withoutManagedMcpServers({
       servers: enabled,
-      spaceId: undefined,
+      spaceId: input.spaceId,
     })
   })
 }
@@ -502,7 +503,10 @@ function configureSpaceMcpScope(input: {
       spaceId: input.spaceId,
       rulesVersion: undefined,
       configuredFor: input.configuredFor,
-      servers: yield* connectableMcpConfigs(servers, input.options),
+      servers: yield* connectableMcpConfigs(servers, {
+        ...input.options,
+        spaceId: input.spaceId,
+      }),
       onToolsChanged: yield* makeMcpCallableAdmission(
         input.personId,
         input.spaceSlug,
@@ -573,10 +577,12 @@ export function prepareSpaceMcpServersTurnedOn(spaceSlug: string) {
       yield* prepareMcpServers(spaceSlug, { spaceId: space.id })
   }).pipe(
     Effect.catchCause((cause) =>
-      Effect.logWarning(
-        "A Space's MCP servers could not be prepared when a plugin was turned on; its next Task's session prepares them.",
-        { spaceSlug, cause: Cause.pretty(cause) },
-      ),
+      Cause.hasInterruptsOnly(cause)
+        ? Effect.interrupt
+        : Effect.logWarning(
+            "A Space's MCP servers could not be prepared when a plugin was turned on; its next Task's session prepares them.",
+            { spaceSlug, cause: Cause.pretty(cause) },
+          ),
     ),
   )
 }
@@ -637,7 +643,10 @@ function preparedMcpServersNow(
     const operationContext = spaceOperationContextForPerson(personId)
     yield* mcpListingReached("prepare_servers.account_servers")
     const allServers = yield* mcp.listMcpServers({ personId })
-    const userRuntimeServers = yield* connectableMcpConfigs(allServers, options)
+    const userRuntimeServers = yield* connectableMcpConfigs(allServers, {
+      ...options,
+      spaceId: undefined,
+    })
     yield* mcpListingReached("prepare_servers.configure_account")
     yield* runtime.configureUser({
       personId,
@@ -761,6 +770,7 @@ function grantedRemoteMcpServer(input: RemoteMcpServerInput) {
         userSpaces: [space],
         spaceRules: current === null ? [] : [current],
       },
+      spaceId: space.id,
       spaceSlug: space.slug,
       among: remoteMcpServerNamed(input),
     })
@@ -870,6 +880,7 @@ function userMcpServerRecords(
 export function userMcpServerRecord(input: {
   readonly personId: string
   readonly serverId: string
+  readonly ownerPluginId?: string
 }) {
   return Effect.gen(function* () {
     const servers = yield* userMcpServerRecords(
@@ -877,7 +888,15 @@ export function userMcpServerRecord(input: {
         spaceOperationContextForPerson(input.personId),
       ),
     )
-    return servers.find((server) => server.serverId === input.serverId) ?? null
+    const found =
+      servers.find((server) => server.serverId === input.serverId) ?? null
+    if (
+      found !== null &&
+      input.ownerPluginId !== undefined &&
+      found.ownerPluginId !== input.ownerPluginId
+    )
+      return null
+    return found
   })
 }
 

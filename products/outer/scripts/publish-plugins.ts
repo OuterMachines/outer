@@ -164,23 +164,55 @@ const repositoryPlugins = (input: {
           capture: true,
         })
         const artifactRoot = output.trim().split("\n").at(-1)?.trim() ?? ""
+        if (!artifactRoot || !path.isAbsolute(artifactRoot)) {
+          return yield* Effect.fail(
+            new Error(
+              `Preparing ${bundle.path} returned no absolute artifact root.`,
+            ),
+          )
+        }
         const { artifactFingerprint } = yield* Schema.decodeUnknownEffect(
           IntegrityFingerprintSchema,
         )(yield* fs.readFileString(path.join(artifactRoot, "integrity.json")))
         return {
-          path: path.relative(input.repositoryRoot, artifactRoot),
+          artifactRoot,
           checksum: `sha256:${artifactFingerprint}`,
         }
       }),
     )
+    const isInside = (root: string, candidate: string) => {
+      const rel = path.relative(root, candidate)
+      return (
+        rel !== "" &&
+        rel !== ".." &&
+        !rel.startsWith(`..${path.sep}`) &&
+        !path.isAbsolute(rel)
+      )
+    }
+    const productRoot = entries.every((entry) =>
+      isInside(input.repositoryRoot, entry.artifactRoot),
+    )
+      ? input.repositoryRoot
+      : catalogRoot
     return {
       displayName: catalog.displayName,
       plugins: yield* resolveProductMarketplacePlugins({
-        productRoot: input.repositoryRoot,
-        entries,
+        productRoot,
+        entries: entries.map((entry) => ({
+          path: path.relative(productRoot, entry.artifactRoot),
+          checksum: entry.checksum,
+        })),
         defaultPluginIds: [],
       }),
     }
+  })
+
+const validGzipArchive = (file: string) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const bytes = yield* fs.readFile(file).pipe(Effect.option)
+    if (Option.isNone(bytes) || bytes.value.byteLength < 10) return false
+    return bytes.value[0] === 0x1f && bytes.value[1] === 0x8b
   })
 
 const writeArchive = (plugin: ProductDistributionPlugin, folder: string) =>
@@ -189,27 +221,37 @@ const writeArchive = (plugin: ProductDistributionPlugin, folder: string) =>
     const path = yield* Path.Path
     const name = marketplaceArchiveName(plugin.integrity.artifactFingerprint)
     const target = path.join(folder, name)
-    if (yield* fs.exists(target)) return false
-    const staged = path.join(folder, `.${name}.staged`)
-    yield* run({
-      label: `Packing ${plugin.pluginJson.id}`,
-      command: "tar",
-      args: [
-        "--format=ustar",
-        "--owner=0",
-        "--group=0",
-        "--numeric-owner",
-        "-czf",
-        staged,
-        "-C",
-        plugin.sourceRoot,
-        "--",
-        ...Object.keys(plugin.integrity.files).sort(),
-        "integrity.json",
-      ],
-      cwd: plugin.sourceRoot,
-    })
-    yield* fs.rename(staged, target)
+    if ((yield* fs.exists(target)) && (yield* validGzipArchive(target)))
+      return false
+    const staged = path.join(
+      folder,
+      `.${name}.${String(process.pid)}.${globalThis.crypto.randomUUID()}.staged`,
+    )
+    yield* Effect.gen(function* () {
+      yield* run({
+        label: `Packing ${plugin.pluginJson.id}`,
+        command: "tar",
+        args: [
+          "--format=ustar",
+          "--owner=0",
+          "--group=0",
+          "--numeric-owner",
+          "-czf",
+          staged,
+          "-C",
+          plugin.sourceRoot,
+          "--",
+          ...Object.keys(plugin.integrity.files).sort(),
+          "integrity.json",
+        ],
+        cwd: plugin.sourceRoot,
+      })
+      yield* fs.rename(staged, target)
+    }).pipe(
+      Effect.onError(() =>
+        fs.remove(staged, { force: true }).pipe(Effect.ignore),
+      ),
+    )
     return true
   })
 
@@ -220,10 +262,33 @@ const writeImage = (plugin: ProductDistributionPlugin, folder: string) =>
     const image = Option.getOrUndefined(marketplaceImage(plugin))
     if (image === undefined) return false
     const target = path.join(folder, image.name)
-    if (yield* fs.exists(target)) return false
-    const staged = path.join(folder, `.${image.name}.staged`)
-    yield* fs.copyFile(path.join(plugin.sourceRoot, image.relative), staged)
-    yield* fs.rename(staged, target)
+    const sourceFile = path.join(plugin.sourceRoot, image.relative)
+    if (yield* fs.exists(target)) {
+      const [existingStat, sourceStat] = yield* Effect.all([
+        fs.stat(target).pipe(Effect.option),
+        fs.stat(sourceFile).pipe(Effect.option),
+      ])
+      if (
+        Option.isSome(existingStat) &&
+        Option.isSome(sourceStat) &&
+        existingStat.value.size === sourceStat.value.size &&
+        existingStat.value.size > 0n
+      ) {
+        return false
+      }
+    }
+    const staged = path.join(
+      folder,
+      `.${image.name}.${String(process.pid)}.${globalThis.crypto.randomUUID()}.staged`,
+    )
+    yield* Effect.gen(function* () {
+      yield* fs.copyFile(sourceFile, staged)
+      yield* fs.rename(staged, target)
+    }).pipe(
+      Effect.onError(() =>
+        fs.remove(staged, { force: true }).pipe(Effect.ignore),
+      ),
+    )
     return true
   })
 
@@ -305,13 +370,27 @@ const program = Effect.gen(function* () {
     if (yield* writeArchive(plugin, folder)) packed += 1
     if (yield* writeImage(plugin, folder)) images += 1
   }
-  const staged = path.join(folder, `.${PLUGIN_MARKETPLACE_FILE}.staged`)
-  yield* fs.writeFile(staged, encoded)
-  yield* fs.rename(staged, listingFile)
+  const staged = path.join(
+    folder,
+    `.${PLUGIN_MARKETPLACE_FILE}.${String(process.pid)}.${globalThis.crypto.randomUUID()}.staged`,
+  )
+  yield* Effect.gen(function* () {
+    yield* fs.writeFile(staged, encoded)
+    yield* fs.rename(staged, listingFile)
+  }).pipe(
+    Effect.onError(() =>
+      fs.remove(staged, { force: true }).pipe(Effect.ignore),
+    ),
+  )
   const named = marketplaceArchivesNamed(listing)
   let pruned = 0
   for (const name of yield* fs.readDirectory(folder)) {
-    if (name === PLUGIN_MARKETPLACE_FILE || named.has(name)) continue
+    if (
+      name === PLUGIN_MARKETPLACE_FILE ||
+      named.has(name) ||
+      name.endsWith(".staged")
+    )
+      continue
     yield* fs.remove(path.join(folder, name), { recursive: true })
     pruned += 1
   }

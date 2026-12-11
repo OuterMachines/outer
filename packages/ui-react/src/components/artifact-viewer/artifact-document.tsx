@@ -1,4 +1,4 @@
-import { Effect, Fiber } from "effect"
+import { Effect } from "effect"
 
 export type ArtifactViewerTheme = "light" | "dark"
 
@@ -25,9 +25,10 @@ export type ArtifactDocumentPrepare = (
 
 export type ArtifactDocumentLoad =
   | { readonly kind: "loading" }
-  | { readonly kind: "failed" }
+  | { readonly kind: "failed"; readonly src?: string }
   | {
       readonly kind: "ready"
+      readonly src: string
       readonly document: string
       readonly theme: ArtifactViewerTheme
       readonly colors: ArtifactHostColors
@@ -107,6 +108,9 @@ const hostColors = (element: Element): ArtifactHostColors => {
 const readSource = (src: string) =>
   Effect.tryPromise(async (signal) => {
     const response = await fetch(src, { signal })
+    if (!response.ok) {
+      throw new Error(`Artifact request failed (HTTP ${response.status})`)
+    }
     return await response.text()
   })
 
@@ -115,18 +119,25 @@ export const loadArtifactDocument = (
   src: string,
   settle: (load: ArtifactDocumentLoad) => void,
 ) => {
+  let cancelled = false
   const theme = backgroundTheme(element)
   const colors = hostColors(element)
+  settle({ kind: "loading" })
   const fiber = Effect.runFork(
     readSource(src).pipe(
       Effect.match({
-        onSuccess: (document) =>
-          settle({ kind: "ready", document, theme, colors }),
-        onFailure: () => settle({ kind: "failed" }),
+        onSuccess: (document) => {
+          if (!cancelled)
+            settle({ kind: "ready", src, document, theme, colors })
+        },
+        onFailure: () => {
+          if (!cancelled) settle({ kind: "failed", src })
+        },
       }),
     ),
   )
   return () => {
-    Effect.runFork(Fiber.interrupt(fiber))
+    cancelled = true
+    fiber.interruptUnsafe()
   }
 }

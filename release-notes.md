@@ -1,16 +1,16 @@
-Outer 0.10.2-beta.3 introduces windowed transcripts with in-app Find across conversations, pages, and artifacts, adds the unified Handles primitive and Swarm feed plugin, cuts Gateway/machine log bloat and mobile socket churn, and lands broad security and concurrency hardening across folders, places, fleet, and task execution.
+Outer 0.10.3-beta.1 introduces a unified accent-aware navigation rail, refreshes the mobile Spaces drawer, upgrades all five agent harnesses, adds direct peer transfers with on-demand lead relays, reduces Gateway CPU usage, and delivers a comprehensive security and reliability hardening sweep across the entire stack.
 
-## Conversations, search, and performance
+## Navigation, messaging, and mobile
 
-- **Windowed transcripts and smoother scrolling.** Space conversations, Task threads, and preview threads now window mounted rows so scrolling stays flat and responsive as long histories load. Eliminated media pop-in, empty Ask bubbles, loader flicker, and scroll resets when switching Spaces.
-- **Find across conversations, pages, and artifacts.** Search directly inside conversations, pages, and rendered artifacts.
-- **Clearer waiting task icons.** Waiting Task status marks now show a clock icon.
+- **Unified accent-aware rail.** Spaces and top-level app navigation now live together in one accent-aware rail.
+- **Cleaner message reading and Find.** Long messages fold behind **Show more**, code blocks in message Markdown render with syntax highlighting, popovers inside outgoing bubbles keep proper thread styling, and using Find no longer causes transcript flashing or snap-back.
+- **Refreshed mobile Spaces drawer.** Mobile Spaces now feature per-space highlights and a seamless swipe blur.
 
-## Handles and plugins
+## Harnesses, transfers, and performance
 
-- **Unified Handles, `outer/classify`, and Swarm feed plugin.** Added the unified Handles primitive, the `outer/classify` service, and the new Swarm feed plugin in the beta plugin marketplace.
+- **All five harnesses upgraded.** Updated Claude, Codex, Cursor, OpenCode, and Pi with place RPC and model-cache conformance fixes, routed native attachments according to model and harness MIME types, and kept prewarm and pinned programs pinned to their target place.
+- **Direct peer transfers and lower Gateway CPU.** Peer transfers now route directly with an on-demand lead relay fallback, Gateway CPU load is reduced across SQLite, projections, and exec framing (plus a Pi place failover cache fix), and Task view patches remain compatible across Gateway revisions.
 
-## Security, logging, and reliability
+## End-to-end hardening
 
-- **Broad hardening across Gateway auth, egress, folders, fleet, places, and tasks.** Hardened the Gateway HTTP/WebSocket auth boundary, users, passwords, webhooks, pairing, egress, plugin runtime, runtime packs, and invocation runtime; fixed security, symlink, GC, authority, concurrency, and recovery bugs across folders; security, revocation, and transport bugs across computers and fleet; and lifecycle, interrupt, and concurrency races across execution hosts, execution cells, joined/local places, task invocation, triggers, scheduler, harness sessions, and runner runtimes.
-- **Lower log footprint and calmer mobile connections.** Cut Gateway and telemetry log bloat, capped machine logs, and stopped unnecessary mobile socket reconnect churn.
+- **Full-stack security and reliability pass.** Hardened Spaces, Collectives, apps, Handles, MCP, runtime, SQLite/Drizzle storage, retention, history, search, model graph, redaction, telemetry, execution sandboxes, VM networking, kernel primitives, desktop/web/mobile/CLI shells, SDK, authoring, all capability/harness/messaging/VM/Swarm plugins, and the installer, updater, and gateway infrastructure scripts; removed the unused TUI surface.

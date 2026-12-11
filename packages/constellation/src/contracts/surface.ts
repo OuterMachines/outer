@@ -47,7 +47,6 @@ export type SurfaceOccurrenceKey = Schema.Schema.Type<
 export const SurfaceRendererKindSchema = Schema.Literals([
   "react-dom",
   "react-native",
-  "opentui",
 ])
 export type SurfaceRendererKind = Schema.Schema.Type<
   typeof SurfaceRendererKindSchema

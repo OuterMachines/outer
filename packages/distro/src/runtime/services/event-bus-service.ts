@@ -176,8 +176,8 @@ export const outerGatewayEventBusLayer = Layer.effect(
     const database = yield* SqliteGatewayDatabase
     yield* Effect.addFinalizer(() => PubSub.shutdown(events))
 
-    const validateEvent = (event: RuntimeEventEnvelope) =>
-      Schema.decodeUnknownEffect(RuntimeEventEnvelopeSchema)(event)
+    const decodeEvent = Schema.decodeUnknownEffect(RuntimeEventEnvelopeSchema)
+    const validateEvent = (event: RuntimeEventEnvelope) => decodeEvent(event)
 
     return GatewayEventBus.of({
       publish: (event) =>

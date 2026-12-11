@@ -30,6 +30,10 @@ import {
   LEAD_CHANNEL_WELCOME,
   LEAD_CHANNEL_WINDOW_BYTES,
   LeadChannelPeerHelloSchema,
+  type LeadDirect,
+  LEAD_CHANNELS_PER_COMPUTER,
+  LEAD_PORT_CHANNELS_EACH_WAY,
+  LEAD_PORT_CHANNELS_PER_COMPUTER,
   type LeadChannelInvite,
   type LeadChannelOffer,
   type LeadChannelPeerHello,
@@ -105,12 +109,20 @@ import {
   LeadConnections,
   type LeadLinkLost,
 } from "#outer/lead/lead-connections"
+import { recordsChangedHubOf } from "#outer/journal/records-admitted"
+import { leadFeedMoved } from "#outer/lead/lead-feed-moved"
+import {
+  directNetwork,
+  type ChannelSnapshot,
+  type DirectReceiver,
+} from "#outer/lead/direct-channel"
 import { LeadMembers } from "#outer/lead/lead-members"
 
 export class LeadChannelLost extends Data.TaggedError("LeadChannelLost")<{
   readonly message: string
   readonly reached: "no" | "unknown"
   readonly gap?: true
+  readonly terminal?: true
 }> {}
 
 export type LeadChannel = {
@@ -119,6 +131,7 @@ export type LeadChannel = {
   readonly peer: string
   readonly protocol: number
   readonly peerAhead: number
+  readonly canImprove: Effect.Effect<boolean>
   readonly stillMember: Effect.Effect<boolean>
   readonly send: (frame: Uint8Array) => Effect.Effect<void, LeadChannelLost>
   readonly sendStamped: (
@@ -134,9 +147,11 @@ export type LeadChannel = {
   readonly closed: Deferred.Deferred<void, LeadChannelLost>
   readonly joined: () => boolean
   readonly acknowledged: () => number
+  readonly snapshot: () => ChannelSnapshot
 }
 
-type Wire = {
+export type Wire = {
+  readonly directRoute?: string
   readonly send: (message: Uint8Array<ArrayBuffer>) => Effect.Effect<void>
   readonly take: Effect.Effect<Uint8Array>
   readonly rest: Effect.Effect<ReadonlyArray<Uint8Array>>
@@ -146,6 +161,7 @@ type Wire = {
 
 type Dial = (
   first: Uint8Array,
+  viaRelay?: boolean,
 ) => Effect.Effect<Wire, LeadChannelLost, Scope.Scope>
 
 type Handler = (channel: LeadChannel) => Effect.Effect<void, never, Scope.Scope>
@@ -160,10 +176,14 @@ type ThroughLead = {
 }
 
 type LeadChannelEndpointApi = {
+  readonly claim: (token: string) => DirectReceiver | undefined
+  readonly snapshots: (owner: LeadOwner) => ReadonlyArray<ChannelSnapshot>
+  readonly networkRevision: () => number
   readonly open: (
     owner: LeadOwner,
     address: LeadChannelAddress,
     use: LeadOpen["use"],
+    directOnly?: boolean,
   ) => Effect.Effect<LeadChannel, LeadChannelLost, Scope.Scope>
   readonly serve: (
     offer: LeadChannelOffer,
@@ -247,6 +267,27 @@ const lostNo = (message: string) =>
 const lostUnknown = (message: string) =>
   new LeadChannelLost({ message, reached: "unknown" })
 
+const socketWire = (
+  socket: WebSocket,
+  incoming: Queue.Queue<Uint8Array>,
+  ended: Deferred.Deferred<LeadChannelClose>,
+): Wire => ({
+  send: (message) =>
+    Effect.sync(() => {
+      if (socket.readyState === WebSocket.OPEN) socket.send(message.slice())
+    }),
+  take: Queue.take(incoming),
+  rest: Queue.clear(incoming),
+  ended,
+  close: (close) =>
+    Effect.sync(() => {
+      if (
+        socket.readyState === WebSocket.OPEN ||
+        socket.readyState === WebSocket.CONNECTING
+      )
+        socket.close(close.code, close.reason)
+    }).pipe(Effect.andThen(Deferred.succeed(ended, close)), Effect.asVoid),
+})
 const remoteDial =
   (
     services: {
@@ -288,30 +329,11 @@ const remoteDial =
               opened.close(LEAD_CHANNEL_CLOSE.resume.code)
           }),
       )
-      return {
-        send: (message) =>
-          Effect.sync(() => {
-            if (socket.readyState === WebSocket.OPEN)
-              socket.send(message.slice())
-          }),
-        take: Queue.take(incoming),
-        rest: Queue.clear(incoming),
-        ended,
-        close: (close) =>
-          Effect.sync(() => {
-            if (
-              socket.readyState === WebSocket.OPEN ||
-              socket.readyState === WebSocket.CONNECTING
-            )
-              socket.close(close.code, close.reason)
-          }).pipe(
-            Effect.andThen(Deferred.succeed(ended, close)),
-            Effect.asVoid,
-          ),
-      } satisfies Wire
+      return socketWire(socket, incoming, ended)
     })
 
 const openChannelSocket = (input: {
+  readonly direct?: boolean
   readonly target: PeerTarget
   readonly authorization: string
   readonly incoming: Queue.Queue<Uint8Array>
@@ -319,7 +341,10 @@ const openChannelSocket = (input: {
   readonly first: Uint8Array
 }) =>
   Effect.callback<WebSocket, PeerTransportFailed>((resume) => {
-    const url = new URL(LEAD_CHANNEL_PATH, input.target.origin)
+    const url = new URL(
+      input.direct ? "/gateway/v1/lead/direct" : LEAD_CHANNEL_PATH,
+      input.target.origin,
+    )
     url.protocol = url.protocol === "https:" ? "wss:" : "ws:"
     const SignedWebSocket = WebSocket
     if (!takesHeaders(SignedWebSocket)) {
@@ -333,7 +358,9 @@ const openChannelSocket = (input: {
       return Effect.void
     }
     const socket = new SignedWebSocket(url, {
-      headers: { authorization: input.authorization },
+      headers: input.direct
+        ? { "x-outer-direct": input.authorization }
+        : { authorization: input.authorization },
       ...peerConnectOptions(input.target),
     })
     socket.binaryType = "arraybuffer"
@@ -355,7 +382,7 @@ const openChannelSocket = (input: {
       if (decided) return
       decided = true
       clearTimeout(timer)
-      socket.send(input.first.slice())
+      if (!input.direct) socket.send(input.first.slice())
       resume(Effect.succeed(socket))
     })
     socket.addEventListener("message", (event) => {
@@ -387,6 +414,20 @@ const openChannelSocket = (input: {
     })
   })
 
+const dialDirect = (target: PeerTarget, token: string) =>
+  Effect.gen(function* () {
+    const incoming = yield* Queue.unbounded<Uint8Array>()
+    const ended = yield* Deferred.make<LeadChannelClose>()
+    const socket = yield* openChannelSocket({
+      direct: true,
+      target,
+      authorization: token,
+      incoming,
+      ended,
+      first: new Uint8Array(),
+    })
+    return socketWire(socket, incoming, ended)
+  })
 const localDial =
   (channels: LeadChannels["Service"], computer: string): Dial =>
   (first) =>
@@ -437,6 +478,7 @@ type Piece = { readonly offset: number; readonly bytes: Uint8Array }
 
 type Outcome =
   | { readonly kind: "synced_then_dropped"; readonly why: string }
+  | { readonly kind: "relay"; readonly why: string }
   | { readonly kind: "dropped"; readonly why: string }
   | { readonly kind: "ended"; readonly why: string }
   | { readonly kind: "gone"; readonly why: string }
@@ -480,6 +522,7 @@ const runStream = (input: {
   readonly channel: string
   readonly peer: string
   readonly background: Scope.Scope
+  readonly direct: LeadDirect | undefined
   readonly lastWords: LastWords
 }) =>
   Effect.gen(function* () {
@@ -503,6 +546,16 @@ const runStream = (input: {
       everSynced: false,
       resumeWithin: LEAD_CHANNEL_RESUME_WITHIN_MILLIS,
     }
+    let resumes = 0
+    let latencyMs: number | null = null
+    const windowBytes = Math.min(
+      LEAD_CHANNEL_WINDOW_BYTES,
+      input.direct?.stream?.receiveWindowBytes ?? LEAD_CHANNEL_WINDOW_BYTES,
+    )
+    const messageBytes = Math.min(
+      LEAD_CHANNEL_MESSAGE_BYTES,
+      input.direct?.stream?.maxMessageBytes ?? LEAD_CHANNEL_MESSAGE_BYTES,
+    )
     const inbound = yield* Queue.unbounded<Uint8Array | null>()
     const closed = yield* Deferred.make<void, LeadChannelLost>()
     const firstSync = yield* Deferred.make<void, LeadChannelLost>()
@@ -573,7 +626,7 @@ const runStream = (input: {
           const payload = message.subarray(1)
           if (
             state.received - state.consumed + payload.byteLength >
-            LEAD_CHANNEL_WINDOW_BYTES + LEAD_CHANNEL_MESSAGE_BYTES
+            windowBytes + messageBytes
           ) {
             yield* wire.close(LEAD_CHANNEL_CLOSE.window)
             return
@@ -617,9 +670,18 @@ const runStream = (input: {
     const keepAlive = (wire: Wire) =>
       Effect.forever(
         Effect.gen(function* () {
-          yield* Effect.sleep(Duration.millis(LEAD_CHANNEL_PING_EVERY_MILLIS))
+          yield* Effect.sleep(
+            Duration.millis(
+              wire.directRoute ? 1000 : LEAD_CHANNEL_PING_EVERY_MILLIS,
+            ),
+          )
           const now = yield* Clock.currentTimeMillis
-          if (now - state.lastHeard > LEAD_CHANNEL_SILENT_AFTER_MILLIS) {
+          if (
+            now - state.lastHeard >
+            (wire.directRoute && state.sent > state.acked
+              ? 5000
+              : LEAD_CHANNEL_SILENT_AFTER_MILLIS)
+          ) {
             yield* wire.close(LEAD_CHANNEL_CLOSE.silent)
             return
           }
@@ -627,63 +689,76 @@ const runStream = (input: {
             state.ackedOut = state.consumed
             yield* wire.send(counted(LEAD_CHANNEL_ACK, state.consumed))
           }
-          if (now - state.lastSent >= LEAD_CHANNEL_PING_EVERY_MILLIS) {
+          if (
+            now - state.lastSent >=
+            (wire.directRoute ? 2000 : LEAD_CHANNEL_PING_EVERY_MILLIS)
+          ) {
             state.lastSent = now
             yield* wire.send(Uint8Array.of(LEAD_CHANNEL_PING))
           }
         }),
       )
+    let viaRelay = false
     const connectOnce = (first: Uint8Array) =>
       Effect.scoped(
         Effect.gen(function* () {
-          const wire = yield* input.dial(first)
-          const welcome = yield* takeBefore(
-            wire,
-            LEAD_CHANNEL_JOIN_WITHIN_MILLIS + LEAD_CHANNEL_HELLO_WITHIN_MILLIS,
-          )
-          if (Option.isNone(welcome))
-            return {
-              kind: "dropped",
-              why: "the lead did not join the channel",
-            } satisfies Outcome
-          const opened = welcome.value
-          if (opened[0] === LEAD_CHANNEL_REJECT)
-            return {
-              kind: "gone",
-              why: `the lead refused the channel (${REJECTED.get(opened[1] ?? 0) ?? "failed"})`,
-            } satisfies Outcome
-          if (
-            opened[0] !== LEAD_CHANNEL_WELCOME ||
-            opened.byteLength < 2 + LEAD_CHANNEL_TOKEN_BYTES + 4
-          )
-            return {
-              kind: "gone",
-              why: "the lead answered with something that is not a welcome",
-            } satisfies Outcome
-          if (opened[1] !== LEAD_CHANNEL_STREAM_VERSION)
-            return {
-              kind: "gone",
-              why: `the lead speaks channel stream version ${opened[1] ?? 0} and this computer ${LEAD_CHANNEL_STREAM_VERSION}`,
-            } satisfies Outcome
-          state.token = Base64Url.encode(
-            opened.subarray(2, 2 + LEAD_CHANNEL_TOKEN_BYTES),
-          )
-          state.resumeWithin = Math.min(
-            new DataView(
-              opened.buffer,
-              opened.byteOffset,
-              opened.byteLength,
-            ).getUint32(2 + LEAD_CHANNEL_TOKEN_BYTES, true),
-            LEAD_CHANNEL_RESUME_WITHIN_MILLIS,
-          )
+          const wire = yield* input.dial(first, viaRelay)
+          if (!wire.directRoute) {
+            const welcome = yield* takeBefore(
+              wire,
+              LEAD_CHANNEL_JOIN_WITHIN_MILLIS +
+                LEAD_CHANNEL_HELLO_WITHIN_MILLIS,
+            )
+            if (Option.isNone(welcome))
+              return {
+                kind: "dropped",
+                why: "the lead did not join the channel",
+              } satisfies Outcome
+            const opened = welcome.value
+            if (opened[0] === LEAD_CHANNEL_REJECT)
+              return {
+                kind: "gone",
+                why: `the lead refused the channel (${REJECTED.get(opened[1] ?? 0) ?? "failed"})`,
+              } satisfies Outcome
+            if (
+              opened[0] !== LEAD_CHANNEL_WELCOME ||
+              opened.byteLength < 2 + LEAD_CHANNEL_TOKEN_BYTES + 4
+            )
+              return {
+                kind: "gone",
+                why: "the lead answered with something that is not a welcome",
+              } satisfies Outcome
+            if (opened[1] !== LEAD_CHANNEL_STREAM_VERSION)
+              return {
+                kind: "gone",
+                why: `the lead speaks channel stream version ${opened[1] ?? 0} and this computer ${LEAD_CHANNEL_STREAM_VERSION}`,
+              } satisfies Outcome
+            state.token = Base64Url.encode(
+              opened.subarray(2, 2 + LEAD_CHANNEL_TOKEN_BYTES),
+            )
+            state.resumeWithin = Math.min(
+              new DataView(
+                opened.buffer,
+                opened.byteOffset,
+                opened.byteLength,
+              ).getUint32(2 + LEAD_CHANNEL_TOKEN_BYTES, true),
+              LEAD_CHANNEL_RESUME_WITHIN_MILLIS,
+            )
+          }
           const now = yield* Clock.currentTimeMillis
           state.lastHeard = now
           state.lastSent = now
           yield* wire.send(counted(LEAD_CHANNEL_SYNC, state.received))
-          const theirs = yield* takeBefore(wire, SYNC_WITHIN_MILLIS)
+          const theirs = yield* takeBefore(
+            wire,
+            wire.directRoute ? 2000 : SYNC_WITHIN_MILLIS,
+          )
           if (Option.isNone(theirs) || theirs.value[0] !== LEAD_CHANNEL_SYNC)
             return {
-              kind: "dropped",
+              kind:
+                wire.directRoute && (state.everSynced || !input.direct?.only)
+                  ? "relay"
+                  : "dropped",
               why: "the other computer did not say how far it had read",
             } satisfies Outcome
           const upTo = countOf(theirs.value)
@@ -692,8 +767,10 @@ const runStream = (input: {
               kind: "gone",
               why: `the other computer said it had read ${upTo} bytes of ${state.sent}`,
             } satisfies Outcome
-          if (first[0] === LEAD_CHANNEL_RESUME) {
-            yield* Effect.logInfo("A channel through the lead resumed.", {
+          latencyMs = (yield* Clock.currentTimeMillis) - now
+          if (state.everSynced) {
+            resumes++
+            yield* Effect.logInfo("A channel resumed.", {
               channel: input.channel,
               peer: input.peer,
               from: upTo,
@@ -763,7 +840,7 @@ const runStream = (input: {
       ).pipe(
         Effect.catch((failure) =>
           Effect.succeed({
-            kind: "dropped",
+            kind: failure.terminal ? "gone" : "dropped",
             why: failure.message,
           } satisfies Outcome),
         ),
@@ -774,13 +851,17 @@ const runStream = (input: {
       let tries = 0
       while (true) {
         const outcome = yield* connectOnce(first)
+        if (outcome.kind === "relay") {
+          viaRelay = true
+          continue
+        }
         if (outcome.kind !== "dropped" || tries === 0)
           yield* Effect.logInfo(
             outcome.kind === "synced_then_dropped"
-              ? "A channel through the lead dropped; this computer resumes it."
+              ? "A channel dropped and this computer is resuming it."
               : outcome.kind === "dropped"
-                ? "A channel through the lead is not back yet."
-                : "A channel through the lead ended here.",
+                ? "A channel is still reconnecting."
+                : "A channel ended here.",
             {
               channel: input.channel,
               peer: input.peer,
@@ -802,6 +883,19 @@ const runStream = (input: {
           return yield* settle(
             state.everSynced ? lostUnknown(outcome.why) : lostNo(outcome.why),
           )
+        if (state.token === null && input.direct && state.everSynced) {
+          const now = yield* Clock.currentTimeMillis
+          if (outcome.kind === "synced_then_dropped") {
+            droppedAt = now
+            tries = 0
+          } else if (droppedAt !== null && now - droppedAt > state.resumeWithin)
+            return yield* settle(lostUnknown(outcome.why))
+          else
+            yield* Effect.sleep(
+              Duration.millis(Math.min(1000, 100 * 2 ** tries++)),
+            )
+          continue
+        }
         if (state.token === null) return yield* settle(lostNo(outcome.why))
         if (!state.everSynced)
           return yield* settle(
@@ -839,16 +933,9 @@ const runStream = (input: {
     })
     const write = (bytes: Uint8Array) =>
       Effect.gen(function* () {
-        for (
-          let at = 0;
-          at < bytes.byteLength;
-          at += LEAD_CHANNEL_MESSAGE_BYTES
-        ) {
-          const piece = bytes.subarray(at, at + LEAD_CHANNEL_MESSAGE_BYTES)
-          while (
-            state.sent - state.acked + piece.byteLength >
-            LEAD_CHANNEL_WINDOW_BYTES
-          ) {
+        for (let at = 0; at < bytes.byteLength; at += messageBytes) {
+          const piece = bytes.subarray(at, at + messageBytes)
+          while (state.sent - state.acked + piece.byteLength > windowBytes) {
             if (yield* Deferred.isDone(closed)) break
             yield* Effect.raceFirst(
               Deferred.await(room.waiter),
@@ -885,7 +972,7 @@ const runStream = (input: {
       if (
         wire !== null &&
         state.synced &&
-        (state.consumed - state.ackedOut >= LEAD_CHANNEL_WINDOW_BYTES / 8 ||
+        (state.consumed - state.ackedOut >= windowBytes / 8 ||
           now - state.ackedOutAt >= ACK_WITHIN_MILLIS)
       ) {
         state.ackedOut = state.consumed
@@ -1010,6 +1097,20 @@ const runStream = (input: {
       }),
       joined: () => state.synced,
       acknowledged: () => state.acked,
+      snapshot: (offer: LeadChannelOffer): ChannelSnapshot => ({
+        peer: input.peer,
+        offer,
+        transport: !state.synced
+          ? "reconnecting"
+          : state.wire?.directRoute
+            ? "direct"
+            : "relay",
+        route: state.wire?.directRoute ?? "lead",
+        sent: state.sent,
+        received: state.received,
+        resumes,
+        latencyMs,
+      }),
     }
   })
 
@@ -1190,6 +1291,15 @@ const sealingOf = (input: {
       const lowToHigh = keys.subarray(0, 32)
       const highToLow = keys.subarray(32, 64)
       return {
+        resumeKey: Buffer.from(
+          hkdfSync(
+            "sha256",
+            secret,
+            salt,
+            "outer-direct-resume-v1|" + info,
+            32,
+          ),
+        ).toString("base64url"),
         sending: lowFirst ? lowToHigh : highToLow,
         opening: lowFirst ? highToLow : lowToHigh,
       }
@@ -1260,7 +1370,7 @@ const sealingOf = (input: {
               },
               catch: () => unopened,
             })
-      return { sealFrame, openFrame }
+      return { sealFrame, openFrame, resumeKey: keys.resumeKey }
     }),
   )
 
@@ -1276,11 +1386,58 @@ const makeLeadChannelEndpoint = Effect.gen(function* () {
   const identity = yield* LocalComputerIdentity
   const channels = yield* LeadChannels
   const dialing = { peerDial: yield* PeerDial, keys }
+  const network = yield* directNetwork(dialDirect)
+  const active = new Map<
+    string,
+    LeadChannel & { readonly cut: (why: string) => Effect.Effect<void> }
+  >()
+  const reservations = new Map<
+    string,
+    { peer: string; use: LeadOpen["use"]; owner: string; outgoing: boolean }
+  >()
+  const fallbacks = new Map<
+    string,
+    (
+      from: string,
+      owner: LeadOwner,
+      offer: LeadChannelOffer,
+      signal: number | "reverse",
+    ) => Effect.Effect<void>
+  >()
+  const moved = yield* PubSub.subscribe(yield* leadFeedMoved(database))
+  const changes = yield* PubSub.subscribe(yield* recordsChangedHubOf(database))
+  const revalidate = Effect.gen(function* () {
+    const seen = new Set<string>()
+    for (const channel of active.values()) {
+      const owner = leadOwnerId(channel.owner)
+      const id = owner + "|" + channel.peer
+      if (seen.has(id)) continue
+      seen.add(id)
+      if (!(yield* channel.stillMember)) {
+        for (const other of active.values())
+          if (leadOwnerId(other.owner) === owner && other.peer === channel.peer)
+            yield* other.cut("Membership of this channel changed.")
+      }
+    }
+  })
   const scope = yield* Effect.scope
   const handlers = new Map<LeadChannelOffer, Handler>()
   const self = identity.current().pipe(
     Effect.map((current) => current.computerId),
     Effect.orDie,
+  )
+  yield* Effect.forkScoped(
+    Effect.forever(
+      Effect.raceFirst(
+        Effect.raceFirst(PubSub.take(moved), Effect.sleep(Duration.seconds(2))),
+        PubSub.take(changes).pipe(
+          Effect.repeat({
+            until: (batch) =>
+              batch.some((entry) => entry.scope === "computers"),
+          }),
+        ),
+      ).pipe(Effect.andThen(revalidate)),
+    ),
   )
   const live = new Set<ThroughLead>()
   const leadOf = (owner: LeadOwner) =>
@@ -1347,6 +1504,7 @@ const makeLeadChannelEndpoint = Effect.gen(function* () {
     readonly offer: LeadChannelOffer
     readonly opener: string
     readonly dial: Dial
+    readonly direct: LeadDirect | undefined
     readonly ticket: string
   }) =>
     Effect.gen(function* () {
@@ -1356,8 +1514,161 @@ const makeLeadChannelEndpoint = Effect.gen(function* () {
         sending: null,
         aborted: false,
       }
+      const computer = yield* self
+      const plan = input.direct
+      const originalKey = yield* members.keyOf({
+        owner: input.owner,
+        computer: input.peer,
+      })
+      if (Option.isNone(originalKey) || active.has(input.channel))
+        return yield* lostNo(
+          "The channel has no active member or is already in use.",
+        )
+      let authenticated: ((key: string) => void) | undefined
+      let dial = input.dial
+      if (plan) {
+        const owner = leadOwnerId(input.owner)
+        const limit =
+          plan.use === "calls"
+            ? LEAD_CHANNELS_PER_COMPUTER
+            : LEAD_PORT_CHANNELS_PER_COMPUTER
+        const used = [...reservations.values()].filter(
+          (x) => x.owner === owner && x.use === plan.use,
+        )
+        if (
+          used.length >= limit ||
+          (plan.use === "port" &&
+            used.filter(
+              (x) =>
+                x.peer === input.peer &&
+                x.outgoing === (computer === input.opener),
+            ).length >= LEAD_PORT_CHANNELS_EACH_WAY) ||
+          reservations.has(input.channel)
+        )
+          return yield* lostNo("Too many direct channels.")
+        reservations.set(input.channel, {
+          peer: input.peer,
+          outgoing: computer === input.opener,
+          use: plan.use,
+          owner,
+        })
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            reservations.delete(input.channel)
+            fallbacks.delete(input.channel)
+          }),
+        )
+        const reverse = yield* Deferred.make<void>()
+        const direct = network.direct({ ...input, plan, computer, reverse })
+        authenticated = direct.authenticated
+        let relayDial: Dial | undefined
+        let forced = false
+        let current: Wire | undefined
+        const requested = yield* Deferred.make<void>()
+        const provider = computer === input.opener ? input.peer : computer
+        fallbacks.set(input.channel, (from, forOwner, offer, signal) =>
+          Effect.gen(function* () {
+            if (
+              from !== input.peer ||
+              leadOwnerId(forOwner) !== owner ||
+              offer !== input.offer ||
+              relayDial
+            )
+              return
+            if (signal === "reverse") {
+              if (plan.reverse && plan.dialer === from && !current)
+                yield* Deferred.succeed(reverse, undefined)
+              return
+            }
+            if (signal !== 1) return
+            forced = true
+            yield* Deferred.succeed(requested, undefined)
+            if (current) yield* current.close(LEAD_CHANNEL_CLOSE.resume)
+          }),
+        )
+        dial = (first, viaRelay) =>
+          Effect.gen(function* () {
+            const valid = yield* members.keyOf({
+              owner: input.owner,
+              computer: input.peer,
+            })
+            if (
+              Option.isNone(valid) ||
+              valid.value.keyId !== originalKey.value.keyId ||
+              valid.value.publicKeyMultibase !==
+                originalKey.value.publicKeyMultibase ||
+              (yield* members.removed({
+                owner: input.owner,
+                computer: input.peer,
+              })) ||
+              (yield* members.removed({ owner: input.owner, computer }))
+            )
+              return yield* new LeadChannelLost({
+                message: "This channel's membership changed.",
+                reached: "unknown",
+                terminal: true,
+              })
+            if (relayDial && first[0] === LEAD_CHANNEL_RESUME)
+              return yield* relayDial(first)
+            if (viaRelay) forced = true
+            if (!forced) {
+              const wire = yield* Effect.raceFirst(
+                direct.open,
+                Deferred.await(requested).pipe(Effect.as(undefined)),
+              )
+              if (wire && !forced) {
+                current = wire
+                return wire
+              }
+              forced = true
+            }
+            if (plan.only && !current)
+              return yield* lostNo("No better direct route is available.")
+            const leading = yield* connections.leads(input.owner)
+            const link = yield* connections.linkOf(input.owner)
+            if (!leading && Option.isNone(link))
+              return yield* lostNo("Waiting for the lead to reconnect.")
+            if (
+              !leading &&
+              Option.isSome(link) &&
+              link.value.welcome.protocol < 6
+            )
+              return yield* new LeadChannelLost({
+                message: "Resuming this channel needs a protocol 6 lead.",
+                reached: "unknown",
+                terminal: true,
+              })
+            const answer = yield* clients
+              .of(input.owner)
+              .open({
+                address: { computer: provider, offer: input.offer },
+                use: plan.use,
+                relay: {
+                  channel: input.channel,
+                  opener: input.opener,
+                  generation: 1,
+                },
+              })
+              .pipe(Effect.mapError((cause) => lostNo(cause.message)))
+            if (
+              answer.outcome !== "opened" ||
+              answer.channel !== input.channel ||
+              answer.direct
+            )
+              return yield* lostNo("The lead could not resume the channel.")
+            relayDial = leading
+              ? localDial(channels, computer)
+              : remoteDial(dialing, yield* leadPair(input.owner))
+            const wire = yield* relayDial(
+              opening(LEAD_CHANNEL_HELLO, answer.ticket),
+            )
+            current = wire
+            return wire
+          })
+      }
       const stream = yield* runStream({
-        dial: input.dial,
+        direct: plan,
+        dial,
         ticket: input.ticket,
         channel: input.channel,
         peer: input.peer,
@@ -1366,7 +1677,6 @@ const makeLeadChannelEndpoint = Effect.gen(function* () {
       })
       const limit: FrameLimit = { most: PEER_HELLO_BYTES_MOST }
       const receive = framesOf(stream, limit)
-      const computer = yield* self
       const fresh = yield* freshKey
       const nonce = yield* freshNonce
       const ours = yield* signed({
@@ -1461,6 +1771,7 @@ const makeLeadChannelEndpoint = Effect.gen(function* () {
         theirs: { key: said.ephemeral, nonce: said.nonce },
         privateKey: fresh.privateKey,
       })
+      authenticated?.(sealing.resumeKey)
       const sending = yield* Semaphore.make(1)
       const receiving = yield* Semaphore.make(1)
       const ending: Ending = {
@@ -1488,15 +1799,34 @@ const makeLeadChannelEndpoint = Effect.gen(function* () {
         Effect.uninterruptible(
           Effect.flatMap(sealing.sealFrame(SEALED_FRAME, frame), stream.write),
         )
-      return {
+      const channel = {
         channel: input.channel,
+        snapshot: () => stream.snapshot(input.offer),
         owner: input.owner,
         peer: input.peer,
         protocol,
         peerAhead: said.at - heardAt,
+        canImprove: Effect.gen(function* () {
+          const link = yield* connections.linkOf(input.owner)
+          if (
+            Option.isNone(link) ||
+            link.value.welcome.protocol < 6 ||
+            (yield* leadOf(input.owner)) === input.peer
+          )
+            return false
+          const view = stream.snapshot(input.offer)
+          if (view.transport === "relay") return true
+          if (view.transport !== "direct" || view.route === "local")
+            return false
+          return (yield* network.routes(input.owner, input.peer)).some(
+            (r) => r.label === "local",
+          )
+        }),
         stillMember: Effect.gen(function* () {
           const peer = { owner: input.owner, computer: input.peer }
-          if (yield* members.removed(peer)) return false
+          const removed = yield* members.removedComputers(input.owner)
+          if (removed.includes(computer) || removed.includes(input.peer))
+            return false
           const current = yield* members.keyOf(peer)
           return (
             Option.isSome(current) &&
@@ -1565,6 +1895,22 @@ const makeLeadChannelEndpoint = Effect.gen(function* () {
       } satisfies LeadChannel & {
         readonly cut: (why: string) => Effect.Effect<void>
       }
+      if (!(yield* channel.stillMember))
+        return yield* lostNo("The computer left while the channel opened.")
+      active.set(input.channel, channel)
+      const release = Effect.sync(() => {
+        if (active.get(input.channel) !== channel) return
+        active.delete(input.channel)
+        reservations.delete(input.channel)
+        fallbacks.delete(input.channel)
+      })
+      yield* Effect.addFinalizer(() => release)
+      yield* Deferred.await(channel.closed).pipe(
+        Effect.ignore,
+        Effect.andThen(release),
+        Effect.forkScoped,
+      )
+      return channel
     })
   const leadPair = (owner: LeadOwner) =>
     Effect.gen(function* () {
@@ -1596,7 +1942,12 @@ const makeLeadChannelEndpoint = Effect.gen(function* () {
             `This computer cannot reach its lead now, so it did not ask ${address.computer}: ${answer.message}`,
           )
         : lostNo(answer.message)
-  const open: LeadChannelEndpointApi["open"] = (owner, address, use) =>
+  const open: LeadChannelEndpointApi["open"] = (
+    owner,
+    address,
+    use,
+    directOnly = false,
+  ) =>
     Effect.gen(function* () {
       const reached =
         address.offer === "history" &&
@@ -1609,9 +1960,22 @@ const makeLeadChannelEndpoint = Effect.gen(function* () {
         )
       const lead = yield* leadOf(owner)
       const losses = lead === null ? 0 : yield* connections.losses(owner, lead)
+      const control = yield* connections.linkOf(owner)
+      const capable =
+        Option.isSome(control) &&
+        control.value.welcome.protocol >= 6 &&
+        address.computer !== lead
+      if (directOnly && !capable)
+        return yield* lostNo("No direct channel to this computer.")
       const answer = yield* clients
         .of(owner)
-        .open({ address, use })
+        .open({
+          address,
+          use,
+          ...(capable
+            ? { direct: directOnly ? ("only" as const) : ("prefer" as const) }
+            : {}),
+        })
         .pipe(
           Effect.mapError((failure) =>
             lostNo(
@@ -1636,9 +2000,13 @@ const makeLeadChannelEndpoint = Effect.gen(function* () {
         return yield* lostUnknown(
           "This computer lost its link to its lead while it opened a channel; it opens it again once it has a lead.",
         )
-      const dial = (yield* connections.leads(owner))
-        ? localDial(channels, yield* self)
-        : remoteDial(dialing, yield* leadPair(owner))
+      const dial: Dial = (first) =>
+        Effect.gen(function* () {
+          const relay = (yield* connections.leads(owner))
+            ? localDial(channels, yield* self)
+            : remoteDial(dialing, yield* leadPair(owner))
+          return yield* relay(first)
+        })
       const channel = yield* meet({
         channel: answer.channel,
         owner,
@@ -1647,8 +2015,9 @@ const makeLeadChannelEndpoint = Effect.gen(function* () {
         opener: yield* self,
         dial,
         ticket: answer.ticket,
+        direct: answer.direct,
       })
-      if (lead !== null)
+      if (lead !== null && !answer.direct)
         yield* throughLead({
           owner,
           lead,
@@ -1667,6 +2036,18 @@ const makeLeadChannelEndpoint = Effect.gen(function* () {
   }) =>
     Effect.scoped(
       Effect.gen(function* () {
+        const signal = input.invite.reverse ? "reverse" : input.invite.resume
+        if (signal !== undefined) {
+          const fallback = fallbacks.get(input.invite.channel)
+          if (fallback)
+            yield* fallback(
+              input.invite.from,
+              input.owner,
+              input.invite.offer,
+              signal,
+            )
+          return
+        }
         yield* Effect.logInfo(
           "Another computer opened a channel to this computer.",
           {
@@ -1684,15 +2065,17 @@ const makeLeadChannelEndpoint = Effect.gen(function* () {
           opener: input.invite.from,
           dial: input.dial,
           ticket: input.invite.ticket,
+          direct: input.invite.direct,
         })
-        yield* throughLead({
-          owner: input.owner,
-          lead: input.lead,
-          losses,
-          channel: channel.channel,
-          peer: channel.peer,
-          cut: channel.cut,
-        })
+        if (!input.invite.direct)
+          yield* throughLead({
+            owner: input.owner,
+            lead: input.lead,
+            losses,
+            channel: channel.channel,
+            peer: channel.peer,
+            cut: channel.cut,
+          })
         const handler = handlers.get(input.invite.offer)
         if (handler === undefined) {
           yield* Effect.logWarning(
@@ -1742,7 +2125,16 @@ const makeLeadChannelEndpoint = Effect.gen(function* () {
     ).pipe(Effect.asVoid)
   return Context.make(
     LeadChannelEndpoint,
-    LeadChannelEndpoint.of({ open, serve }),
+    LeadChannelEndpoint.of({
+      open,
+      serve,
+      claim: network.claim,
+      networkRevision: network.revision,
+      snapshots: (owner) =>
+        [...active.values()]
+          .filter((c) => leadOwnerId(c.owner) === leadOwnerId(owner))
+          .map((c) => c.snapshot()),
+    }),
   ).pipe(
     Context.add(
       LeadChannelInvites,

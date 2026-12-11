@@ -78,6 +78,7 @@ export function AudioAttachment({
       if (!element) return undefined
       return () => {
         stopProgress()
+        playAttempt.current += 1
         player.current = null
       }
     },
@@ -88,19 +89,30 @@ export function AudioAttachment({
   const [duration, setDuration] = useState(audio.durationSeconds ?? 0)
   const [error, setError] = useState(false)
   const [started, setStarted] = useState(false)
+  const playAttempt = useRef(0)
   const waveform = audio.waveform ?? Array.from({ length: 48 }, () => 0.12)
   const toggle = () => {
     const element = player.current
     if (!element) return
     if (!element.paused) {
+      playAttempt.current += 1
       element.pause()
       return
     }
     setError(false)
     if (element.ended) element.currentTime = 0
+    const attempt = (playAttempt.current += 1)
     void Effect.runPromise(
       Effect.tryPromise(() => element.play()).pipe(
-        Effect.catch(() => Effect.sync(() => setError(true))),
+        Effect.catch((cause) =>
+          Effect.sync(() => {
+            if (playAttempt.current !== attempt) return
+            const inner = cause.cause
+            if (inner instanceof DOMException && inner.name === "AbortError")
+              return
+            setError(true)
+          }),
+        ),
       ),
     )
   }

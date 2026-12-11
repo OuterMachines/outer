@@ -16,7 +16,7 @@ import { crashCommandKey } from "#outer/execution-core/crash"
 import { startsAgain } from "#outer/task/core/starts-again"
 import { personRef } from "@outer/gate/contracts/context-identity"
 import type { ExecutorWorkerLoss } from "#outer/place/worker"
-import { EXECUTOR_MCP_TOOLS_LEARNED } from "@outer/processor/executor"
+import { EXECUTOR_MCP_TOOLS_LEARNED, Executor } from "@outer/processor/executor"
 import { memberAccessRevoked } from "#outer/spaces/space-member-access"
 import { makePermitsInTurn } from "@outer/utils/permits-in-turn"
 import {
@@ -3010,7 +3010,11 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
               placement:
                 startHere === undefined
                   ? input.request.placement
-                  : { ...input.request.placement, place: startHere },
+                  : {
+                      ...input.request.placement,
+                      place: startHere,
+                      checkPlace: true as const,
+                    },
               runtimePackRequirementPlan:
                 input.request.plannedRuntimePacks.requirementPlan,
               operationRef: input.request.operationRef,
@@ -4411,12 +4415,14 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
         const delivered = yield* deliveredToTaskFolder(attempt.taskId, files)
         const named = (held: ReadonlyArray<MessageFile>) =>
           held.map((file) => ({ file, path: messageFilePath(file) }))
-        const attached = files
-          .filter((file) => file.mediaType.startsWith("image/"))
-          .map((file) => ({
-            file,
-            path: `${RUNNER_ATTACHED_FILES_DIRECTORY}/${file.name}`,
-          }))
+        const inputs = harnessSessionsOpen.get(attempt.taskId)?.inputTypes ?? []
+        const native = files.filter((file) =>
+          Executor.acceptsMediaType(inputs, file.mediaType),
+        )
+        const attached = native.map((file) => ({
+          file,
+          path: `${RUNNER_ATTACHED_FILES_DIRECTORY}/${file.name}`,
+        }))
         if (binding?.workspaceIsolationOwner === "place_owned")
           return Option.isSome(places) &&
             (yield* places.value.checkedOutPlaces(attempt.taskId)).length > 0
@@ -4425,7 +4431,7 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
         if (delivered === "unheld") return named(files)
         if (delivered === "held") return attached
         return binding !== null && isManagerComputerRunnerProfile(binding)
-          ? named(files.filter((file) => file.mediaType.startsWith("image/")))
+          ? named(native)
           : []
       })
 

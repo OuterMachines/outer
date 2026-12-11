@@ -143,7 +143,10 @@ function drainQueuedUserRuntimeRefreshesWhenReady(input: {
 export function drainEveryQueuedUserRuntimeRefresh() {
   return Effect.gen(function* () {
     const queue = yield* OuterRuntimeRefreshQueueRepository
-    for (const personId of yield* queue.listPeopleWithQueuedRuntimeRefreshes())
+    const people = yield* queue.listPeopleWithQueuedRuntimeRefreshes()
+    if (people.length === 0) return false
+    for (const personId of people)
       yield* drainQueuedUserRuntimeRefreshesWhenReady({ personId })
+    return (yield* queue.listPeopleWithQueuedRuntimeRefreshes()).length > 0
   })
 }

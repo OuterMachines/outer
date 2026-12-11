@@ -12,7 +12,10 @@ import { Effect, Layer, Schema } from "effect"
 import { FileSystem } from "effect/FileSystem"
 import { Path } from "effect/Path"
 import { OuterWorkspaceRepository } from "./repository.js"
-import { workspaceServiceError } from "./workspace-authority-service.js"
+import {
+  canonicalizeHostPathWithAncestor,
+  workspaceServiceError,
+} from "./workspace-authority-service.js"
 
 const decodeReflectionInput = Schema.decodeUnknownSync(
   WorkspaceReflectionInputSchema,
@@ -49,7 +52,7 @@ export const outerWorkspaceReflectionServiceLayer = Layer.effect(
       Effect.gen(function* () {
         const input = decodeReflectionInput(rawInput)
         const state = yield* authority.resolveEffectiveWorkspace(input)
-        const grants = yield* repository
+        const grants = (yield* repository
           .listGrants({
             personId: input.personId,
             spaceId: input.spaceId,
@@ -62,7 +65,23 @@ export const outerWorkspaceReflectionServiceLayer = Layer.effect(
                 "Unable to list workspace grants for reflection.",
               ),
             ),
-          )
+          )).filter((grant) => {
+          if (
+            grant.siteRef !== null &&
+            (input.siteRef === undefined ||
+              input.siteRef === null ||
+              grant.siteRef.computerId !== input.siteRef.computerId)
+          ) {
+            return false
+          }
+          const threadId = input.threadId ?? null
+          const runId = input.runId ?? null
+          if (grant.threadId && grant.threadId !== threadId) return false
+          if (grant.runId && grant.runId !== runId) return false
+          if (grant.scope === "thread" && !threadId) return false
+          if (grant.scope === "run" && !runId) return false
+          return true
+        })
 
         return decodeReflection({
           state,
@@ -84,20 +103,10 @@ export const outerWorkspaceReflectionServiceLayer = Layer.effect(
       })
 
     const canonicalize = (rawPath: string) =>
-      Effect.gen(function* () {
-        const trimmed = rawPath.trim()
-        if (!trimmed) {
-          return yield* Effect.fail(
-            workspaceServiceError(
-              "workspace_invalid_path",
-              "Workspace path is empty.",
-            ),
-          )
-        }
-        const resolved = pathApi.resolve(trimmed)
-        return yield* fileSystem
-          .realPath(resolved)
-          .pipe(Effect.catch(() => Effect.succeed(pathApi.normalize(resolved))))
+      canonicalizeHostPathWithAncestor({
+        fileSystem,
+        pathApi,
+        hostPath: rawPath,
       })
 
     return WorkspaceReflectionService.of({

@@ -1,5 +1,5 @@
 import type { SqliteGatewayDatabaseService } from "@outer/gate-adapters/sqlite"
-import { and, desc, eq, inArray, isNull } from "drizzle-orm"
+import { and, desc, eq, isNull } from "drizzle-orm"
 import { Effect } from "effect"
 import {
   outerHandleAttachments,
@@ -218,7 +218,10 @@ export function upsertHandle(
         sharing: row.sharing,
         destroyWhen: row.destroyWhen,
         blocksSettle: row.blocksSettle,
+        madeByTaskId: row.madeByTaskId,
+        restricted: row.restricted,
         metadataJson: row.metadataJson,
+        createdAtMillis: row.createdAtMillis,
         endedReason: null,
         goneAtMillis: null,
       },
@@ -267,7 +270,7 @@ export type ClosedHandleOutcome = {
   readonly detachedTaskIds: ReadonlyArray<string>
 }
 
-export type ClosedPluginHandle = {
+type ClosedPluginHandle = {
   readonly serverId: string
   readonly handleId: string
   readonly detachedTaskIds: ReadonlyArray<string>
@@ -471,80 +474,6 @@ export function touchHandleAttachment(
     )
     .run()
     .pipe(Effect.asVoid)
-}
-
-export function liveHandlesOfServer(
-  database: SqliteGatewayDatabaseService,
-  input: {
-    readonly serverId: string
-    readonly spaceIds?: ReadonlyArray<string>
-  },
-) {
-  return database.db
-    .select()
-    .from(outerHandles)
-    .where(
-      and(
-        eq(outerHandles.serverId, input.serverId),
-        isNull(outerHandles.goneAtMillis),
-        isNull(outerHandles.endedReason),
-        ...(input.spaceIds === undefined
-          ? []
-          : [inArray(outerHandles.spaceId, [...input.spaceIds])]),
-      ),
-    )
-    .all()
-}
-
-export function closeHandlesOfServerInSpace(
-  database: SqliteGatewayDatabaseService,
-  input: {
-    readonly serverId: string
-    readonly spaceId: string
-    readonly reason: string
-    readonly atMillis: number
-  },
-) {
-  return withSqliteTransaction(
-    Effect.gen(function* () {
-      const live = yield* database.db
-        .select({ handleId: outerHandles.handleId })
-        .from(outerHandles)
-        .where(
-          and(
-            eq(outerHandles.serverId, input.serverId),
-            eq(outerHandles.spaceId, input.spaceId),
-            isNull(outerHandles.goneAtMillis),
-          ),
-        )
-        .all()
-      if (live.length === 0) return []
-      const ids = live.map((row) => row.handleId)
-      yield* database.db
-        .update(outerHandles)
-        .set({ endedReason: input.reason, goneAtMillis: input.atMillis })
-        .where(
-          and(
-            eq(outerHandles.serverId, input.serverId),
-            inArray(outerHandles.handleId, ids),
-          ),
-        )
-        .run()
-      yield* database.db
-        .update(outerHandleAttachments)
-        .set({ detachedReason: input.reason, endedListed: false })
-        .where(
-          and(
-            eq(outerHandleAttachments.serverId, input.serverId),
-            inArray(outerHandleAttachments.handleId, ids),
-            isNull(outerHandleAttachments.detachedReason),
-          ),
-        )
-        .run()
-      return ids
-    }),
-    database,
-  )
 }
 
 export function closeHandlesOfPluginInSpace(

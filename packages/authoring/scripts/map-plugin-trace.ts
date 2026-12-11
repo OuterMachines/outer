@@ -45,18 +45,67 @@ function mapPluginTrace(input: {
   readonly mapsRoot: string
 }) {
   return Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
     const path = yield* Path.Path
+    const canonicalMapsRoot = (yield* fs
+      .realPath(input.mapsRoot)
+      .pipe(Effect.option)).pipe(
+      Option.getOrElse(() => path.resolve(input.mapsRoot)),
+    )
+    const resolveMapFile = (fingerprint: string, bundle: string) => {
+      if (
+        bundle
+          .split("/")
+          .some(
+            (segment) => segment === "" || segment === "." || segment === "..",
+          )
+      ) {
+        return undefined
+      }
+      const candidate = path.resolve(
+        canonicalMapsRoot,
+        fingerprint,
+        `${bundle}.map`,
+      )
+      const within = path.relative(canonicalMapsRoot, candidate)
+      if (
+        !within ||
+        within === ".." ||
+        within.startsWith(`..${path.sep}`) ||
+        path.isAbsolute(within)
+      ) {
+        return undefined
+      }
+      return candidate
+    }
     const maps = new Map<string, Option.Option<SourceMap>>()
     for (const frame of input.trace.matchAll(FRAME)) {
-      const file = path.join(input.mapsRoot, frame[1] ?? "", `${frame[2]}.map`)
-      if (!maps.has(file)) maps.set(file, yield* readSourceMap(file))
+      const fingerprint = frame[1] ?? ""
+      const bundle = frame[2] ?? ""
+      const file = resolveMapFile(fingerprint, bundle)
+      if (!file || maps.has(file)) continue
+      const canonicalFile = yield* fs.realPath(file).pipe(Effect.option)
+      if (Option.isNone(canonicalFile)) {
+        maps.set(file, Option.none())
+        continue
+      }
+      const within = path.relative(canonicalMapsRoot, canonicalFile.value)
+      if (
+        !within ||
+        within === ".." ||
+        within.startsWith(`..${path.sep}`) ||
+        path.isAbsolute(within)
+      ) {
+        maps.set(file, Option.none())
+        continue
+      }
+      maps.set(file, yield* readSourceMap(canonicalFile.value))
     }
     return input.trace.replaceAll(
       FRAME,
       (frame, fingerprint: string, bundle: string, line, column) => {
-        const map = maps.get(
-          path.join(input.mapsRoot, fingerprint, `${bundle}.map`),
-        )
+        const file = resolveMapFile(fingerprint, bundle)
+        const map = file ? maps.get(file) : undefined
         if (map === undefined || Option.isNone(map)) return frame
         const entry = map.value.findEntry(Number(line) - 1, Number(column) - 1)
         return "originalSource" in entry

@@ -14,6 +14,14 @@ import { HttpServerError, HttpServerRequest } from "effect/http"
 import { Socket } from "effect/socket"
 
 export const GATEWAY_SOCKET_MAX_MESSAGE_BYTES = 16 * 1024 * 1024
+const GATEWAY_SOCKET_MAX_QUEUED_FRAMES = 4_096
+const GATEWAY_SOCKET_MAX_QUEUED_BYTES = 32 * 1024 * 1024
+
+function frameByteLength(message: Uint8Array | string): number {
+  return typeof message === "string"
+    ? Buffer.byteLength(message, "utf8")
+    : message.byteLength
+}
 
 export type GatewaySocketBackpressure = {
   readonly buffered: () => number
@@ -113,6 +121,10 @@ function bunWebSocketSocket(ws: BunGatewayWebSocket): GatewaySynchronousSocket {
     yield* Effect.acquireRelease(semaphore.take(1), () => semaphore.release(1))
     const scope = yield* Effect.scope
     let buffer = ws.data.buffer.splice(0)
+    let bufferedBytes = buffer.reduce(
+      (total, message) => total + frameByteLength(message),
+      0,
+    )
     let error = ws.data.closeError
     if (error !== undefined && buffer.length === 0) return yield* error
     let waiter:
@@ -122,6 +134,7 @@ function bunWebSocketSocket(ws: BunGatewayWebSocket): GatewaySynchronousSocket {
       const [first, ...rest] = buffer
       if (first === undefined) return undefined
       buffer = []
+      bufferedBytes = 0
       return [first, ...rest]
     }
     const wake = () => {
@@ -137,7 +150,24 @@ function bunWebSocketSocket(ws: BunGatewayWebSocket): GatewaySynchronousSocket {
       }
     }
     ws.data.run = (message) => {
+      const nextBytes = bufferedBytes + frameByteLength(message)
+      if (
+        buffer.length >= GATEWAY_SOCKET_MAX_QUEUED_FRAMES ||
+        nextBytes > GATEWAY_SOCKET_MAX_QUEUED_BYTES
+      ) {
+        const closeError = new Socket.SocketError({
+          reason: new Socket.SocketCloseError({ code: 1009 }),
+        })
+        markClosed(closeError)
+        error ??= closeError
+        buffer = []
+        bufferedBytes = 0
+        ws.close(1009, "Inbound message queue exceeded limit")
+        wake()
+        return
+      }
       buffer.push(message)
+      bufferedBytes = nextBytes
       wake()
     }
     ws.data.onClose = (closeError) => {
@@ -215,6 +245,7 @@ export const bunGatewaySocketUpgrade = GatewaySocketUpgrade.of({
         ),
       )
     const buffer: Array<Uint8Array | string> = []
+    let preAttachBytes = 0
     const closed = Deferred.makeUnsafe<void, Socket.SocketError>()
     const context: BunGatewaySocketContext = {
       deferred: Deferred.makeUnsafe<BunGatewayWebSocket>(),
@@ -222,7 +253,21 @@ export const bunGatewaySocketUpgrade = GatewaySocketUpgrade.of({
       buffer,
       closeError: undefined,
       run: (message) => {
+        const nextBytes = preAttachBytes + frameByteLength(message)
+        if (
+          buffer.length >= GATEWAY_SOCKET_MAX_QUEUED_FRAMES ||
+          nextBytes > GATEWAY_SOCKET_MAX_QUEUED_BYTES
+        ) {
+          context.closeError = new Socket.SocketError({
+            reason: new Socket.SocketCloseError({ code: 1009 }),
+          })
+          buffer.length = 0
+          preAttachBytes = 0
+          Deferred.doneUnsafe(closed, Exit.fail(context.closeError))
+          return
+        }
         buffer.push(message)
+        preAttachBytes = nextBytes
       },
       onClose: (error) => {
         Deferred.doneUnsafe(closed, Exit.fail(error))

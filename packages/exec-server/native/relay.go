@@ -120,6 +120,21 @@ func (relays *placeRelays) listen(relayID string, network string, address string
 		_ = socket.Close()
 		return 0, errRelayRefused
 	}
+	if existing, present := relays.listeners[relayID]; present {
+		relays.mu.Unlock()
+		_ = listener.Close()
+		_ = socket.Close()
+		if existing.network != network || existing.address != address {
+			return 0, errRelayRefused
+		}
+		return existing.port, nil
+	}
+	if len(relays.listeners) >= relayMaximumListeners {
+		relays.mu.Unlock()
+		_ = listener.Close()
+		_ = socket.Close()
+		return 0, errRelayRefused
+	}
 	relays.listeners[relayID] = &relayListener{id: relayID, network: network, address: address, port: relayPort(listener), socket: socket, accepting: listener}
 	relays.mu.Unlock()
 	relays.sweeping.Do(func() { go relays.sweep() })
@@ -269,13 +284,59 @@ func (relays *placeRelays) hold(relayID string, connection net.Conn, until time.
 	relays.mu.Unlock()
 }
 
+const (
+	relayCarryMaxAttempts     = 8
+	relayCarryInitialBackoff  = 100 * time.Millisecond
+	relayCarryMaximumBackoff  = 2 * time.Second
+)
+
 func (relays *placeRelays) carry(relayID string, connection net.Conn, until time.Time) {
-	gateway, err := relays.dial(relays.ctx, relayID)
-	if err != nil {
-		relays.hold(relayID, connection, until)
-		return
+	backoff := relayCarryInitialBackoff
+	for attempt := 0; attempt < relayCarryMaxAttempts; attempt++ {
+		if relays.ctx.Err() != nil || !time.Now().Before(until) {
+			_ = connection.Close()
+			return
+		}
+		gateway, err := relays.dial(relays.ctx, relayID)
+		if err == nil {
+			pipeRelay(connection, gateway)
+			return
+		}
+		relays.mu.Lock()
+		closed := relays.closed
+		connected := relays.connected
+		relays.mu.Unlock()
+		if closed || relays.ctx.Err() != nil {
+			_ = connection.Close()
+			return
+		}
+		if !connected {
+			relays.hold(relayID, connection, until)
+			return
+		}
+		remaining := time.Until(until)
+		if remaining <= 0 {
+			_ = connection.Close()
+			return
+		}
+		wait := backoff
+		if wait > remaining {
+			wait = remaining
+		}
+		timer := time.NewTimer(wait)
+		select {
+		case <-relays.ctx.Done():
+			timer.Stop()
+			_ = connection.Close()
+			return
+		case <-timer.C:
+		}
+		backoff *= 2
+		if backoff > relayCarryMaximumBackoff {
+			backoff = relayCarryMaximumBackoff
+		}
 	}
-	pipeRelay(connection, gateway)
+	_ = connection.Close()
 }
 
 func (relays *placeRelays) setConnected(connected bool) {

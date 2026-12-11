@@ -279,6 +279,7 @@ export const makeExecPlaceCopies = (input: {
           ? found
           : undefined
       const disk = reusing === undefined ? yield* attachDisk(copy, fresh) : null
+      let heldDisk = disk
       const materialize = (withDisk: typeof disk) =>
         input.transfer.materializeKeyed(place, fresh, copy.entries, {
           content: input.content.readChunk,
@@ -302,14 +303,27 @@ export const makeExecPlaceCopies = (input: {
                   "A Task's copy of a Folder could not start from its folder disk, so it is laid out file by file.",
                   { code: "folder_image_unavailable", reason: cause.message },
                 ).pipe(
-                  Effect.andThen(letDiskGo(disk, fresh, true)),
+                  Effect.andThen(
+                    Effect.suspend(() => {
+                      const releasing = heldDisk
+                      heldDisk = null
+                      return releasing === null
+                        ? Effect.void
+                        : letDiskGo(releasing, fresh, true)
+                    }),
+                  ),
                   Effect.andThen(materialize(null)),
                 ),
               ),
             )
       ).pipe(
         Effect.onError(() =>
-          Effect.sync(() => {
+          Effect.gen(function* () {
+            if (heldDisk !== null) {
+              const releasing = heldDisk
+              heldDisk = null
+              yield* letDiskGo(releasing, fresh, true)
+            }
             const stale = held.get(copy.key)
             if (
               stale !== undefined &&
@@ -319,9 +333,12 @@ export const makeExecPlaceCopies = (input: {
           }),
         ),
       )
-      const onDisk = disk !== null && placed.onDisk
-      if (disk !== null && !onDisk)
-        yield* letDiskGo(disk, placed.workspaceId, false)
+      const attachedDisk = placed.onDisk ? heldDisk : null
+      if (heldDisk !== null && attachedDisk === null) {
+        const releasing = heldDisk
+        heldDisk = null
+        yield* letDiskGo(releasing, placed.workspaceId, false)
+      }
       if (reusing?.disk !== undefined && !placed.reused) {
         yield* Effect.logInfo(
           "A place's copy of a Folder on a disk of its own clashed with the Task's changes and was made again file by file; its disk was let go.",
@@ -329,11 +346,13 @@ export const makeExecPlaceCopies = (input: {
         )
         yield* letDiskGo(reusing.disk, reusing.execWorkspaceId, true)
       }
-      const keptDisk = onDisk
-        ? disk
-        : reusing?.disk !== undefined && placed.reused
-          ? reusing.disk
-          : undefined
+      const keptDisk =
+        attachedDisk !== null
+          ? attachedDisk
+          : reusing?.disk !== undefined && placed.reused
+            ? reusing.disk
+            : undefined
+      heldDisk = null
       held.set(copy.key, {
         execWorkspaceId: placed.workspaceId,
         logicalTarget: copy.logicalTarget,
@@ -342,18 +361,19 @@ export const makeExecPlaceCopies = (input: {
         entries: new Map(copy.entries.map((entry) => [entry.path, entry])),
         ...(keptDisk === undefined ? {} : { disk: keptDisk }),
       })
-      const used = onDisk
-        ? disk.used
-        : placed.reused
-          ? reusing?.disk?.used
-          : undefined
-      if (onDisk)
+      const used =
+        attachedDisk !== null
+          ? attachedDisk.used
+          : placed.reused
+            ? reusing?.disk?.used
+            : undefined
+      if (attachedDisk !== null)
         yield* Effect.logInfo(
           "A Task's copy of a Folder started from its folder disk; only the files its commit changes were written.",
           {
             code: "folder_image_attached",
-            imageId: disk.used.imageId,
-            fresh: disk.used.imageId === null,
+            imageId: attachedDisk.used.imageId,
+            fresh: attachedDisk.used.imageId === null,
             held: placed.imageHeld,
             written: copy.entries.length - placed.imageHeld,
           },

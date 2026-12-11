@@ -100,12 +100,22 @@ export function clientConfigFile(input: {
 function writePrivateJson(file: string, value: ApiConnection | ApiCredential) {
   return Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
-    const staged = `${file}.${process.pid}.staged`
-    yield* fs.writeFileString(staged, `${JSON.stringify(value, null, 2)}\n`, {
-      mode: 0o600,
-    })
-    yield* fs.chmod(staged, 0o600)
-    yield* fs.rename(staged, file)
+    const staged = `${file}.${process.pid}.${globalThis.crypto.randomUUID()}.staged`
+    const payload = new TextEncoder().encode(
+      `${JSON.stringify(value, null, 2)}\n`,
+    )
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        const handle = yield* fs.open(staged, { flag: "wx", mode: 0o600 })
+        yield* handle.writeAll(payload)
+      }),
+    ).pipe(
+      Effect.andThen(fs.chmod(staged, 0o600)),
+      Effect.andThen(fs.rename(staged, file)),
+      Effect.onError(() =>
+        fs.remove(staged, { force: true }).pipe(Effect.ignore),
+      ),
+    )
   })
 }
 
@@ -116,6 +126,7 @@ export function writeLogin(input: {
 }) {
   return Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
+    const path = yield* Path.Path
     const connection = yield* Schema.decodeUnknownEffect(ApiConnectionSchema)({
       ...input.connection,
       schemaVersion: CLIENT_CONNECTION_SCHEMA_VERSION,
@@ -128,10 +139,17 @@ export function writeLogin(input: {
       recursive: true,
       mode: 0o700,
     })
+    const realFolder = yield* fs.realPath(input.files.folder)
+    if (realFolder !== path.normalize(input.files.folder))
+      yield* apiClientError(
+        "invalid_configuration",
+        "The Outer profile folder cannot be a symbolic link.",
+      )
     yield* fs.chmod(input.files.folder, 0o700)
     yield* writePrivateJson(input.files.credential, credential)
     yield* writePrivateJson(input.files.connection, connection)
   }).pipe(
+    Effect.asVoid,
     Effect.mapError(() =>
       apiClientError(
         "invalid_configuration",

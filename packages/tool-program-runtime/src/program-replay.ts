@@ -18,6 +18,7 @@ export type ProgramReplayStep =
 export type ProgramReplay = {
   readonly recording: boolean
   readonly snapshot: ProgramReplaySnapshot | undefined
+  readonly fallbackValues?: Readonly<Record<string, Schema.Json>>
   readonly reading: (kind: ProgramReadingKind) => number
   readonly begin: (call: {
     readonly index: number
@@ -78,12 +79,14 @@ function recordingReplay(input: {
   readonly controllerToolCallId: string
   readonly calls: ReadonlyArray<ProgramReplayCall>
   readonly snapshot: ProgramReplaySnapshot | undefined
+  readonly fallbackValues?: Readonly<Record<string, Schema.Json>>
 }): ProgramReplay {
   const recorded = new Map(input.calls.map((call) => [call.index, call]))
   const asked = new Set<number>()
   const recordedReadings = [...input.calls]
     .sort((left, right) => left.index - right.index)
     .flatMap((call) => call.readings)
+  const MAX_PENDING_READINGS = 4_096
   let pending: Array<number> = []
   let divergence: string | undefined
 
@@ -95,11 +98,16 @@ function recordingReplay(input: {
   return {
     recording: true,
     snapshot: input.snapshot,
+    ...(input.fallbackValues !== undefined
+      ? { fallbackValues: input.fallbackValues }
+      : {}),
     reading: (kind) => {
       const replayed = recordedReadings.shift()
       if (replayed !== undefined) return replayed
       const fresh = freshReading(kind)
-      pending.push(fresh)
+      if (pending.length < MAX_PENDING_READINGS) {
+        pending.push(fresh)
+      }
       return fresh
     },
     begin: async (call) => {
@@ -200,6 +208,7 @@ export async function openProgramReplay(input: {
     controllerToolCallId: input.controllerToolCallId,
     calls: opened.calls,
     snapshot: opened.snapshot,
+    ...(opened.values !== undefined ? { fallbackValues: opened.values } : {}),
   })
   if (opened.values !== undefined && opened.snapshot !== undefined) {
     return { replay, values: opened.values, snapshot: opened.snapshot }

@@ -1,3 +1,5 @@
+import * as Schema from "effect/Schema"
+import { TreePatchSchema } from "@outer/gate/contracts/app-socket-rpc"
 import {
   type ContractRule,
   contractRule,
@@ -174,6 +176,20 @@ const passwordExternalReadsAsKeychain = [
   }),
 )
 
+const isBoundedPatch = Schema.is(TreePatchSchema)
+
+const reloadUnboundedTaskViewPatch = contractRule({
+  id: "task-view-reload-unbounded-patch",
+  message: "runtime:task.view.change",
+  direction: "response",
+  pointer: "/patch",
+  change: {
+    kind: "transform",
+    upgrade: (patch) => (isBoundedPatch(patch) ? patch : undefined),
+    downgrade: (patch) => patch,
+  },
+})
+
 export const CONTRACT_RULES: ReadonlyArray<ContractRule> = [
   ...taskCreateTakesNoDue,
   ...attemptWaitingSummaryReadsAsHost,
@@ -184,4 +200,5 @@ export const CONTRACT_RULES: ReadonlyArray<ContractRule> = [
   ...spaceRulesTakeNoEffectsOrReach,
   ...passwordAwsSigV4ReadsAsToken,
   ...passwordExternalReadsAsKeychain,
+  reloadUnboundedTaskViewPatch,
 ]

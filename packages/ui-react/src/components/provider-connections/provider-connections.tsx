@@ -119,11 +119,14 @@ export function DeviceCodePanel({
           </Button>
         </span>
       </div>
-      {verificationUrl ? (
+      {verificationUrl &&
+      URL.canParse(verificationUrl) &&
+      (new URL(verificationUrl).protocol === "https:" ||
+        new URL(verificationUrl).protocol === "http:") ? (
         <a
           href={verificationUrl}
           target="_blank"
-          rel="noreferrer"
+          rel="noopener noreferrer"
           {...stylex.props(s.deviceCodeLink)}
         >
           {openLabel} <Icon name="external" size={12} tone="inherit" />

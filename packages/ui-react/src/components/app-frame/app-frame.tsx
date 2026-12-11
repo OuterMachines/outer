@@ -28,7 +28,9 @@ export type AppFrameProps = {
   readonly items: ReadonlyArray<AppSidebarItem>
   readonly pinnedItemId?: string
   readonly children?: ReactNode
-  readonly navigationRail?: ReactNode
+  readonly navigationRail?:
+    | ReactNode
+    | ((spaces: ReactNode, expanded: boolean) => ReactNode)
   readonly spaceNavigation?: {
     readonly label: string
     readonly expanded: boolean
@@ -54,6 +56,7 @@ export type AppFrameProps = {
   readonly onSidebarWidthChange?: (width: number) => void
   readonly sidebarOpen?: boolean
   readonly hideSidebar?: boolean
+  readonly onCollapseSidebar?: () => void
   readonly focusSidebarSearch?: boolean
   readonly onSidebarSearchFocus?: () => void
   readonly commandPalette?: {
@@ -101,6 +104,7 @@ export function AppFrame({
   onSidebarWidthChange,
   sidebarOpen = false,
   hideSidebar = false,
+  onCollapseSidebar,
   focusSidebarSearch,
   onSidebarSearchFocus,
   commandPalette,
@@ -126,12 +130,11 @@ export function AppFrame({
   )
   const selectedItemId = controlledSelectedItemId ?? localSelectedItemId
 
+  const docked = pageSidebar === undefined && sidebarOpen
+
   // The Spaces float over the frame while peeked: over a collapsed Spaces
   // sidebar, and over a page's own sidebar so any page can jump to a Space.
-  const spacesPeek =
-    sidebar === undefined &&
-    sidebarPeek &&
-    (pageSidebar !== undefined || !sidebarOpen)
+  const spacesPeek = sidebar === undefined && sidebarPeek && !docked
 
   const selectItem = (itemId: string) => {
     if (controlledSelectedItemId === undefined) {
@@ -143,10 +146,45 @@ export function AppFrame({
     onSelectItem?.(itemId)
   }
 
+  const spaceProps = {
+    items,
+    pinnedItemId,
+    selectedItemId,
+    onSelectItem: selectItem,
+    onPreviewItem,
+    onReorderItems,
+    onCreate,
+    showShortcuts: showSpaceShortcuts,
+  }
+  const expandedRail =
+    typeof navigationRail === "function" && docked && sidebar === undefined
+  const spaces = (
+    <AppSidebar
+      {...spaceProps}
+      titlebarInset={titlebarInset}
+      width={sidebarWidth}
+      onCollapse={onCollapseSidebar}
+      focusSearch={sidebarOpen && focusSidebarSearch}
+      onSearchFocus={onSidebarSearchFocus}
+    />
+  )
+  const icons = (
+    <AppSidebar
+      {...spaceProps}
+      rail
+      selectedItemId={pageSidebar === undefined ? selectedItemId : undefined}
+    />
+  )
+  const showSeparateSidebar = spacesPeek || (docked && !expandedRail)
   return (
     <>
       <WorkspaceLayout
-        navigationRail={navigationRail}
+        navigationRail={
+          typeof navigationRail === "function"
+            ? navigationRail(expandedRail ? spaces : icons, expandedRail)
+            : navigationRail
+        }
+        navigationRailExpanded={expandedRail}
         hideSidebar={hideSidebar}
         spaceNavigation={spaceNavigation}
         surface={surface}
@@ -158,28 +196,14 @@ export function AppFrame({
         onSidebarRevealEnd={onSidebarRevealEnd}
         drawer={drawer}
         sidebar={
-          (pageSidebar !== undefined || !sidebarOpen) &&
-          !spacesPeek ? undefined : sidebar !== undefined ? (
-            sidebar({ width: sidebarWidth })
-          ) : (
-            <AppSidebar
-              items={items}
-              pinnedItemId={pinnedItemId}
-              selectedItemId={selectedItemId}
-              onSelectItem={selectItem}
-              onPreviewItem={onPreviewItem}
-              onReorderItems={onReorderItems}
-              onCreate={onCreate}
-              showShortcuts={showSpaceShortcuts}
-              titlebarInset={titlebarInset}
-              width={sidebarWidth}
-              focusSearch={sidebarOpen && focusSidebarSearch}
-              onSearchFocus={onSidebarSearchFocus}
-            />
-          )
+          !showSeparateSidebar
+            ? undefined
+            : sidebar === undefined
+              ? spaces
+              : sidebar({ width: sidebarWidth })
         }
         sidebarResizeHandle={
-          pageSidebar === undefined && sidebarOpen ? (
+          docked ? (
             <SidebarResizeHandle
               value={sidebarWidth}
               minimum={MINIMUM_APP_SIDEBAR_WIDTH_PX}

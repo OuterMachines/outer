@@ -178,7 +178,9 @@ export function spawnNativeChild(
       ),
     )
     const control = spec.controlFrame
-    const { child, stdout, stderr } = yield* Effect.acquireRelease(
+    let stopRequested = false
+    let unrefed = false
+    const { child, stdout, stderr, exited } = yield* Effect.acquireRelease(
       Effect.tryPromise({
         try: async () => {
           const spawned = spawnNode(spec.command, [...spec.args], {
@@ -198,11 +200,23 @@ export function spawnNativeChild(
           })
           const stdout = nativeOutputStream(spawned.stdout, "stdout")
           const stderr = nativeOutputStream(spawned.stderr, "stderr")
+          const exited = new Promise<ChildExit>((resolve) => {
+            spawned.once("error", () => resolve({ kind: "lost", signal: null }))
+            spawned.once("exit", (code, signal) =>
+              resolve(
+                childExitOf({
+                  code,
+                  signal,
+                  stopRequested,
+                }),
+              ),
+            )
+          })
           await new Promise<void>((resolve, reject) => {
             spawned.once("spawn", resolve)
             spawned.once("error", reject)
           })
-          return { child: spawned, stdout, stderr }
+          return { child: spawned, stdout, stderr, exited }
         },
         catch: (cause) =>
           new ChildSpawnFailed({
@@ -211,26 +225,44 @@ export function spawnNativeChild(
             cause,
           }),
       }),
-      ({ child }) =>
-        Effect.sync(() => {
+      ({ child, exited }) =>
+        Effect.gen(function* () {
+          stopRequested = true
+          child.stdin?.destroy()
           child.stdout?.destroy()
           child.stderr?.destroy()
           if (control !== undefined) child.stdio[control.descriptor]?.destroy()
+          if (
+            !unrefed &&
+            child.exitCode === null &&
+            child.signalCode === null
+          ) {
+            const pid = child.pid
+            if (pid !== undefined && pid > 1) {
+              yield* signalProcessGroup(pid, "SIGTERM").pipe(
+                Effect.catch(() =>
+                  Effect.sync(() => {
+                    child.kill("SIGTERM")
+                  }),
+                ),
+              )
+              yield* Effect.raceFirst(
+                Effect.promise(() => exited).pipe(Effect.asVoid),
+                Effect.sleep("1 second").pipe(
+                  Effect.andThen(endProcessGroup(pid)),
+                  Effect.andThen(
+                    Effect.sync(() => {
+                      child.kill("SIGKILL")
+                    }),
+                  ),
+                ),
+              )
+            } else {
+              child.kill("SIGKILL")
+            }
+          }
         }),
     )
-    let stopRequested = false
-    const exited = new Promise<ChildExit>((resolve, reject) => {
-      child.once("error", reject)
-      child.once("exit", (code, signal) =>
-        resolve(
-          childExitOf({
-            code,
-            signal,
-            stopRequested,
-          }),
-        ),
-      )
-    })
     const childPid = child.pid
     if (childPid === undefined) {
       child.kill("SIGTERM")
@@ -274,18 +306,17 @@ export function spawnNativeChild(
               }),
             ),
         }),
-        Effect.tapError(() =>
-          Effect.sync(() => {
-            child.kill("SIGTERM")
-          }),
+        Effect.onError(() =>
+          signalProcessGroup(childPid, "SIGTERM").pipe(
+            Effect.catch(() =>
+              Effect.sync(() => {
+                child.kill("SIGTERM")
+              }),
+            ),
+          ),
         ),
       )
     }
-    yield* Effect.addFinalizer(() =>
-      Effect.sync(() => {
-        stopRequested = true
-      }),
-    )
     const childStdin = child.stdin instanceof Writable ? child.stdin : undefined
     const stdin = childStdin
       ? Sink.fromTransform(
@@ -342,13 +373,28 @@ export function spawnNativeChild(
         Effect.suspend(() => {
           stopRequested = true
           const signal = options?.killSignal ?? "SIGTERM"
+          const waitForExit =
+            options?.forceKillAfter !== undefined
+              ? Effect.raceFirst(
+                  exit,
+                  Effect.sleep(options.forceKillAfter).pipe(
+                    Effect.andThen(endProcessGroup(childPid)),
+                    Effect.andThen(
+                      Effect.sync(() => {
+                        child.kill("SIGKILL")
+                      }),
+                    ),
+                    Effect.andThen(exit),
+                  ),
+                )
+              : exit
           return signalProcessGroup(childPid, signal).pipe(
             Effect.catch(() =>
               Effect.sync(() => {
                 child.kill(signal)
               }),
             ),
-            Effect.andThen(exit),
+            Effect.andThen(waitForExit),
             Effect.asVoid,
           )
         }),
@@ -359,8 +405,10 @@ export function spawnNativeChild(
       getInputFd: () => Sink.drain,
       getOutputFd: () => Stream.empty,
       unref: Effect.sync(() => {
+        unrefed = true
         child.unref()
         return Effect.sync(() => {
+          unrefed = false
           child.ref()
         })
       }),

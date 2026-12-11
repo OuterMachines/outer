@@ -23,7 +23,6 @@ let shuttingDown = false
 const children = new Set()
 
 function terminateChildren(signal = "SIGINT") {
-  if (shuttingDown) return
   shuttingDown = true
 
   for (const child of children) {
@@ -86,6 +85,7 @@ async function waitForGateway() {
           readinessUrl,
           {
             method: "GET",
+            timeout: 2000,
             headers: {
               accept: "application/json",
               [localBootstrapSecretHeader]: localBootstrapSecret,
@@ -96,6 +96,9 @@ async function waitForGateway() {
             resolve(response.statusCode ?? 0)
           },
         )
+        request.on("timeout", () => {
+          request.destroy(new Error("Gateway readiness probe timed out"))
+        })
         request.on("error", reject)
         request.end()
       })

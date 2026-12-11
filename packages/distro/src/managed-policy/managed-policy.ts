@@ -80,9 +80,24 @@ export const managedPolicyLayer = Layer.effect(
     const outerVersion = currentRuntimeExecutableIdentity().releaseVersion
     let held: Held | undefined
 
+    const spaceOwners = new Map<string, OwnerPrincipalRef>()
+    const attemptSpaces = new Map<string, string | null>()
+    const MAX_MANAGED_POLICY_CACHE_ENTRIES = 4_096
+
+    const setBounded = <V>(map: Map<string, V>, key: string, value: V) => {
+      if (map.has(key)) {
+        map.delete(key)
+      } else if (map.size >= MAX_MANAGED_POLICY_CACHE_ENTRIES) {
+        const oldest = map.keys().next().value
+        if (oldest !== undefined) map.delete(oldest)
+      }
+      map.set(key, value)
+    }
+
     const load = Effect.gen(function* () {
       const revision = managedPolicyRevision(database)
       if (held?.revision === revision) return held
+      spaceOwners.clear()
       const rows = yield* database.db
         .select({
           collectiveContextId: outerCollectivePolicies.collectiveContextId,
@@ -168,7 +183,6 @@ export const managedPolicyLayer = Layer.effect(
         return resolved
       })
 
-    const spaceOwners = new Map<string, OwnerPrincipalRef>()
     const forSpaceId = (spaceId: string) =>
       Effect.gen(function* () {
         const current = yield* load
@@ -186,7 +200,7 @@ export const managedPolicyLayer = Layer.effect(
           owner.kind === "collective"
             ? { kind: "collective", collectiveContextId: owner.id }
             : { kind: "context_identity", contextIdentityId: owner.id }
-        spaceOwners.set(spaceId, ref)
+        setBounded(spaceOwners, spaceId, ref)
         return yield* forSpaceOwner(ref)
       })
 
@@ -209,7 +223,6 @@ export const managedPolicyLayer = Layer.effect(
         (entry) => entry.document?.limits?.egress !== undefined,
       )
 
-    const attemptSpaces = new Map<string, string | null>()
     const egressDenial = (input: {
       readonly attemptId: string
       readonly host: string
@@ -233,7 +246,7 @@ export const managedPolicyLayer = Layer.effect(
                   Effect.map((row) => row?.spaceId ?? null),
                   Effect.orDie,
                 )
-        attemptSpaces.set(input.attemptId, spaceId)
+        setBounded(attemptSpaces, input.attemptId, spaceId)
         const { policy } =
           spaceId === null
             ? {

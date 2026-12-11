@@ -152,17 +152,19 @@ export function taskMcpRunFields(input: {
         }),
       ),
       Effect.catchCause((cause) =>
-        Effect.gen(function* () {
-          yield* Effect.logWarning(
-            "The Space's MCP servers never listed their tools for this Task, so its session stays without them.",
-            {
-              taskId: input.taskId,
-              afterMs: yield* elapsed,
-              steps: listingStepsText(steps),
-              cause: Cause.pretty(cause),
-            },
-          )
-        }),
+        Cause.hasInterruptsOnly(cause)
+          ? Effect.interrupt
+          : Effect.gen(function* () {
+              yield* Effect.logWarning(
+                "The Space's MCP servers never listed their tools for this Task, so its session stays without them.",
+                {
+                  taskId: input.taskId,
+                  afterMs: yield* elapsed,
+                  steps: listingStepsText(steps),
+                  cause: Cause.pretty(cause),
+                },
+              )
+            }),
       ),
     )
     return yield* withinMcpListingDeadline(

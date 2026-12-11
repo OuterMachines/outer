@@ -1,5 +1,6 @@
+import { canonicalGatewayOrigin } from "@outer/api-client/configuration"
 import { readGatewayPointer } from "@outer/gate/substrate"
-import { Effect, Path } from "effect"
+import { Effect, Option, Path } from "effect"
 
 type CliEnvironment = Readonly<Record<string, string | undefined>>
 
@@ -64,14 +65,24 @@ export function outerRuntimeRoots(environment: CliEnvironment) {
 }
 
 export function gatewayAnswers(url: string) {
-  return Effect.tryPromise({
-    try: async () =>
-      (
-        await fetch(`${url}/gateway/ready`, {
+  return Effect.gen(function* () {
+    const parsed = yield* canonicalGatewayOrigin(url).pipe(Effect.option)
+    if (Option.isNone(parsed) || !parsed.value.local) return false
+    return yield* Effect.tryPromise({
+      try: async () => {
+        const response = await fetch(`${parsed.value.origin}/gateway/ready`, {
+          redirect: "error",
+          credentials: "omit",
           signal: AbortSignal.timeout(1_500),
         })
-      ).ok,
-    catch: () => false,
+        try {
+          return response.ok
+        } finally {
+          await response.body?.cancel().catch(() => undefined)
+        }
+      },
+      catch: () => false,
+    })
   }).pipe(Effect.orElseSucceed(() => false))
 }
 
@@ -82,16 +93,20 @@ export function localGateways(environment: CliEnvironment) {
       const pointer = yield* readGatewayPointer({
         substrateRoot: runtimeRoot,
       }).pipe(Effect.orElseSucceed(() => undefined))
+      if (pointer === undefined || pointer.readiness !== "ready") continue
+      const parsed = yield* canonicalGatewayOrigin(pointer.url).pipe(
+        Effect.option,
+      )
       if (
-        pointer === undefined ||
-        pointer.readiness !== "ready" ||
-        found.some((gateway) => gateway.url === pointer.url) ||
-        !(yield* gatewayAnswers(pointer.url))
+        Option.isNone(parsed) ||
+        !parsed.value.local ||
+        found.some((gateway) => gateway.url === parsed.value.origin) ||
+        !(yield* gatewayAnswers(parsed.value.origin))
       )
         continue
       found.push({
         runtimeRoot,
-        url: pointer.url,
+        url: parsed.value.origin,
         computerId: pointer.computerId,
       })
     }

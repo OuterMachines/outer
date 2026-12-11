@@ -1,18 +1,11 @@
 import { Effect, Option, Predicate, Schema } from "effect"
 import { QuestionSecretValueSchema } from "@outer/gate/contracts/question"
 import { FolderCredentialBindingRefSchema } from "@outer/gate/contracts/space-folders"
-import {
-  CREDENTIAL_TEXT_SPAN,
-  redactCredentialTextForModel,
-} from "@outer/utils/credential-text"
+import { redactCredentialTextForModel } from "@outer/utils/credential-text"
 
 const credentialKeyPattern =
   /(?:authorization|cookie|credential|password|secret|token|api[_-]?key)/i
 const credentialRefKeyPattern = /^(?:secretRef|secretRefs)$/i
-
-const secretValuePattern = new RegExp(CREDENTIAL_TEXT_SPAN)
-
-const secretValueSpanPattern = new RegExp(secretValuePattern.source, "g")
 
 function isCredentialMaterialKey(key: string, value: unknown) {
   return (
@@ -43,9 +36,50 @@ const JsonSchemaNodeSchema = Schema.Union([
   Schema.Struct({ anyOf: Schema.Array(Schema.Unknown) }),
   Schema.Struct({ oneOf: Schema.Array(Schema.Unknown) }),
   Schema.Struct({ allOf: Schema.Array(Schema.Unknown) }),
-  Schema.Struct({ enum: Schema.Array(Schema.Unknown) }),
 ])
-const isJsonSchemaNode = Schema.is(JsonSchemaNodeSchema)
+const jsonSchemaMetadataKeys = new Set([
+  "type",
+  "description",
+  "title",
+  "format",
+  "required",
+  "properties",
+  "items",
+  "additionalProperties",
+  "$ref",
+  "anyOf",
+  "oneOf",
+  "allOf",
+  "minimum",
+  "maximum",
+  "exclusiveMinimum",
+  "exclusiveMaximum",
+  "minLength",
+  "maxLength",
+  "pattern",
+  "minItems",
+  "maxItems",
+  "uniqueItems",
+  "nullable",
+  "readOnly",
+  "writeOnly",
+  "deprecated",
+  "$defs",
+  "definitions",
+  "$schema",
+  "$id",
+])
+const matchesJsonSchemaNode = Schema.is(JsonSchemaNodeSchema)
+function isJsonSchemaNode(value: unknown): boolean {
+  if (
+    !Predicate.isObject(value) ||
+    Array.isArray(value) ||
+    !matchesJsonSchemaNode(value)
+  ) {
+    return false
+  }
+  return Object.keys(value).every((key) => jsonSchemaMetadataKeys.has(key))
+}
 
 const numericTokenMetricKeys = new Set([
   "tokens",
@@ -106,16 +140,15 @@ function redactUnknown(input: {
       input.value,
       input.knownSecretValues,
     )
-    if (!known && !secretValuePattern.test(input.value))
-      return { value: input.value }
-    return {
-      value: redactCredentialText(
-        input.knownSecretValues.reduce(
+    const replaced = known
+      ? input.knownSecretValues.reduce(
           (text, secret) => text.replaceAll(secret, "[redacted]"),
           input.value,
-        ),
-      ),
-    }
+        )
+      : input.value
+    const redacted = redactCredentialText(replaced)
+    if (!known && redacted === input.value) return { value: input.value }
+    return { value: redacted }
   }
   if (Array.isArray(input.value)) {
     return {
@@ -177,7 +210,7 @@ export function redactCredentialKeys(input: { readonly value: unknown }) {
 }
 
 export function redactCredentialText(value: string) {
-  return value.replace(secretValueSpanPattern, "[redacted]")
+  return redactCredentialTextForModel(value)
 }
 
 export function credentialTextMasked(value: Schema.Json): Schema.Json {
@@ -194,10 +227,20 @@ export function credentialTextMasked(value: Schema.Json): Schema.Json {
 }
 
 const identifierKeyPattern =
-  /^(?:id|ids|slug|key|path|ref|digest|sha256|cursor|nextCursor)$|(?:Id|Ids|Slug|Key|Keys|Path|Ref|Refs|Digest)$/
+  /^(?:id|ids|slug|digest|sha256|cursor|nextCursor)$|(?:Id|Ids|Slug|Digest)$/
 
 function namesAnIdentifier(key: string) {
   return identifierKeyPattern.test(key) && !credentialKeyPattern.test(key)
+}
+
+function maskIdentifierIfCredential(entry: Schema.Json): Schema.Json {
+  if (Predicate.isString(entry)) return redactCredentialTextForModel(entry)
+  if (Array.isArray(entry)) {
+    return entry.map((item) =>
+      Predicate.isString(item) ? redactCredentialTextForModel(item) : item,
+    )
+  }
+  return entry
 }
 
 export function credentialTextMaskedExceptIdentifiers(
@@ -212,7 +255,7 @@ export function credentialTextMaskedExceptIdentifiers(
     Object.entries(value).map(([key, entry]) => [
       key,
       namesAnIdentifier(key) && identifierValue(entry)
-        ? entry
+        ? maskIdentifierIfCredential(entry)
         : credentialTextMaskedExceptIdentifiers(entry),
     ]),
   )

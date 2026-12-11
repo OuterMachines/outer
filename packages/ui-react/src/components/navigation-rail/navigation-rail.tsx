@@ -1,3 +1,6 @@
+import { styles as primitives } from "#internal/presentation/primitives.stylex"
+import { scopedAccentThemeProperties } from "#internal/theme-bridge"
+import type { ReactNode } from "react"
 import * as stylex from "@stylexjs/stylex"
 import { Tooltip } from "@astryxdesign/core/Tooltip"
 import { Icon } from "#components/icon/icon"
@@ -29,7 +32,12 @@ export type NavigationRailAction = {
 function NavigationRailButton({ item }: { readonly item: NavigationRailItem }) {
   const button = (
     <button
-      {...stylex.props(s0.button, item.selected && s0.selected)}
+      {...stylex.props(
+        stylex.defaultMarker(),
+        primitives.glassChip,
+        s0.button,
+        item.selected && s0.selected,
+      )}
       type="button"
       aria-label={item.label}
       aria-current={
@@ -47,7 +55,8 @@ function NavigationRailButton({ item }: { readonly item: NavigationRailItem }) {
         if (event.currentTarget.matches(":focus-visible")) item.onPreview?.()
       }}
     >
-      <Icon name={item.icon} size={20} tone="inherit" />
+      <span {...stylex.props(s0.marker, item.selected && s0.current)} />
+      <Icon name={item.icon} size={18} tone="inherit" />
     </button>
   )
   return item.onPreview === undefined ? (
@@ -86,13 +95,19 @@ function NavigationRailActionButton({
       }
     >
       <button
-        {...stylex.props(s0.action, action.busy && s0.actionBusy)}
+        {...stylex.props(
+          stylex.defaultMarker(),
+          primitives.glassChip,
+          s0.button,
+          action.busy && s0.selected,
+        )}
         type="button"
         aria-label={action.description}
         aria-busy={action.busy || undefined}
         disabled={action.disabled ?? action.busy}
         onClick={action.onPress}
       >
+        <span {...stylex.props(s0.marker)} />
         {action.busy ? (
           <RunningIcon size={16} tone="inherit" />
         ) : (
@@ -109,29 +124,45 @@ function NavigationRailActionButton({
 }
 
 export function NavigationRail({
+  spaces,
+  accent,
+  expanded = false,
   items,
   footer,
   action,
 }: {
+  readonly spaces?: ReactNode
+  readonly accent?: string
+  readonly expanded?: boolean
   readonly items: ReadonlyArray<NavigationRailItem>
   readonly footer: ReadonlyArray<NavigationRailItem>
   readonly action?: NavigationRailAction
 }) {
+  const rail = stylex.props(s0.rail, expanded && s0.expanded)
   return (
-    <nav {...stylex.props(s0.rail)} aria-label="Outer navigation">
-      <div {...stylex.props(s0.destinations)}>
+    <div
+      {...rail}
+      style={
+        accent === undefined
+          ? rail.style
+          : { ...rail.style, ...scopedAccentThemeProperties(accent) }
+      }
+    >
+      {expanded ? <div {...stylex.props(s0.list)}>{spaces}</div> : spaces}
+      <nav
+        {...stylex.props(s0.destinations, expanded ? s0.toolbar : s0.vertical)}
+        aria-label="Outer navigation"
+      >
         {items.map((item) => (
           <NavigationRailButton key={item.id} item={item} />
         ))}
-      </div>
-      <div {...stylex.props(s0.footer)}>
         {action === undefined ? null : (
           <NavigationRailActionButton action={action} />
         )}
         {footer.map((item) => (
           <NavigationRailButton key={item.id} item={item} />
         ))}
-      </div>
-    </nav>
+      </nav>
+    </div>
   )
 }

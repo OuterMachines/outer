@@ -1,60 +1,96 @@
 import * as stylex from "@stylexjs/stylex"
 import { themeVars as t } from "#theme-vars.stylex"
 
+const edgeFade =
+  "transparent, rgb(0 0 0 / 18%) 12px, rgb(0 0 0 / 56%) 24px, rgb(0 0 0 / 88%) 36px, black 48px"
+
 export const styles = stylex.create({
-  pinned: {
-    appearance: "none",
-    position: "relative",
+  spaces: {
     display: "flex",
     flexDirection: "column",
     alignItems: "center",
-    alignSelf: "center",
-    gap: 8,
     width: "100%",
-    boxSizing: "border-box",
-    maxWidth: "100%",
-    padding: 12,
-    marginTop: 4,
-    marginBottom: 12,
-    borderWidth: 1,
-    borderStyle: "solid",
+    flex: 1,
+    minHeight: 0,
+    gap: 8,
+    paddingBlock: 4,
+    overflowX: "hidden",
+    overflowY: "auto",
+    overscrollBehavior: "contain",
+    scrollbarWidth: "none",
+    scrollPaddingBlock: "min(48px, 20%)",
+  },
+  scrollable: {
+    maskImage: `linear-gradient(to bottom, ${edgeFade}), linear-gradient(to top, ${edgeFade})`,
+    maskComposite: "intersect",
+    maskSize: "100% calc(100% + 48px)",
+    maskPosition: "0 var(--spaces-top, 100%), 0 var(--spaces-bottom, 0%)",
+    maskRepeat: "no-repeat",
+    transitionProperty: "mask-position",
+    transitionDuration: {
+      default: "140ms",
+      "@media (prefers-reduced-motion: reduce)": "0s",
+    },
+  },
+  fadeAbove: { "--spaces-top": "0%" },
+  fadeBelow: { "--spaces-bottom": "100%" },
+  railButton: {
+    appearance: "none",
+    position: "relative",
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "center",
+    width: 40,
+    height: 40,
+    flexShrink: 0,
+    padding: 0,
+    borderWidth: 0,
     borderRadius: 14,
-    backgroundColor: {
-      default: "transparent",
-      ":hover": `color-mix(in srgb, ${t.foregroundBase} 5%, transparent)`,
-    },
-    borderColor: {
-      default: "transparent",
-      ":hover": `color-mix(in srgb, ${t.foregroundBase} 8%, transparent)`,
-    },
-    transitionProperty: "background-color, border-color",
-    transitionDuration: "120ms",
+    backgroundColor: "transparent",
     color: t.foregroundBase,
     cursor: "pointer",
     outline: { default: "none", ":focus-visible": "2px solid" },
     outlineColor: t.focusRing,
     outlineOffset: 2,
-    flexShrink: 0,
+    userSelect: "none",
   },
-  pinnedSelected: {
-    backgroundColor: `color-mix(in srgb, ${t.foregroundBase} 10%, transparent)`,
-    borderColor: `color-mix(in srgb, ${t.foregroundBase} 12%, transparent)`,
-    boxShadow: `inset 0 1px 0 color-mix(in srgb, ${t.foregroundBase} 4%, transparent)`,
-  },
-  shortcut: {
-    position: "absolute",
-    right: 10,
-    top: "50%",
-    transform: "translateY(-50%)",
-  },
-  avatar: { position: "relative", display: "inline-flex" },
-  signal: {
-    position: "absolute",
-    right: 0,
-    bottom: 0,
+  tile: {
     display: "flex",
-    padding: 3,
+    pointerEvents: "none",
+    transitionProperty: "transform, filter",
+    transitionDuration: {
+      default: "140ms",
+      "@media (prefers-reduced-motion: reduce)": "0s",
+    },
+    filter: {
+      default: "none",
+      [stylex.when.ancestor(":hover")]: "brightness(1.1)",
+    },
+    transform: {
+      default: "none",
+      [stylex.when.ancestor(":active")]: "scale(0.94)",
+    },
   },
+  railSignal: {
+    position: "absolute",
+    display: "flex",
+    borderRadius: 999,
+    backgroundColor: t.workspaceCanvasContent,
+    right: -3,
+    bottom: -2,
+    padding: 2,
+    pointerEvents: "none",
+  },
+  railShortcut: {
+    position: "absolute",
+    bottom: -3,
+    right: -5,
+    display: "flex",
+    backgroundColor: t.workspaceCanvasContent,
+    borderRadius: 4,
+    pointerEvents: "none",
+  },
+  tooltip: { display: "inline-flex", alignItems: "center", gap: 8 },
   row: {
     position: "relative",
     flexShrink: 0,
@@ -75,8 +111,4 @@ export const styles = stylex.create({
   rowOffset: (offset: number) => ({
     transform: offset === 0 ? "none" : `translateY(${offset}px)`,
   }),
-  signalBadge: {
-    borderRadius: 999,
-    backgroundColor: t.workspaceCanvasContent,
-  },
 })

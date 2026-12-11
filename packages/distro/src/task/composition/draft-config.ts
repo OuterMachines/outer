@@ -16,16 +16,30 @@ import {
   configDraftImagePaths,
   configDraftIssue,
   configDraftOptionNamed,
+  configDraftPlaceNamed,
+  configDraftPlaceValue,
 } from "@outer/gate/contracts/config-draft"
+import { personRef } from "@outer/gate/contracts/context-identity"
+import { managedPlaceDenialOf } from "@outer/gate/contracts/managed-policy"
 import {
   type NetworkOptionSettingView,
   networkOptionSettingFromText,
 } from "@outer/gate/contracts/network-option"
+import { ownerPrincipalRefsEqual } from "@outer/gate/contracts/owner-principal"
+import { placeKey } from "@outer/gate/contracts/place"
 import type { QuestionConfigField } from "@outer/gate/contracts/question"
+import {
+  type PlaceAt,
+  placeCannot,
+  placeNameOf,
+  productAllowsPlace,
+  runsAsItsOwner,
+} from "@outer/gate/contracts/space-places"
 import { explainedDraftConfigRefusal } from "@outer/gate/contracts/task-tools"
 import { SqliteGatewayDatabase } from "@outer/gate-adapters/sqlite"
 import { and, eq, inArray, or } from "drizzle-orm"
 import { Effect, Option, Predicate, Result, Schema, type Types } from "effect"
+import type { TaskPlaceAuthorityApi } from "#outer/execution-host/task-place"
 import {
   type OfferedApp,
   type OfferedAppSetUp,
@@ -96,11 +110,117 @@ function draftedImages(
 type ConfigDraftCheck = {
   readonly database: MessageSendDependencies["database"]
   readonly networkOptions: MessageSendDependencies["networkOptions"]
+  readonly spacePlaces?: MessageSendDependencies["spacePlaces"]
   readonly personId: string
   readonly spaceId: string
 }
 
-function unknownSpaceTarget(check: ConfigDraftCheck, target: string) {
+type DraftSpacePlace = {
+  readonly placeId: string
+  readonly name: string
+  readonly displayName: string
+  readonly computer: { readonly computerId: string; readonly name: string }
+  readonly attached: boolean
+  readonly attachable: boolean
+}
+
+export function draftSpacePlaces(
+  authority: Pick<
+    TaskPlaceAuthorityApi,
+    "product" | "space" | "declarations" | "computers" | "managedPolicyOf"
+  >,
+  input: { readonly spaceId: string; readonly personId: string },
+): Effect.Effect<ReadonlyArray<DraftSpacePlace>, Error> {
+  return Effect.gen(function* () {
+    const space = yield* authority.space(input.spaceId)
+    const declarations = yield* authority.declarations
+    const computers = yield* authority.computers
+    const managedDenial = managedPlaceDenialOf(
+      yield* authority.managedPolicyOf(input.spaceId),
+    )
+    const viewer = personRef(input.personId)
+    const attached = new Map(
+      (space.places?.attached ?? []).map((attachment) => [
+        placeKey(attachment.placeId, attachment.computer.computerId),
+        attachment,
+      ]),
+    )
+    const offered = new Map(
+      [...declarations.values()]
+        .filter(
+          (declaration) =>
+            !declaration.unbound &&
+            (declaration.joined === undefined ||
+              attached.has(
+                placeKey(declaration.placeId, declaration.host.computerId),
+              )),
+        )
+        .map((declaration) => [
+          placeKey(declaration.placeId, declaration.host.computerId),
+          declaration,
+        ]),
+    )
+    const attachedAt: ReadonlyArray<PlaceAt> = [...attached.values()].map(
+      (attachment) => ({
+        placeId: attachment.placeId,
+        computerId: attachment.computer.computerId,
+      }),
+    )
+    const keys = [...new Set([...offered.keys(), ...attached.keys()])].sort()
+    const listedAt: ReadonlyArray<PlaceAt> = keys.map((key) => {
+      const place = offered.get(key) ?? attached.get(key)!
+      return {
+        placeId: place.placeId,
+        computerId:
+          "host" in place ? place.host.computerId : place.computer.computerId,
+      }
+    })
+    return keys.map((key): DraftSpacePlace => {
+      const declaration = offered.get(key)
+      const attachment = attached.get(key)
+      const placeId = declaration?.placeId ?? attachment!.placeId
+      const computerId =
+        declaration?.host.computerId ?? attachment!.computer.computerId
+      const isAttached =
+        attachment !== undefined && declaration?.joined === undefined
+      return {
+        placeId,
+        name: placeNameOf({
+          place: { placeId, computerId },
+          places: isAttached ? attachedAt : listedAt,
+          computers,
+        }),
+        displayName: declaration?.displayName ?? placeId,
+        computer: {
+          computerId,
+          name:
+            declaration?.hostName ??
+            computers.find((candidate) => candidate.computerId === computerId)
+              ?.name ??
+            computerId,
+        },
+        attached: isAttached,
+        attachable:
+          managedDenial?.(placeId) === undefined &&
+          declaration !== undefined &&
+          productAllowsPlace(authority.product, placeId) &&
+          (!runsAsItsOwner(declaration) ||
+            (declaration.owner !== null &&
+              ownerPrincipalRefsEqual(declaration.owner, viewer) &&
+              placeCannot(declaration, ["harness"]) === undefined)),
+      }
+    })
+  }).pipe(
+    Effect.mapError((cause) =>
+      cause instanceof Error ? cause : new Error(String(cause)),
+    ),
+  )
+}
+
+function resolveSpaceTarget(
+  check: ConfigDraftCheck,
+  target: string,
+): Effect.Effect<{ readonly id: string } | string, Error> {
   return Effect.gen(function* () {
     const { db } = yield* SqliteGatewayDatabase
     const memberships = yield* db
@@ -151,7 +271,7 @@ function unknownSpaceTarget(check: ConfigDraftCheck, target: string) {
       .get()
     return named === undefined
       ? `space_not_found: no Space has the id or slug ${JSON.stringify(target)}; this Space's id is ${check.spaceId}.`
-      : undefined
+      : { id: named.id }
   }).pipe(Effect.provideService(SqliteGatewayDatabase, check.database))
 }
 
@@ -425,6 +545,96 @@ function namedNetworkOption(
   })
 }
 
+const placeList = (places: ReadonlyArray<DraftSpacePlace>) =>
+  places
+    .map(
+      (place) =>
+        `${place.name} (${place.displayName} on ${place.computer.name})`,
+    )
+    .join(", ")
+
+function matchSpacePlaces(
+  places: ReadonlyArray<DraftSpacePlace>,
+  wanted: string,
+):
+  | { readonly kind: "one"; readonly place: DraftSpacePlace }
+  | {
+      readonly kind: "ambiguous"
+      readonly places: ReadonlyArray<DraftSpacePlace>
+    }
+  | { readonly kind: "none" } {
+  const exact = configDraftPlaceNamed(places, wanted)
+  if (exact !== undefined) return { kind: "one", place: exact }
+  const lowered = wanted.trim().toLocaleLowerCase()
+  const matched = places.filter(
+    (place) =>
+      place.placeId.toLocaleLowerCase() === lowered ||
+      place.displayName.toLocaleLowerCase() === lowered,
+  )
+  if (matched.length === 1) return { kind: "one", place: matched[0]! }
+  if (matched.length > 1) return { kind: "ambiguous", places: matched }
+  return { kind: "none" }
+}
+
+function namedSpacePlace(
+  check: ConfigDraftCheck,
+  draft: ConfigDraft,
+  targetSpaceId: string,
+): Effect.Effect<ConfigDraft | string, Error> {
+  return Effect.gen(function* () {
+    if (
+      draft.subject !== "place" ||
+      (draft.action !== "attach" && draft.action !== "detach")
+    )
+      return draft
+    const raw = draft.values?.place
+    if (typeof raw !== "string") return draft
+    const wanted = raw.trim()
+    if (wanted === "") return draft
+    if (check.spacePlaces === undefined || Option.isNone(check.spacePlaces))
+      return draft
+    const places = yield* check.spacePlaces.value({
+      spaceId: targetSpaceId,
+      personId: check.personId,
+    })
+    const attachable = places.filter(
+      (place) => place.attachable && !place.attached,
+    )
+    const attached = places.filter((place) => place.attached)
+    if (draft.action === "attach") {
+      const matched = matchSpacePlaces(attachable, wanted)
+      if (matched.kind === "one")
+        return {
+          ...draft,
+          values: {
+            ...draft.values,
+            place: configDraftPlaceValue(matched.place),
+          },
+        }
+      if (matched.kind === "ambiguous")
+        return `place_ambiguous: ${JSON.stringify(wanted)} matches more than one attachable place: ${placeList(matched.places)}. Name one with its computer.`
+      const already = matchSpacePlaces(attached, wanted)
+      if (already.kind === "one")
+        return `place_already_attached: ${already.place.displayName} on ${already.place.computer.name} (${already.place.name}) is already attached to this Space.`
+      if (already.kind === "ambiguous")
+        return `place_already_attached: ${placeList(already.places)} are already attached to this Space.`
+      return draft
+    }
+    const matched = matchSpacePlaces(attached, wanted)
+    if (matched.kind === "one")
+      return {
+        ...draft,
+        values: {
+          ...draft.values,
+          place: configDraftPlaceValue(matched.place),
+        },
+      }
+    if (matched.kind === "ambiguous")
+      return `place_ambiguous: ${JSON.stringify(wanted)} matches more than one attached place: ${placeList(matched.places)}. Name one with its computer.`
+    return `place_not_attached: no attached place on this Space matches ${JSON.stringify(wanted)}; its attached places: ${placeList(attached) || "none"}.`
+  })
+}
+
 export function checkedConfigDraft<E>(
   check: ConfigDraftCheck,
   asked: ConfigDraft,
@@ -437,14 +647,17 @@ export function checkedConfigDraft<E>(
       return yield* Effect.fail(refused(issue ?? "config_draft_invalid"))
     const app = yield* namedApps(check, asked, form)
     if (typeof app === "string") return yield* Effect.fail(refused(app))
-    const draft = yield* namedNetworkOption(check, app)
+    const networkDraft = yield* namedNetworkOption(check, app)
+    if (typeof networkDraft === "string")
+      return yield* Effect.fail(refused(networkDraft))
+    const targetSpace =
+      form.target?.source === "spaces" && networkDraft.target !== undefined
+        ? yield* resolveSpaceTarget(check, networkDraft.target)
+        : { id: check.spaceId }
+    if (typeof targetSpace === "string")
+      return yield* Effect.fail(refused(targetSpace))
+    const draft = yield* namedSpacePlace(check, networkDraft, targetSpace.id)
     if (typeof draft === "string") return yield* Effect.fail(refused(draft))
-    const unknownTarget =
-      form.target?.source === "spaces" && draft.target !== undefined
-        ? yield* unknownSpaceTarget(check, draft.target)
-        : undefined
-    if (unknownTarget !== undefined)
-      return yield* Effect.fail(refused(unknownTarget))
     return { draft, form }
   })
 }
@@ -521,6 +734,7 @@ export function draftConfig(
     const check: ConfigDraftCheck = {
       database: deps.database,
       networkOptions: deps.networkOptions,
+      spacePlaces: deps.spacePlaces,
       personId: invocation.task.identity.personId,
       spaceId: invocation.task.identity.spaceId,
     }

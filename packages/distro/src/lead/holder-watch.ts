@@ -9,7 +9,7 @@ import {
   type LeadOwner,
 } from "@outer/gate/contracts/lead"
 import { SqliteGatewayDatabase } from "@outer/gate-adapters/sqlite"
-import { and, eq, inArray, like, sql } from "drizzle-orm"
+import { and, eq, gte, inArray, like, lt, sql } from "drizzle-orm"
 import {
   Cause,
   Clock,
@@ -61,8 +61,24 @@ import {
 import type { Journal } from "#outer/journal/journal"
 import { afterGatewayStarted } from "#outer/runtime/gateway-started"
 import { withSqliteReadSnapshot } from "#outer/database/sqlite-transaction"
+import { lastWrittenAt } from "#outer/database/table-read-cache"
+import { writeClockOf } from "#outer/database/write-clock"
 import { AttemptSchedulerService } from "#outer/task/invocation/scheduler-contracts"
 import { TaskQueryService } from "#outer/task/queries/service"
+
+const prefixUpperBound = (prefix: string) =>
+  `${prefix.slice(0, -1)}${String.fromCharCode(prefix.charCodeAt(prefix.length - 1) + 1)}`
+
+const keyPrefixRange = (prefix: string) =>
+  and(
+    gte(outerLeadObjects.key, prefix),
+    lt(outerLeadObjects.key, prefixUpperBound(prefix)),
+  )
+
+const FREE_RESTING_CONTROL_TABLES = [
+  "outer_command_outbox",
+  "outer_task_trigger_sources",
+]
 import { OuterTaskRepository } from "#outer/task/persistence/repository"
 
 const WATCH_SETTLE_MS = 250
@@ -118,7 +134,7 @@ export const startHolderWatch = Effect.gen(function* () {
     (yield* database.db
       .selectDistinct({ owner: outerLeadObjects.owner })
       .from(outerLeadObjects)
-      .where(like(outerLeadObjects.key, `${LEAD_CONNECTION_KEY_PREFIX}%`))
+      .where(keyPrefixRange(LEAD_CONNECTION_KEY_PREFIX))
       .all()).map((row) => row.owner),
   )
   yield* PubSub.take(presence).pipe(
@@ -375,6 +391,7 @@ export const startHolderWatch = Effect.gen(function* () {
         .where(
           and(
             eq(outerLeadObjects.owner, owner),
+            keyPrefixRange(HOLDER_KEY_PREFIX),
             like(
               outerLeadObjects.key,
               `${HOLDER_KEY_PREFIX}%${HOLDER_KEY_SUFFIX}`,
@@ -740,7 +757,12 @@ export const startHolderWatch = Effect.gen(function* () {
     Effect.forever,
     Effect.forkScoped,
   )
+  const writeClock = writeClockOf(database)
   const freeSeen = new Map<string, number>()
+  const freeRestingSeen = new Map<
+    string,
+    { readonly revision: number; readonly controlClock: number }
+  >()
   const awaitingIntake = new Set<string>()
   const pulledBeforeClaim = new Set<string>()
   const pullingBeforeClaim = new Set<string>()
@@ -821,6 +843,7 @@ export const startHolderWatch = Effect.gen(function* () {
         .where(
           and(
             eq(outerLeadObjects.owner, owner),
+            keyPrefixRange(HOLDER_KEY_PREFIX),
             like(
               outerLeadObjects.key,
               `${HOLDER_KEY_PREFIX}%${HOLDER_KEY_SUFFIX}`,
@@ -829,8 +852,19 @@ export const startHolderWatch = Effect.gen(function* () {
           ),
         )
         .all()
+      const controlClock = lastWrittenAt(
+        writeClock,
+        FREE_RESTING_CONTROL_TABLES,
+      )
       for (const row of rows) {
         if (freeSeen.get(row.key) === row.revision) continue
+        const resting = freeRestingSeen.get(row.key)
+        if (
+          resting !== undefined &&
+          resting.revision === row.revision &&
+          resting.controlClock === controlClock
+        )
+          continue
         yield* claimFree(row.key, row.revision)
       }
     })
@@ -902,6 +936,14 @@ export const startHolderWatch = Effect.gen(function* () {
       if (seen === undefined) return
       if (!seen.work) {
         if (seen.terminal) freeSeen.set(key, revision)
+        else
+          freeRestingSeen.set(key, {
+            revision,
+            controlClock: lastWrittenAt(
+              writeClock,
+              FREE_RESTING_CONTROL_TABLES,
+            ),
+          })
         return
       }
       if (
@@ -917,6 +959,14 @@ export const startHolderWatch = Effect.gen(function* () {
       if (decided === undefined) return
       if (!decided.work) {
         if (decided.terminal) freeSeen.set(key, revision)
+        else
+          freeRestingSeen.set(key, {
+            revision,
+            controlClock: lastWrittenAt(
+              writeClock,
+              FREE_RESTING_CONTROL_TABLES,
+            ),
+          })
         return
       }
       const { owner, spaceId, basis } = decided
@@ -975,6 +1025,7 @@ export const startHolderWatch = Effect.gen(function* () {
       if (shared.size === 0 || holders.holdsHere(taskId)) return
       const key = leadTaskHolderKey(taskId)
       freeSeen.delete(key)
+      freeRestingSeen.delete(key)
       const rows = yield* database.db
         .select({
           owner: outerLeadObjects.owner,
@@ -1020,7 +1071,7 @@ export const startHolderWatch = Effect.gen(function* () {
         .where(
           and(
             eq(outerLeadObjects.owner, owner),
-            like(outerLeadObjects.key, `${LEAD_CONNECTION_KEY_PREFIX}%`),
+            keyPrefixRange(LEAD_CONNECTION_KEY_PREFIX),
           ),
         )
         .all()
@@ -1054,7 +1105,7 @@ export const startHolderWatch = Effect.gen(function* () {
         .where(
           and(
             eq(outerLeadObjects.owner, owner),
-            like(outerLeadObjects.key, `${LEAD_CONNECTION_KEY_PREFIX}%`),
+            keyPrefixRange(LEAD_CONNECTION_KEY_PREFIX),
           ),
         )
         .all()
@@ -1108,6 +1159,7 @@ export const startHolderWatch = Effect.gen(function* () {
         )
         yield* holders.awaySerially(scheduler.resumeAfterAway())
         freeSeen.clear()
+        freeRestingSeen.clear()
         for (const seen of endedTaskSeen.keys())
           if (seen.startsWith(`${owner}:`)) endedTaskSeen.delete(seen)
         yield* removedWork(owner)
@@ -1137,6 +1189,7 @@ export const startHolderWatch = Effect.gen(function* () {
     Effect.flatMap(() =>
       Effect.gen(function* () {
         freeSeen.clear()
+        freeRestingSeen.clear()
         yield* Effect.forEach(
           [...shared],
           (owner) =>

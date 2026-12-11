@@ -106,6 +106,7 @@ export type RoomServerEgressFrame =
 
 const REMOTE_ROOM_REF_PREFIX = "remote-room:"
 const REMOTE_ROOM_EGRESS_HEAD_TIMEOUT_MS = 60_000
+const REMOTE_ROOM_EGRESS_MAX_BODY_BYTES = 64 * 1024 * 1024
 
 const decodeProviderProfile = Schema.decodeUnknownSync(
   ExecutionProviderAuthProfileSchema,
@@ -115,10 +116,12 @@ type PendingEgressCall = {
   readonly callId: string
   readonly resolveHead: (response: Response) => void
   readonly rejectHead: (error: Error) => void
+  readonly cleanupAbort: () => void
   readonly timer: ReturnType<typeof setTimeout>
   headSettled: boolean
   streamController: ReadableStreamDefaultController<Uint8Array> | null
   streamClosed: boolean
+  receivedBytes: number
 }
 
 type ActiveMemberBridge = {
@@ -191,6 +194,7 @@ function parseRemoteRoomCredentialRef(
 function failAllPendingCalls(bridge: ActiveMemberBridge, reason: string) {
   for (const call of bridge.pendingCalls.values()) {
     clearTimeout(call.timer)
+    call.cleanupAbort()
     if (!call.headSettled) {
       call.headSettled = true
       call.rejectHead(new Error(reason))
@@ -214,21 +218,6 @@ function activeContributorBridge(
   const bridge = bridgesByMemberSpace.get(bridgeKey(spaceId, memberPersonId))
   if (bridge === undefined || bridge.role !== "contributor") return undefined
   return bridge
-}
-
-function activeContributorBridgesForPerson(
-  memberPersonId: string,
-): ReadonlyArray<ActiveMemberBridge> {
-  const matched: Array<ActiveMemberBridge> = []
-  for (const bridge of bridgesByMemberSpace.values()) {
-    if (
-      bridge.memberPersonId === memberPersonId &&
-      bridge.role === "contributor"
-    ) {
-      matched.push(bridge)
-    }
-  }
-  return matched
 }
 
 function profileForBridgedProvider(
@@ -267,40 +256,35 @@ export function remoteRoomBridgedProfile(
   providerId: string,
   spaceId?: string,
 ): ExecutionProviderAuthProfile | undefined {
-  const bridges =
-    spaceId !== undefined
-      ? (() => {
-          const single = activeContributorBridge(spaceId, personId)
-          return single === undefined ? [] : [single]
-        })()
-      : activeContributorBridgesForPerson(personId)
-  for (const bridge of bridges) {
-    const provider = bridge.providers.find(
-      (candidate) => candidate.providerId === providerId,
-    )
-    if (provider !== undefined) {
-      return profileForBridgedProvider(bridge, provider)
-    }
-  }
-  return undefined
+  if (spaceId === undefined) return undefined
+  const bridge = activeContributorBridge(spaceId, personId)
+  if (bridge === undefined) return undefined
+  const provider = bridge.providers.find(
+    (candidate) => candidate.providerId === providerId,
+  )
+  return provider === undefined
+    ? undefined
+    : profileForBridgedProvider(bridge, provider)
 }
 
 export function remoteRoomBridgedProfilesForPerson(
   personId: string,
   providerIds?: ReadonlySet<string>,
+  spaceId?: string,
 ): ReadonlyArray<ExecutionProviderAuthProfile> {
+  if (spaceId === undefined) return []
+  const bridge = activeContributorBridge(spaceId, personId)
+  if (bridge === undefined) return []
   const byProvider = new Map<string, ExecutionProviderAuthProfile>()
-  for (const bridge of activeContributorBridgesForPerson(personId)) {
-    for (const provider of bridge.providers) {
-      if (providerIds !== undefined && !providerIds.has(provider.providerId)) {
-        continue
-      }
-      if (!byProvider.has(provider.providerId)) {
-        byProvider.set(
-          provider.providerId,
-          profileForBridgedProvider(bridge, provider),
-        )
-      }
+  for (const provider of bridge.providers) {
+    if (providerIds !== undefined && !providerIds.has(provider.providerId)) {
+      continue
+    }
+    if (!byProvider.has(provider.providerId)) {
+      byProvider.set(
+        provider.providerId,
+        profileForBridgedProvider(bridge, provider),
+      )
     }
   }
   return [...byProvider.values()]
@@ -308,11 +292,11 @@ export function remoteRoomBridgedProfilesForPerson(
 
 export function remoteRoomBridgedAccountSettings(
   personId: string,
+  spaceId?: string,
 ): AccountSettings | null {
-  for (const bridge of activeContributorBridgesForPerson(personId)) {
-    if (bridge.accountSettings !== null) return bridge.accountSettings
-  }
-  return null
+  if (spaceId === undefined) return null
+  const bridge = activeContributorBridge(spaceId, personId)
+  return bridge?.accountSettings ?? null
 }
 
 export function remoteRoomPlaceholderCredential(
@@ -400,6 +384,21 @@ export function registerRoomMemberBridge(input: {
         if (pending.headSettled) return
         clearTimeout(pending.timer)
         pending.headSettled = true
+        if (
+          !Number.isInteger(frame.status) ||
+          frame.status < 200 ||
+          frame.status > 599
+        ) {
+          bridge.pendingCalls.delete(frame.callId)
+          pending.cleanupAbort()
+          bridge.sendFrame({ type: "room.egress.abort", callId: frame.callId })
+          pending.rejectHead(
+            new Error(
+              `Contributor Outer returned an invalid HTTP status (${String(frame.status)}).`,
+            ),
+          )
+          return
+        }
         const headers = new Headers()
         for (const [name, value] of Object.entries(frame.headers)) {
           try {
@@ -408,19 +407,29 @@ export function registerRoomMemberBridge(input: {
             // Skip invalid header values.
           }
         }
-        const body = new ReadableStream<Uint8Array>({
-          start(controller) {
-            pending.streamController = controller
-          },
-          cancel() {
-            pending.streamClosed = true
-            bridge.pendingCalls.delete(frame.callId)
-            bridge.sendFrame({
-              type: "room.egress.abort",
-              callId: frame.callId,
+        const nullBodyStatus =
+          frame.status === 204 || frame.status === 205 || frame.status === 304
+        const body = nullBodyStatus
+          ? null
+          : new ReadableStream<Uint8Array>({
+              start(controller) {
+                pending.streamController = controller
+              },
+              cancel() {
+                pending.streamClosed = true
+                pending.cleanupAbort()
+                bridge.pendingCalls.delete(frame.callId)
+                bridge.sendFrame({
+                  type: "room.egress.abort",
+                  callId: frame.callId,
+                })
+              },
             })
-          },
-        })
+        if (nullBodyStatus) {
+          pending.streamClosed = true
+          pending.cleanupAbort()
+          bridge.pendingCalls.delete(frame.callId)
+        }
         const responseInit: ResponseInit = {
           status: frame.status,
           headers,
@@ -428,13 +437,41 @@ export function registerRoomMemberBridge(input: {
         if (frame.statusText !== undefined) {
           responseInit.statusText = frame.statusText
         }
-        const response = new Response(body, responseInit)
-        pending.resolveHead(response)
+        try {
+          const response = new Response(body, responseInit)
+          pending.resolveHead(response)
+        } catch (cause) {
+          pending.streamClosed = true
+          pending.cleanupAbort()
+          bridge.pendingCalls.delete(frame.callId)
+          bridge.sendFrame({ type: "room.egress.abort", callId: frame.callId })
+          pending.rejectHead(
+            cause instanceof Error ? cause : new Error(String(cause)),
+          )
+        }
         return
       }
       if (frame.type === "room.egress.chunk") {
         if (pending.streamController === null || pending.streamClosed) return
         const bytes = new Uint8Array(Buffer.from(frame.dataBase64, "base64"))
+        if (
+          pending.receivedBytes + bytes.byteLength >
+          REMOTE_ROOM_EGRESS_MAX_BODY_BYTES
+        ) {
+          pending.streamClosed = true
+          pending.cleanupAbort()
+          bridge.pendingCalls.delete(frame.callId)
+          bridge.sendFrame({ type: "room.egress.abort", callId: frame.callId })
+          try {
+            pending.streamController.error(
+              new Error("Contributor model response exceeded the size limit."),
+            )
+          } catch {
+            // Already closed.
+          }
+          return
+        }
+        pending.receivedBytes += bytes.byteLength
         if (bytes.byteLength > 0) {
           try {
             pending.streamController.enqueue(bytes)
@@ -446,6 +483,7 @@ export function registerRoomMemberBridge(input: {
       }
       if (frame.type === "room.egress.end") {
         clearTimeout(pending.timer)
+        pending.cleanupAbort()
         bridge.pendingCalls.delete(frame.callId)
         if (!pending.headSettled) {
           pending.headSettled = true
@@ -467,6 +505,7 @@ export function registerRoomMemberBridge(input: {
       }
       if (frame.type === "room.egress.error") {
         clearTimeout(pending.timer)
+        pending.cleanupAbort()
         bridge.pendingCalls.delete(frame.callId)
         const error = new Error(frame.message)
         if (!pending.headSettled) {
@@ -626,17 +665,18 @@ export async function fetchViaRemoteRoomBridge(input: {
     bridge.pendingCalls.set(callId, {
       callId,
       resolveHead: (response) => {
-        cleanupAbort()
         resolve(response)
       },
       rejectHead: (error) => {
         cleanupAbort()
         reject(error)
       },
+      cleanupAbort,
       timer,
       headSettled: false,
       streamController: null,
       streamClosed: false,
+      receivedBytes: 0,
     })
 
     const frame: Types.Mutable<RoomServerEgressOpenFrame> = {

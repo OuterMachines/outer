@@ -11,10 +11,6 @@ export type Method<Input, Output> = {
   readonly output: Output
 }
 
-export type Methods<K extends string = string> = {
-  readonly [Name in K]: Method<never, never>
-}
-
 type RpcRequest<M> = {
   readonly id: number
   readonly method: keyof M & string
@@ -137,14 +133,33 @@ export function createWorkerClient<M>(worker: Worker): WorkerClient<M> {
     fail(new OfficePreviewError("office-engine-unreadable"))
   })
 
+  const closeTransferBitmaps = (
+    transfer: ReadonlyArray<Transferable> | undefined,
+  ) => {
+    if (!transfer || typeof ImageBitmap === "undefined") return
+    for (const item of transfer) {
+      if (item instanceof ImageBitmap) {
+        try {
+          item.close()
+        } catch {
+          // Ignore already-closed or detached bitmaps.
+        }
+      }
+    }
+  }
+
   return {
     call<K extends keyof M & string>(
       method: K,
       input: WorkerMethodInput<M, K>,
       options: CallOptions = {},
     ): Promise<WorkerMethodOutput<M, K>> {
-      if (state.failure) return Promise.reject(state.failure)
+      if (state.failure) {
+        closeTransferBitmaps(options.transfer)
+        return Promise.reject(state.failure)
+      }
       if (options.signal?.aborted) {
+        closeTransferBitmaps(options.transfer)
         return Promise.reject(new WorkerClosedError("The call was aborted"))
       }
 
@@ -195,7 +210,15 @@ export function createWorkerClient<M>(worker: Worker): WorkerClient<M> {
           key: options.key,
           input,
         }
-        worker.postMessage(payload, [...(options.transfer ?? [])])
+        try {
+          worker.postMessage(payload, [...(options.transfer ?? [])])
+        } catch (error) {
+          clearTimeout(timeout)
+          options.signal?.removeEventListener("abort", abort)
+          pending.delete(id)
+          closeTransferBitmaps(options.transfer)
+          reject(error)
+        }
       })
     },
     failed: () => state.failure !== undefined,

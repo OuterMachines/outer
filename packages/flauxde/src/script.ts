@@ -2,12 +2,12 @@ import { Predicate, Schema } from "effect"
 
 const SCRIPT_DIRECTIVE = "model-script:"
 
-const ConversationImageSchema = Schema.Struct({
+const ConversationMediaSchema = Schema.Struct({
   mediaType: Schema.String,
   dataBase64: Schema.String,
 })
 
-export type ConversationImage = typeof ConversationImageSchema.Type
+export type ConversationMedia = typeof ConversationMediaSchema.Type
 
 const ConversationPartSchema = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("text"), text: Schema.String }),
@@ -20,11 +20,11 @@ const ConversationPartSchema = Schema.Union([
     kind: Schema.Literal("tool_result"),
     id: Schema.String,
     text: Schema.String,
-    images: Schema.optionalKey(Schema.Array(ConversationImageSchema)),
+    images: Schema.optionalKey(Schema.Array(ConversationMediaSchema)),
   }),
   Schema.Struct({
-    kind: Schema.Literal("image"),
-    ...ConversationImageSchema.fields,
+    kind: Schema.Literals(["image", "file"]),
+    ...ConversationMediaSchema.fields,
   }),
 ])
 
@@ -95,10 +95,10 @@ export function textOccurrences(conversation: Conversation, text: string) {
   return count
 }
 
-const DATA_URL_IMAGE = /^data:([^;]+);base64,(.*)$/su
+const DATA_URL_MEDIA = /^data:([^;]+);base64,(.*)$/su
 
-export function dataUrlImage(url: string): ConversationImage | undefined {
-  const image = DATA_URL_IMAGE.exec(url)
+export function dataUrlMedia(url: string): ConversationMedia | undefined {
+  const image = DATA_URL_MEDIA.exec(url)
   return image?.[1] !== undefined && image[2] !== undefined
     ? { mediaType: image[1], dataBase64: image[2] }
     : undefined
@@ -112,7 +112,7 @@ function decodedByteLength(dataBase64: string) {
 
 export function conversationImages(conversation: Conversation) {
   const described = (
-    image: ConversationImage,
+    image: ConversationMedia,
     role: ConversationMessage["role"],
     toolCallId: string | null,
   ) => ({

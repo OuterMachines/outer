@@ -1,5 +1,5 @@
 import type { PlatformError } from "effect/PlatformError"
-import { Effect, FileSystem, Queue, Stream } from "effect"
+import { Cause, Effect, FileSystem, Queue, Stream } from "effect"
 
 function isProductPreparationWatchPath(relative: string) {
   const normalized = relative.replaceAll("\\", "/")
@@ -82,7 +82,11 @@ export function watchProductPreparationInputs(
         pending.clear()
         return Queue.offer(changes, files)
       }),
-      Effect.catchCause((cause) => Queue.failCause(changes, cause)),
+      Effect.catchCause((cause) =>
+        Cause.hasInterruptsOnly(cause)
+          ? Effect.interrupt
+          : Queue.failCause(changes, cause),
+      ),
       Effect.forkScoped,
     )
     return changes

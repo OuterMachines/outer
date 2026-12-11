@@ -15,11 +15,17 @@ import {
   type MarkdownCompareSide,
   type MarkdownMediaEmbed,
 } from "#components/markdown/markdown-embeds"
+import {
+  highlightDocument,
+  type DocumentHighlight,
+} from "#internal/document-highlight/document-highlight"
 import { splitMarkdownBlocks } from "#internal/markdown-blocks"
 import {
   isMediaImageDecoded,
   rememberDecodedMediaImage,
 } from "#internal/media-preload-cache"
+import { useInOutgoingBubble } from "#internal/presentation/outgoing-bubble"
+import { Effect, Fiber } from "effect"
 import {
   Marked,
   type MarkedToken,
@@ -302,9 +308,12 @@ const MarkdownCompareBlock = ({
       continue
     }
     const parsedLabel = splitCompareLabel(item.text, fallbackBadge)
-    const imageSrc = resolveImage?.(item.href) ?? item.href
+    const resolvedImage = resolveImage?.(item.href)
+    const imageSrc = resolvedImage ?? item.href
     const allowed =
-      resolveImage !== undefined ? isSafeMedia(imageSrc) : isSafeImage(imageSrc)
+      resolvedImage !== undefined
+        ? isSafeMedia(imageSrc)
+        : isSafeImage(imageSrc)
     if (!allowed) continue
     sides.push({
       src: imageSrc,
@@ -446,29 +455,109 @@ const MarkdownCodespan = ({ text }: { readonly text: string }) => {
   )
 }
 
+const CODE_HIGHLIGHTS_KEPT = 256
+const bubbleTokenColor = (color: string) =>
+  `oklch(from ${color} calc(var(--outer-bubble-code-token-floor, 0.84) + l * var(--outer-bubble-code-token-span, 0.16)) min(c, var(--outer-bubble-code-token-chroma, 0.12)) h)`
+const codeHighlights = new Map<string, DocumentHighlight>()
+
+const lineTokensOf = (
+  highlight: DocumentHighlight | undefined,
+  index: number,
+  line: string,
+) => {
+  const tokens = highlight?.[index]
+  if (tokens === undefined || tokens.length === 0) return undefined
+  let written = ""
+  for (const token of tokens) written += token.content
+  return written === line ? tokens : undefined
+}
+
 const MarkdownCodeBlock = ({
   text,
   language,
 }: {
   readonly text: string
   readonly language: string | undefined
-}) => (
-  <div {...stylex.props(s0.codeBlockFrame, stylex.defaultMarker())}>
-    <pre
-      {...stylex.props(s0.codeBlock)}
-      data-language={
-        language === undefined || language === "" ? undefined : language
+}) => {
+  const inOutgoingBubble = useInOutgoingBubble()
+  const name = language?.trim().split(/\s+/u)[0]?.toLowerCase() ?? ""
+  const key = `${name}\n${text}`
+  const [latest, setLatest] = useState<DocumentHighlight>()
+  const highlight = codeHighlights.get(key) ?? latest
+  const load = useCallback(
+    (element: HTMLPreElement | null) => {
+      if (element === null || name === "" || codeHighlights.has(key))
+        return undefined
+      const fiber = Effect.runFork(
+        highlightDocument(text, name).pipe(
+          Effect.match({
+            onSuccess: (tokens) => {
+              if (tokens === undefined) return
+              if (codeHighlights.size >= CODE_HIGHLIGHTS_KEPT)
+                codeHighlights.clear()
+              codeHighlights.set(key, tokens)
+              setLatest(tokens)
+            },
+            onFailure: () => undefined,
+          }),
+        ),
+      )
+      return () => {
+        Effect.runFork(Fiber.interrupt(fiber))
       }
-    >
-      <code>{text}</code>
-    </pre>
-    <CopyCodeButton
-      text={text}
-      label={COPY_CODE_LABEL}
-      xstyle={s0.codeBlockCopy}
-    />
-  </div>
-)
+    },
+    [key, name, text],
+  )
+  const lines = text.split("\n")
+  return (
+    <div {...stylex.props(s0.codeBlockFrame, stylex.defaultMarker())}>
+      <pre
+        ref={load}
+        {...stylex.props(
+          s0.codeBlock,
+          inOutgoingBubble && s0.outgoingCodeBlock,
+        )}
+        data-language={name === "" ? undefined : name}
+      >
+        <code>
+          {lines.map((line, index) => {
+            const tokens = lineTokensOf(highlight, index, line)
+            return (
+              <Fragment key={index}>
+                {tokens === undefined
+                  ? line
+                  : tokens.map((token) => (
+                      <span
+                        key={token.offset}
+                        {...stylex.props(
+                          s0.codeToken(
+                            token.color === undefined
+                              ? "inherit"
+                              : inOutgoingBubble
+                                ? bubbleTokenColor(token.color)
+                                : token.color,
+                          ),
+                          token.italic && s0.codeTokenItalic,
+                          token.bold && s0.codeTokenBold,
+                        )}
+                      >
+                        {token.content}
+                      </span>
+                    ))}
+                {index === lines.length - 1 ? null : "\n"}
+              </Fragment>
+            )
+          })}
+        </code>
+      </pre>
+      <CopyCodeButton
+        text={text}
+        label={COPY_CODE_LABEL}
+        xstyle={s0.codeBlockCopy}
+      />
+    </div>
+  )
+}
 
 const MARKED_TOKEN_TYPES: ReadonlySet<string> = new Set<MarkedToken["type"]>([
   "blockquote",

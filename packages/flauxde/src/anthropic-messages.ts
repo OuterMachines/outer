@@ -10,7 +10,7 @@ import type { ErrorResponse } from "@anthropic-ai/sdk/resources/shared"
 import { Predicate, Schema } from "effect"
 import {
   type Conversation,
-  type ConversationImage,
+  type ConversationMedia,
   type ConversationPart,
   estimateTokens,
   type ScriptedStep,
@@ -22,7 +22,7 @@ const TextBlockSchema = Schema.Struct({
   text: Schema.String,
 })
 
-const ImageSourceSchema = Schema.Struct({
+const MediaSourceSchema = Schema.Struct({
   type: Schema.String,
   media_type: Schema.optional(Schema.String),
   data: Schema.optional(Schema.String),
@@ -34,7 +34,7 @@ const ToolResultContentSchema = Schema.Union([
     Schema.Struct({
       type: Schema.String,
       text: Schema.optional(Schema.String),
-      source: Schema.optional(ImageSourceSchema),
+      source: Schema.optional(MediaSourceSchema),
     }),
   ),
 ])
@@ -46,7 +46,7 @@ const BlockSchema = Schema.Struct({
   name: Schema.optional(Schema.String),
   tool_use_id: Schema.optional(Schema.String),
   content: Schema.optional(ToolResultContentSchema),
-  source: Schema.optional(ImageSourceSchema),
+  source: Schema.optional(MediaSourceSchema),
 })
 
 export const MessagesRequestSchema = Schema.Struct({
@@ -85,9 +85,9 @@ function resultText(
     .join("\n")
 }
 
-function base64Image(
-  source: typeof ImageSourceSchema.Type | undefined,
-): ReadonlyArray<ConversationImage> {
+function base64Media(
+  source: typeof MediaSourceSchema.Type | undefined,
+): ReadonlyArray<ConversationMedia> {
   return source?.type === "base64"
     ? [{ mediaType: source.media_type ?? "", dataBase64: source.data ?? "" }]
     : []
@@ -98,7 +98,7 @@ function resultImages(
 ) {
   if (content === undefined || Predicate.isString(content)) return []
   return content.flatMap((part) =>
-    part.type === "image" ? base64Image(part.source) : [],
+    part.type === "image" ? base64Media(part.source) : [],
   )
 }
 
@@ -120,9 +120,10 @@ function partOf(
         },
       ]
     case "image":
-      return base64Image(block.source).map((image) => ({
-        kind: "image",
-        ...image,
+    case "document":
+      return base64Media(block.source).map((media) => ({
+        kind: block.type === "image" ? "image" : "file",
+        ...media,
       }))
     default:
       return []

@@ -23,9 +23,15 @@ export interface CompletedBlockSplit {
   readonly remainder: string
 }
 
-const FENCE_OPENER = /^ {0,3}(`{3,}|~{3,})/
+const FENCE_OPENER = /^ {0,3}(?:(`{3,})[^`\r\n]*|(~{3,})[^\r\n]*)$/
 const FENCE_CLOSER = /^ {0,3}(`{3,}|~{3,})[ \t\r]*$/
 const BLANK_LINE = /^[ \t\r]*$/
+
+function fenceOpenerOf(line: string): string | undefined {
+  const match = FENCE_OPENER.exec(line)
+  if (!match) return undefined
+  return match[1] ?? match[2]
+}
 
 interface SourceLine {
   readonly start: number
@@ -70,7 +76,7 @@ function nextCompletedBlock(
   }
   if (!first || !first.terminated) return undefined
 
-  const opener = FENCE_OPENER.exec(first.text)?.[1]
+  const opener = fenceOpenerOf(first.text)
   if (opener) {
     let current = lineAt(source, first.end)
     while (current && current.terminated) {
@@ -91,7 +97,7 @@ function nextCompletedBlock(
   let current = lineAt(source, first.end)
   while (current) {
     if (!current.terminated) return undefined
-    if (FENCE_OPENER.test(current.text)) {
+    if (fenceOpenerOf(current.text) !== undefined) {
       return {
         block: { kind: "paragraph", text: source.slice(offset, current.start) },
         end: current.start,
@@ -125,11 +131,12 @@ export function closeCompletedBlocks(
 ): ReadonlyArray<CompletedBlock> {
   const split = splitCompletedBlocks(source)
   if (!split.remainder.trim()) return split.blocks
-  const firstLine = split.remainder.replace(/^(?:[ \t\r]*\n)+/, "")
+  const firstLine =
+    split.remainder.replace(/^(?:[ \t\r]*\n)+/, "").split("\n", 1)[0] ?? ""
   return [
     ...split.blocks,
     {
-      kind: FENCE_OPENER.test(firstLine) ? "code_block" : "paragraph",
+      kind: fenceOpenerOf(firstLine) !== undefined ? "code_block" : "paragraph",
       text: split.remainder,
     },
   ]
@@ -143,10 +150,17 @@ export class CompletedBlockRewriteError extends Schema.TaggedError<CompletedBloc
 export class CompletedBlockBuffer {
   #source: string
   #committed: number
+  #scanOffset: number
+  #pendingState:
+    | { readonly kind: "idle" }
+    | { readonly kind: "fence"; readonly opener: string }
+    | { readonly kind: "paragraph" }
 
   constructor(committedText = "") {
     this.#source = committedText
     this.#committed = committedText.length
+    this.#scanOffset = committedText.length
+    this.#pendingState = { kind: "idle" }
   }
 
   get text(): string {
@@ -164,7 +178,8 @@ export class CompletedBlockBuffer {
   append(delta: string): ReadonlyArray<CompletedBlock> {
     if (!delta) return []
     this.#source += delta
-    return this.#release()
+    if (!delta.includes("\n")) return []
+    return this.#releaseIncremental()
   }
 
   replace(text: string): ReadonlyArray<CompletedBlock> {
@@ -174,6 +189,8 @@ export class CompletedBlockBuffer {
     const committed = this.committedText
     if (committed.trimEnd() === text.trimEnd()) {
       this.#source = committed
+      this.#scanOffset = committed.length
+      this.#pendingState = { kind: "idle" }
       return []
     }
     if (!text.startsWith(committed)) {
@@ -182,7 +199,9 @@ export class CompletedBlockBuffer {
       })
     }
     this.#source = text
-    return this.#release()
+    this.#scanOffset = this.#committed
+    this.#pendingState = { kind: "idle" }
+    return this.#releaseIncremental()
   }
 
   replaceEffect(
@@ -202,13 +221,63 @@ export class CompletedBlockBuffer {
   close(): ReadonlyArray<CompletedBlock> {
     const blocks = closeCompletedBlocks(this.pendingText)
     this.#committed = this.#source.length
+    this.#scanOffset = this.#source.length
+    this.#pendingState = { kind: "idle" }
     return blocks
   }
 
-  #release(): ReadonlyArray<CompletedBlock> {
-    const split = splitCompletedBlocks(this.pendingText)
-    this.#committed = this.#source.length - split.remainder.length
-    return split.blocks
+  #releaseIncremental(): ReadonlyArray<CompletedBlock> {
+    const blocks: CompletedBlock[] = []
+    for (;;) {
+      const line = lineAt(this.#source, this.#scanOffset)
+      if (!line || !line.terminated) break
+      if (this.#pendingState.kind === "idle") {
+        if (BLANK_LINE.test(line.text)) {
+          this.#scanOffset = line.end
+          continue
+        }
+        const opener = fenceOpenerOf(line.text)
+        this.#pendingState =
+          opener !== undefined
+            ? { kind: "fence", opener }
+            : { kind: "paragraph" }
+        this.#scanOffset = line.end
+        continue
+      }
+      if (this.#pendingState.kind === "fence") {
+        this.#scanOffset = line.end
+        if (closesFence(line.text, this.#pendingState.opener)) {
+          blocks.push({
+            kind: "code_block",
+            text: this.#source.slice(this.#committed, line.end),
+          })
+          this.#committed = line.end
+          this.#pendingState = { kind: "idle" }
+        }
+        continue
+      }
+      if (fenceOpenerOf(line.text) !== undefined) {
+        blocks.push({
+          kind: "paragraph",
+          text: this.#source.slice(this.#committed, line.start),
+        })
+        this.#committed = line.start
+        this.#pendingState = { kind: "idle" }
+        continue
+      }
+      if (BLANK_LINE.test(line.text)) {
+        blocks.push({
+          kind: "paragraph",
+          text: this.#source.slice(this.#committed, line.end),
+        })
+        this.#committed = line.end
+        this.#scanOffset = line.end
+        this.#pendingState = { kind: "idle" }
+        continue
+      }
+      this.#scanOffset = line.end
+    }
+    return blocks
   }
 }
 

@@ -37,11 +37,13 @@ export type RegisteredFactFamily = Schema.Schema.Type<
   typeof RegisteredFactFamilySchema
 >
 
+const REGISTERED_FACT_KIND_COUNT = RegisteredFactKindSchema.literals.length
+
 export const RegisteredFactFamilyRegistrySchema = Schema.Struct({
   schemaVersion: Schema.Literal(FVE_FACT_FAMILY_REGISTRY_VERSION),
   families: Schema.Array(RegisteredFactFamilySchema).check(
-    Schema.isMinLength(3),
-    Schema.isMaxLength(3),
+    Schema.isMinLength(REGISTERED_FACT_KIND_COUNT),
+    Schema.isMaxLength(REGISTERED_FACT_KIND_COUNT),
     Schema.makeFilter((families) => {
       const recordKinds = families.map(({ recordKind }) => recordKind)
       return new Set(recordKinds).size === recordKinds.length

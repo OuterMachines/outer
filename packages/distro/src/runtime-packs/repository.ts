@@ -80,6 +80,17 @@ export class RuntimePackRepositoryError extends Data.TaggedError(
   readonly cause?: unknown
 }> {}
 
+const decodeRuntimePackPolicyJson = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(RuntimePackPolicySchema),
+  { onExcessProperty: "error" },
+)
+const decodeRuntimePackProvision = Schema.decodeUnknownEffect(
+  RuntimePackProvisionSchema,
+)
+const decodeRuntimePackProvisionJson = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(RuntimePackProvisionSchema),
+)
+
 export type RuntimePackPolicyRevisionInput = {
   readonly scopeKind: "product" | "host"
   readonly scopeId: string
@@ -518,24 +529,25 @@ export const runtimePackRepositoryLayer = Layer.effect(
           .where(eq(outerRuntimePackPolicyRevisions.policyRevisionId, id))
           .limit(1)
         const row = rows[0]
+        const expectedPolicyJson = canonicalJson(input.policy)
         const retained = row
-          ? yield* Schema.decodeUnknownEffect(
-              Schema.fromJsonString(RuntimePackPolicySchema),
-              { onExcessProperty: "error" },
-            )(row.payloadJson).pipe(
-              Effect.mapError((cause) =>
-                repositoryError(
-                  "corrupt",
-                  `Runtime-pack policy revision ${id} is malformed.`,
-                  cause,
+          ? row.payloadJson === expectedPolicyJson
+            ? input.policy
+            : yield* decodeRuntimePackPolicyJson(row.payloadJson).pipe(
+                Effect.mapError((cause) =>
+                  repositoryError(
+                    "corrupt",
+                    `Runtime-pack policy revision ${id} is malformed.`,
+                    cause,
+                  ),
                 ),
-              ),
-            )
+              )
           : null
         if (
           !row ||
           row.policyFingerprint !== input.policyFingerprint ||
-          canonicalJson(retained) !== canonicalJson(input.policy)
+          (retained !== input.policy &&
+            canonicalJson(retained) !== expectedPolicyJson)
         ) {
           return yield* Effect.fail(
             repositoryError(
@@ -557,9 +569,9 @@ export const runtimePackRepositoryLayer = Layer.effect(
             yield* persistPolicy(input.productPolicy, input.admittedAt)
             yield* persistPolicy(input.hostPolicy, input.admittedAt)
             for (const provision of input.inventory.provisions) {
-              const declared = yield* Schema.decodeUnknownEffect(
-                RuntimePackProvisionSchema,
-              )(provision).pipe(
+              const declared = yield* decodeRuntimePackProvision(
+                provision,
+              ).pipe(
                 Effect.mapError((cause) =>
                   repositoryError(
                     "corrupt",
@@ -595,6 +607,7 @@ export const runtimePackRepositoryLayer = Layer.effect(
                     ),
                   ),
                 )
+              const payloadJson = JSON.stringify(provision)
               if (existing.length === 0) {
                 yield* database.db
                   .insert(outerRuntimePackProvisionRevisions)
@@ -609,16 +622,22 @@ export const runtimePackRepositoryLayer = Layer.effect(
                     compositionFingerprint:
                       input.inventory.compositionFingerprint,
                     revision: input.admissionRevision,
-                    payloadJson: JSON.stringify(provision),
+                    payloadJson,
                     revoked: provision.revoked,
                     admittedAt: input.admittedAt,
                   })
                 inserted = true
               } else {
                 for (const row of existing) {
-                  const retained = yield* Schema.decodeUnknownEffect(
-                    Schema.fromJsonString(RuntimePackProvisionSchema),
-                  )(row.payloadJson).pipe(
+                  if (
+                    row.provisionFingerprint ===
+                      provision.provisionFingerprint &&
+                    row.payloadJson === payloadJson
+                  )
+                    continue
+                  const retained = yield* decodeRuntimePackProvisionJson(
+                    row.payloadJson,
+                  ).pipe(
                     Effect.mapError((cause) =>
                       repositoryError(
                         "corrupt",

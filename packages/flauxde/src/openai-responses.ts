@@ -10,10 +10,10 @@ import type {
 import { Predicate, Schema } from "effect"
 import {
   type Conversation,
-  type ConversationImage,
+  type ConversationMedia,
   type ConversationMessage,
   type ConversationPart,
-  dataUrlImage,
+  dataUrlMedia,
   estimateTokens,
   type OfferedTool,
   type ScriptedStep,
@@ -29,6 +29,7 @@ const TextPartsSchema = Schema.Union([
       type: Schema.String,
       text: Schema.optional(Schema.String),
       image_url: Schema.optional(Schema.String),
+      audio_url: Schema.optional(Schema.String),
       encrypted_content: Schema.optional(Schema.String),
     }),
   ),
@@ -84,11 +85,11 @@ function textOf(parts: Schema.Schema.Type<typeof TextPartsSchema> | undefined) {
 
 function imagesOf(
   parts: Schema.Schema.Type<typeof TextPartsSchema> | undefined,
-): ReadonlyArray<ConversationImage> {
+): ReadonlyArray<ConversationMedia> {
   if (parts === undefined || Predicate.isString(parts)) return []
   return parts.flatMap((part) => {
     if (part.type !== "input_image") return []
-    const image = dataUrlImage(part.image_url ?? "")
+    const image = dataUrlMedia(part.image_url ?? "")
     return image === undefined ? [] : [image]
   })
 }
@@ -205,14 +206,34 @@ export function responsesConversation(request: ResponsesRequest): Conversation {
     : request.input.flatMap((item) => {
         const part = itemPart(item)
         if (part === undefined) return []
-        const images: ReadonlyArray<ConversationItem> =
-          (item.type ?? "message") === "message"
-            ? imagesOf(item.content).map((image) => ({
+        if (
+          (item.type ?? "message") !== "message" ||
+          Predicate.isString(item.content)
+        )
+          return [part]
+        const media = (item.content ?? []).flatMap(
+          (content): ConversationItem[] => {
+            const url =
+              content.type === "input_image"
+                ? content.image_url
+                : content.type === "input_audio"
+                  ? content.audio_url
+                  : undefined
+            if (!url) return []
+            const file = dataUrlMedia(url)
+            if (!file) return []
+            return [
+              {
                 role: part.role,
-                part: { kind: "image" as const, ...image },
-              }))
-            : []
-        return [part, ...images]
+                part: {
+                  kind: content.type === "input_image" ? "image" : "file",
+                  ...file,
+                },
+              },
+            ]
+          },
+        )
+        return [part, ...media]
       })
   const messages: Array<{
     role: ConversationMessage["role"]

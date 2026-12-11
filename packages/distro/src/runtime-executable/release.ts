@@ -4,11 +4,6 @@ import {
   SidecarPayloadRefSchema,
 } from "@outer/authoring/sidecar-payload"
 import { RuntimeExecutableTargetArtifactSchema } from "@outer/services/runtime-executable/runtime-target"
-import {
-  TUI_COMPATIBILITY_POLICY_VERSION,
-  TUI_CREDENTIAL_SCHEMA_VERSION,
-  TUI_GATEWAY_SUPERVISOR_CONTRACT_VERSION,
-} from "@outer/gate/contracts/terminal-companion-release"
 import { Schema } from "effect"
 
 import {
@@ -22,8 +17,6 @@ export const DISTRO_CURRENT_SCHEMA_BASELINE_SCHEMA_VERSION =
   "outer.distro-current-schema-baseline.v1" as const
 export const EMBEDDED_WEB_SHELL_SCHEMA_VERSION =
   "outer.embedded-web-shell.v1" as const
-export const TERMINAL_COMPANION_RELEASE_SCHEMA_VERSION =
-  "outer.terminal-companion-release.v1" as const
 
 export {
   SUPPORTED_GATEWAY_EXECUTABLE_TARGETS,
@@ -150,82 +143,6 @@ const EmbeddedDistroCurrentSchemaBaselineSchema = Schema.Struct({
   catalogFingerprint: Sha256ContentAddressSchema,
 })
 
-export const TerminalCompanionReleaseAssetSchema = Schema.Struct({
-  kind: Schema.Literals(["native-library", "parser-worker"]),
-  relativePath: NonEmptyStringSchema,
-  byteCount: PositiveIntegerSchema,
-  sha256: Sha256ContentAddressSchema,
-  mode: Schema.Literal("0644"),
-})
-export type TerminalCompanionReleaseAsset = Schema.Schema.Type<
-  typeof TerminalCompanionReleaseAssetSchema
->
-
-export const TerminalCompanionReleaseManifestSchema = Schema.Struct({
-  schemaVersion: Schema.Literal(TERMINAL_COMPANION_RELEASE_SCHEMA_VERSION),
-  releaseRelativeRoot: Schema.Literal("resources/tui"),
-  productId: NonEmptyStringSchema,
-  tuiVersion: NonEmptyStringSchema,
-  sdkVersion: NonEmptyStringSchema,
-  gatewayContractVersion: NonEmptyStringSchema,
-  compatibilityPolicyVersion: Schema.Literal(TUI_COMPATIBILITY_POLICY_VERSION),
-  supervisorContractVersion: Schema.Literal(
-    TUI_GATEWAY_SUPERVISOR_CONTRACT_VERSION,
-  ),
-  opentuiPackage: NonEmptyStringSchema,
-  opentuiVersion: NonEmptyStringSchema,
-  nativePackage: NonEmptyStringSchema,
-  nativePackageVersion: NonEmptyStringSchema,
-  credentialBackend: Schema.Literals([
-    "linux_secret_service",
-    "macos_keychain",
-  ]),
-  credentialSchemaVersion: Schema.Literal(TUI_CREDENTIAL_SCHEMA_VERSION),
-  localSchemaVersion: NonEmptyStringSchema,
-  buildVariant: Schema.Literal("production"),
-  target: GatewayExecutableTargetSchema,
-  assets: Schema.Array(TerminalCompanionReleaseAssetSchema).check(
-    Schema.isMinLength(2),
-  ),
-}).check(
-  Schema.makeFilter((manifest) => {
-    const paths = new Set<string>()
-    let previousPath = ""
-    let parserWorkers = 0
-    let nativeLibraries = 0
-    for (const asset of manifest.assets) {
-      const normalized = asset.relativePath.replace(/\\/gu, "/")
-      const segments = normalized.split("/")
-      if (
-        normalized !== asset.relativePath ||
-        normalized.startsWith("/") ||
-        segments.some(
-          (segment) => !segment || segment === "." || segment === "..",
-        )
-      ) {
-        return "Terminal companion assets must stay inside their release root."
-      }
-      if (
-        paths.has(normalized) ||
-        (previousPath && previousPath.localeCompare(normalized) >= 0)
-      ) {
-        return "Terminal companion assets must be unique and canonically ordered."
-      }
-      if (asset.kind === "parser-worker") parserWorkers += 1
-      if (asset.kind === "native-library") nativeLibraries += 1
-      paths.add(normalized)
-      previousPath = normalized
-    }
-    if (parserWorkers !== 1 || nativeLibraries !== 1) {
-      return "Terminal companion releases require exactly one parser worker and native library."
-    }
-    return undefined
-  }),
-)
-export type TerminalCompanionReleaseManifest = Schema.Schema.Type<
-  typeof TerminalCompanionReleaseManifestSchema
->
-
 export const ReleasedNativeHelperSchema = Schema.Struct({
   pluginId: NonEmptyStringSchema,
   sidecarId: NonEmptyStringSchema,
@@ -282,7 +199,6 @@ export const GatewayExecutableReleaseManifestSchema = Schema.Struct({
   embeddedWebShell: EmbeddedWebShellManifestSchema,
   builtInBundles: Schema.Array(BuiltInBundleFingerprintSchema),
   builtInBundleCatalogSha256: Sha256ContentAddressSchema,
-  terminalCompanion: TerminalCompanionReleaseManifestSchema,
   databaseBaseline: EmbeddedDistroCurrentSchemaBaselineSchema,
   execServer: ReleasedExecServerSchema,
   runtimeTargets: Schema.optional(

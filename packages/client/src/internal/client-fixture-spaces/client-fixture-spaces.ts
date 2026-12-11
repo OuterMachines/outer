@@ -1,3 +1,14 @@
+import type { OuterIdentityColorId } from "#internal/identity-palette"
+
+export const FIXTURE_SPACE_COLORS = new Map<string, OuterIdentityColorId>([
+  ["outer", "charcoal"],
+  ["design", "amber"],
+  ["research", "violet"],
+  ["planning", "coral"],
+  ["personal", "teal"],
+  ["team", "sky"],
+])
+
 export const CLIENT_FIXTURE_SPACES = [
   {
     id: "outer",

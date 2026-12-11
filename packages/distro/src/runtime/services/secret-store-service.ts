@@ -27,7 +27,7 @@ import {
   type SecretStoreSetInput,
 } from "@outer/services/secret-store"
 import { BunFileSystem, BunPath } from "@effect/platform-bun"
-import { and, asc, eq, like } from "drizzle-orm"
+import { and, asc, eq, sql } from "drizzle-orm"
 import { Effect, Layer, Option, Schema, Semaphore } from "effect"
 import {
   type FileSystem as EffectFileSystem,
@@ -249,7 +249,9 @@ function listRefsWhere(
 ) {
   const filters = [
     ...(input?.scope ? [eq(table.scope, input.scope)] : []),
-    ...(input?.prefix ? [like(table.ref, `${input.prefix}%`)] : []),
+    ...(input?.prefix
+      ? [sql`substr(${table.ref}, 1, ${input.prefix.length}) = ${input.prefix}`]
+      : []),
   ]
   return filters.length === 0 ? undefined : and(...filters)
 }
@@ -913,15 +915,21 @@ function writeWrappedSecretDekEnvelope(input: {
 }) {
   return Effect.gen(function* () {
     yield* input.fileSystem.makeDirectory(input.root, { recursive: true })
-    const tempPath = `${input.wrapPath}.${process.pid}.${Date.now().toString(36)}.tmp`
-    yield* input.fileSystem.writeFileString(
-      tempPath,
-      `${JSON.stringify(input.envelope, null, 2)}\n`,
-      { mode: ENCRYPTED_SECRET_FILE_MODE },
+    const tempPath = `${input.wrapPath}.${process.pid}.${crypto.randomUUID()}.tmp`
+    yield* Effect.gen(function* () {
+      yield* input.fileSystem.writeFileString(
+        tempPath,
+        `${JSON.stringify(input.envelope, null, 2)}\n`,
+        { mode: ENCRYPTED_SECRET_FILE_MODE },
+      )
+      yield* input.fileSystem.chmod(tempPath, ENCRYPTED_SECRET_FILE_MODE)
+      yield* input.fileSystem.rename(tempPath, input.wrapPath)
+      yield* input.fileSystem.chmod(input.wrapPath, ENCRYPTED_SECRET_FILE_MODE)
+    }).pipe(
+      Effect.onError(() =>
+        input.fileSystem.remove(tempPath, { force: true }).pipe(Effect.ignore),
+      ),
     )
-    yield* input.fileSystem.chmod(tempPath, ENCRYPTED_SECRET_FILE_MODE)
-    yield* input.fileSystem.rename(tempPath, input.wrapPath)
-    yield* input.fileSystem.chmod(input.wrapPath, ENCRYPTED_SECRET_FILE_MODE)
   }).pipe(Effect.mapError(toSecretStoreError))
 }
 
@@ -1375,15 +1383,21 @@ function writeEncryptedSecretFile(input: {
     yield* input.fileSystem.makeDirectory(input.path.dirname(input.filePath), {
       recursive: true,
     })
-    const tempPath = `${input.filePath}.${process.pid}.${Date.now().toString(36)}.tmp`
-    yield* input.fileSystem.writeFileString(
-      tempPath,
-      `${JSON.stringify(input.file, null, 2)}\n`,
-      { mode: ENCRYPTED_SECRET_FILE_MODE },
+    const tempPath = `${input.filePath}.${process.pid}.${crypto.randomUUID()}.tmp`
+    yield* Effect.gen(function* () {
+      yield* input.fileSystem.writeFileString(
+        tempPath,
+        `${JSON.stringify(input.file, null, 2)}\n`,
+        { mode: ENCRYPTED_SECRET_FILE_MODE },
+      )
+      yield* input.fileSystem.chmod(tempPath, ENCRYPTED_SECRET_FILE_MODE)
+      yield* input.fileSystem.rename(tempPath, input.filePath)
+      yield* input.fileSystem.chmod(input.filePath, ENCRYPTED_SECRET_FILE_MODE)
+    }).pipe(
+      Effect.onError(() =>
+        input.fileSystem.remove(tempPath, { force: true }).pipe(Effect.ignore),
+      ),
     )
-    yield* input.fileSystem.chmod(tempPath, ENCRYPTED_SECRET_FILE_MODE)
-    yield* input.fileSystem.rename(tempPath, input.filePath)
-    yield* input.fileSystem.chmod(input.filePath, ENCRYPTED_SECRET_FILE_MODE)
   }).pipe(Effect.mapError(toSecretStoreError))
 }
 
@@ -1731,17 +1745,15 @@ function makeSecretStoreApi(input: {
       }),
     listRefs: (request?: SecretStoreListInput) =>
       Effect.gen(function* () {
-        const where =
-          listRefsWhere(outerSecretStoreRefs, request) ??
-          like(outerSecretStoreRefs.ref, "%")
-        return yield* db
+        const where = listRefsWhere(outerSecretStoreRefs, request)
+        const base = db
           .select({
             ref: outerSecretStoreRefs.ref,
             scope: outerSecretStoreRefs.scope,
             updatedAt: outerSecretStoreRefs.updatedAt,
           })
           .from(outerSecretStoreRefs)
-          .where(where)
+        return yield* (where === undefined ? base : base.where(where))
           .orderBy(asc(outerSecretStoreRefs.ref))
           .all()
       }).pipe(Effect.mapError(toSecretStoreError)),

@@ -4,6 +4,7 @@ import { GatewayEventBus } from "@outer/gate"
 import type { PluginRuntimeProtocolProviderTarget } from "@outer/gate/contracts"
 import { ProcessorProtocol } from "@outer/services/processor"
 import {
+  Cause,
   Clock,
   Data,
   Deferred,
@@ -2109,11 +2110,13 @@ export function retirePluginBuilds(input: {
           .retireBuild({ pluginKey })
           .pipe(
             Effect.catchCause((cause) =>
-              Effect.logWarning(
-                "A replaced plugin build could not be stopped; it stops when the Gateway restarts.",
-                { pluginKey },
-                cause,
-              ),
+              Cause.hasInterruptsOnly(cause)
+                ? Effect.interrupt
+                : Effect.logWarning(
+                    "A replaced plugin build could not be stopped; it stops when the Gateway restarts.",
+                    { pluginKey },
+                    cause,
+                  ),
             ),
           ),
       { discard: true },

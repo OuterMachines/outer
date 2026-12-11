@@ -49,10 +49,7 @@ import {
   requireExecProcessResponse,
   type ExecProcessRequest,
 } from "@outermachines/visor/agent/process"
-import {
-  requireExecWorkspaceResponse,
-  type ExecWorkspaceRequest,
-} from "@outermachines/visor/agent/workspace"
+import type { ExecWorkspaceRequest } from "@outermachines/visor/agent/workspace"
 import { materializeExecWorkspaces } from "#exec-server/workspace-materialization"
 import type { ExecWorkspaceExtractBatch } from "@outermachines/visor/agent/workspace"
 import {
@@ -242,30 +239,11 @@ export const makeExecTaskPlace = (input: ExecTaskPlaceInput) =>
       spoolDirectory: yield* fs.makeTempDirectoryScoped({
         prefix: "outer-task-place-",
       }),
-      exchange: (request) =>
-        input
-          .exchange(request)
-          .pipe(
-            Effect.flatMap((response) =>
-              requireExecWorkspaceResponse(request, response),
-            ),
-          ),
+      exchange: (request) => input.exchange(request),
       exchangeBatch:
         workspaceBatch === undefined
           ? undefined
-          : (requests: ExecWorkspaceExtractBatch) =>
-              Effect.gen(function* () {
-                const responses = yield* workspaceBatch(requests)
-                if (responses.length !== requests.length)
-                  return yield* Effect.fail(
-                    refused(
-                      "The exec server answered a workspace batch with a different number of frames.",
-                    ),
-                  )
-                return yield* Effect.forEach(requests, (request, index) =>
-                  requireExecWorkspaceResponse(request, responses[index]),
-                )
-              }),
+          : (requests: ExecWorkspaceExtractBatch) => workspaceBatch(requests),
     }).pipe(Effect.provide(streamingHashLayer))
     const step = (name: string) =>
       Effect.withSpan(`task.invocation.native.place.${name}`, {

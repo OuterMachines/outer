@@ -2,7 +2,7 @@ import { compareCanonicalText } from "@outer/utils/canonical-json"
 import { canonicalJson as sharedCanonicalJson } from "@outer/utils/canonical-json"
 import { RuntimePackChildEnvironmentDeclarationSchema } from "@outer/process-environment/runtime-pack-child"
 import { createHash } from "node:crypto"
-import { Data, Effect, Schema } from "effect"
+import { Data, Effect, Predicate, Schema } from "effect"
 import type { PlaceTarget } from "@outer/gate/contracts/place"
 
 export const RUNTIME_PACK_PROVISION_SCHEMA_VERSION =
@@ -1352,6 +1352,8 @@ function fileObjectsCoverFiles(
   )
 }
 
+const validatedProvisions = new WeakMap<object, RuntimePackProvision>()
+
 function validateProvision(provision: RuntimePackProvision) {
   if (
     provision.managedTargets.some(
@@ -1474,7 +1476,9 @@ function validateProvision(provision: RuntimePackProvision) {
       }),
     )
   }
-  return Effect.succeed(canonicalRuntimePackProvision(provision))
+  const canonical = canonicalRuntimePackProvision(provision)
+  validatedProvisions.set(canonical, canonical)
+  return Effect.succeed(canonical)
 }
 
 type RuntimePackProvisionCandidate = Schema.Schema.Type<typeof Schema.Unknown>
@@ -1482,6 +1486,10 @@ type RuntimePackProvisionCandidate = Schema.Schema.Type<typeof Schema.Unknown>
 export function validateRuntimePackProvision(
   input: RuntimePackProvisionCandidate,
 ) {
+  if (Predicate.isObject(input)) {
+    const known = validatedProvisions.get(input)
+    if (known !== undefined) return Effect.succeed(known)
+  }
   return decodeRuntimePackProvision(input).pipe(
     Effect.mapError(
       (cause) =>

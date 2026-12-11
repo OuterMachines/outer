@@ -359,9 +359,12 @@ function serveRuntimeSocket(input: {
       connection: GatewaySocketConnection,
       event: RuntimeEventEnvelope,
       lane: "live" | "notice",
+      resolvedAuth?: Effect.Success<
+        ReturnType<typeof requireCurrentSocketAuth>
+      >,
     ) =>
       Effect.gen(function* () {
-        const currentAuth = yield* requireCurrentSocketAuth()
+        const currentAuth = resolvedAuth ?? (yield* requireCurrentSocketAuth())
         if (
           currentAuth.fleetSession &&
           !(yield* authorizeFleetRuntimeEvent(currentAuth, event))
@@ -450,6 +453,7 @@ function serveRuntimeSocket(input: {
             })
               ? "notice"
               : "live",
+            authority.value,
           )
         }),
       ),

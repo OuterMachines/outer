@@ -1,5 +1,5 @@
 {
-  "revision": 11,
+  "revision": 12,
   "peerProtocol": 104,
   "messages": {
     "http:appPlaces.pair request": {
@@ -45708,6 +45708,105 @@
                     "type": "string"
                   }
                 },
+                "channels": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "peer": {
+                        "type": "string"
+                      },
+                      "offer": {
+                        "type": "string"
+                      },
+                      "transport": {
+                        "type": "string",
+                        "enum": [
+                          "direct",
+                          "relay",
+                          "reconnecting"
+                        ]
+                      },
+                      "route": {
+                        "type": "string"
+                      },
+                      "sent": {
+                        "anyOf": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "string",
+                            "enum": [
+                              "NaN",
+                              "Infinity",
+                              "-Infinity"
+                            ]
+                          }
+                        ]
+                      },
+                      "received": {
+                        "anyOf": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "string",
+                            "enum": [
+                              "NaN",
+                              "Infinity",
+                              "-Infinity"
+                            ]
+                          }
+                        ]
+                      },
+                      "resumes": {
+                        "anyOf": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "string",
+                            "enum": [
+                              "NaN",
+                              "Infinity",
+                              "-Infinity"
+                            ]
+                          }
+                        ]
+                      },
+                      "latencyMs": {
+                        "anyOf": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "string",
+                            "enum": [
+                              "NaN",
+                              "Infinity",
+                              "-Infinity"
+                            ]
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "peer",
+                      "offer",
+                      "transport",
+                      "route",
+                      "sent",
+                      "received",
+                      "resumes",
+                      "latencyMs"
+                    ],
+                    "additionalProperties": true
+                  }
+                },
                 "message": {
                   "type": "string"
                 },
@@ -47354,6 +47453,105 @@
                           "type": "array",
                           "items": {
                             "type": "string"
+                          }
+                        },
+                        "channels": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "peer": {
+                                "type": "string"
+                              },
+                              "offer": {
+                                "type": "string"
+                              },
+                              "transport": {
+                                "type": "string",
+                                "enum": [
+                                  "direct",
+                                  "relay",
+                                  "reconnecting"
+                                ]
+                              },
+                              "route": {
+                                "type": "string"
+                              },
+                              "sent": {
+                                "anyOf": [
+                                  {
+                                    "type": "number"
+                                  },
+                                  {
+                                    "type": "string",
+                                    "enum": [
+                                      "NaN",
+                                      "Infinity",
+                                      "-Infinity"
+                                    ]
+                                  }
+                                ]
+                              },
+                              "received": {
+                                "anyOf": [
+                                  {
+                                    "type": "number"
+                                  },
+                                  {
+                                    "type": "string",
+                                    "enum": [
+                                      "NaN",
+                                      "Infinity",
+                                      "-Infinity"
+                                    ]
+                                  }
+                                ]
+                              },
+                              "resumes": {
+                                "anyOf": [
+                                  {
+                                    "type": "number"
+                                  },
+                                  {
+                                    "type": "string",
+                                    "enum": [
+                                      "NaN",
+                                      "Infinity",
+                                      "-Infinity"
+                                    ]
+                                  }
+                                ]
+                              },
+                              "latencyMs": {
+                                "anyOf": [
+                                  {
+                                    "type": "number"
+                                  },
+                                  {
+                                    "type": "string",
+                                    "enum": [
+                                      "NaN",
+                                      "Infinity",
+                                      "-Infinity"
+                                    ]
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              }
+                            },
+                            "required": [
+                              "peer",
+                              "offer",
+                              "transport",
+                              "route",
+                              "sent",
+                              "received",
+                              "resumes",
+                              "latencyMs"
+                            ],
+                            "additionalProperties": true
                           }
                         },
                         "message": {
@@ -52907,6 +53105,105 @@
               "type": "array",
               "items": {
                 "type": "string"
+              }
+            },
+            "channels": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "peer": {
+                    "type": "string"
+                  },
+                  "offer": {
+                    "type": "string"
+                  },
+                  "transport": {
+                    "type": "string",
+                    "enum": [
+                      "direct",
+                      "relay",
+                      "reconnecting"
+                    ]
+                  },
+                  "route": {
+                    "type": "string"
+                  },
+                  "sent": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "enum": [
+                          "NaN",
+                          "Infinity",
+                          "-Infinity"
+                        ]
+                      }
+                    ]
+                  },
+                  "received": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "enum": [
+                          "NaN",
+                          "Infinity",
+                          "-Infinity"
+                        ]
+                      }
+                    ]
+                  },
+                  "resumes": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "enum": [
+                          "NaN",
+                          "Infinity",
+                          "-Infinity"
+                        ]
+                      }
+                    ]
+                  },
+                  "latencyMs": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "enum": [
+                          "NaN",
+                          "Infinity",
+                          "-Infinity"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "peer",
+                  "offer",
+                  "transport",
+                  "route",
+                  "sent",
+                  "received",
+                  "resumes",
+                  "latencyMs"
+                ],
+                "additionalProperties": true
               }
             },
             "message": {
@@ -155183,7 +155480,7 @@
             "length": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 9007199254740991
+              "maximum": 100000
             },
             "items": {
               "type": "object",
@@ -155198,8 +155495,7 @@
           ],
           "additionalProperties": true
         }
-      ],
-      "description": "What changed in a JSON value since the copy the client holds: value replaces it, fields edits an object by the fields that changed and the ones removed, and length with items edits a list, where an item at or past the length the client holds is a new item given whole."
+      ]
     },
     "FolderLiveDiffCursor": {
       "type": "object",

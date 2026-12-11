@@ -766,6 +766,30 @@ export const vmSetupLayer = Layer.effect(
         )
       })
 
+    const MAX_TRACKED_VM_SETUP_ENTRIES = 512
+    const capMap = <K, V>(map: Map<K, V>, max: number) => {
+      while (map.size > max) {
+        const oldest = map.keys().next().value
+        if (oldest === undefined) break
+        map.delete(oldest)
+      }
+      return map
+    }
+    const capSet = <T>(set: Set<T>, max: number) => {
+      while (set.size > max) {
+        const oldest = set.values().next().value
+        if (oldest === undefined) break
+        set.delete(oldest)
+      }
+      return set
+    }
+    const clearSharedFailure = (assembledDigest: string) =>
+      Ref.update(sharedFailures, (existing) => {
+        if (!existing.has(assembledDigest)) return existing
+        const next = new Map(existing)
+        next.delete(assembledDigest)
+        return next
+      })
     const keyOf = (key: VmSetupKey) =>
       canonicalJson({
         spaceId: key.spaceId,
@@ -948,16 +972,12 @@ export const vmSetupLayer = Layer.effect(
           if (running === undefined)
             return yield* restore(build).pipe(
               Effect.onExit((exit) =>
-                Deferred.done(own, Exit.asVoid(exit)).pipe(
-                  Effect.andThen(
-                    Ref.update(builds, (current) => {
-                      if (current.get(key) !== own) return current
-                      const next = new Map(current)
-                      next.delete(key)
-                      return next
-                    }),
-                  ),
-                ),
+                Ref.update(builds, (current) => {
+                  if (current.get(key) !== own) return current
+                  const next = new Map(current)
+                  next.delete(key)
+                  return next
+                }).pipe(Effect.andThen(Deferred.done(own, Exit.asVoid(exit)))),
               ),
             )
           const joined = yield* restore(Deferred.await(running)).pipe(
@@ -1092,13 +1112,24 @@ export const vmSetupLayer = Layer.effect(
           record.state === "ready" &&
           (record.planDigest !== (current?.planDigest ?? null) || stale)
         )
-          yield* writeStatus(
-            {
-              ...record,
-              state: "expired",
-              updatedAt: isoAt(at),
-            },
-            record,
+          yield* recording.withPermits(1)(
+            Effect.gen(function* () {
+              const latest = yield* repository
+                .status(key)
+                .pipe(Effect.orElseSucceed(() => null))
+              if (
+                latest?.state === "ready" &&
+                (latest.planDigest !== (current?.planDigest ?? null) || stale)
+              )
+                yield* writeStatus(
+                  {
+                    ...latest,
+                    state: "expired",
+                    updatedAt: isoAt(at),
+                  },
+                  latest,
+                )
+            }),
           )
         if (current === null || Option.isNone(prebuilder))
           return yield* Effect.void
@@ -1122,6 +1153,7 @@ export const vmSetupLayer = Layer.effect(
         )
           return yield* Effect.void
         const baseAtStart = yield* Ref.get(baseGeneration)
+        yield* clearSharedFailure(current.assembledDigest)
         const built = yield* Effect.raceFirst(
           Effect.scoped(
             prebuilder.value.prebuild({
@@ -1132,13 +1164,17 @@ export const vmSetupLayer = Layer.effect(
                 report({ key, plan: current, outcome, receipts }).pipe(
                   Effect.tap(() =>
                     outcome._tag === "failed"
-                      ? Ref.update(sharedFailures, (existing) =>
-                          new Map(existing).set(current.assembledDigest, {
+                      ? Ref.update(sharedFailures, (existing) => {
+                          const next = new Map(existing)
+                          next.set(current.assembledDigest, {
                             outcome,
                             receipts,
-                          }),
-                        )
-                      : Effect.void,
+                          })
+                          return capMap(next, MAX_TRACKED_VM_SETUP_ENTRIES)
+                        })
+                      : outcome._tag === "ready"
+                        ? clearSharedFailure(current.assembledDigest)
+                        : Effect.void,
                   ),
                 ),
               joinBuild,
@@ -1167,18 +1203,22 @@ export const vmSetupLayer = Layer.effect(
             })
           return yield* Effect.void
         }
+        if (Exit.isFailure(built) && Cause.hasInterruptsOnly(built.cause))
+          return yield* Effect.interrupt
         const ready =
           Exit.isSuccess(built) &&
           after?.state === "ready" &&
           after.planDigest === current.planDigest &&
           after.snapshotRef !== null
-        if (ready)
+        if (ready) {
+          yield* clearSharedFailure(current.assembledDigest)
           yield* Ref.update(sectionRetries, (existing) => {
             if (!existing.has(keyOf(key))) return existing
             const next = new Map(existing)
             next.delete(keyOf(key))
             return next
           })
+        }
         yield* Ref.update(attempts, (existing) => {
           const next = new Map(existing)
           if (ready || (Exit.isFailure(built) && foundNoRoom(built.cause)))
@@ -1192,9 +1232,10 @@ export const vmSetupLayer = Layer.effect(
           return next
         })
         if (Exit.isFailure(built)) {
-          const shared = (yield* Ref.get(sharedFailures)).get(
-            current.assembledDigest,
-          )
+          const noRoom = foundNoRoom(built.cause)
+          const shared = noRoom
+            ? undefined
+            : (yield* Ref.get(sharedFailures)).get(current.assembledDigest)
           if (after?.state !== "failed" && shared !== undefined)
             yield* report({
               key,
@@ -1202,11 +1243,7 @@ export const vmSetupLayer = Layer.effect(
               outcome: { ...shared.outcome, planDigest: current.planDigest },
               receipts: shared.receipts,
             })
-          else if (
-            after !== null &&
-            after.log === record.log &&
-            !foundNoRoom(built.cause)
-          )
+          else if (after !== null && after.log === record.log && !noRoom)
             yield* report({
               key,
               plan: current,
@@ -1262,20 +1299,28 @@ export const vmSetupLayer = Layer.effect(
             scope,
           ).pipe(Effect.asVoid)
         if (record === null) return yield* Effect.void
-        return yield* writeStatus(
-          {
-            ...record,
-            state: "failed",
-            failedSection: null,
-            builtAt: null,
-            snapshotRef: null,
-            ...boundedLog(
-              record.log,
-              `VM setup stopped after ${tries} failed tries in a row; the last: ${message}\n`,
-            ),
-            updatedAt: isoAt(yield* now),
-          },
-          record,
+        return yield* recording.withPermits(1)(
+          Effect.gen(function* () {
+            const latest = yield* repository
+              .status(key)
+              .pipe(Effect.orElseSucceed(() => null))
+            if (latest === null || latest.state === "ready") return
+            yield* writeStatus(
+              {
+                ...latest,
+                state: "failed",
+                failedSection: null,
+                builtAt: null,
+                snapshotRef: null,
+                ...boundedLog(
+                  latest.log,
+                  `VM setup stopped after ${tries} failed tries in a row; the last: ${message}\n`,
+                ),
+                updatedAt: isoAt(yield* now),
+              },
+              latest,
+            )
+          }),
         )
       })
 
@@ -1319,16 +1364,25 @@ export const vmSetupLayer = Layer.effect(
             error: error.message,
           },
         )
-        yield* writeStatus(
-          {
-            ...record,
-            ...boundedLog(
-              record.log,
-              `VM setup is built again in ${spacing} (build ${tries + 1} of ${VM_SETUP_SECTION_RETRY_SPACINGS.length + 1}), since a plugin's section failed.\n`,
-            ),
-            updatedAt: isoAt(yield* now),
-          },
-          record,
+        yield* recording.withPermits(1)(
+          Effect.gen(function* () {
+            const latest = yield* repository
+              .status(key)
+              .pipe(Effect.orElseSucceed(() => null))
+            if (latest?.state !== "failed" || latest.planDigest !== planDigest)
+              return
+            yield* writeStatus(
+              {
+                ...latest,
+                ...boundedLog(
+                  latest.log,
+                  `VM setup is built again in ${spacing} (build ${tries + 1} of ${VM_SETUP_SECTION_RETRY_SPACINGS.length + 1}), since a plugin's section failed.\n`,
+                ),
+                updatedAt: isoAt(yield* now),
+              },
+              latest,
+            )
+          }),
         )
         return yield* Effect.forkIn(
           Effect.sleep(spacing).pipe(
@@ -1440,6 +1494,16 @@ export const vmSetupLayer = Layer.effect(
           })
         yield* Effect.forkIn(
           loop(force).pipe(
+            Effect.onExit((exit) =>
+              Exit.isSuccess(exit)
+                ? Effect.void
+                : Ref.update(running, (current) => {
+                    if (!current.has(id)) return current
+                    const next = new Map(current)
+                    next.delete(id)
+                    return next
+                  }),
+            ),
             Effect.updateContext((_: Context.Context<never>) => layerContext),
           ),
           scope,
@@ -1451,6 +1515,7 @@ export const vmSetupLayer = Layer.effect(
         if (input.baseChanged === true) {
           yield* Ref.update(baseGeneration, (generation) => generation + 1)
           yield* Ref.set(failing, new Map())
+          yield* Ref.set(sharedFailures, new Map())
         }
         yield* PubSub.publish(
           changed,
@@ -1486,30 +1551,47 @@ export const vmSetupLayer = Layer.effect(
     const retryBuild = (key: VmSetupKey) =>
       Effect.gen(function* () {
         yield* forgetFailures(key)
-        const record = yield* readStatus(key)
-        const at = yield* now
-        if (record?.state === "failed")
-          yield* writeStatus(
-            {
-              ...record,
-              state: "none",
-              failedSection: null,
-              updatedAt: isoAt(at),
-            },
-            record,
-          )
+        const current = yield* currentPlan(key).pipe(
+          Effect.orElseSucceed(() => null),
+        )
+        if (current?.plan !== null && current?.plan !== undefined)
+          yield* clearSharedFailure(current.plan.assembledDigest)
+        yield* recording.withPermits(1)(
+          Effect.gen(function* () {
+            const record = yield* repository
+              .status(key)
+              .pipe(Effect.orElseSucceed(() => null))
+            const at = yield* now
+            if (record?.state === "failed")
+              yield* writeStatus(
+                {
+                  ...record,
+                  state: "none",
+                  failedSection: null,
+                  updatedAt: isoAt(at),
+                },
+                record,
+              )
+          }),
+        )
         yield* schedulePrebuild(key, true)
       })
 
     const expire: VmSetupServiceApi["expire"] = (key) =>
       Effect.gen(function* () {
-        const record = yield* readStatus(key)
-        if (record?.state !== "ready" || record.snapshotRef === null)
-          return false
-        yield* writeStatus(
-          { ...record, state: "expired", updatedAt: isoAt(yield* now) },
-          record,
+        const expired = yield* recording.withPermits(1)(
+          Effect.gen(function* () {
+            const record = yield* readStatus(key)
+            if (record?.state !== "ready" || record.snapshotRef === null)
+              return false
+            yield* writeStatus(
+              { ...record, state: "expired", updatedAt: isoAt(yield* now) },
+              record,
+            )
+            return true
+          }),
         )
+        if (!expired) return false
         yield* schedulePrebuild(key, false)
         return true
       }).pipe(
@@ -1569,9 +1651,10 @@ export const vmSetupLayer = Layer.effect(
           } as const
         const first = yield* Ref.modify(retriedForAttempts, (current) => {
           const asked = `${keyOf(key)}:${attemptId}`
-          return current.has(asked)
-            ? ([false, current] as const)
-            : ([true, new Set(current).add(asked)] as const)
+          if (current.has(asked)) return [false, current] as const
+          const next = new Set(current)
+          next.add(asked)
+          return [true, capSet(next, MAX_TRACKED_VM_SETUP_ENTRIES)] as const
         })
         if (first) {
           yield* retryBuild(key)

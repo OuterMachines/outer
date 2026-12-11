@@ -82,9 +82,30 @@ function assertOrdinaryContainedRoot(root, label) {
   }
 }
 
-function inventoryFiles(root, options = {}) {
+function hashFileChunked(entryPath) {
+  const hash = createHash("sha256")
+  const buffer = Buffer.allocUnsafe(1024 * 1024)
+  const fd = fs.openSync(entryPath, "r")
+  let totalBytes = 0
+  try {
+    while (true) {
+      const bytesRead = fs.readSync(fd, buffer, 0, buffer.length, null)
+      if (bytesRead === 0) break
+      totalBytes += bytesRead
+      hash.update(buffer.subarray(0, bytesRead))
+    }
+  } finally {
+    fs.closeSync(fd)
+  }
+  return {
+    bytes: totalBytes,
+    sha256: `sha256:${hash.digest("hex")}`,
+  }
+}
+
+function listRelativeFiles(root, options = {}) {
   assertOrdinaryContainedRoot(root, options.label ?? "asset root")
-  const files = []
+  const paths = []
   const visit = (directory) => {
     for (const entry of fs
       .readdirSync(directory, { withFileTypes: true })
@@ -106,18 +127,20 @@ function inventoryFiles(root, options = {}) {
         )
       }
       if (options.exclude?.has(relativePath)) continue
-      const bytes = fs.readFileSync(entryPath)
-      files.push({
-        path: relativePath,
-        bytes: bytes.byteLength,
-        sha256: sha256(bytes),
-      })
+      paths.push(relativePath)
     }
   }
   visit(root)
-  return files.sort((left, right) =>
-    compareCanonicalText(left.path, right.path),
-  )
+  return paths.sort(compareCanonicalText)
+}
+
+function inventoryFiles(root, options = {}) {
+  return listRelativeFiles(root, options).map((relativePath) => {
+    const { bytes, sha256: digest } = hashFileChunked(
+      path.join(root, relativePath),
+    )
+    return { path: relativePath, bytes, sha256: digest }
+  })
 }
 
 function requireExactAssetRoots(assetRoot, files) {
@@ -290,16 +313,29 @@ function requireHostedReleaseNotes(assetRoot, assets, version) {
       note.channel !== channel ||
       note.version !== version ||
       !Number.isInteger(note.peerProtocol?.oldest) ||
-      !Number.isInteger(note.peerProtocol?.newest)
+      !Number.isInteger(note.peerProtocol?.newest) ||
+      note.peerProtocol.oldest < 1 ||
+      note.peerProtocol.oldest > note.peerProtocol.newest
     ) {
       fail(`hosted release note ${asset.path} does not describe ${version}.`)
     }
     const entries = Object.entries(note.targets ?? {})
     if (entries.length === 0)
       fail(`hosted release note ${asset.path} is empty.`)
+    compareCanonical(
+      entries.map(([target]) => target).sort(compareCanonicalText),
+      [...OUTER_RELEASE_HOSTED_TARGETS].sort(compareCanonicalText),
+      `hosted release note ${asset.path} targets`,
+    )
     for (const [target, entry] of entries) {
+      const expectedArchiveName = `outer-hosted-gateway-${version}-${target}.tar.gz`
+      if (entry?.archive !== expectedArchiveName) {
+        fail(
+          `hosted release note ${asset.path} maps ${target} to unexpected archive ${String(entry?.archive)}.`,
+        )
+      }
       const archive = assets.find(
-        (candidate) => candidate.path === `gateway/${entry?.archive}`,
+        (candidate) => candidate.path === `gateway/${expectedArchiveName}`,
       )
       if (
         !archive ||
@@ -315,12 +351,10 @@ function requireHostedReleaseNotes(assetRoot, assets, version) {
 }
 
 function signUpdaterMetadata(assetRoot, privateKey) {
-  const updaterPaths = inventoryFiles(assetRoot, {
+  const updaterPaths = listRelativeFiles(assetRoot, {
     label: "distribution asset root",
     exclude: RESERVED_CONTROL_PATHS,
-  })
-    .map((file) => file.path)
-    .filter(signedReleaseMetadataPath)
+  }).filter(signedReleaseMetadataPath)
   if (
     !updaterPaths.some((relativePath) => relativePath.startsWith("desktop/"))
   ) {
@@ -497,10 +531,10 @@ export function assembleOuterRelease(input) {
   }
   requireExactAssetRoots(
     assetRoot,
-    inventoryFiles(assetRoot, {
+    listRelativeFiles(assetRoot, {
       label: "distribution asset root",
       exclude: RESERVED_CONTROL_PATHS,
-    }),
+    }).map((relativePath) => ({ path: relativePath })),
   )
 
   const keys = signingKeys(input)

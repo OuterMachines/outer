@@ -37,6 +37,11 @@ import (
 	"gvisor.dev/gvisor/pkg/tcpip/transport/udp"
 )
 
+const (
+	tcpMaxActive = 1024
+	dnsMaxActive = 64
+)
+
 type gateway struct {
 	cfg         *config
 	subnet      netip.Prefix
@@ -46,6 +51,8 @@ type gateway struct {
 	egress      *egress
 	dns         *resolver
 	dialTimeout time.Duration
+	tcpSlots    chan struct{}
+	dnsSlots    chan struct{}
 }
 
 func newGateway(cfg *config, names *nameBook, out *egress) (*gateway, error) {
@@ -103,6 +110,8 @@ func newGateway(cfg *config, names *nameBook, out *egress) (*gateway, error) {
 		egress:      out,
 		dns:         &resolver{names: names},
 		dialTimeout: time.Duration(cfg.DialTimeoutSeconds) * time.Second,
+		tcpSlots:    make(chan struct{}, tcpMaxActive),
+		dnsSlots:    make(chan struct{}, dnsMaxActive),
 	}
 	s.SetTransportProtocolHandler(tcp.ProtocolNumber, g.tcpForwarder().HandlePacket)
 	s.SetTransportProtocolHandler(udp.ProtocolNumber, g.udpForwarder().HandlePacket)

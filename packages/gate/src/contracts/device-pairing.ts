@@ -197,7 +197,12 @@ export function parseDevicePairingLink(
   for (const kind of DevicePairingKindSchema.literals) {
     const prefix = linkRoutes[kind]
     if (!route.startsWith(prefix)) continue
-    const code = decodeURIComponent(route.slice(prefix.length)).trim()
+    let code: string
+    try {
+      code = decodeURIComponent(route.slice(prefix.length)).trim()
+    } catch {
+      return undefined
+    }
     return code === ""
       ? undefined
       : {

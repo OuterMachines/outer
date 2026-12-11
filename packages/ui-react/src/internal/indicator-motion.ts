@@ -52,7 +52,20 @@ const applyMotion = (element: Element, motion: IndicatorMotion) => {
   }
 }
 
+let focusTimer: ReturnType<typeof setTimeout> | undefined
+
+const clearFocusTimer = () => {
+  if (focusTimer !== undefined) {
+    clearTimeout(focusTimer)
+    focusTimer = undefined
+  }
+}
+
 const applyAll = () => {
+  if (indicators.size === 0) {
+    stopStepClock()
+    return
+  }
   const motion = currentMotion()
   for (const element of indicators.keys()) applyMotion(element, motion)
   if (motion !== "stepped") stopStepClock()
@@ -62,7 +75,11 @@ const applyAll = () => {
 }
 
 const applyAfterFocusMoves = () => {
-  setTimeout(applyAll, 0)
+  clearFocusTimer()
+  focusTimer = setTimeout(() => {
+    focusTimer = undefined
+    applyAll()
+  }, 0)
 }
 
 const startWatching = () => {
@@ -79,6 +96,7 @@ const startWatching = () => {
 }
 
 const stopWatching = () => {
+  clearFocusTimer()
   stopStepClock()
   systemReduceMotion?.removeEventListener("change", applyAll)
   systemReduceMotion = undefined

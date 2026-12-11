@@ -37,9 +37,23 @@ export type ModelDiscoveryContext = Omit<
 const FRESH_MS = 60 * 60 * 1000
 export const MODEL_DISCOVERY_RETRY_MS = 30 * 1000
 const REFRESH_DEADLINE = Duration.seconds(10)
-const gates = new Map<string, Semaphore.Semaphore>()
+const gates = new Map<
+  string,
+  { readonly semaphore: Semaphore.Semaphore; users: number }
+>()
 const failedForAsksThrough = new Map<string, number>()
+const MAX_FAILED_ASK_ENTRIES = 1024
 const asks = { count: 0 }
+
+function recordFailedAsk(gateKey: string, count: number) {
+  failedForAsksThrough.delete(gateKey)
+  failedForAsksThrough.set(gateKey, count)
+  while (failedForAsksThrough.size > MAX_FAILED_ASK_ENTRIES) {
+    const oldest = failedForAsksThrough.keys().next()
+    if (oldest.done) break
+    failedForAsksThrough.delete(oldest.value)
+  }
+}
 
 export class ModelRouteNotConnected extends Data.TaggedError(
   "ModelRouteNotConnected",
@@ -83,8 +97,26 @@ export function cachedModelDiscovery<A, E, R>(input: {
       })
     const key = `models-${yield* modelDiscoveryCacheKey(input.key)}`
     const gateKey = `${input.cacheScope}:${key}`
-    const gate = gates.get(gateKey) ?? Semaphore.makeUnsafe(1)
-    gates.set(gateKey, gate)
+    const acquireGate = Effect.sync(() => {
+      const existing = gates.get(gateKey)
+      if (existing) {
+        existing.users += 1
+        return existing
+      }
+      const created = { semaphore: Semaphore.makeUnsafe(1), users: 1 }
+      gates.set(gateKey, created)
+      return created
+    })
+    const releaseGate = (entry: {
+      readonly semaphore: Semaphore.Semaphore
+      users: number
+    }) =>
+      Effect.sync(() => {
+        entry.users -= 1
+        if (entry.users <= 0 && gates.get(gateKey) === entry) {
+          gates.delete(gateKey)
+        }
+      })
     const recordSchema = Schema.Struct({
       fetchedAt: Schema.Number,
       attemptedAt: Schema.Number,
@@ -94,8 +126,10 @@ export function cachedModelDiscovery<A, E, R>(input: {
     type CachedRecord = typeof recordSchema.Type
     const read = Effect.tryPromise(() => storage.get(key)).pipe(
       Effect.flatMap(Schema.decodeUnknownEffect(recordSchema)),
-      Effect.catchCause(() =>
-        Effect.succeed<CachedRecord>({ fetchedAt: 0, attemptedAt: 0 }),
+      Effect.catchCause((cause) =>
+        Cause.hasInterruptsOnly(cause)
+          ? Effect.interrupt
+          : Effect.succeed<CachedRecord>({ fetchedAt: 0, attemptedAt: 0 }),
       ),
     )
     const recent = (at: number, now: number, age: number) =>
@@ -135,6 +169,7 @@ export function cachedModelDiscovery<A, E, R>(input: {
           }),
         ),
         Effect.catchCause((cause) => {
+          if (Cause.hasInterruptsOnly(cause)) return Effect.interrupt
           const refused = Cause.findErrorOption(cause).pipe(
             Option.flatMap((error) =>
               error instanceof ModelRouteNotConnected
@@ -166,12 +201,16 @@ export function cachedModelDiscovery<A, E, R>(input: {
       const settled = next.value ?? input.fallback
       yield* Effect.sync(() =>
         settled === undefined
-          ? failedForAsksThrough.set(gateKey, asks.count)
+          ? recordFailedAsk(gateKey, asks.count)
           : failedForAsksThrough.delete(gateKey),
       )
       return settled ?? (yield* failed)
-    }).pipe(gate.withPermits(1))
-    return yield* update
+    })
+    return yield* Effect.acquireUseRelease(
+      acquireGate,
+      (entry) => entry.semaphore.withPermits(1)(update),
+      releaseGate,
+    )
   })
 }
 

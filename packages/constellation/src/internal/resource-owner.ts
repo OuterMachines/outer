@@ -781,7 +781,16 @@ export class ResourceOwner<
         if (next === "stop") return
         replaceScopeFirst = true
       }
-    })
+    }).pipe(
+      Effect.onInterrupt(() =>
+        this.#permit.withPermit(
+          Effect.sync(() => {
+            this.#state.reading = false
+            this.#state.trailingDemand = false
+          }),
+        ),
+      ),
+    )
   }
 
   get #replaceReadScope(): Effect.Effect<void> {

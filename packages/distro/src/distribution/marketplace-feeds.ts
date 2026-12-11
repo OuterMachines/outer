@@ -87,17 +87,25 @@ type ReleaseServerRuntimePackSource =
 const resolvedRuntimePackSource = (
   source: ReleaseServerRuntimePackSource,
   document: URL,
-) => {
+): ReleaseServerRuntimePackSource | null => {
   const resolved: Types.Mutable<ReleaseServerRuntimePackSource> = {
     ...source,
   }
-  if (source.url !== undefined)
+  if (source.url !== undefined) {
+    if (!URL.canParse(source.url, document)) return null
     resolved.url = new URL(source.url, document).href
-  if (source.objects !== undefined)
-    resolved.objects = source.objects.map((object) => ({
-      ...object,
-      url: new URL(object.url, document).href,
-    }))
+  }
+  if (source.objects !== undefined) {
+    const objects: Array<(typeof source.objects)[number]> = []
+    for (const object of source.objects) {
+      if (!URL.canParse(object.url, document)) return null
+      objects.push({
+        ...object,
+        url: new URL(object.url, document).href,
+      })
+    }
+    resolved.objects = objects
+  }
   return resolved
 }
 
@@ -140,11 +148,6 @@ type Composition = {
   readonly declarations: Effect.Success<
     ReturnType<typeof resolvePluginHostDeclarations>
   >
-}
-
-const EMPTY_COMPOSITION: Composition = {
-  plugins: [],
-  declarations: { credentialOperationAdapters: [], credentialHttpAdapters: [] },
 }
 
 function feedStatus(state: FeedState): ProductMarketplaceFeedStatus {
@@ -312,14 +315,18 @@ export function withProductMarketplace(distribution: ProductDistribution) {
         const listed = yield* decodeReleaseServerRuntimePacks(text)
         const provisions = yield* Effect.forEach(
           listed.provisions,
-          (provision) =>
-            validateRuntimePackProvision({
+          (provision) => {
+            const managedTargets = []
+            for (const target of provision.managedTargets) {
+              const source = resolvedRuntimePackSource(target.source, document)
+              if (source === null) return Effect.succeed(Option.none())
+              managedTargets.push({ ...target, source })
+            }
+            return validateRuntimePackProvision({
               ...provision,
-              managedTargets: provision.managedTargets.map((target) => ({
-                ...target,
-                source: resolvedRuntimePackSource(target.source, document),
-              })),
-            }).pipe(Effect.option),
+              managedTargets,
+            }).pipe(Effect.option)
+          },
         )
         const file = runtimePacksFile
         yield* fs.makeDirectory(path.dirname(file), { recursive: true })
@@ -484,14 +491,66 @@ export function withProductMarketplace(distribution: ProductDistribution) {
             })
           }
         }
-        const declarations = yield* resolvePluginHostDeclarations(plugins).pipe(
-          Effect.catch((cause) =>
-            Effect.logWarning(
-              "The plugin marketplace's credential adapters were refused.",
-              cause,
-            ).pipe(Effect.as(EMPTY_COMPOSITION.declarations)),
-          ),
+        const officialPlugins = plugins.filter(
+          (plugin) => plugin.marketplace?.personal !== true,
         )
+        const personalPlugins = plugins.filter(
+          (plugin) => plugin.marketplace?.personal === true,
+        )
+        const claimedOperationAdapters = new Set(
+          distribution.credentialOperationAdapters
+            .filter(shippedAdapter)
+            .map((adapter) => adapter.adapterId),
+        )
+        const claimedHttpAdapters = new Set(
+          distribution.credentialHttpAdapters
+            .filter(shippedAdapter)
+            .map((adapter) => adapter.adapterId),
+        )
+        const acceptedOperationAdapters: Array<
+          Composition["declarations"]["credentialOperationAdapters"][number]
+        > = []
+        const acceptedHttpAdapters: Array<
+          Composition["declarations"]["credentialHttpAdapters"][number]
+        > = []
+        for (const candidate of [...officialPlugins, ...personalPlugins]) {
+          const resolved = yield* resolvePluginHostDeclarations([
+            candidate,
+          ]).pipe(Effect.option)
+          if (Option.isNone(resolved)) {
+            yield* Effect.logWarning(
+              "A marketplace plugin's credential adapters were refused.",
+              { pluginId: candidate.pluginJson.id },
+            )
+            continue
+          }
+          const collides =
+            resolved.value.credentialOperationAdapters.some((a) =>
+              claimedOperationAdapters.has(a.adapterId),
+            ) ||
+            resolved.value.credentialHttpAdapters.some((a) =>
+              claimedHttpAdapters.has(a.adapterId),
+            )
+          if (collides) {
+            yield* Effect.logWarning(
+              "A marketplace plugin's credential adapters collided with an existing adapter and were skipped.",
+              { pluginId: candidate.pluginJson.id },
+            )
+            continue
+          }
+          for (const a of resolved.value.credentialOperationAdapters) {
+            claimedOperationAdapters.add(a.adapterId)
+            acceptedOperationAdapters.push(a)
+          }
+          for (const a of resolved.value.credentialHttpAdapters) {
+            claimedHttpAdapters.add(a.adapterId)
+            acceptedHttpAdapters.push(a)
+          }
+        }
+        const declarations: Composition["declarations"] = {
+          credentialOperationAdapters: acceptedOperationAdapters,
+          credentialHttpAdapters: acceptedHttpAdapters,
+        }
         return { plugins, declarations } satisfies Composition
       })
 
@@ -647,6 +706,11 @@ export function resolveMarketplaceAddress(input: string) {
     const path = yield* Path
     const text = input.trim()
     if (text.startsWith("/") || text.startsWith("file://")) {
+      if (text.startsWith("file://") && !URL.canParse(text)) {
+        return yield* Effect.fail(
+          new Error(`${text} is not a valid file:// marketplace address.`),
+        )
+      }
       const named = text.startsWith("file://")
         ? yield* path.fromFileUrl(new URL(text))
         : text

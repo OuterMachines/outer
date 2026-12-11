@@ -566,7 +566,15 @@ function applyPlace(applying: Applying) {
     )
     const wanted = textOf(values, "place")
     const places = setup.places ?? []
-    const place = configDraftPlaceNamed(places, wanted)
+    const eligible =
+      applying.draft.action === "detach"
+        ? places.filter((candidate) => candidate.attached)
+        : places.filter(
+            (candidate) => candidate.attachable && !candidate.attached,
+          )
+    const place =
+      configDraftPlaceNamed(eligible, wanted) ??
+      configDraftPlaceNamed(places, wanted)
     if (place === undefined)
       return yield* Effect.fail(
         invalid(

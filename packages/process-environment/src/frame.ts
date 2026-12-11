@@ -66,9 +66,10 @@ export function makeFrameReader(options: {
   const hold = (bytes: Uint8Array) => {
     const needed = heldBytes + bytes.byteLength
     if (needed > held.byteLength) {
-      const grown = new Uint8Array(
-        Math.max(needed, viewsChunks ? awaitedBytes : held.byteLength * 2),
-      )
+      const target = viewsChunks
+        ? Math.min(awaitedBytes, Math.max(needed, 64 * 1024))
+        : held.byteLength * 2
+      const grown = new Uint8Array(Math.max(needed, target))
       grown.set(held.subarray(0, heldBytes))
       held = grown
     }
@@ -93,13 +94,17 @@ export function makeFrameReader(options: {
         bytes,
         offset + header - FRAME_LENGTH_BYTES,
       )
-      if (length > options.maxFrameBytes)
+      if (length > options.maxFrameBytes) {
+        held = new Uint8Array(0)
+        heldBytes = 0
+        awaitedBytes = 0
         return Result.fail(
           new FrameError({
             code: "frame_too_large",
             message: `A frame of ${length} bytes is over the ${options.maxFrameBytes} bytes its channel admits.`,
           }),
         )
+      }
       const end = offset + header + length
       if (bytes.byteLength < end) {
         awaitedBytes = header + length
@@ -134,6 +139,8 @@ export function makeFrameReader(options: {
     reset: () => {
       held = new Uint8Array(0)
       heldBytes = 0
+      frameIndex = 0
+      awaitedBytes = 0
     },
   }
 }

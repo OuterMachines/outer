@@ -177,19 +177,26 @@ const QUEUED_REFRESH_TABLES = [
 ]
 const QUEUED_REFRESH_SPACING_MILLIS = 500
 
+const QUEUED_REFRESH_ARRIVAL_TABLES = ["outer_runtime_refresh_queue"]
+
 function queuedRefreshDrainLoop() {
   return Effect.gen(function* () {
     const database = yield* SqliteGatewayDatabase
     return yield* roundsOnTableWrites({
       database,
       tables: QUEUED_REFRESH_TABLES,
+      arrivalTables: QUEUED_REFRESH_ARRIVAL_TABLES,
       round: drainEveryQueuedUserRuntimeRefresh().pipe(
+        Effect.map((hasRemaining) => (hasRemaining ? 0 : NO_DUE_TIME)),
         Effect.catchCause((cause) =>
-          log.warn("A queued runtime refresh could not be applied", {
-            cause: Cause.pretty(cause),
-          }),
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.interrupt
+            : log
+                .warn("A queued runtime refresh could not be applied", {
+                  cause: Cause.pretty(cause),
+                })
+                .pipe(Effect.as(NO_DUE_TIME)),
         ),
-        Effect.as(NO_DUE_TIME),
       ),
       spacingMillis: QUEUED_REFRESH_SPACING_MILLIS,
       idleMillis: RUNTIME_LIFECYCLE_IDLE_MILLIS,
@@ -207,9 +214,11 @@ function runtimeLifecycleMonitorLoop() {
       tables: RUNTIME_LIFECYCLE_TABLES,
       round: reconcileUserRuntimes().pipe(
         Effect.catchCause((cause) =>
-          log.warn("Runtime lifecycle monitor pass failed", {
-            cause: Cause.pretty(cause),
-          }),
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.interrupt
+            : log.warn("Runtime lifecycle monitor pass failed", {
+                cause: Cause.pretty(cause),
+              }),
         ),
         Effect.as(NO_DUE_TIME),
       ),

@@ -160,9 +160,9 @@ export function invokeApiOperation(input: {
           "operation_unavailable",
           "This operation does not have a JSON response contract.",
         )
-      if (taskInspectionOperation(prepared.pathname) === undefined)
-        yield* verifyApiGateway(input.connection, `${correlationId}:identity`)
-      else if (
+      yield* verifyApiGateway(input.connection, `${correlationId}:identity`)
+      if (
+        taskInspectionOperation(prepared.pathname) !== undefined &&
         input.credential.kind !== "computer_local_owner_session" &&
         input.credential.kind !== "managed_workload_handle"
       )

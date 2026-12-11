@@ -12,7 +12,10 @@ import { columnDigitWidth } from "#internal/office-preview/sheet-sizing"
 
 type ZipEntryInfo = {
   readonly name: string
+  readonly method: number
+  readonly compressedSize: number
   readonly uncompressedSize: number
+  readonly dataOffset: number
   readonly encrypted: boolean
 }
 
@@ -66,6 +69,7 @@ function inspectZipCentralDirectory(bytes: ArrayBuffer): ZipDirectorySummary {
 
   const decoder = new TextDecoder()
   const entries: Array<ZipEntryInfo> = []
+  const ranges: Array<{ readonly start: number; readonly end: number }> = []
   let totalUncompressed = 0
   let cursor = cdOffset
   const cdEnd = cdOffset + cdSize
@@ -75,24 +79,60 @@ function inspectZipCentralDirectory(bytes: ArrayBuffer): ZipDirectorySummary {
       throw new OfficePreviewError("office-invalid")
     }
     const flags = view.getUint16(cursor + 8, true)
+    const method = view.getUint16(cursor + 10, true)
+    const compressedSize = view.getUint32(cursor + 20, true)
     const uncompressedSize = view.getUint32(cursor + 24, true)
     const nameLength = view.getUint16(cursor + 28, true)
     const extraLength = view.getUint16(cursor + 30, true)
     const commentLength = view.getUint16(cursor + 32, true)
+    const localHeaderOffset = view.getUint32(cursor + 42, true)
     const recordEnd = cursor + 46 + nameLength + extraLength + commentLength
     if (recordEnd > cdEnd) throw new OfficePreviewError("office-invalid")
 
-    if (uncompressedSize === ZIP64_SENTINEL_32) {
+    if (
+      compressedSize === ZIP64_SENTINEL_32 ||
+      uncompressedSize === ZIP64_SENTINEL_32 ||
+      localHeaderOffset === ZIP64_SENTINEL_32
+    ) {
       throw new OfficePreviewError("office-too-large-expanded")
     }
+    if (
+      localHeaderOffset + 30 > cdOffset ||
+      view.getUint32(localHeaderOffset, true) !== 0x04034b50
+    ) {
+      throw new OfficePreviewError("office-invalid")
+    }
+    const localNameLength = view.getUint16(localHeaderOffset + 26, true)
+    const localExtraLength = view.getUint16(localHeaderOffset + 28, true)
+    const dataOffset =
+      localHeaderOffset + 30 + localNameLength + localExtraLength
+    const localEnd = dataOffset + compressedSize
+    if (localEnd > cdOffset) {
+      throw new OfficePreviewError("office-invalid")
+    }
+    ranges.push({ start: localHeaderOffset, end: localEnd })
     totalUncompressed += uncompressedSize
     const name = decoder.decode(new Uint8Array(bytes, cursor + 46, nameLength))
     entries.push({
       name,
+      method,
+      compressedSize,
       uncompressedSize,
+      dataOffset,
       encrypted: (flags & 1) !== 0,
     })
     cursor = recordEnd
+  }
+
+  if (cursor !== cdEnd) {
+    throw new OfficePreviewError("office-invalid")
+  }
+
+  ranges.sort((left, right) => left.start - right.start)
+  for (let index = 1; index < ranges.length; index += 1) {
+    if (ranges[index - 1]!.end > ranges[index]!.start) {
+      throw new OfficePreviewError("office-invalid")
+    }
   }
 
   return { entries, totalUncompressed }
@@ -151,6 +191,46 @@ function workbookColumnDigitWidth(xml: string): number {
   parser.write(xml).close()
   const font = fonts[fontId ?? 0] ?? fonts[0]
   return columnDigitWidth(font?.family, font?.points)
+}
+
+async function verifyBoundedInflation(
+  bytes: ArrayBuffer,
+  entries: ReadonlyArray<ZipEntryInfo>,
+  maxExpanded: number,
+): Promise<void> {
+  if (typeof DecompressionStream !== "function") return
+  let actualExpanded = 0
+  for (const entry of entries) {
+    if (entry.method === 0) {
+      actualExpanded += entry.compressedSize
+      if (actualExpanded > maxExpanded) {
+        throw new OfficePreviewError("office-too-large-expanded")
+      }
+      continue
+    }
+    if (entry.method !== 8) continue
+    const slice = new Uint8Array(bytes, entry.dataOffset, entry.compressedSize)
+    const stream = new Blob([slice])
+      .stream()
+      .pipeThrough(new DecompressionStream("deflate-raw"))
+    const reader = stream.getReader()
+    try {
+      while (true) {
+        const chunk = await reader.read()
+        if (chunk.done) break
+        actualExpanded += chunk.value.byteLength
+        if (actualExpanded > maxExpanded) {
+          await reader.cancel().catch(() => undefined)
+          throw new OfficePreviewError("office-too-large-expanded")
+        }
+      }
+    } catch (error) {
+      if (error instanceof OfficePreviewError) throw error
+      throw new OfficePreviewError("office-invalid")
+    } finally {
+      reader.releaseLock()
+    }
+  }
 }
 
 async function extractWorkbookView(archive: JSZip): Promise<WorkbookView> {
@@ -227,18 +307,17 @@ export async function prepareOfficeArchive(
     kind === "xlsx"
       ? OFFICE_PREVIEW_MAX_SPREADSHEET_EXPANDED_BYTES
       : OFFICE_PREVIEW_MAX_EXPANDED_BYTES
-  if (totalUncompressed > maxExpanded) {
-    throw new OfficePreviewError("office-too-large-expanded")
-  }
-  if (
-    kind === "xlsx" &&
-    totalUncompressed > Math.max(bytes.byteLength * 200, 8 * 1024 * 1024)
-  ) {
+  const effectiveMaxExpanded =
+    kind === "xlsx"
+      ? Math.min(maxExpanded, Math.max(bytes.byteLength * 200, 8 * 1024 * 1024))
+      : maxExpanded
+  if (totalUncompressed > effectiveMaxExpanded) {
     throw new OfficePreviewError("office-too-large-expanded")
   }
   if (entries.some((entry) => entry.encrypted)) {
     throw new OfficePreviewError("encryption-unsupported")
   }
+  await verifyBoundedInflation(bytes, entries, effectiveMaxExpanded)
 
   const rootEntry = ROOT_ENTRY_BY_KIND[kind]
   const hasRoot = entries.some(

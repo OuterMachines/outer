@@ -479,7 +479,10 @@ export function makeSpacePlans(deps: {
         )
       const personal =
         localPersonal ??
-        remoteRoomBridgedAccountSettings(subject.identity.personId)
+        remoteRoomBridgedAccountSettings(
+          subject.identity.personId,
+          subject.identity.spaceId,
+        )
       const account = Option.isNone(deps.credentials)
         ? null
         : yield* deps.credentials.value
@@ -957,6 +960,7 @@ export function makeSpacePlans(deps: {
           personId: input.base.account,
           actingPersonId: input.actingPersonId,
           credentials: deps.credentials.value,
+          spaceId: input.base.runtimeContext.space.space.id,
         }).pipe(
           Effect.mapError(
             planFailure("A harness's model connections could not be read."),

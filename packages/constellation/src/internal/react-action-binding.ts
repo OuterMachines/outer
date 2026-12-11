@@ -555,6 +555,7 @@ export const makeReactDomActionBinding = (options: {
           }),
         )
 
+        const issuedReceipts = new WeakSet<ActionReceiptTask>()
         return {
           close,
           makeReceipt: (definition) => {
@@ -570,15 +571,16 @@ export const makeReactDomActionBinding = (options: {
               flush: options.flush,
               containDefect: options.containDefect,
             })
-            receipts.add(receipt)
+            issuedReceipts.add(receipt)
             return receipt
           },
           mount: (receipt) => {
-            if (phase === "closed" || !receipts.has(receipt)) {
+            if (phase === "closed" || !issuedReceipts.has(receipt)) {
               throw new TypeError(
                 "React DOM Action binding requires its current issued receipt.",
               )
             }
+            receipts.add(receipt)
             receipt.mount()
           },
           unmount: (receipt) => {

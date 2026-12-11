@@ -131,11 +131,20 @@ export const sendUploadInChunks = <E, ES, R>(input: {
         }),
       )
       if (Result.isSuccess(sent)) {
+        const nextStatus = sent.success
+        if (
+          nextStatus.state !== "completed" &&
+          nextStatus.receivedBytes <= offset
+        ) {
+          return yield* new OuterUploadIncomplete({
+            message: "The upload did not advance after sending a chunk.",
+          })
+        }
         if (input.wholeDigest !== undefined && hashedBytes === offset) {
           yield* input.wholeDigest.update(bytes)
           hashedBytes += bytes.byteLength
         }
-        status = sent.success
+        status = nextStatus
         failures = 0
         input.onProgress?.(status.receivedBytes, source.sizeBytes)
         continue

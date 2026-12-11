@@ -70,9 +70,16 @@ export function stableRelease(releases, base) {
 }
 
 export function newestPublicBeta(releases) {
-  return releases
+  const beta = releases
     .filter((release) => release.beta !== undefined && release.public)
     .at(-1)
+  if (beta === undefined) return undefined
+  const newestStable = releases
+    .filter((release) => release.beta === undefined)
+    .at(-1)
+  if (newestStable !== undefined && compareReleases(beta, newestStable) < 0)
+    return undefined
+  return beta
 }
 
 export function nextBetaVersion(input) {
@@ -84,7 +91,9 @@ export function nextBetaVersion(input) {
   if (base === undefined) {
     if (
       newestBeta !== undefined &&
-      stableRelease(input.releases, newestBeta.base) === undefined
+      stableRelease(input.releases, newestBeta.base) === undefined &&
+      (newestStable === undefined ||
+        compareReleases(newestBeta, newestStable) > 0)
     )
       base = newestBeta.base
     else if (newestBeta !== undefined || newestStable !== undefined) {

@@ -1,5 +1,5 @@
 import type { GatewayUnknownValue } from "@outer/gate/contracts/common"
-import { Effect } from "effect"
+import { Cause, Effect } from "effect"
 import { Analytics, Observability } from "../services.js"
 import type { GatewayInstance, GatewayRuntimePlan } from "../types.js"
 import { gatewayAnalyticsProperties, moduleLifecycleContext } from "./layers.js"
@@ -137,10 +137,12 @@ export function prepareGatewayModulesToStop(
         ? Effect.void
         : prepare(moduleLifecycleContext(gateway, module)).pipe(
             Effect.catchCause((cause) =>
-              Effect.logWarning(
-                "A Gateway module could not finish preparing to stop.",
-                { moduleId: module.id, cause },
-              ),
+              Cause.hasInterruptsOnly(cause)
+                ? Effect.interrupt
+                : Effect.logWarning(
+                    "A Gateway module could not finish preparing to stop.",
+                    { moduleId: module.id, cause },
+                  ),
             ),
           )
     },

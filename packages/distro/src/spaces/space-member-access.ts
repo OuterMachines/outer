@@ -16,7 +16,9 @@ import {
   journalPersistence,
   journalRefusal,
   journalSpaceScope,
+  rejectedJournalEntry,
 } from "#outer/journal/entry"
+import { readSpaceIdentity } from "#outer/spaces/space-identity"
 import { Journal } from "#outer/journal/journal"
 import { mergeableSettingOutranks } from "#outer/journal/mergeable-setting"
 import { defineJournalKind } from "#outer/journal/registry"
@@ -112,21 +114,42 @@ export const spaceMemberAccessSetKind = defineJournalKind({
     value.paused
       ? `Revoked ${value.member.contextIdentityId}'s access to the Space.`
       : `Restored ${value.member.contextIdentityId}'s access to the Space.`,
-  fold: ({ value, database }) =>
-    afterSqliteTransactionCommit(
-      openMemberAccessChanges(database).pipe(
-        Effect.flatMap((hub) =>
-          PubSub.publish(hub, {
-            spaceId: value.spaceId,
-            memberId: value.member.contextIdentityId,
-            paused: value.paused,
-          }),
+  fold: ({ entry, value, database }) =>
+    Effect.gen(function* () {
+      const space = yield* readSpaceIdentity(database, value.spaceId).pipe(
+        Effect.mapError(
+          journalPersistence("The Space could not be read for member access."),
         ),
-        Effect.asVoid,
-      ),
-      database,
-      `member-access:${value.spaceId}:${value.member.contextIdentityId}:${value.revision}`,
-    ),
+      )
+      if (space === undefined)
+        return yield* journalRefusal(
+          "awaits_record",
+          "The member access entry's Space has not reached this computer.",
+        )
+      if (
+        space.ownerKind !== "context_identity" ||
+        entry.writtenBy.owner.kind !== "context_identity" ||
+        entry.writtenBy.owner.contextIdentityId !== space.ownerId
+      )
+        return yield* rejectedJournalEntry(
+          entry.entryId,
+          "Only a Space's owner revokes or restores another person's access to it.",
+        )
+      return yield* afterSqliteTransactionCommit(
+        openMemberAccessChanges(database).pipe(
+          Effect.flatMap((hub) =>
+            PubSub.publish(hub, {
+              spaceId: value.spaceId,
+              memberId: value.member.contextIdentityId,
+              paused: value.paused,
+            }),
+          ),
+          Effect.asVoid,
+        ),
+        database,
+        `member-access:${value.spaceId}:${value.member.contextIdentityId}:${value.revision}`,
+      )
+    }),
   resetFold: () => Effect.void,
 })
 
@@ -135,6 +158,14 @@ function keptAccess(
   input: { readonly spaceId: string; readonly memberId: string },
 ) {
   return Effect.gen(function* () {
+    const space = yield* readSpaceIdentity(database, input.spaceId).pipe(
+      Effect.mapError(
+        journalPersistence("The Space could not be read for member access."),
+      ),
+    )
+    if (space === undefined || space.ownerKind !== "context_identity") {
+      return undefined
+    }
     const entries = yield* readJournalEntries({
       database,
       scope: journalSpaceScope(input.spaceId),
@@ -146,6 +177,11 @@ function keptAccess(
       | undefined
     for (const entry of entries) {
       if (entry.kind !== SPACE_MEMBER_ACCESS_SET) continue
+      if (
+        entry.writtenBy.owner.kind !== "context_identity" ||
+        entry.writtenBy.owner.contextIdentityId !== space.ownerId
+      )
+        continue
       const value = yield* Schema.decodeUnknownEffect(
         SpaceMemberAccessSetSchema,
       )(entry.value).pipe(

@@ -139,10 +139,22 @@ export function transitionCompanionOutbox(
   event: CompanionOutboxEvent,
 ): CompanionOutboxState {
   if (event.kind === "invalidated") {
-    if (state.state === "reconciled" || state.state === "canceled_by_user") {
+    if (
+      state.state === "accepted" ||
+      state.state === "invalidated" ||
+      state.state === "reconciled" ||
+      state.state === "canceled_by_user"
+    ) {
       return illegalTransition()
     }
-    return { ...state, state: "invalidated", reason: event.reason }
+    return {
+      state: "invalidated",
+      operationId: state.operationId,
+      operationKind: state.operationKind,
+      payloadFingerprint: state.payloadFingerprint,
+      ...("identity" in state ? { identity: state.identity } : {}),
+      reason: event.reason,
+    }
   }
 
   switch (event.kind) {
@@ -174,9 +186,7 @@ export function transitionCompanionOutbox(
         ? { ...state, state: "reconciled" }
         : illegalTransition()
     case "cancel_by_user":
-      return state.state === "draft" ||
-        state.state === "ready" ||
-        state.state === "retrying"
+      return state.state === "draft" || state.state === "ready"
         ? { ...state, state: "canceled_by_user" }
         : illegalTransition()
   }
@@ -235,12 +245,8 @@ export const COMPANION_OFFLINE_POLICY_DIFFERENCES = {
     reason:
       "Mobile may coalesce viewed intent to a proven visible activity position.",
   },
-  tui: {
-    viewed: "online_only",
-    reason: "TUI revalidates mark-viewed online.",
-  },
 } as const satisfies Record<
-  "mobile" | "tui",
+  "mobile",
   CompanionOfflineAdmissionPolicy & { readonly reason: string }
 >
 

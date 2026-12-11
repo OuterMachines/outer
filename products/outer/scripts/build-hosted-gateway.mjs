@@ -14,30 +14,61 @@ const productRoot = path.resolve(
 const repositoryRoot = path.resolve(productRoot, "../..")
 const argv = process.argv.slice(2)
 
-function optionalValue(name) {
-  const index = argv.indexOf(name)
-  if (index === -1) return undefined
-  const value = argv[index + 1]?.trim()
-  if (!value || value.startsWith("--"))
-    throw new Error(`${name} requires a value.`)
-  return value
-}
+const SINGLE_VALUE_OPTIONS = new Set([
+  "--release-version",
+  "--target",
+  "--output-root",
+  "--marketplace-catalog-url",
+  "--hosted-update-channel",
+  "--hosted-update-server",
+  "--place-signing-key-sha256",
+])
 
-function repeatedValues(name) {
-  return argv.flatMap((argument, index) => {
-    if (argument !== name) return []
-    const value = argv[index + 1]?.trim()
-    if (!value || value.startsWith("--"))
-      throw new Error(`${name} requires a value.`)
-    return value
+const parsedSingle = new Map()
+const hostedUpdateKeys = []
+let singleCompile = false
+
+for (let index = 0; index < argv.length; index += 1) {
+  const argument = argv[index]
+  if (argument === "--single-compile") {
+    singleCompile = true
+    continue
+  }
+  if (argument === "--hosted-update-key") {
+    const raw = argv[index + 1]?.trim()
+    if (!raw || raw.startsWith("--")) {
+      throw new Error("--hosted-update-key requires a value.")
+    }
+    const keys = raw
       .split(",")
       .map((part) => part.trim())
       .filter(Boolean)
-  })
+    if (keys.length === 0) {
+      throw new Error(
+        "--hosted-update-key requires at least one non-empty key.",
+      )
+    }
+    hostedUpdateKeys.push(...keys)
+    index += 1
+    continue
+  }
+  if (SINGLE_VALUE_OPTIONS.has(argument)) {
+    if (parsedSingle.has(argument)) {
+      throw new Error(`Duplicate option: ${argument}`)
+    }
+    const value = argv[index + 1]?.trim()
+    if (!value || value.startsWith("--")) {
+      throw new Error(`${argument} requires a value.`)
+    }
+    parsedSingle.set(argument, value)
+    index += 1
+    continue
+  }
+  throw new Error(`Unknown option: ${argument}`)
 }
 
 function option(name) {
-  const value = optionalValue(name)
+  const value = parsedSingle.get(name)
   if (value === undefined) throw new Error(`${name} requires a value.`)
   return value
 }
@@ -45,11 +76,10 @@ function option(name) {
 const releaseVersion = option("--release-version")
 const target = option("--target")
 const outputRoot = path.resolve(option("--output-root"))
-const marketplaceCatalogUrl = optionalValue("--marketplace-catalog-url")
-const hostedUpdateChannel = optionalValue("--hosted-update-channel")
-const hostedUpdateKeys = repeatedValues("--hosted-update-key")
-const hostedUpdateServer = optionalValue("--hosted-update-server")
-const placeSigningKeySha256 = optionalValue("--place-signing-key-sha256")
+const marketplaceCatalogUrl = parsedSingle.get("--marketplace-catalog-url")
+const hostedUpdateChannel = parsedSingle.get("--hosted-update-channel")
+const hostedUpdateServer = parsedSingle.get("--hosted-update-server")
+const placeSigningKeySha256 = parsedSingle.get("--place-signing-key-sha256")
 if (!HOSTED_TARGETS.includes(target))
   throw new Error(
     `${target} is not a hosted Linux Gateway target; use ${HOSTED_TARGETS.join(" or ")}.`,
@@ -85,7 +115,7 @@ const result = spawnSync(
     ...(placeSigningKeySha256 === undefined
       ? []
       : ["--place-signing-key-sha256", placeSigningKeySha256]),
-    ...(argv.includes("--single-compile") ? ["--single-compile"] : []),
+    ...(singleCompile ? ["--single-compile"] : []),
     "--skip-web-build",
   ],
   {

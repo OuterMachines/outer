@@ -1,3 +1,4 @@
+import { styles as primitives } from "#internal/presentation/primitives.stylex"
 import { styles as s0 } from "#components/avatar/avatar.stylex"
 import * as stylex from "@stylexjs/stylex"
 import { messageForegroundColor } from "@outer/design-contract"
@@ -19,6 +20,7 @@ export function Avatar({
   color,
   decorative = false,
   initials = false,
+  selected = false,
   clear = false,
 }: {
   readonly name: string
@@ -28,6 +30,7 @@ export function Avatar({
     | "small"
     | "mark"
     | "navigation"
+    | "rail"
     | "message"
     | "author"
     | "large"
@@ -40,8 +43,11 @@ export function Avatar({
   readonly color?: string
   readonly decorative?: boolean
   readonly initials?: boolean
+  readonly selected?: boolean
   readonly clear?: boolean
 }) {
+  const rail = size === "rail"
+  const railImage = rail && src !== undefined && src !== OUTER_LOGO_URL
   const props = stylex.props(
     s0.avatar,
     src !== undefined && s0.avatarImage,
@@ -52,6 +58,10 @@ export function Avatar({
     size === "chip" && s0.avatarChip,
     size === "small" && s0.avatarSmall,
     size === "mark" && s0.avatarMark,
+    rail && s0.avatarRail,
+    rail && !railImage && primitives.glassChip,
+    rail && color !== undefined && s0.railTint(color),
+    rail && selected && s0.railSelected,
     size === "message" && s0.avatarMessage,
     size === "author" && s0.avatarAuthor,
     size === "large" && s0.avatarLarge,
@@ -62,6 +72,13 @@ export function Avatar({
     size === "profileCompact" && s0.avatarProfileCompact,
     size === "pinned" && s0.avatarPinned,
   )
+  if (railImage)
+    return (
+      <span {...stylex.props(s0.railImage)}>
+        <img {...props} src={src} alt={decorative ? "" : name} />
+        <span {...stylex.props(primitives.glassChip, s0.railSheen)} />
+      </span>
+    )
   return src === undefined || src === OUTER_LOGO_URL ? (
     <span
       {...props}

@@ -257,6 +257,12 @@ function requireSafeMcpAuthorizationServer(state: OAuthDiscoveryState) {
       "The MCP server's sign-in does not offer PKCE with S256, so Outer will not sign in to it.",
     )
   requireSecureEndpoint("token endpoint", metadata.token_endpoint)
+  if (metadata.authorization_endpoint !== undefined) {
+    requireSecureEndpoint(
+      "authorization endpoint",
+      metadata.authorization_endpoint,
+    )
+  }
 }
 
 function requireMcpAuthorizationIssuer(input: {
@@ -423,13 +429,20 @@ export class OuterMcpOAuthClientProvider implements OAuthClientProvider {
   }
 
   async clientInformation(): Promise<OAuthClientInformationMixed | undefined> {
+    const session = await this.#session()
     const stored = Option.getOrUndefined(
-      decodeOAuthClientInformationOption(
-        (await this.#session())?.clientInformation,
-      ),
+      decodeOAuthClientInformationOption(session?.clientInformation),
     )
     const preset = this.#presetClient
-    if (preset === undefined) return boundToAuthorizationServer(stored)
+    if (preset === undefined) {
+      const bound = boundToAuthorizationServer(stored)
+      if (bound !== undefined) return bound
+      return stored !== undefined &&
+        session !== null &&
+        pendingAuthorizationIsFresh(session)
+        ? stored
+        : undefined
+    }
     if (stored?.client_id === preset.clientId) return stored
     const clientInformation: OAuthClientInformationMixed =
       preset.clientSecret === undefined
@@ -461,12 +474,14 @@ export class OuterMcpOAuthClientProvider implements OAuthClientProvider {
   async saveTokens(tokens: OAuthTokens): Promise<void> {
     await this.#patch({
       tokens,
+      state: undefined,
       authorizationUrl: undefined,
       codeVerifier: undefined,
     })
   }
 
   async redirectToAuthorization(authorizationUrl: URL): Promise<void> {
+    requireSecureEndpoint("authorization URL", authorizationUrl)
     if (this.#reusingPendingAuthorization) return
     await this.#patch({ authorizationUrl: authorizationUrl.toString() })
   }
@@ -598,8 +613,14 @@ export function finishMcpOAuthCallback(input: {
     if (!session) {
       return yield* Effect.fail(new Error("OAuth session was not found."))
     }
-    if (!session.state || session.state !== input.state) {
-      return yield* Effect.fail(new Error("OAuth state did not match."))
+    if (
+      !session.state ||
+      session.state !== input.state ||
+      !pendingAuthorizationIsFresh(session)
+    ) {
+      return yield* Effect.fail(
+        new Error("OAuth state did not match or has expired."),
+      )
     }
     yield* Effect.try({
       try: () =>

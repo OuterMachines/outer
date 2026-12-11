@@ -11,7 +11,7 @@ import { driverError } from "#environment-driver/contracts"
 
 export type LinkState = "cut" | "restored" | "refused" | "unauthorized" | "hung"
 
-export type LinkChaosStats = {
+type LinkChaosStats = {
   readonly enabled: boolean
   readonly seed: number
   readonly schedule: ChaosSchedule

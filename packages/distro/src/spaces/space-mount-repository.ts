@@ -22,7 +22,7 @@ import {
 import type { ContextIdentityRef } from "@outer/gate/contracts/context-identity"
 import { SqliteGatewayDatabase } from "@outer/gate-adapters/sqlite"
 import { and, asc, eq, inArray } from "drizzle-orm"
-import { Context, Effect, Layer, Option, Schema } from "effect"
+import { Cause, Context, Effect, Layer, Option, Schema } from "effect"
 import { outerCollectiveContexts } from "#outer/database/collective-context-schema"
 import {
   outerContextIdentities,
@@ -318,10 +318,12 @@ const makeSpaceMountRepository = Effect.gen(function* () {
               }),
           }).pipe(
             Effect.catchCause((cause) =>
-              Effect.logWarning(
-                "A Space tree change was committed but its live update was not published.",
-                cause,
-              ),
+              Cause.hasInterruptsOnly(cause)
+                ? Effect.interrupt
+                : Effect.logWarning(
+                    "A Space tree change was committed but its live update was not published.",
+                    cause,
+                  ),
             ),
           ),
           database,

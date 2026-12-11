@@ -15,6 +15,16 @@ export type SetupStepView = {
 
 const URL_PATTERN = /(https?:\/\/[^\s]+[^\s.,;:!?)])/u
 
+function isSafeHttpUrl(url: string): boolean {
+  if (!URL.canParse(url)) return false
+  const parsed = new URL(url)
+  return (
+    (parsed.protocol === "https:" || parsed.protocol === "http:") &&
+    parsed.username === "" &&
+    parsed.password === ""
+  )
+}
+
 export function LinkedText({ text }: { readonly text: string }) {
   return (
     <span {...stylex.props(s.text)}>
@@ -60,12 +70,13 @@ export function SetupSteps({
           {steps.map((step, index) => (
             <li key={`${index}:${step.text}`} {...stylex.props(s.step)}>
               <LinkedText text={step.text} />
-              {step.link?.url === undefined ? null : (
+              {step.link?.url === undefined ||
+              !isSafeHttpUrl(step.link.url) ? null : (
                 <span {...stylex.props(s.action)}>
                   <a
                     href={step.link.url}
                     target="_blank"
-                    rel="noreferrer"
+                    rel="noopener noreferrer"
                     {...stylex.props(s.link, s.actionLink)}
                   >
                     {step.link.label}

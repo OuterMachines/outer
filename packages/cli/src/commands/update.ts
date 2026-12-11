@@ -1,3 +1,5 @@
+import * as nodeCrypto from "node:crypto"
+import * as nodeFs from "node:fs"
 import { outerComputerLabel } from "@outer/gate/contracts/private-network"
 import { Effect, FileSystem, Option, Path, Schema } from "effect"
 import { localGateways } from "#cli/gateways"
@@ -13,6 +15,7 @@ const UPDATE_NOW_REQUEST = "update-now.request"
 const UPDATE_NOW_ANSWER = "update-now.answer"
 const SPOOL_ANSWER_POLLS = 240
 const SPOOL_ANSWER_POLL_EVERY = "250 millis"
+const MAX_SPOOL_FILE_BYTES = 65_536
 const THIS_COMPUTER = "this"
 
 const ComputerSchema = Schema.Struct({
@@ -74,6 +77,8 @@ const settingsValue = (text: string, name: string) => {
 const isFolder = (path: string) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
+    const symlink = yield* fs.readLink(path).pipe(Effect.option)
+    if (Option.isSome(symlink)) return false
     return yield* fs.stat(path).pipe(
       Effect.map((info) => info.type === "Directory"),
       Effect.orElseSucceed(() => false),
@@ -138,14 +143,30 @@ const namesItself = (wanted: string | undefined, computer: HostedComputer) =>
       outerName: undefined,
     }).some((name) => sameName(wanted, name)))
 
+const readBoundedRegularFile = (filePath: string) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const symlink = yield* fs.readLink(filePath).pipe(Effect.option)
+      if (Option.isSome(symlink)) return undefined
+      const handle = yield* fs.open(filePath, { flag: "r" })
+      const stat = yield* handle.stat
+      if (stat.type !== "File" || stat.size > BigInt(MAX_SPOOL_FILE_BYTES))
+        return undefined
+      const bytes = yield* handle.readAlloc(MAX_SPOOL_FILE_BYTES)
+      return Option.match(bytes, {
+        onNone: () => "",
+        onSome: (chunk) => new TextDecoder().decode(chunk),
+      })
+    }),
+  ).pipe(Effect.orElseSucceed(() => undefined))
+
 const answerIn = (answer: string) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
     for (let poll = 0; poll < SPOOL_ANSWER_POLLS; poll += 1) {
       yield* Effect.sleep(SPOOL_ANSWER_POLL_EVERY)
-      const text = yield* fs
-        .readFileString(answer)
-        .pipe(Effect.orElseSucceed(() => undefined))
+      const text = yield* readBoundedRegularFile(answer)
       if (text === undefined) continue
       yield* fs.remove(answer).pipe(Effect.ignore)
       return Option.getOrUndefined(
@@ -172,34 +193,56 @@ const askThroughSpool = (spool: string, json: boolean) =>
     const path = yield* Path.Path
     const request = path.join(spool, UPDATE_NOW_REQUEST)
     const answer = path.join(spool, UPDATE_NOW_ANSWER)
-    const partial = `${request}.partial`
+    const partial = `${request}.${String(process.pid)}.${nodeCrypto.randomUUID()}.partial`
+    const payload = `${JSON.stringify({ requestedAt: new Date().toISOString() })}\n`
     const refused = (cause: { readonly message: string }) =>
       cliError(
         "refused",
         `Could not ask this computer's Gateway to update through ${spool}: ${cause.message} Run outer update as the Gateway's user, or as root.`,
       )
+    if (!(yield* isFolder(spool)))
+      return yield* refused({
+        message: "The update spool is not a regular directory.",
+      })
     yield* fs.remove(answer).pipe(Effect.ignore)
-    yield* fs
-      .writeFileString(
-        partial,
-        `${JSON.stringify({ requestedAt: new Date().toISOString() })}\n`,
-        { mode: 0o600 },
-      )
-      .pipe(Effect.mapError(refused))
-    if (process.getuid?.() === 0) {
-      const owner = yield* fs.stat(spool).pipe(Effect.mapError(refused))
-      if (Option.isSome(owner.uid) && Option.isSome(owner.gid))
-        yield* fs
-          .chown(partial, owner.uid.value, owner.gid.value)
-          .pipe(Effect.mapError(refused))
-    }
-    yield* fs.rename(partial, request).pipe(Effect.mapError(refused))
+    yield* Effect.try({
+      try: () => {
+        const flags =
+          nodeFs.constants.O_WRONLY |
+          nodeFs.constants.O_CREAT |
+          nodeFs.constants.O_EXCL |
+          (nodeFs.constants.O_NOFOLLOW ?? 0)
+        const fd = nodeFs.openSync(partial, flags, 0o600)
+        try {
+          nodeFs.writeFileSync(fd, payload, "utf8")
+          if (process.getuid?.() === 0) {
+            const owner = nodeFs.lstatSync(spool)
+            if (!owner.isDirectory() || owner.isSymbolicLink())
+              throw new Error("The update spool is not a regular directory.")
+            nodeFs.fchownSync(fd, owner.uid, owner.gid)
+          }
+        } finally {
+          nodeFs.closeSync(fd)
+        }
+      },
+      catch: (cause) =>
+        refused({
+          message: cause instanceof Error ? cause.message : String(cause),
+        }),
+    }).pipe(
+      Effect.tapError(() => fs.remove(partial).pipe(Effect.ignore)),
+      Effect.onInterrupt(() => fs.remove(partial).pipe(Effect.ignore)),
+    )
+    yield* fs.rename(partial, request).pipe(
+      Effect.mapError(refused),
+      Effect.tapError(() => fs.remove(partial).pipe(Effect.ignore)),
+      Effect.onInterrupt(() => fs.remove(partial).pipe(Effect.ignore)),
+    )
     const answered = yield* answerIn(answer)
     if (answered === undefined) {
-      const untaken = yield* fs
-        .exists(request)
-        .pipe(Effect.orElseSucceed(() => false))
-      yield* fs.remove(request).pipe(Effect.ignore)
+      const currentRequest = yield* readBoundedRegularFile(request)
+      const untaken = currentRequest === payload
+      if (untaken) yield* fs.remove(request).pipe(Effect.ignore)
       return yield* cliError(
         "failed",
         untaken

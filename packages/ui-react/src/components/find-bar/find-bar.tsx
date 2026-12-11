@@ -55,11 +55,11 @@ function FindBar({
   const offer = findRegionOffer(target.region)
   const search = (value: string) => {
     setQuery(value)
-    offer?.onMove()
+    findRegionOffer(target.region)?.onMove()
     target.engine.search(value, setFound)
   }
   const step = (direction: "up" | "down") => {
-    offer?.onMove()
+    findRegionOffer(target.region)?.onMove()
     target.engine.step(direction)
   }
   const conversation = target.kind === "conversation"

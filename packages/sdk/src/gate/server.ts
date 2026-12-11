@@ -371,18 +371,27 @@ export async function createOuterServer(
   })
   let closePromise: Promise<void> | undefined
 
+  const MAX_STARTUP_OUTPUT_CHARS = 65_536
   let output = ""
+  let startupFinished = false
   let processError: Error | undefined
+  const appendOutput = (text: string) => {
+    if (startupFinished) return
+    output += text
+    if (output.length > MAX_STARTUP_OUTPUT_CHARS) {
+      output = output.slice(-MAX_STARTUP_OUTPUT_CHARS)
+    }
+  }
   proc.stdout?.on("data", (chunk) => {
     const text = chunk.toString()
-    output += text
+    appendOutput(text)
     if (options.printOutput) {
       process.stdout.write(text)
     }
   })
   proc.stderr?.on("data", (chunk) => {
     const text = chunk.toString()
-    output += text
+    appendOutput(text)
     if (options.printOutput) {
       process.stderr.write(text)
     }
@@ -423,6 +432,8 @@ export async function createOuterServer(
         })
       }
       if (ready) {
+        startupFinished = true
+        output = ""
         emitLifecycleEvent(options, {
           phase: "ready",
           attempt,

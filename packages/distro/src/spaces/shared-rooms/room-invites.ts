@@ -376,7 +376,8 @@ export function redeemSharedSpaceInvite(input: {
     const nowIso = new Date(nowMs).toISOString()
     const hash = yield* inviteCodeHash(input.body.code)
 
-    const redeemedInvite = yield* withSqliteTransaction(
+    const memberId = input.body.member.contextIdentityId
+    const inviteOutcome = yield* withSqliteTransaction(
       Effect.gen(function* () {
         const found = yield* database.db
           .select()
@@ -407,42 +408,94 @@ export function redeemSharedSpaceInvite(input: {
               })
               .where(eq(outerSharedSpaceInvites.inviteId, live.inviteId))
           }
-          return yield* inviteError(
-            "invite_invalid",
-            "That shared Space invite code is not valid.",
-          )
+          return {
+            kind: "error" as const,
+            code: "invite_invalid" as const,
+            message: "That shared Space invite code is not valid.",
+          }
         }
         if (found.status === "used") {
-          return yield* inviteError(
-            "invite_used",
-            "That shared Space invite code has already been used.",
-          )
+          return {
+            kind: "error" as const,
+            code: "invite_used" as const,
+            message: "That shared Space invite code has already been used.",
+          }
         }
         if (found.status === "spent") {
-          return yield* inviteError(
-            "invite_spent",
-            "That shared Space invite code was locked after too many wrong tries.",
-          )
+          return {
+            kind: "error" as const,
+            code: "invite_spent" as const,
+            message:
+              "That shared Space invite code was locked after too many wrong tries.",
+          }
         }
         if (found.status === "revoked") {
-          return yield* inviteError(
-            "invite_invalid",
-            "That shared Space invite code was revoked.",
-          )
+          return {
+            kind: "error" as const,
+            code: "invite_invalid" as const,
+            message: "That shared Space invite code was revoked.",
+          }
         }
         if (found.expiresAt <= nowIso) {
-          return yield* inviteError(
-            "invite_expired",
-            "That shared Space invite code has expired.",
+          return {
+            kind: "error" as const,
+            code: "invite_expired" as const,
+            message: "That shared Space invite code has expired.",
+          }
+        }
+        if (memberId === found.ownerPersonId) {
+          return {
+            kind: "error" as const,
+            code: "conflict" as const,
+            message: "You already own this Space.",
+          }
+        }
+        const claimed = yield* database.db
+          .update(outerSharedSpaceInvites)
+          .set({
+            status: "used",
+            usedAt: nowIso,
+            joinedPersonId: memberId,
+          })
+          .where(
+            and(
+              eq(outerSharedSpaceInvites.inviteId, found.inviteId),
+              eq(outerSharedSpaceInvites.status, "waiting"),
+            ),
           )
+          .returning({ inviteId: outerSharedSpaceInvites.inviteId })
+          .get()
+        if (claimed === undefined) {
+          return {
+            kind: "error" as const,
+            code: "invite_used" as const,
+            message: "That shared Space invite code has already been used.",
+          }
         }
-        if (input.body.member.contextIdentityId === found.ownerPersonId) {
-          return yield* inviteError("conflict", "You already own this Space.")
-        }
-        return found
+        return { kind: "valid" as const, invite: found }
       }),
       database,
     )
+    if (inviteOutcome.kind === "error") {
+      return yield* inviteError(inviteOutcome.code, inviteOutcome.message)
+    }
+    const redeemedInvite = inviteOutcome.invite
+
+    const releaseClaimedInvite = database.db
+      .update(outerSharedSpaceInvites)
+      .set({
+        status: "waiting",
+        usedAt: null,
+        joinedPersonId: null,
+      })
+      .where(
+        and(
+          eq(outerSharedSpaceInvites.inviteId, redeemedInvite.inviteId),
+          eq(outerSharedSpaceInvites.status, "used"),
+          eq(outerSharedSpaceInvites.joinedPersonId, memberId),
+        ),
+      )
+      .pipe(Effect.ignore)
 
     const managed = yield* Effect.serviceOption(ManagedPolicy)
     if (Option.isSome(managed)) {
@@ -452,17 +505,15 @@ export function redeemSharedSpaceInvite(input: {
           ? undefined
           : managedSharingDenial(
               policy,
-              yield* managed.value.isOrganizationMember(
-                input.body.member.contextIdentityId,
-              ),
+              yield* managed.value.isOrganizationMember(memberId),
             )
       if (denied !== undefined) {
+        yield* releaseClaimedInvite
         return yield* inviteError("managed_policy", denied)
       }
     }
 
     const owner = personRef(redeemedInvite.ownerPersonId)
-    const memberId = input.body.member.contextIdentityId
     const memberIdentityRef = personRef(memberId)
     const role: SharedSpaceRole =
       redeemedInvite.role === "viewer" ? "viewer" : "contributor"
@@ -533,6 +584,7 @@ export function redeemSharedSpaceInvite(input: {
         existingMembership.membershipId,
       )
       if (loaded.status !== "active") {
+        yield* releaseClaimedInvite
         return yield* inviteError(
           "conflict",
           "This person's membership of the Space has ended and cannot be made again.",
@@ -567,15 +619,6 @@ export function redeemSharedSpaceInvite(input: {
       memberId,
       paused: false,
     })
-
-    yield* database.db
-      .update(outerSharedSpaceInvites)
-      .set({
-        status: "used",
-        usedAt: nowIso,
-        joinedPersonId: memberId,
-      })
-      .where(eq(outerSharedSpaceInvites.inviteId, redeemedInvite.inviteId))
 
     yield* enableGroupConversationIfDefault({
       ownerPersonId: redeemedInvite.ownerPersonId,
@@ -650,6 +693,22 @@ export function updateSharedSpaceMember(input: {
     const nextStatus: SharedSpaceMemberStatus =
       input.body.access ??
       (existing.status === "revoked" ? "revoked" : "active")
+    if (nextStatus === "active" && existing.status !== "active") {
+      const managed = yield* Effect.serviceOption(ManagedPolicy)
+      if (Option.isSome(managed)) {
+        const { policy } = yield* managed.value.forSpaceId(space.id)
+        const denied =
+          policy === null
+            ? undefined
+            : managedSharingDenial(
+                policy,
+                yield* managed.value.isOrganizationMember(input.memberPersonId),
+              )
+        if (denied !== undefined) {
+          return yield* inviteError("managed_policy", denied)
+        }
+      }
+    }
     const nextRevision = existing.revision + 1
 
     yield* recordSharedSpaceRoomMember({

@@ -827,13 +827,18 @@ function taskRoute(
       const rawTaskId = routeParameter(input, "taskId")
       if (remote !== undefined) {
         const spaceSlugParam = url.searchParams.get("spaceSlug")
-        const remoteSpaceId =
-          lookupRememberedRemoteTaskSpace(personId, rawTaskId) ??
-          (spaceSlugParam
-            ? ((yield* findJoinedRemoteSpaceRow(personId, spaceSlugParam).pipe(
-                Effect.orElseSucceed(() => null),
-              ))?.spaceId ?? null)
-            : null)
+        const localTask = yield* (yield* TaskQueryService)
+          .getTask(rawTaskId)
+          .pipe(Effect.orElseSucceed(() => Option.none()))
+        const remoteSpaceId = Option.isSome(localTask)
+          ? null
+          : (lookupRememberedRemoteTaskSpace(personId, rawTaskId) ??
+            (spaceSlugParam
+              ? ((yield* findJoinedRemoteSpaceRow(
+                  personId,
+                  spaceSlugParam,
+                ).pipe(Effect.orElseSucceed(() => null)))?.spaceId ?? null)
+              : null))
         if (remoteSpaceId !== null) {
           const body = remote.sendBody
             ? ((yield* readJsonBody(request)) ?? {})
@@ -936,7 +941,12 @@ function readTasks(input: GatewayRouteInput) {
     const remoteBySpace = new Map<string, Array<string>>()
     const localTaskIds: Array<string> = []
     for (const taskId of taskIds) {
-      const remoteSpaceId = lookupRememberedRemoteTaskSpace(personId, taskId)
+      const localTask = yield* taskQueries
+        .getTask(taskId)
+        .pipe(Effect.orElseSucceed(() => Option.none()))
+      const remoteSpaceId = Option.isSome(localTask)
+        ? null
+        : lookupRememberedRemoteTaskSpace(personId, taskId)
       if (remoteSpaceId !== null) {
         const bucket = remoteBySpace.get(remoteSpaceId) ?? []
         bucket.push(taskId)

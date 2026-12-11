@@ -78,7 +78,7 @@ export type SandboxModelDescriptor = {
 }
 
 export type SandboxModelProviderMetadata = SandboxModelDescriptor & {
-  input?: Array<"text" | "image">
+  input?: string[]
   speedTiers?: string[]
   speedTierMappings?: Record<string, string>
 }

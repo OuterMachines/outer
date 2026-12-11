@@ -147,11 +147,20 @@ export function followTask(input: {
     let printedMessage = false
     let announcedWaiting = false
     const shownThreads = new Set<string>()
+    const emittedItems = new Set<string>()
+    const unseenTurns = new Set<string>()
     const step = Effect.gen(function* () {
       const transcript = yield* readTranscript(session, taskId, cursor)
       cursor = transcript.cursor
       for (const item of transcript.items) {
+        const itemKey = `${item.entryRef.kind}:${item.entryRef.taskId}:${item.entryRef.evidenceId}`
+        if (item.kind === "turn" && item.person !== undefined) {
+          if (!item.seen) unseenTurns.add(itemKey)
+          else unseenTurns.delete(itemKey)
+        }
         if (!isNew(item.authoredAt)) continue
+        if (emittedItems.has(itemKey)) continue
+        emittedItems.add(itemKey)
         if (item.kind === "message" && item.text !== null) printedMessage = true
         yield* emitItem(item, output)
       }
@@ -168,10 +177,6 @@ export function followTask(input: {
               ),
             )
       }
-      const unseen = transcript.items.some(
-        (item) =>
-          item.kind === "turn" && item.person !== undefined && !item.seen,
-      )
       const view = yield* readTaskStatus(session, taskId)
       const status = view.task.status ?? "running"
       if (status === "waiting" && !announcedWaiting) {
@@ -186,7 +191,7 @@ export function followTask(input: {
             )
       }
       if (status !== "waiting") announcedWaiting = false
-      if (unseen) return Option.none<string>()
+      if (unseenTurns.size > 0) return Option.none<string>()
       if (FINISHED.has(status) || FAILED.has(status)) {
         const summary = view.task.settlement?.terminalOutcome?.summary
         if (!printedMessage && summary !== undefined && !output.json)

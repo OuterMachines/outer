@@ -30,9 +30,10 @@ interface ShellPathMatch {
 interface ShellCommandAnalysis {
   accessMode: "readonly" | "readwrite"
   matches: ShellPathMatch[]
+  dedupedMatches: ShellPathMatch[]
   normalizedCommand: string
-  firstPromptableMatch?: ShellPathMatch
   bashPermissionPatterns: string[]
+  onlyCd: boolean
   parseSucceeded: boolean
 }
 
@@ -199,8 +200,8 @@ export async function preflightCoreBashTool(
       message: externalRequest.message,
     }
   }
-  if (externalRequest?.kind === "request") {
-    permissionRequests.push(externalRequest.request)
+  if (externalRequest?.kind === "requests") {
+    permissionRequests.push(...externalRequest.requests)
   }
 
   const bashPermissionRequest = resolveBashPermissionRequest(command, analysis)
@@ -242,26 +243,29 @@ async function analyzeShellCommand(
     matches.length > 0 && isMutatingShellCommand(command)
       ? "readwrite"
       : "readonly"
-  const dedupedMatches = dedupeShellMatches(matches, context)
+  const dedupedMatches = dedupeShellMatches(matches)
+  const bashPermissionPatterns = scanned.ok
+    ? dedupeStrings(
+        scanned.patterns
+          .filter((pattern) => pattern.commandName !== "cd")
+          .map((pattern) => pattern.source),
+      )
+    : command.trim()
+      ? [command.trim()]
+      : []
+  const onlyCd =
+    scanned.ok &&
+    scanned.patterns.length > 0 &&
+    scanned.patterns.every((pattern) => pattern.commandName === "cd") &&
+    matches.length === 0
 
   return {
     accessMode,
     matches,
+    dedupedMatches,
     normalizedCommand: normalizeShellCommandWithMatches(command, matches),
-    firstPromptableMatch: findFirstPromptableShellMatch(
-      dedupedMatches,
-      context,
-      accessMode,
-    ),
-    bashPermissionPatterns: scanned.ok
-      ? dedupeStrings(
-          scanned.patterns
-            .filter((pattern) => pattern.commandName !== "cd")
-            .map((pattern) => pattern.source),
-        )
-      : command.trim()
-        ? [command.trim()]
-        : [],
+    bashPermissionPatterns,
+    onlyCd,
     parseSucceeded: scanned.ok,
   }
 }
@@ -296,17 +300,9 @@ function findLegacyShellPathMatches(
   return matches
 }
 
-function dedupeShellMatches(
-  matches: ShellPathMatch[],
-  context: ProcessorToolPreflightContext,
-): ShellPathMatch[] {
-  const normalizedHostHomeDirectory =
-    typeof context.hostHomeDirectory === "string"
-      ? context.hostHomeDirectory.trim() || undefined
-      : undefined
+function dedupeShellMatches(matches: ShellPathMatch[]): ShellPathMatch[] {
   const targets: ShellPathMatch[] = []
   const seen = new Set<string>()
-  let fallback: ShellPathMatch | undefined
 
   for (const match of matches) {
     const resolved = match.resolved
@@ -319,44 +315,10 @@ function dedupeShellMatches(
       continue
     }
     seen.add(key)
-
-    if (
-      normalizedHostHomeDirectory &&
-      resolved.hostTargetPath === normalizedHostHomeDirectory
-    ) {
-      fallback ||= match
-      continue
-    }
     targets.push(match)
   }
 
-  if (targets.length === 0 && fallback) {
-    targets.push(fallback)
-  }
-
   return targets
-}
-
-function findFirstPromptableShellMatch(
-  matches: ShellPathMatch[],
-  context: ProcessorToolPreflightContext,
-  accessMode: "readonly" | "readwrite",
-): ShellPathMatch | undefined {
-  for (const match of matches) {
-    const mounted = resolveMountedExternalAccess({
-      hostTargetPath: match.resolved.hostTargetPath,
-      sandboxTargetPath: match.resolved.sandboxTargetPath,
-      context,
-    })
-
-    if (mounted.mounted && (accessMode === "readonly" || !mounted.readonly)) {
-      continue
-    }
-
-    return match
-  }
-
-  return undefined
 }
 
 function resolveShellPathAccess(
@@ -368,62 +330,77 @@ function resolveShellPathAccess(
       message: string
     }
   | {
-      kind: "request"
-      request: ReturnType<typeof createExternalDirectoryPermissionRequest>
+      kind: "requests"
+      requests: Array<
+        ReturnType<typeof createExternalDirectoryPermissionRequest>
+      >
     }
   | undefined {
-  const match = analysis.firstPromptableMatch
-  if (!match) {
+  if (analysis.dedupedMatches.length === 0) {
     return undefined
   }
 
-  const candidate = {
-    ...match.resolved,
-    kind: match.kind,
-  }
-  const internalPathDenialMessage = resolveInternalPathDenialMessage(
-    candidate.sandboxTargetPath,
-  )
-  if (internalPathDenialMessage) {
-    return {
-      kind: "deny",
-      message: internalPathDenialMessage,
+  for (const match of analysis.dedupedMatches) {
+    const internalPathDenialMessage = resolveInternalPathDenialMessage(
+      match.resolved.sandboxTargetPath,
+      analysis.accessMode,
+    )
+    if (internalPathDenialMessage) {
+      return {
+        kind: "deny",
+        message: internalPathDenialMessage,
+      }
     }
   }
 
-  const mounted = resolveMountedExternalAccess({
-    hostTargetPath: candidate.hostTargetPath,
-    sandboxTargetPath: candidate.sandboxTargetPath,
-    context,
-  })
+  const requests: Array<
+    ReturnType<typeof createExternalDirectoryPermissionRequest>
+  > = []
+  const seenKeys = new Set<string>()
 
-  if (
-    mounted.mounted &&
-    (analysis.accessMode === "readonly" || !mounted.readonly)
-  ) {
-    return undefined
-  }
-
-  return {
-    kind: "request",
-    request: createExternalDirectoryPermissionRequest({
+  for (const match of analysis.dedupedMatches) {
+    const candidate = {
+      ...match.resolved,
+      kind: match.kind,
+    }
+    const mounted = resolveMountedExternalAccess({
+      hostTargetPath: candidate.hostTargetPath,
+      sandboxTargetPath: candidate.sandboxTargetPath,
+      context,
+    })
+    if (
+      mounted.mounted &&
+      (analysis.accessMode === "readonly" || !mounted.readonly)
+    ) {
+      continue
+    }
+    const request = createExternalDirectoryPermissionRequest({
       toolName: "bash",
       context,
       candidate,
       accessMode: analysis.accessMode,
-    }),
+    })
+    const dedupeKey = request.patterns.join("\u0000")
+    if (seenKeys.has(dedupeKey)) continue
+    seenKeys.add(dedupeKey)
+    requests.push(request)
   }
+
+  return requests.length > 0 ? { kind: "requests", requests } : undefined
 }
 
 function resolveBashPermissionRequest(
   command: string,
   analysis: ShellCommandAnalysis,
 ): ProcessorToolPermissionRequest | undefined {
-  const patterns = analysis.parseSucceeded
-    ? analysis.bashPermissionPatterns
-    : command.trim()
-      ? [command.trim()]
-      : []
+  const trimmed = command.trim()
+  if (!trimmed || analysis.onlyCd) {
+    return undefined
+  }
+  const patterns =
+    analysis.parseSucceeded && analysis.bashPermissionPatterns.length > 0
+      ? analysis.bashPermissionPatterns
+      : [trimmed]
   if (patterns.length === 0) {
     return undefined
   }
@@ -432,6 +409,22 @@ function resolveBashPermissionRequest(
     permission: "bash",
     patterns,
   }
+}
+
+function shellQuoteReplacement(
+  value: string,
+  command: string,
+  start: number,
+): string {
+  if (/^[\w./:@%+=,-]+$/u.test(value)) return value
+  const prevChar = start > 0 ? command[start - 1] : undefined
+  if (prevChar === '"') {
+    return value.replace(/(["\\$`])/gu, "\\$1")
+  }
+  if (prevChar === "'") {
+    return value.replace(/'/gu, "'\\''")
+  }
+  return `'${value.replace(/'/gu, "'\\''")}'`
 }
 
 function normalizeShellCommandWithMatches(
@@ -444,20 +437,32 @@ function normalizeShellCommandWithMatches(
   }
 
   const orderedMatches = [...matches].sort(
-    (left, right) => left.start - right.start,
+    (left, right) => left.start - right.start || right.end - left.end,
   )
   let normalizedCommand = ""
   let lastIndex = 0
   let changed = false
 
   for (const match of orderedMatches) {
+    if (match.start < lastIndex) {
+      continue
+    }
     normalizedCommand += command.slice(lastIndex, match.start)
-    const replacement =
-      projection === "host"
+    const hasExpansion =
+      match.candidate.includes("$(") ||
+      match.candidate.includes("`") ||
+      /\$(?!HOME\b|\{HOME\})/u.test(match.candidate)
+    const rawReplacement = hasExpansion
+      ? match.candidate
+      : projection === "host"
         ? hostMountedPathReplacement(match.candidate, match.resolved)
         : shouldRewriteResolvedPath(match.candidate, match.resolved)
           ? match.resolved.sandboxTargetPath
           : match.candidate
+    const replacement =
+      rawReplacement === match.candidate
+        ? match.candidate
+        : shellQuoteReplacement(rawReplacement, command, match.start)
     normalizedCommand += replacement
     if (replacement !== match.candidate) {
       changed = true
@@ -499,7 +504,7 @@ function guessShellPathKind(
 
 function isMutatingShellCommand(command: string): boolean {
   const mutatingVerbs =
-    /\b(rm|mv|cp|touch|mkdir|rmdir|chmod|chown|truncate|install|tee|sed\s+-i|perl\s+-i|git\s+(apply|am|checkout|switch|restore|clean|reset|rm|mv)|npm\s+(install|uninstall)|pnpm\s+(install|add|remove)|bun\s+(install|add|remove|update)|yarn\s+(install|add|remove))\b/
-  const redirection = /(^|[^<])>>?/
+    /\b(rm|mv|cp|ln|dd|unlink|shred|patch|touch|mkdir|rmdir|chmod|chown|truncate|install|tee|sed\s+-i|perl\s+-i|git\s+(apply|am|checkout|switch|restore|clean|reset|rm|mv)|npm\s+(install|uninstall)|pnpm\s+(install|add|remove)|bun\s+(install|add|remove|update)|yarn\s+(install|add|remove))\b/
+  const redirection = /(^|[^<])>>?|<>/
   return mutatingVerbs.test(command) || redirection.test(command)
 }

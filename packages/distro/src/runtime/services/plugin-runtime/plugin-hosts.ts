@@ -65,20 +65,46 @@ const SAMPLE_REUSE = "1 second"
 const SHARED_PROCESS_KEY = "product-plugins"
 const SHARED_PROCESS_LABEL = "product plugins"
 const DESCRIPTOR_ENVIRONMENT_NAME = /^[A-Z][A-Z0-9_]*$/u
-const UNPASSED_ENVIRONMENT_NAMES = new Set([
-  "OUTER_RUNTIME_EXECUTABLE",
-  "BUN_BE_BUN",
-  "BUN_INSTALL",
-  "DYLD_INSERT_LIBRARIES",
-  "DYLD_LIBRARY_PATH",
-  "LD_LIBRARY_PATH",
-  "LD_PRELOAD",
-  "NODE",
-  "NODE_OPTIONS",
-  "NODE_PATH",
-  "PATH",
-  "OUTER_PROCESS_TITLE",
+const ALLOWED_HOST_ENVIRONMENT_NAMES = new Set([
+  "HOME",
+  "USER",
+  "LOGNAME",
+  "SHELL",
+  "TMPDIR",
+  "TMP",
+  "TEMP",
+  "LANG",
+  "TZ",
+  "TERM",
+  "TERM_PROGRAM",
+  "DEVELOPER_DIR",
+  "XDG_CONFIG_HOME",
+  "XDG_DATA_HOME",
+  "XDG_CACHE_HOME",
+  "XDG_RUNTIME_DIR",
+  "SSL_CERT_FILE",
+  "SSL_CERT_DIR",
+  "CURL_CA_BUNDLE",
+  "NODE_EXTRA_CA_CERTS",
+  "HTTP_PROXY",
+  "HTTPS_PROXY",
+  "NO_PROXY",
+  "ALL_PROXY",
+  "OUTER_RUNTIME_ROOT",
+  "OUTER_SHARED_DATA_DIR",
+  "OUTER_SHARED_STORE_DIR",
+  "OUTER_SHARED_WORKSPACES_DIR",
+  "OUTER_GATEWAY_HOST",
+  "OUTER_GATEWAY_PORT",
+  "OUTER_GATEWAY_URL",
+  "OUTER_GATEWAY",
+  "OUTER_IMESSAGE_USER_DATA_DIR",
+  "OUTER_IMESSAGE_DB_PATH",
+  "OUTER_IMESSAGE_FULL_DISK_ACCESS_TARGET",
+  "OUTER_IMESSAGE_DEBUG_INBOUND",
+  "OUTER_CHANNEL_DEBUG_LOGS",
 ])
+const ALLOWED_HOST_ENVIRONMENT_PREFIXES = ["LC_", "OUTER_DEBUG_"] as const
 
 export class PluginHostLoadFailed extends Data.TaggedError(
   "PluginHostLoadFailed",
@@ -229,7 +255,10 @@ function hostEnvironment(label: string) {
       Object.entries(process.env).flatMap(([name, value]) =>
         value !== undefined &&
         DESCRIPTOR_ENVIRONMENT_NAME.test(name) &&
-        !UNPASSED_ENVIRONMENT_NAMES.has(name)
+        (ALLOWED_HOST_ENVIRONMENT_NAMES.has(name) ||
+          ALLOWED_HOST_ENVIRONMENT_PREFIXES.some((prefix) =>
+            name.startsWith(prefix),
+          ))
           ? [[name, value]]
           : [],
       ),
@@ -878,9 +907,14 @@ function startProcess(input: {
                 ),
               ),
             ),
-          Effect.tapError(() =>
-            input.placement === "own"
-              ? end(
+          Effect.tapError((failure) =>
+            Effect.gen(function* () {
+              if (modules.get(load.moduleId) === loading) {
+                modules.delete(load.moduleId)
+              }
+              yield* Deferred.fail(loading, failure).pipe(Effect.ignore)
+              if (input.placement === "own") {
+                yield* end(
                   new PluginHostEnded({
                     pluginId: input.label,
                     processId,
@@ -888,7 +922,22 @@ function startProcess(input: {
                     message: `Plugin "${load.pluginId}"'s process ${processId} ended because the plugin did not load.`,
                   }),
                 )
-              : Effect.void,
+              }
+            }),
+          ),
+          Effect.onInterrupt(() =>
+            Effect.gen(function* () {
+              if (modules.get(load.moduleId) === loading) {
+                modules.delete(load.moduleId)
+              }
+              yield* Deferred.fail(
+                loading,
+                new PluginHostLoadFailed({
+                  pluginId: load.pluginId,
+                  message: `Loading plugin "${load.pluginId}" was interrupted.`,
+                }),
+              ).pipe(Effect.ignore)
+            }),
           ),
         )
         yield* logger.info({
@@ -952,8 +1001,15 @@ function startProcess(input: {
         const opening = yield* Deferred.make<void, PluginHostCallFailed>()
         adapters.set(adapterId, opening)
         if (adapter.kind === "place-driver") placeDrivers.add(adapterId)
-        yield* write({ kind: "adapter_open", adapterId, adapter })
-        yield* Deferred.await(opening)
+        const cleanupAdapter = Effect.sync(() => {
+          adapters.delete(adapterId)
+          placeDrivers.delete(adapterId)
+        }).pipe(Effect.andThen(endIfReplaced))
+        yield* write({ kind: "adapter_open", adapterId, adapter }).pipe(
+          Effect.andThen(Deferred.await(opening)),
+          Effect.onError(() => cleanupAdapter),
+          Effect.onInterrupt(() => cleanupAdapter),
+        )
         const handle: PluginHostAdapterHandle = {
           call: (request) =>
             call({

@@ -8,7 +8,7 @@ import {
 } from "@outer/client/desktop-shell-contract"
 import type { IpcMain, IpcMainEvent, WebContents } from "electron"
 import { ipcMain } from "electron"
-import { Effect, Fiber, Schema, Stream } from "effect"
+import { Cause, Effect, Fiber, Schema, Stream } from "effect"
 
 const strictDecodeOptions = { onExcessProperty: "error" as const }
 type EncodedCompareAndSetInput = OuterClientAppearanceCompareAndSet
@@ -22,6 +22,10 @@ interface ClientLocalStateHostIpcDependencies {
     IpcMain,
     "handle" | "on" | "removeHandler" | "removeListener"
   >
+  readonly isAppFrame?: (event: {
+    readonly sender: { readonly id: number; readonly mainFrame: unknown }
+    readonly senderFrame: { readonly url: string } | null
+  }) => boolean
 }
 
 interface SubscriberState {
@@ -93,19 +97,33 @@ export const registerClientLocalStateHostIpc = (
           Stream.tap((change) => Effect.sync(() => publish(change))),
           Stream.runDrain,
           Effect.matchCauseEffect({
-            onFailure: () => Effect.sync(() => publish(sourceFailure())),
+            onFailure: (cause) =>
+              Cause.hasInterruptsOnly(cause)
+                ? Effect.interrupt
+                : Effect.sync(() => publish(sourceFailure())),
             onSuccess: () => Effect.sync(() => publish(sourceFailure())),
           }),
         ),
       )
 
-      dependencies.ipcMain.handle(ClientLocalStateHostIpc.read, () =>
-        Effect.runPromise(response(api.host.readAppearance)),
-      )
+      const requireAppFrame = (event: {
+        readonly sender: { readonly id: number; readonly mainFrame: unknown }
+        readonly senderFrame: { readonly url: string } | null
+      }) => {
+        if (dependencies.isAppFrame && !dependencies.isAppFrame(event)) {
+          throw new Error("Desktop local-state IPC is unavailable.")
+        }
+      }
+
+      dependencies.ipcMain.handle(ClientLocalStateHostIpc.read, (event) => {
+        requireAppFrame(event)
+        return Effect.runPromise(response(api.host.readAppearance))
+      })
       dependencies.ipcMain.handle(
         ClientLocalStateHostIpc.compareAndSet,
-        (_event, value: EncodedCompareAndSetInput) =>
-          Effect.runPromise(
+        (event, value: EncodedCompareAndSetInput) => {
+          requireAppFrame(event)
+          return Effect.runPromise(
             response(
               api.host.compareAndSetAppearance(
                 Schema.decodeUnknownSync(
@@ -114,18 +132,27 @@ export const registerClientLocalStateHostIpc = (
                 )(value),
               ),
             ),
-          ),
+          )
+        },
       )
-      dependencies.ipcMain.handle(ClientLocalStateHostIpc.resetCorrupt, () =>
-        Effect.runPromise(response(api.host.resetCorruptAppearance)),
+      dependencies.ipcMain.handle(
+        ClientLocalStateHostIpc.resetCorrupt,
+        (event) => {
+          requireAppFrame(event)
+          return Effect.runPromise(response(api.host.resetCorruptAppearance))
+        },
       )
       dependencies.ipcMain.handle(
         ClientLocalStateHostIpc.allocateProfileId,
-        () => Effect.runPromise(response(api.host.allocateThemeProfileId)),
+        (event) => {
+          requireAppFrame(event)
+          return Effect.runPromise(response(api.host.allocateThemeProfileId))
+        },
       )
       dependencies.ipcMain.handle(
         ClientLocalStateHostIpc.snapshot,
         async (event) => {
+          requireAppFrame(event)
           removeSubscriber(event.sender)
           let state: SubscriberState
           const destroyedListener = () => removeSubscriber(event.sender, state)
@@ -151,6 +178,7 @@ export const registerClientLocalStateHostIpc = (
       dependencies.ipcMain.handle(
         ClientLocalStateHostIpc.installed,
         (event, receipt: EncodedInstalledReceipt) => {
+          requireAppFrame(event)
           Schema.decodeUnknownSync(
             DesktopClientAppearanceInstalledSchema,
             strictDecodeOptions,

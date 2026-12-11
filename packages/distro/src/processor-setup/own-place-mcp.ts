@@ -10,7 +10,18 @@ import {
   HostExecServers,
   hostPlaceTarget,
 } from "@outer/services/host-process"
-import { Data, Deferred, Effect, Exit, Option, Schema, Scope } from "effect"
+import {
+  Cause,
+  Data,
+  Deferred,
+  Duration,
+  Effect,
+  Exit,
+  Option,
+  Schema,
+  Scope,
+} from "effect"
+import { canonicalJson } from "@outer/utils/canonical-json"
 import {
   type ManagedMcpServerTool,
   ManagedMcpServerToolSchema,
@@ -18,6 +29,7 @@ import {
 import type { GatewayPlaceMcpServer } from "#outer/gateway/http/types"
 
 const FORWARDED_ENVIRONMENT = ["PATH", "HOME", "TMPDIR", "LANG", "LC_ALL"]
+const OWN_PLACE_MCP_HANDSHAKE_TIMEOUT = Duration.seconds(15)
 
 export class OwnPlaceMcpError extends Data.TaggedError("OwnPlaceMcpError")<{
   readonly message: string
@@ -32,6 +44,7 @@ const decodeListedTool = Schema.decodeUnknownOption(ManagedMcpServerToolSchema)
 const LIST_PAGE_LIMIT = 32
 
 type RunningServer = {
+  readonly key: string
   readonly pluginId: string
   readonly identity: string
   readonly scope: Scope.Closeable
@@ -40,8 +53,12 @@ type RunningServer = {
 
 const running = new Map<string, RunningServer>()
 
-function forget(serverId: string, entry: RunningServer) {
-  if (running.get(serverId) === entry) running.delete(serverId)
+function runningKeyOf(pluginId: string, serverId: string) {
+  return `${pluginId}\u0000${serverId}`
+}
+
+function forget(key: string, entry: RunningServer) {
+  if (running.get(key) === entry) running.delete(key)
 }
 
 function messageOf(cause: unknown) {
@@ -49,16 +66,23 @@ function messageOf(cause: unknown) {
 }
 
 function execServerTransport(process: HostExecProcess) {
+  let closed = false
+  const notifyClosed = () => {
+    if (closed) return
+    closed = true
+    transport.onclose?.()
+  }
   const transport: Transport = {
-    start: () => Promise.resolve(),
+    start: () => {
+      if (closed) queueMicrotask(() => transport.onclose?.())
+      return Promise.resolve()
+    },
     send: (message: JSONRPCMessage) =>
       Effect.runPromise(
         process.write(new TextEncoder().encode(serializeMessage(message))),
       ),
     close: () =>
-      Effect.runPromise(process.stop.pipe(Effect.ignore)).then(() =>
-        transport.onclose?.(),
-      ),
+      Effect.runPromise(process.stop.pipe(Effect.ignore)).then(notifyClosed),
   }
   const buffer = new ReadBuffer()
   const read = Effect.gen(function* () {
@@ -78,10 +102,7 @@ function execServerTransport(process: HostExecProcess) {
         transport.onmessage?.(decoded.value)
       }
     }
-  }).pipe(
-    Effect.ignore,
-    Effect.ensuring(Effect.sync(() => transport.onclose?.())),
-  )
+  }).pipe(Effect.ignore, Effect.ensuring(Effect.sync(notifyClosed)))
   return { transport, read }
 }
 
@@ -89,8 +110,11 @@ function startServer(input: {
   readonly entry: RunningServer
   readonly serverId: string
   readonly server: GatewayPlaceMcpServer
+  readonly displaced?: RunningServer
 }) {
   return Effect.gen(function* () {
+    if (input.displaced !== undefined)
+      yield* Scope.close(input.displaced.scope, Exit.void).pipe(Effect.ignore)
     const target = hostPlaceTarget()
     const entry = input.server.targets.find(
       (candidate) => candidate.target === target,
@@ -133,22 +157,31 @@ function startServer(input: {
             message: `MCP server ${input.serverId} could not start on this computer: ${cause.message}`,
           }),
       ),
-      Effect.tapError(() => Scope.close(scope, Exit.void)),
     )
     const { transport, read } = execServerTransport(started)
     const ended = () => {
-      forget(input.serverId, input.entry)
+      forget(input.entry.key, input.entry)
       Effect.runFork(Scope.close(scope, Exit.void))
     }
-    yield* read.pipe(Effect.ensuring(Effect.sync(ended)), Effect.forkIn(scope))
     const client = new Client({ name: "outer", version: "1" })
+    yield* read.pipe(Effect.ensuring(Effect.sync(ended)), Effect.forkIn(scope))
     yield* Effect.tryPromise({
       try: () => client.connect(transport),
       catch: (cause) =>
         new OwnPlaceMcpError({
           message: `MCP server ${input.serverId} did not answer its handshake: ${messageOf(cause)}`,
         }),
-    }).pipe(Effect.tapError(() => Effect.sync(ended)))
+    }).pipe(
+      Effect.timeoutOrElse({
+        duration: OWN_PLACE_MCP_HANDSHAKE_TIMEOUT,
+        orElse: () =>
+          Effect.fail(
+            new OwnPlaceMcpError({
+              message: `MCP server ${input.serverId} timed out during its handshake.`,
+            }),
+          ),
+      }),
+    )
     return client
   })
 }
@@ -159,41 +192,78 @@ function serverClient(input: {
   readonly server: GatewayPlaceMcpServer
 }) {
   return Effect.gen(function* () {
-    const identity = JSON.stringify([
-      input.server.sourceVersion ?? null,
-      input.server.packageRootHostPath,
-    ])
-    const existing = running.get(input.serverId)
-    if (existing?.identity === identity)
-      return yield* Deferred.await(existing.client)
-    if (existing !== undefined) {
-      forget(input.serverId, existing)
-      yield* Scope.close(existing.scope, Exit.void)
-    }
-    const entry: RunningServer = {
+    const key = runningKeyOf(input.pluginId, input.serverId)
+    const target = hostPlaceTarget()
+    const targetEntry = input.server.targets.find(
+      (candidate) => candidate.target === target,
+    )
+    const identity = canonicalJson({
+      pluginId: input.pluginId,
+      serverId: input.serverId,
+      sourceVersion: input.server.sourceVersion ?? null,
+      packageRootHostPath: input.server.packageRootHostPath,
+      entryHostPath: targetEntry?.entryHostPath ?? null,
+      args: input.server.args,
+      environment: input.server.environment,
+    })
+    const fast = running.get(key)
+    if (fast?.identity === identity) return yield* Deferred.await(fast.client)
+    const candidateScope = yield* Scope.make()
+    const candidateClient = yield* Deferred.make<Client, OwnPlaceMcpError>()
+    const candidate: RunningServer = {
+      key,
       pluginId: input.pluginId,
       identity,
-      scope: yield* Scope.make(),
-      client: yield* Deferred.make<Client, OwnPlaceMcpError>(),
+      scope: candidateScope,
+      client: candidateClient,
     }
-    running.set(input.serverId, entry)
-    yield* startServer({ ...input, entry }).pipe(
-      Effect.tapError((error) =>
-        Effect.sync(() => forget(input.serverId, entry)).pipe(
-          Effect.andThen(Scope.close(entry.scope, Exit.void)),
-          Effect.andThen(
-            Effect.logWarning(
-              "An MCP server of this computer did not start for the plugin page.",
-              error.message,
-            ),
-          ),
-        ),
-      ),
+    const decision = yield* Effect.sync(() => {
+      const current = running.get(key)
+      if (current?.identity === identity)
+        return { kind: "reuse" as const, entry: current }
+      running.set(key, candidate)
+      return { kind: "start" as const, displaced: current }
+    })
+    if (decision.kind === "reuse") {
+      yield* Scope.close(candidateScope, Exit.void).pipe(Effect.ignore)
+      return yield* Deferred.await(decision.entry.client)
+    }
+    yield* startServer({
+      ...input,
+      entry: candidate,
+      displaced: decision.displaced,
+    }).pipe(
       Effect.exit,
-      Effect.flatMap((exit) => Deferred.done(entry.client, exit)),
+      Effect.flatMap((exit) =>
+        Exit.isSuccess(exit)
+          ? Deferred.done(candidate.client, exit)
+          : Effect.sync(() => forget(key, candidate)).pipe(
+              Effect.andThen(
+                Scope.close(candidate.scope, Exit.void).pipe(Effect.ignore),
+              ),
+              Effect.andThen(
+                Cause.hasInterruptsOnly(exit.cause)
+                  ? Effect.void
+                  : Effect.logWarning(
+                      "An MCP server of this computer did not start for the plugin page.",
+                      Cause.pretty(exit.cause),
+                    ),
+              ),
+              Effect.andThen(
+                Deferred.done(
+                  candidate.client,
+                  Exit.fail(
+                    new OwnPlaceMcpError({
+                      message: Cause.pretty(exit.cause),
+                    }),
+                  ),
+                ),
+              ),
+            ),
+      ),
       Effect.forkDetach,
     )
-    return yield* Deferred.await(entry.client)
+    return yield* Deferred.await(candidate.client)
   })
 }
 
@@ -205,7 +275,7 @@ export function stopUnloadedOwnPlaceMcpServers(
     const unloaded = [...running].filter(
       ([, entry]) => !kept.has(entry.pluginId),
     )
-    for (const [serverId, entry] of unloaded) forget(serverId, entry)
+    for (const [key, entry] of unloaded) forget(key, entry)
     yield* Effect.forEach(
       unloaded,
       ([, entry]) => Scope.close(entry.scope, Exit.void),

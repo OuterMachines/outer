@@ -1,8 +1,8 @@
 diff --git a/dist/api/openai-codex-responses.js b/dist/api/openai-codex-responses.js
-index 532ea262fa273964aebb3889770672e1193e23f7..8d862b5c8f4e9335b14957a74809c0cef5d8ae4a 100644
+index 0f4e1a0..ab2ba18 100644
 --- a/dist/api/openai-codex-responses.js
 +++ b/dist/api/openai-codex-responses.js
-@@ -750,7 +750,9 @@ function recordWebSocketFailure(sessionId, error) {
+@@ -725,7 +725,9 @@ function recordWebSocketFailure(sessionId, error) {
      stats.websocketFallbackActive = true;
  }
  let _cachedWebsocket = null;
@@ -13,7 +13,7 @@ index 532ea262fa273964aebb3889770672e1193e23f7..8d862b5c8f4e9335b14957a74809c0ce
      if (!env && _cachedWebsocket)
          return _cachedWebsocket;
      // bun doesn't respect http proxy envs, ref: https://github.com/oven-sh/bun/issues/15489
-@@ -824,8 +826,8 @@ function scheduleSessionWebSocketExpiry(sessionId, accountId, entry) {
+@@ -799,8 +801,8 @@ function scheduleSessionWebSocketExpiry(sessionId, accountId, entry) {
              websocketSessionCache.delete(sessionId);
      }, SESSION_WEBSOCKET_CACHE_TTL_MS);
  }
@@ -24,7 +24,7 @@ index 532ea262fa273964aebb3889770672e1193e23f7..8d862b5c8f4e9335b14957a74809c0ce
      if (!WebSocketCtor) {
          throw new Error("WebSocket transport is not available in this runtime");
      }
-@@ -892,9 +894,9 @@ async function connectWebSocket(url, headers, signal, connectTimeoutMs = DEFAULT
+@@ -867,9 +869,9 @@ async function connectWebSocket(url, headers, signal, connectTimeoutMs = DEFAULT
          }
      });
  }
@@ -36,7 +36,7 @@ index 532ea262fa273964aebb3889770672e1193e23f7..8d862b5c8f4e9335b14957a74809c0ce
          return {
              socket,
              reused: false,
-@@ -936,7 +938,7 @@ async function acquireWebSocket(url, headers, sessionId, accountId, signal, conn
+@@ -911,7 +913,7 @@ async function acquireWebSocket(url, headers, sessionId, accountId, signal, conn
              };
          }
          if (cached.busy) {
@@ -45,7 +45,7 @@ index 532ea262fa273964aebb3889770672e1193e23f7..8d862b5c8f4e9335b14957a74809c0ce
              return {
                  socket,
                  reused: false,
-@@ -952,7 +954,7 @@ async function acquireWebSocket(url, headers, sessionId, accountId, signal, conn
+@@ -927,7 +929,7 @@ async function acquireWebSocket(url, headers, sessionId, accountId, signal, conn
                  websocketSessionCache.delete(sessionId);
          }
      }
@@ -54,7 +54,7 @@ index 532ea262fa273964aebb3889770672e1193e23f7..8d862b5c8f4e9335b14957a74809c0ce
      const entry = { socket, busy: true, createdAt: Date.now() };
      accountEntries = websocketSessionCache.get(sessionId);
      if (!accountEntries) {
-@@ -1198,7 +1200,7 @@ async function* startWebSocketOutputOnFirstEvent(events, onStart) {
+@@ -1175,7 +1177,7 @@ async function* startWebSocketOutputOnFirstEvent(events, onStart) {
      }
  }
  async function processWebSocketStream(url, body, headers, output, stream, model, onStart, idleTimeoutMs, websocketConnectTimeoutMs, cacheSessionId, accountId, grammarToolInputProperties, options) {
@@ -64,7 +64,7 @@ index 532ea262fa273964aebb3889770672e1193e23f7..8d862b5c8f4e9335b14957a74809c0ce
      const useCachedContext = options?.transport === "websocket-cached" || options?.transport === "auto";
      // ChatGPT Codex Responses rejects `store: true` ("Store must be set to false").
 diff --git a/dist/api/simple-options.js b/dist/api/simple-options.js
-index a119bf912008e77ec051af6d9701e24c9f2b468b..91badea8fc747fb31f7e465f2fc9362d0f6438b8 100644
+index a119bf9..91badea 100644
 --- a/dist/api/simple-options.js
 +++ b/dist/api/simple-options.js
 @@ -38,6 +38,7 @@ export function buildBaseOptions(model, context, options, apiKey) {
@@ -76,12 +76,12 @@ index a119bf912008e77ec051af6d9701e24c9f2b468b..91badea8fc747fb31f7e465f2fc9362d
          cacheRetention: options?.cacheRetention,
          sessionId: options?.sessionId,
 diff --git a/dist/auth/helpers.js b/dist/auth/helpers.js
-index 67a787f77253168cf96fa509b015e0c97a4cda1c..4514591cc24f94beb8b317d73064a56c1fc21755 100644
+index 920e9a2..d4c7595 100644
 --- a/dist/auth/helpers.js
 +++ b/dist/auth/helpers.js
-@@ -46,7 +46,7 @@ export function lazyOAuth(input) {
-         isSubscription: input.isSubscription,
+@@ -47,7 +47,7 @@ export function lazyOAuth(input) {
          loginLabel: input.loginLabel,
+         signedInLabel: input.signedInLabel,
          login: async (interaction, options) => (await loaded()).login(interaction, options),
 -        refresh: async (credential, signal) => (await loaded()).refresh(credential, signal),
 +        refresh: async (credential, signal, request) => (await loaded()).refresh(credential, signal, request),
@@ -89,7 +89,7 @@ index 67a787f77253168cf96fa509b015e0c97a4cda1c..4514591cc24f94beb8b317d73064a56c
      };
  }
 diff --git a/dist/auth/oauth/openrouter.js b/dist/auth/oauth/openrouter.js
-index b9587c246449505a6f0e6e5bed96f050a05f48ef..bda175513e88f3b02166f24a467b4813aa1b6d13 100644
+index b9587c2..bda1755 100644
 --- a/dist/auth/oauth/openrouter.js
 +++ b/dist/auth/oauth/openrouter.js
 @@ -49,7 +49,7 @@ function errorDetail(body) {
@@ -129,7 +129,7 @@ index b9587c246449505a6f0e6e5bed96f050a05f48ef..bda175513e88f3b02166f24a467b4813
      finally {
          callback.close();
 diff --git a/dist/auth/oauth/xai.js b/dist/auth/oauth/xai.js
-index f70a3beaf50222a12006d8f4ffc951397d1a9b62..df179b4b792dc84d4d76e4d66ecdabef9cc5eb06 100644
+index f70a3be..df179b4 100644
 --- a/dist/auth/oauth/xai.js
 +++ b/dist/auth/oauth/xai.js
 @@ -38,10 +38,10 @@ function validateVerificationUri(raw) {
@@ -213,7 +213,7 @@ index f70a3beaf50222a12006d8f4ffc951397d1a9b62..df179b4b792dc84d4d76e4d66ecdabef
          return { apiKey: credential.access };
      },
 diff --git a/dist/auth/types.d.ts b/dist/auth/types.d.ts
-index 7bd4423e6772a4bf4c126a82a5e06aa54eb8588c..e5bb9acda25a3d5e988e5225eaa0333507177524 100644
+index 43d8016..2a8e99b 100644
 --- a/dist/auth/types.d.ts
 +++ b/dist/auth/types.d.ts
 @@ -160,6 +160,7 @@ export type AuthEvent = {
@@ -224,7 +224,7 @@ index 7bd4423e6772a4bf4c126a82a5e06aa54eb8588c..e5bb9acda25a3d5e988e5225eaa03335
      prompt(prompt: AuthPrompt): Promise<string>;
      notify(event: AuthEvent): void;
  }
-@@ -229,7 +230,7 @@ export interface OAuthAuth {
+@@ -231,7 +232,7 @@ export interface OAuthAuth {
       * Exchange the refresh token. Network call; throws on failure
       * (invalid_grant etc.). `Models` runs this under the store lock.
       */
@@ -234,10 +234,10 @@ index 7bd4423e6772a4bf4c126a82a5e06aa54eb8588c..e5bb9acda25a3d5e988e5225eaa03335
       * Side-effect-free derivation of request auth from a valid credential.
       * Covers per-credential baseUrl (GitHub Copilot). Async so lazy wrappers
 diff --git a/dist/types.d.ts b/dist/types.d.ts
-index b410a7bab16c395090ab63e362288306950dec64..ee5b820643f9de7c201c9174c4f3261fb1948259 100644
+index b09fa45..46fd48f 100644
 --- a/dist/types.d.ts
 +++ b/dist/types.d.ts
-@@ -56,6 +56,7 @@ export interface ProviderRequestOptions<TModel = Model<Api>> {
+@@ -57,6 +57,7 @@ export interface ProviderRequestOptions<TModel = Model<Api>> {
       * This does not affect WebSocket transports.
       */
      fetch?: FetchFunction;
@@ -246,7 +246,7 @@ index b410a7bab16c395090ab63e362288306950dec64..ee5b820643f9de7c201c9174c4f3261f
       * Provider-scoped environment values. These take precedence over process.env for
       * provider configuration such as regional settings, endpoint placeholders, and
 diff --git a/dist/utils/oauth-page.js b/dist/utils/oauth-page.js
-index e88fef3637b295d03261445908e10e08f5749c2a..6f1d3b799b29d35f9cc5a579ad735624d1cb6698 100644
+index e88fef3..6f1d3b7 100644
 --- a/dist/utils/oauth-page.js
 +++ b/dist/utils/oauth-page.js
 @@ -1,4 +1,3 @@

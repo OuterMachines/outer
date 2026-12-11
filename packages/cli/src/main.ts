@@ -104,24 +104,21 @@ function handled<A, E extends Error, R>(
   return effect.pipe(
     Effect.asVoid,
     Effect.catchCause((cause) =>
-      Effect.gen(function* () {
-        const failure = Option.getOrUndefined(Cause.findErrorOption(cause))
-        const interrupted = cause.reasons.some(
-          (reason) => reason._tag === "Interrupt",
-        )
-        if (interrupted && failure === undefined) {
-          yield* setExitCode(130)
-          return
-        }
-        const error =
-          failure === undefined
-            ? cliError("failed", "The command failed unexpectedly.")
-            : asCliError(failure)
-        yield* setExitCode(EXIT_CODES[error.code])
-        yield* jsonOutput
-          ? writeJson({ error: { code: error.code, message: error.message } })
-          : writeErr(error.message)
-      }),
+      Cause.hasInterruptsOnly(cause)
+        ? Effect.interrupt
+        : Effect.gen(function* () {
+            const failure = Option.getOrUndefined(Cause.findErrorOption(cause))
+            const error =
+              failure === undefined
+                ? cliError("failed", "The command failed unexpectedly.")
+                : asCliError(failure)
+            yield* setExitCode(EXIT_CODES[error.code])
+            yield* jsonOutput
+              ? writeJson({
+                  error: { code: error.code, message: error.message },
+                })
+              : writeErr(error.message)
+          }),
     ),
   )
 }

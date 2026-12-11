@@ -75,12 +75,12 @@ export const startConversationCompaction = Effect.gen(function* () {
 
   const dueOf = (taskId: string, now: number) =>
     Effect.gen(function* () {
+      if ((yield* liveAttemptOf(taskId)) !== undefined) return stop
       const found = yield* queries.getTask(taskId)
       if (Option.isNone(found)) return stop
       const task = found.value
       if (!isAgentTask(task) || task.settlement?.lifecycle === "terminal")
         return stop
-      if ((yield* liveAttemptOf(taskId)) !== undefined) return stop
       if (yield* hasUnreadInputs(taskId)) return stop
       if ((yield* idleCompactionOf(task)).mode !== "before_expiry") return stop
       const cache = yield* conversationCacheOf({ task })

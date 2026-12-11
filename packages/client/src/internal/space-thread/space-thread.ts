@@ -146,10 +146,29 @@ export type OuterClientSpaceThreadUnavailable =
   typeof OuterClientSpaceThreadUnavailable.Type
 
 const attachedBlobs = new Map<string, Blob>()
+const cacheResetCallbacks = new Set<() => void>()
 
 export const rememberAttachedBlob = (source: string, blob: Blob) => {
   attachedBlobs.set(source, blob)
   return source
+}
+
+export const forgetAttachedBlob = (source: string) => {
+  if (!attachedBlobs.delete(source)) return
+  if (
+    source.startsWith("blob:") &&
+    typeof URL !== "undefined" &&
+    typeof URL.revokeObjectURL === "function"
+  ) {
+    URL.revokeObjectURL(source)
+  }
+}
+
+export const registerSpaceThreadCacheReset = (reset: () => void) => {
+  cacheResetCallbacks.add(reset)
+  return () => {
+    cacheResetCallbacks.delete(reset)
+  }
 }
 
 export const attachedBlobOf = (source: string) =>
@@ -1209,8 +1228,16 @@ const takeServedPortTab = (port: ServedPortRef) => {
   return tab
 }
 
+const safeHttpUrl = (raw: string | null): string | null => {
+  if (raw === null || !URL.canParse(raw)) return null
+  const parsed = new URL(raw)
+  return parsed.protocol === "http:" || parsed.protocol === "https:"
+    ? parsed.toString()
+    : null
+}
+
 const showServedPort = (view: ServedPortView, tab: Window | undefined) => {
-  const url = view.state === "open" && view.web ? view.url : null
+  const url = view.state === "open" && view.web ? safeHttpUrl(view.url) : null
   if (url === null) tab?.close()
   else if (tab !== undefined) {
     if (!tab.closed) tab.location.replace(url)
@@ -1900,6 +1927,29 @@ export const rememberSpaceThreadComposer = (
 export const rememberedSpaceThreadComposer = (
   space: string,
 ): SpaceThreadComposer | undefined => rememberedComposers.get(space)
+
+export const clearSpaceThreadMemoryCaches = (): void => {
+  for (const source of Array.from(attachedBlobs.keys())) {
+    forgetAttachedBlob(source)
+  }
+  rememberedSpaceTranscripts.clear()
+  rememberedComposers.clear()
+  for (const tab of servedPortTabs.values()) {
+    try {
+      tab.close()
+    } catch {
+      // noop
+    }
+  }
+  servedPortTabs.clear()
+  for (const reset of cacheResetCallbacks) {
+    try {
+      reset()
+    } catch {
+      // noop
+    }
+  }
+}
 
 export const SpaceDocumentsResource = Resource.define({
   id: "outer.space-thread.documents",

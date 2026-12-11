@@ -34,7 +34,8 @@ import type { HistoryProgress } from "#outer/history/history-service"
 import { readTaskArtifactListings } from "#outer/task/artifacts/task-artifacts"
 import { TaskQueryService } from "#outer/task/queries/service"
 import { SqliteGatewayDatabase } from "@outer/gate-adapters/sqlite"
-import { and, eq, gt, inArray, sql } from "drizzle-orm"
+import { and, desc, eq, gt, inArray, sql } from "drizzle-orm"
+import { privateRootHiddenFromPerson } from "#outer/spaces/private-root-reader"
 import { outerRecords, recordTakesEffect } from "#outer/lead/records-schema"
 import { JournalReader } from "#outer/journal/read"
 import {
@@ -539,6 +540,8 @@ export const taskSearchServiceLayer = Layer.effect(
               recordTakesEffect,
             ),
           )
+          .orderBy(desc(sql`${outerRecords}.rowid`))
+          .limit(limit * HITS_PER_RESULT)
           .all()
           .pipe(Effect.mapError(storeFailed("The Journal is unreadable.")))
         const earlier = yield* earlierMatches({
@@ -558,6 +561,21 @@ export const taskSearchServiceLayer = Layer.effect(
             ...earlier.byTask.keys(),
           ].map((taskId) => [taskId, null, null, null] as const),
         ]
+        const privateHiddenByRoot = new Map<string, boolean>()
+        const isPrivateHidden = (rootId: string) =>
+          Effect.gen(function* () {
+            const known = privateHiddenByRoot.get(rootId)
+            if (known !== undefined) return known
+            const hidden = yield* privateRootHiddenFromPerson({
+              personId: request.personId,
+              rootId,
+            }).pipe(
+              Effect.provideService(SqliteGatewayDatabase, database),
+              Effect.orElseSucceed(() => true),
+            )
+            privateHiddenByRoot.set(rootId, hidden)
+            return hidden
+          })
         for (const [taskId, , excerptValue, sources] of rows) {
           if (!Predicate.isString(taskId) || ranked.has(taskId)) continue
           ranked.add(taskId)
@@ -578,7 +596,8 @@ export const taskSearchServiceLayer = Layer.effect(
             (after !== null && activity < after) ||
             (before !== null && activity >= before) ||
             (filters?.rootId !== undefined &&
-              task.rootRef.taskId !== filters.rootId)
+              task.rootRef.taskId !== filters.rootId) ||
+            (yield* isPrivateHidden(task.rootRef.taskId))
           )
             continue
           const stored =
@@ -641,8 +660,13 @@ export const taskSearchServiceLayer = Layer.effect(
           })
           if (ranked.degraded)
             degradedSpaceSlugs.push(spaceSlugs.get(spaceId) ?? spaceId)
-          for (const entry of ranked.ranked)
-            scores.set(entry.candidateId, entry)
+          const allowedCandidateIds = new Set(
+            inSpace.map((candidate) => candidate.task.taskId),
+          )
+          for (const entry of ranked.ranked) {
+            if (allowedCandidateIds.has(entry.candidateId))
+              scores.set(entry.candidateId, entry)
+          }
         }
         const results = candidates
           .map(

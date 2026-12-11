@@ -182,8 +182,6 @@ function reconcileCommandDelivery() {
       attempt(MEMBER_DELIVERED_COMMAND, deliverMemberDelivered()),
       attempt(FOLDER_MERGE_COMMAND, deliverFolderMerges()),
       attempt(COPY_MERGE_COMMAND, deliverCopyMerges()),
-      attempt("plugin.account", sealPersonAccounts),
-      attempt("space.credential", resealSpaceCredentials),
       attempt(PLACE_PROVISION_COMMAND, deliverPlaceProvisions()),
       attempt(SPACE_WARM_COMMAND, deliverSpaceWarms()),
       attempt(CHANNEL_SEND_COMMAND, deliverChannelSends()),
@@ -224,10 +222,21 @@ const COMMAND_DELIVERY_TABLES = [
   "outer_command_outbox",
   "outer_tasks",
   "outer_paired_computers",
+  "outer_user_spaces",
+]
+const ACCOUNT_CUSTODY_TABLES = [
+  "outer_paired_computers",
   "outer_plugin_accounts",
   "outer_plugin_account_removals",
   "outer_user_spaces",
+  "outer_fleet_space_credentials",
 ]
+
+const reconcileAccountCustodyAndCredentials = Effect.gen(function* () {
+  yield* attempt("plugin.account", sealPersonAccounts)
+  yield* attempt("space.credential", resealSpaceCredentials)
+  return NO_DUE_TIME
+})
 
 export function startCommandDelivery() {
   return Effect.gen(function* () {
@@ -260,6 +269,13 @@ export function startCommandDelivery() {
                     signal: commandsEnqueued(database),
                     spacingMillis: COMMAND_ARRIVAL_SPACING_MILLIS,
                   },
+                }),
+                roundsOnTableWrites({
+                  database,
+                  tables: ACCOUNT_CUSTODY_TABLES,
+                  round: reconcileAccountCustodyAndCredentials,
+                  spacingMillis: COMMAND_DELIVERY_SPACING_MILLIS,
+                  idleMillis: COMMAND_DELIVERY_IDLE_MILLIS,
                 }),
                 answerLendAsks,
                 Stream.fromPubSub(accountCustodyDue).pipe(

@@ -31,6 +31,15 @@ export const stopConversationScroll = (scroller: HTMLElement) => {
   delete scroller.dataset.outerEasing
 }
 
+const anchorHolds = new WeakMap<HTMLElement, (element: HTMLElement) => void>()
+
+export const holdConversationAnchor = (
+  scroller: HTMLElement,
+  element: HTMLElement,
+) => {
+  anchorHolds.get(scroller)?.(element)
+}
+
 export const easeConversationToBottom = (scroller: HTMLElement) => {
   if (scroller.scrollTop === 0 || scroller.dataset.outerEasing !== undefined)
     return
@@ -191,9 +200,34 @@ export const observeConversationGrowth = (
   )
   rememberViewport()
   scroller.addEventListener("scroll", scheduleRemember, { passive: true })
+  let heldAnchor:
+    | { readonly element: HTMLElement; readonly top: number }
+    | undefined
+  anchorHolds.set(scroller, (element) => {
+    heldAnchor = { element, top: anchorTop(element) }
+  })
   const measure = () => {
+    const held = heldAnchor
+    heldAnchor = undefined
+    if (held !== undefined && laidOut(held.element)) {
+      stopConversationScroll(scroller)
+      growthAnimation?.cancel()
+      growthAnimation = undefined
+      const moved = anchorTop(held.element) - held.top
+      if (Math.abs(moved) >= 0.5) scroller.scrollTop += moved
+      lastWidth = reading.offsetWidth
+      lastViewportWidth = scroller.clientWidth
+      lastViewportHeight = scroller.clientHeight
+      lastBottomInset = bottomInset()
+      rememberViewport()
+      return
+    }
     const shouldFollow = following()
-    if (!shouldFollow && scroller.dataset.outerScrolling !== undefined) {
+    if (
+      !shouldFollow &&
+      (scroller.dataset.outerScrolling !== undefined ||
+        scroller.dataset.outerSeeking !== undefined)
+    ) {
       if (growthAnimation !== undefined) {
         growthAnimation.cancel()
         growthAnimation = undefined
@@ -289,6 +323,7 @@ export const observeConversationGrowth = (
   return () => {
     stopResize()
     mutations.disconnect()
+    anchorHolds.delete(scroller)
     scroller.removeEventListener("scroll", scheduleRemember)
     if (rememberFrame !== undefined) cancelAnimationFrame(rememberFrame)
     if (settleTimer !== undefined) clearTimeout(settleTimer)

@@ -739,24 +739,47 @@ function spawnCompiledGatewayCommand(input: {
             },
           },
         )
+        const MAX_CAPTURED_OUTPUT_CHARS = 128 * 1024
         let stdout = ""
         let stderr = ""
+        const appendTail = (current: string, text: string) => {
+          const next = current + text
+          return next.length > MAX_CAPTURED_OUTPUT_CHARS
+            ? next.slice(-MAX_CAPTURED_OUTPUT_CHARS)
+            : next
+        }
         result.stdout?.on("data", (chunk) => {
-          stdout += chunk.toString()
+          stdout = appendTail(stdout, chunk.toString())
         })
         result.stderr?.on("data", (chunk) => {
-          stderr += chunk.toString()
+          stderr = appendTail(stderr, chunk.toString())
         })
+        let forceKillTimer: ReturnType<typeof setTimeout> | undefined
+        const clearTimers = () => {
+          clearTimeout(timeout)
+          if (forceKillTimer !== undefined) {
+            clearTimeout(forceKillTimer)
+            forceKillTimer = undefined
+          }
+        }
         const timeout = setTimeout(() => {
           result.kill("SIGTERM")
+          forceKillTimer = setTimeout(() => {
+            try {
+              result.kill("SIGKILL")
+            } catch {
+              // ignore if already exited
+            }
+          }, 5_000)
+          forceKillTimer.unref()
           reject(new Error("Compiled Gateway service activation timed out."))
         }, input.timeoutMs + 5_000)
         result.once("error", (error) => {
-          clearTimeout(timeout)
+          clearTimers()
           reject(error)
         })
         result.once("close", (code) => {
-          clearTimeout(timeout)
+          clearTimers()
           if (code === 0) {
             resolve()
             return

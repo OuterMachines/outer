@@ -534,6 +534,7 @@ const ComputersGroup = ({
           description={[
             leadLabel(computer.id),
             computerDescription(computer),
+            computer.channelDetail,
             computer.syncFault ?? computer.syncCatchingUp,
             computer.heldForUpdate
               ? "Some changes are saved here and will appear when Outer can read them."
@@ -542,6 +543,7 @@ const ComputersGroup = ({
             .filter((part) => part !== undefined && part !== "")
             .join(" · ")}
           wrapDescription={
+            computer.channelDetail !== undefined ||
             computer.syncFault !== undefined ||
             computer.syncCatchingUp !== undefined ||
             computer.heldForUpdate === true ||

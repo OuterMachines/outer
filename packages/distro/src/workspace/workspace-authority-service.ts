@@ -94,18 +94,29 @@ function accessRootFromGrant(
   }
 }
 
+function isGrantExpired(grant: WorkspaceAccessGrant, nowMs: number): boolean {
+  if (grant.status === "expired") return true
+  if (grant.expiresAt === null) return false
+  const expiresAtMs = Date.parse(grant.expiresAt)
+  return !Number.isFinite(expiresAtMs) || expiresAtMs <= nowMs
+}
+
 function grantAppliesToResolveInput(
   grant: WorkspaceAccessGrant,
   input: WorkspaceResolveInput,
+  nowMs: number,
 ): boolean {
   if (grant.personId !== input.personId || grant.spaceId !== input.spaceId) {
     return false
   }
+  if (grant.status !== "active" || isGrantExpired(grant, nowMs)) {
+    return false
+  }
   if (
-    input.siteRef !== undefined &&
-    input.siteRef !== null &&
     grant.siteRef !== null &&
-    grant.siteRef.computerId !== input.siteRef.computerId
+    (input.siteRef === undefined ||
+      input.siteRef === null ||
+      grant.siteRef.computerId !== input.siteRef.computerId)
   ) {
     return false
   }
@@ -169,6 +180,61 @@ function isPathInsideRoot(input: {
   )
 }
 
+export function canonicalizeHostPathWithAncestor(input: {
+  readonly fileSystem: FileSystem
+  readonly pathApi: Path
+  readonly hostPath: string
+}) {
+  return Effect.gen(function* () {
+    const trimmed = input.hostPath.trim()
+    if (!trimmed) {
+      return yield* Effect.fail(
+        workspaceError("workspace_invalid_path", "Workspace path is empty."),
+      )
+    }
+    const resolved = input.pathApi.resolve(trimmed)
+    const missingSegments: Array<string> = []
+    let cursor = resolved
+    while (true) {
+      const real = yield* input.fileSystem.realPath(cursor).pipe(Effect.result)
+      if (real._tag === "Success") {
+        return missingSegments.length === 0
+          ? real.success
+          : input.pathApi.join(real.success, ...missingSegments.reverse())
+      }
+      const err = real.failure
+      const isNotFound =
+        err._tag === "PlatformError" &&
+        "reason" in err &&
+        typeof err.reason === "object" &&
+        err.reason !== null &&
+        "_tag" in err.reason &&
+        err.reason._tag === "NotFound"
+      if (!isNotFound) {
+        return yield* Effect.fail(
+          workspaceError(
+            "workspace_invalid_path",
+            "Workspace path could not be canonicalized.",
+            { hostPath: resolved },
+          ),
+        )
+      }
+      const parent = input.pathApi.dirname(cursor)
+      if (parent === cursor) {
+        return yield* Effect.fail(
+          workspaceError(
+            "workspace_invalid_path",
+            "Workspace path has no existing ancestor.",
+            { hostPath: resolved },
+          ),
+        )
+      }
+      missingSegments.push(input.pathApi.basename(cursor))
+      cursor = parent
+    }
+  })
+}
+
 export const outerWorkspaceAuthorityServiceLayer = Layer.effect(
   WorkspaceAuthorityService,
   Effect.gen(function* () {
@@ -177,21 +243,7 @@ export const outerWorkspaceAuthorityServiceLayer = Layer.effect(
     const pathApi = yield* Path
 
     const canonicalizeHostPath = (hostPath: string) =>
-      Effect.gen(function* () {
-        const trimmed = hostPath.trim()
-        if (!trimmed) {
-          return yield* Effect.fail(
-            workspaceError(
-              "workspace_invalid_path",
-              "Workspace path is empty.",
-            ),
-          )
-        }
-        const resolved = pathApi.resolve(trimmed)
-        return yield* fileSystem
-          .realPath(resolved)
-          .pipe(Effect.catch(() => Effect.succeed(pathApi.normalize(resolved))))
-      })
+      canonicalizeHostPathWithAncestor({ fileSystem, pathApi, hostPath })
 
     const normalizeTargetPath = (targetPath: string | null | undefined) => {
       const trimmed = targetPath?.trim()
@@ -203,7 +255,7 @@ export const outerWorkspaceAuthorityServiceLayer = Layer.effect(
       return normalized
     }
 
-    const activeGrantsFor = (input: WorkspaceResolveInput) =>
+    const activeGrantsFor = (input: WorkspaceResolveInput, nowMs: number) =>
       repository
         .listGrants({
           personId: input.personId,
@@ -212,7 +264,9 @@ export const outerWorkspaceAuthorityServiceLayer = Layer.effect(
         })
         .pipe(
           Effect.map((grants) =>
-            grants.filter((grant) => grantAppliesToResolveInput(grant, input)),
+            grants.filter((grant) =>
+              grantAppliesToResolveInput(grant, input, nowMs),
+            ),
           ),
           Effect.mapError(() =>
             workspaceError(
@@ -225,8 +279,9 @@ export const outerWorkspaceAuthorityServiceLayer = Layer.effect(
     const resolveEffectiveWorkspace = (rawInput: WorkspaceResolveInput) =>
       Effect.gen(function* () {
         const input = decodeResolveInput(rawInput)
-        const resolvedAt = nowIso()
-        const grants = yield* activeGrantsFor(input)
+        const nowMs = Date.now()
+        const resolvedAt = new Date(nowMs).toISOString()
+        const grants = yield* activeGrantsFor(input, nowMs)
         const accessRoots = mergeDuplicateRoots(grants.map(accessRootFromGrant))
         const primaryAccessRoot =
           accessRoots.find((root) => root.rootRole === "primary") ?? null
@@ -259,8 +314,35 @@ export const outerWorkspaceAuthorityServiceLayer = Layer.effect(
               ),
             )
           }
+          const grantId = input.id ?? workspaceId("workspace_grant")
+          if (input.id !== undefined) {
+            const existing = yield* repository
+              .getGrant(input.id)
+              .pipe(
+                Effect.mapError(() =>
+                  workspaceError(
+                    "workspace_storage_error",
+                    "Unable to check existing workspace access grant.",
+                  ),
+                ),
+              )
+            if (
+              existing !== null &&
+              (existing.personId !== input.personId ||
+                existing.spaceId !== input.spaceId ||
+                existing.status === "revoked")
+            ) {
+              return yield* Effect.fail(
+                workspaceError(
+                  "workspace_access_denied",
+                  "Cannot overwrite a revoked or differently owned workspace grant.",
+                  { grantId: input.id },
+                ),
+              )
+            }
+          }
           const grant: WorkspaceAccessGrant = {
-            id: input.id ?? workspaceId("workspace_grant"),
+            id: grantId,
             personId: input.personId,
             spaceId: input.spaceId,
             siteRef: input.siteRef ?? null,
@@ -339,14 +421,14 @@ export const outerWorkspaceAuthorityServiceLayer = Layer.effect(
           })
           const requestedPath = yield* canonicalizeHostPath(input.requestedPath)
           const requiredAccessMode = input.requiredAccessMode ?? "read"
-          const root = state.accessRoots.find((candidate) =>
+          const matchingRoots = state.accessRoots.filter((candidate) =>
             isPathInsideRoot({
               pathApi,
               requestedPath,
               rootPath: candidate.canonicalHostPath,
             }),
           )
-          if (!root) {
+          if (matchingRoots.length === 0) {
             return yield* Effect.fail(
               workspaceError(
                 "workspace_access_denied",
@@ -355,15 +437,18 @@ export const outerWorkspaceAuthorityServiceLayer = Layer.effect(
               ),
             )
           }
+          const blockingReadOnly = matchingRoots.find(
+            (candidate) => candidate.accessMode !== "readwrite",
+          )
           if (
             requiredAccessMode === "readwrite" &&
-            root.accessMode !== "readwrite"
+            blockingReadOnly !== undefined
           ) {
             return yield* Effect.fail(
               workspaceError(
                 "workspace_access_denied",
                 "Requested path is not writable in the effective workspace.",
-                { requestedPath, rootPath: root.canonicalHostPath },
+                { requestedPath, rootPath: blockingReadOnly.canonicalHostPath },
               ),
             )
           }

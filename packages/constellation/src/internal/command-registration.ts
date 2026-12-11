@@ -304,7 +304,22 @@ export class CommandRegistrationRegistry {
               )
             }
 
-            const current = decodeContribution(inspection.action, input)
+            let current: ReturnType<typeof decodeContribution>
+            try {
+              current = decodeContribution(inspection.action, input)
+            } catch (error) {
+              const cause = Cause.die(error)
+              yield* owner.defects
+                .offer(cause)
+                .pipe(
+                  Effect.catchCause((offerCause) =>
+                    Cause.hasInterruptsOnly(offerCause)
+                      ? Effect.failCause(offerCause)
+                      : Effect.void,
+                  ),
+                )
+              return yield* Effect.failCause(cause)
+            }
             const candidate: CommandArbitrationCandidate = {
               owner,
               definition,
@@ -423,7 +438,23 @@ export class CommandRegistrationRegistry {
           const inspection = Option.getOrThrow(
             inspectCommandDefinition(contribution.definition),
           )
-          const current = decodeContribution(inspection.action, input)
+          let current: ReturnType<typeof decodeContribution>
+          try {
+            current = decodeContribution(inspection.action, input)
+          } catch (error) {
+            const cause = Cause.die(error)
+            yield* contribution.owner.defects
+              .offer(cause)
+              .pipe(
+                Effect.catchCause((offerCause) =>
+                  Cause.hasInterruptsOnly(offerCause)
+                    ? Effect.failCause(offerCause)
+                    : Effect.void,
+                ),
+              )
+            yield* Effect.failCause(cause)
+            return
+          }
           const bucket = this.#buckets.get(contribution.definition.id) ?? []
           const candidate: CommandArbitrationCandidate = {
             owner: contribution.owner,
@@ -531,6 +562,10 @@ export class CommandRegistrationRegistry {
           ),
         )
         if (Exit.isSuccess(admissionExit)) return
+        if (Cause.hasInterruptsOnly(admissionExit.cause)) {
+          yield* Effect.failCause(admissionExit.cause)
+          return
+        }
         yield* selected.owner.defects.offer(admissionExit.cause)
       }),
     )
@@ -754,7 +789,11 @@ export class CommandRegistrationRegistry {
     )
     return owner.defects.offer(cause).pipe(
       Effect.andThen(Effect.failCause(cause)),
-      Effect.catchCause(() => Effect.failCause(cause)),
+      Effect.catchCause((offerCause) =>
+        Cause.hasInterruptsOnly(offerCause)
+          ? Effect.failCause(offerCause)
+          : Effect.failCause(cause),
+      ),
     )
   }
 
@@ -784,7 +823,9 @@ export class CommandRegistrationRegistry {
   ): Effect.Effect<void> {
     return publication.pipe(
       Effect.catchCause((cause) =>
-        this.#routeCommittedPublication(cause, contribution.owner),
+        Cause.hasInterruptsOnly(cause)
+          ? Effect.failCause(cause)
+          : this.#routeCommittedPublication(cause, contribution.owner),
       ),
       Effect.asVoid,
     )
@@ -796,7 +837,13 @@ export class CommandRegistrationRegistry {
   ): Effect.Effect<void> {
     return owner.defects
       .offer(cause)
-      .pipe(Effect.catchCause(() => Effect.failCause(cause)))
+      .pipe(
+        Effect.catchCause((offerCause) =>
+          Cause.hasInterruptsOnly(offerCause)
+            ? Effect.failCause(offerCause)
+            : Effect.failCause(cause),
+        ),
+      )
   }
 
   #offerToDistinct(
@@ -804,7 +851,15 @@ export class CommandRegistrationRegistry {
     recipients: ReadonlyArray<CommandRegistrationSurfacePort>,
   ): Effect.Effect<void> {
     return Effect.forEach(new Set(recipients), ({ defects }) =>
-      defects.offer(cause).pipe(Effect.catchCause(() => Effect.void)),
+      defects
+        .offer(cause)
+        .pipe(
+          Effect.catchCause((offerCause) =>
+            Cause.hasInterruptsOnly(offerCause)
+              ? Effect.failCause(offerCause)
+              : Effect.void,
+          ),
+        ),
     ).pipe(Effect.asVoid)
   }
 }

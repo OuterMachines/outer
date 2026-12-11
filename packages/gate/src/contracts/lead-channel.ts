@@ -70,10 +70,34 @@ export const LeadChannelOfferSchema = Schema.Literals([
 })
 export type LeadChannelOffer = Schema.Schema.Type<typeof LeadChannelOfferSchema>
 
+export const LeadChannelStreamLimitsSchema = Schema.Struct({
+  receiveWindowBytes: Schema.optionalKey(
+    Schema.Int.check(Schema.isGreaterThanOrEqualTo(LEAD_CHANNEL_MESSAGE_BYTES)),
+  ),
+  maxMessageBytes: Schema.optionalKey(
+    Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
+  ),
+})
+
+export const LeadDirectSchema = Schema.Struct({
+  version: Schema.Literal(1),
+  dialer: ComputerIdSchema,
+  use: Schema.Literals(["calls", "port"]),
+  reverse: Schema.Boolean,
+  only: Schema.Boolean,
+  stream: Schema.optionalKey(LeadChannelStreamLimitsSchema),
+})
+export type LeadDirect = typeof LeadDirectSchema.Type
+
 export const LeadChannelInviteSchema = Schema.Struct({
   channel: LeadChannelIdSchema,
   ticket: LeadChannelTicketSchema,
   from: ComputerIdSchema,
+  direct: Schema.optionalKey(LeadDirectSchema),
+  reverse: Schema.optionalKey(Schema.Literal(true)),
+  resume: Schema.optionalKey(
+    Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
+  ),
   offer: LeadChannelOfferSchema,
 }).annotate({
   identifier: "LeadChannelInvite",

@@ -22,11 +22,11 @@ import {
 import {
   EXEC_WORKSPACE_MAX_BATCH_CHUNKS,
   ExecWorkspaceEntrySchema,
-  ExecWorkspaceExtractBatchSchema,
   ExecWorkspacePathSchema,
   ExecWorkspaceProtocolError,
-  ExecWorkspaceRequestSchema,
   ExecWorkspaceStorageInsufficient,
+  decodeExecWorkspaceEntry,
+  decodeExecWorkspaceRequest,
   execWorkspaceStreamChunkBytes,
   requireExecWorkspaceResponse,
   type ExecWorkspaceExtractBatch,
@@ -283,11 +283,7 @@ export const describeExecWorkspaceEntries = (source: ReadonlyArray<Entry>) =>
         return yield* Effect.fail(
           refused("Exec server workspace inputs contain duplicate paths."),
         )
-      metadata.push(
-        yield* Schema.decodeUnknownEffect(ExecWorkspaceEntrySchema, {
-          onExcessProperty: "error",
-        })(entry),
-      )
+      metadata.push(yield* decodeExecWorkspaceEntry(entry))
     }
     const hash = yield* sha256(
       new TextEncoder().encode(JSON.stringify(metadata)),
@@ -304,11 +300,14 @@ export const makeExecWorkspaceTransfer = (input: {
   readonly workspaceBase: string
   readonly exchange: (
     request: ExecWorkspaceRequest,
-  ) => Effect.Effect<ExecWorkspaceResponse, Error>
+  ) => Effect.Effect<Schema.Json | ExecWorkspaceResponse, Error>
   readonly exchangeBatch?:
     | ((
         requests: ExecWorkspaceExtractBatch,
-      ) => Effect.Effect<ReadonlyArray<ExecWorkspaceResponse>, Error>)
+      ) => Effect.Effect<
+        ReadonlyArray<Schema.Json | ExecWorkspaceResponse>,
+        Error
+      >)
     | undefined
   readonly spoolDirectory?: string
 }) =>
@@ -350,10 +349,7 @@ export const makeExecWorkspaceTransfer = (input: {
       )
     const exchange = (request: ExecWorkspaceRequest) =>
       Effect.gen(function* () {
-        const expected = yield* Schema.decodeUnknownEffect(
-          ExecWorkspaceRequestSchema,
-          { onExcessProperty: "error" },
-        )(request)
+        const expected = yield* decodeExecWorkspaceRequest(request)
         const response = yield* input.exchange(expected).pipe(
           Effect.timeoutOrElse({
             duration: "30 seconds",
@@ -408,10 +404,15 @@ export const makeExecWorkspaceTransfer = (input: {
             ).toString("base64"),
             final: frame.final,
           })
-        const batch = yield* Schema.decodeUnknownEffect(
-          ExecWorkspaceExtractBatchSchema,
-          { onExcessProperty: "error" },
-        )(requests)
+        const [first, ...rest] = requests
+        if (
+          first === undefined ||
+          requests.length > EXEC_WORKSPACE_MAX_BATCH_CHUNKS
+        )
+          return yield* Effect.fail(
+            refused("Workspace batches require 1 to 32 frames."),
+          )
+        const batch: ExecWorkspaceExtractBatch = [first, ...rest]
         const responses = yield* input.exchangeBatch
           ? input.exchangeBatch(batch).pipe(
               Effect.timeoutOrElse({
@@ -424,7 +425,19 @@ export const makeExecWorkspaceTransfer = (input: {
                   ),
               }),
             )
-          : Effect.forEach(batch, exchange)
+          : Effect.forEach(batch, (request) =>
+              input.exchange(request).pipe(
+                Effect.timeoutOrElse({
+                  duration: "30 seconds",
+                  orElse: () =>
+                    Effect.fail(
+                      refused(
+                        `Exec server workspace ${request.action} timed out after 30 seconds${"offset" in request ? ` at byte ${request.offset}` : ""}.`,
+                      ),
+                    ),
+                }),
+              ),
+            )
         if (responses.length !== batch.length)
           yield* Effect.fail(
             refused(

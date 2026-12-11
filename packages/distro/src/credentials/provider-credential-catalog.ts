@@ -58,6 +58,7 @@ export type ProviderCredentialCatalogApi = {
     readonly personId: string
     readonly providerId: string
     readonly connectionId?: string
+    readonly spaceId?: string | undefined
   }) => Effect.Effect<
     ExecutionProviderAuthProfile,
     ProviderCredentialCatalogError
@@ -67,6 +68,7 @@ export type ProviderCredentialCatalogApi = {
     readonly providerId: string
     readonly processorId: string
     readonly agentId?: string | undefined
+    readonly spaceId?: string | undefined
   }) => Effect.Effect<
     ProviderCredentialConnection,
     ProviderCredentialCatalogError
@@ -75,6 +77,7 @@ export type ProviderCredentialCatalogApi = {
     readonly personId: string
     readonly processorId: string
     readonly agentId?: string | undefined
+    readonly spaceId?: string | undefined
   }) => Effect.Effect<
     ProviderConnectionResolver,
     ProviderCredentialCatalogError
@@ -83,6 +86,7 @@ export type ProviderCredentialCatalogApi = {
     readonly personId: string
     readonly processorId: string
     readonly agentId?: string | undefined
+    readonly spaceId?: string | undefined
   }) => Effect.Effect<
     AccountAgentHarness | undefined,
     ProviderCredentialCatalogError
@@ -90,6 +94,7 @@ export type ProviderCredentialCatalogApi = {
   readonly agent: (input: {
     readonly personId: string
     readonly agentId?: string | undefined
+    readonly spaceId?: string | undefined
   }) => Effect.Effect<AccountAgent | undefined, ProviderCredentialCatalogError>
   readonly requireReconnect: (input: {
     readonly personId: string
@@ -262,6 +267,7 @@ export const providerCredentialCatalogLayer = Layer.effect(
       readonly personId: string
       readonly providerId: string
       readonly connectionId?: string | undefined
+      readonly spaceId?: string | undefined
     }) =>
       users
         .listProviderAuth(
@@ -288,6 +294,7 @@ export const providerCredentialCatalogLayer = Layer.effect(
             const bridged = remoteRoomBridgedProfile(
               input.personId,
               input.providerId,
+              input.spaceId,
             )
             return bridged !== undefined
               ? Effect.succeed(bridged)
@@ -330,6 +337,7 @@ export const providerCredentialCatalogLayer = Layer.effect(
       readonly personId: string
       readonly processorId: string
       readonly agentId?: string | undefined
+      readonly spaceId?: string | undefined
     }) =>
       Effect.all([
         users.listProviderAuthAccounts(input.personId),
@@ -389,6 +397,7 @@ export const providerCredentialCatalogLayer = Layer.effect(
                 const bridged = remoteRoomBridgedProfile(
                   input.personId,
                   providerId,
+                  input.spaceId,
                 )
                 if (bridged !== undefined && bridged.credentialRef !== null) {
                   return Effect.succeed({
@@ -403,6 +412,7 @@ export const providerCredentialCatalogLayer = Layer.effect(
                 personId: input.personId,
                 providerId,
                 connectionId: choice.connection.connectionId,
+                spaceId: input.spaceId,
               }).pipe(
                 Effect.map((profile) => ({
                   connectionId: choice.connection.connectionId,
@@ -419,6 +429,7 @@ export const providerCredentialCatalogLayer = Layer.effect(
       readonly providerId: string
       readonly processorId: string
       readonly agentId?: string | undefined
+      readonly spaceId?: string | undefined
     }) =>
       resolverFor(input).pipe(
         Effect.flatMap((resolveProvider) => resolveProvider(input.providerId)),
@@ -426,6 +437,7 @@ export const providerCredentialCatalogLayer = Layer.effect(
     const agent = (input: {
       readonly personId: string
       readonly agentId?: string | undefined
+      readonly spaceId?: string | undefined
     }) => {
       const agentId = input.agentId
       return agentId === undefined
@@ -434,9 +446,8 @@ export const providerCredentialCatalogLayer = Layer.effect(
             Effect.map(
               (found) =>
                 found?.agents?.[agentId] ??
-                remoteRoomBridgedAccountSettings(input.personId)?.agents?.[
-                  agentId
-                ],
+                remoteRoomBridgedAccountSettings(input.personId, input.spaceId)
+                  ?.agents?.[agentId],
             ),
             Effect.mapError(storageFailed),
           )
@@ -445,6 +456,7 @@ export const providerCredentialCatalogLayer = Layer.effect(
       readonly personId: string
       readonly processorId: string
       readonly agentId?: string | undefined
+      readonly spaceId?: string | undefined
     }) =>
       agent(input).pipe(
         Effect.map((found) =>

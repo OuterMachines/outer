@@ -661,6 +661,7 @@ export type RaiseRoutingPorts<E, R> = {
   readonly taskOf: (taskId: string) => Effect.Effect<TaskView | undefined, E, R>
   readonly catchersOf: (
     spaceId: string,
+    personId?: string,
   ) => Effect.Effect<ReadonlyArray<TaskView>, E, R>
   readonly conversationOf: (input: {
     readonly spaceId: string
@@ -776,7 +777,10 @@ function advanceRaise<E, R>(input: {
       })
       if (above !== undefined) candidates.push(above)
     }
-    for (const catcher of yield* ports.catchersOf(record.raiser.spaceId))
+    for (const catcher of yield* ports.catchersOf(
+      record.raiser.spaceId,
+      record.raiser.personId,
+    ))
       if (!reached.has(catcher.taskId) && takesQuestionTurn(catcher))
         candidates.push(catcher)
     for (const catcher of candidates) {

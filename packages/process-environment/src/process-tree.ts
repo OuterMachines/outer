@@ -296,15 +296,17 @@ export function descendantsOf(
   kept: ReadonlySet<number> = new Set(),
 ) {
   const tree: Array<ProcessRow> = []
+  const visited = new Set<number>([root])
   const frontier = [root]
   for (let parent = frontier.pop(); parent !== undefined; ) {
     for (const row of table) {
       if (
         row.ppid === parent &&
-        row.pid !== root &&
         row.pid > 1 &&
+        !visited.has(row.pid) &&
         !kept.has(row.pid)
       ) {
+        visited.add(row.pid)
         tree.push(row)
         frontier.push(row.pid)
       }
@@ -325,8 +327,18 @@ function retireDescendantsOnce(
 ) {
   const table = processTable.read()
   if (table === undefined) return 0
-  const tree = descendantsOf(table, root, keptAtExit)
-  for (const row of tree) if (row.pgid === row.pid) groups.add(row.pgid)
+  const keptSubtree = new Set<number>(keptAtExit)
+  for (const keptPid of keptAtExit) {
+    for (const row of descendantsOf(table, keptPid)) {
+      keptSubtree.add(row.pid)
+    }
+  }
+  const tree = descendantsOf(table, root, keptSubtree)
+  for (const row of tree) {
+    if (row.pgid === row.pid && !keptSubtree.has(row.pgid)) {
+      groups.add(row.pgid)
+    }
+  }
   const leadsOwnGroup = table.some(
     (row) => row.pid === root && row.pgid === root,
   )
@@ -334,7 +346,8 @@ function retireDescendantsOnce(
     (row) =>
       row.pid !== root &&
       row.pid > 1 &&
-      !keptAtExit.has(row.pgid) &&
+      !keptSubtree.has(row.pid) &&
+      !keptSubtree.has(row.pgid) &&
       (groups.has(row.pgid) || (leadsOwnGroup && row.pgid === root)),
   )
   for (const group of groups) kill(-group)

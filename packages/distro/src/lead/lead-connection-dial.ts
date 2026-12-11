@@ -46,6 +46,10 @@ import {
 import type { ComputerPeer } from "@outer/gate/contracts/computer-pairing"
 import { ComputerKeyService } from "#outer/computers/computer-key"
 import type { GatewayPairedComputer } from "#outer/gateway/http/types"
+import {
+  LEAD_CHANNEL_WINDOW_BYTES,
+  LEAD_CHANNEL_MESSAGE_BYTES,
+} from "@outer/gate/contracts/lead-channel"
 import { LeadChannelInvites } from "#outer/lead/lead-channel-invites"
 import {
   PeerDial,
@@ -296,7 +300,25 @@ export const dialLead = (input: {
         ),
       (opened) => Effect.sync(() => opened.close()),
     )
-    yield* sendFrame(socket, { type: "hello", hello: input.hello })
+    yield* sendFrame(socket, {
+      type: "hello",
+      hello: {
+        ...input.hello,
+        ...(Option.isSome(invites)
+          ? {
+              direct: {
+                version: 1,
+                dial: true,
+                listen: true,
+                stream: {
+                  receiveWindowBytes: LEAD_CHANNEL_WINDOW_BYTES,
+                  maxMessageBytes: LEAD_CHANNEL_MESSAGE_BYTES,
+                },
+              },
+            }
+          : {}),
+      },
+    })
     const first = yield* Effect.raceFirst(
       Queue.take(frames).pipe(Effect.map(Option.some)),
       Deferred.await(ended).pipe(Effect.as(Option.none<string>())),

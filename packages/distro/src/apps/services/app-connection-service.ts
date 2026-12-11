@@ -515,6 +515,20 @@ const appConnectionOperations = {
       ) {
         const sessions = yield* FleetSessionVerificationService
         const connectionId = requestAuth.value.auth.appConnectionId
+        const existing = yield* apps.getConnection({ personId, connectionId })
+        if (existing) {
+          yield* apps.upsertConnection({
+            ...existing,
+            status: "revoked",
+            revokedAt: now,
+            updatedAt: now,
+          })
+        }
+        yield* revokeFleetAuthorityForConnection({
+          apps,
+          connectionId,
+          revokedAt: now,
+        })
         yield* sessions.disposeConnection({
           appConnectionId: connectionId,
           now,

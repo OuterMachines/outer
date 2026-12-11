@@ -97,7 +97,15 @@ function collectIntegrityFiles(packageRoot: string) {
   return Effect.gen(function* () {
     const fileSystem = yield* FileSystem
     const path = yield* Path
-    const roots = ["plugin.json", "SKILL.md", "bundle.json", "assets"]
+    const canonicalRoot = yield* fileSystem.realPath(packageRoot)
+    const roots = [
+      "plugin.json",
+      "SKILL.md",
+      "bundle.json",
+      "assets",
+      "references",
+      "scripts",
+    ]
     const files: string[] = []
     const visit = (
       relativePath: string,
@@ -105,6 +113,20 @@ function collectIntegrityFiles(packageRoot: string) {
       Effect.gen(function* () {
         const absolutePath = path.join(packageRoot, relativePath)
         if (!(yield* fileSystem.exists(absolutePath))) return
+        const canonicalPath = yield* fileSystem.realPath(absolutePath)
+        const within = path.relative(canonicalRoot, canonicalPath)
+        if (
+          within === ".." ||
+          within.startsWith(`..${path.sep}`) ||
+          path.isAbsolute(within)
+        ) {
+          yield* Effect.fail(
+            new Error(
+              `Declarative bundle entry "${relativePath}" escapes its package root.`,
+            ),
+          )
+          return
+        }
         const stat = yield* fileSystem.stat(absolutePath)
         if (stat.type === "File") {
           files.push(relativePath.replace(/\\/g, "/"))

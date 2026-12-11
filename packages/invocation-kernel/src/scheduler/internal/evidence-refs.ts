@@ -53,9 +53,9 @@ export function modelOutputEvidenceRefLookup(
     const canonicalKey = evidenceRefKey(ref)
     for (const alias of evidenceRefAliasKeys(ref)) {
       const existing = lookup.get(alias)
-      if (!existing) {
+      if (existing === undefined) {
         lookup.set(alias, { key: canonicalKey, ref })
-      } else if (existing.key !== canonicalKey) {
+      } else if (existing !== null && existing.key !== canonicalKey) {
         lookup.set(alias, null)
       }
     }

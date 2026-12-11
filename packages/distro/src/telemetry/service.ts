@@ -8,7 +8,9 @@ import {
   TELEMETRY_SINK_RECORD_SCHEMA_VERSION,
   type TelemetrySinkRecordInput,
 } from "@outer/services/telemetry-sink"
-import { Effect, Layer, Schema } from "effect"
+import { Effect, Layer, Predicate, Schema } from "effect"
+import { hasSecretShapedText } from "@outer/utils"
+import { redactCredentialText } from "#outer/redaction/shared"
 import { OuterTelemetryService } from "#outer/telemetry/api"
 import { outerTelemetrySinkServiceLayer } from "./sink.js"
 
@@ -171,14 +173,16 @@ function isRestrictedTelemetryKey(key: string): boolean {
   )
 }
 
+type TelemetryInputValue = Schema.Schema.Type<typeof Schema.Unknown>
+
 function isPrimitiveTelemetryValue(
-  value: unknown,
+  value: TelemetryInputValue,
 ): value is SanitizedTelemetryValue {
   return (
     value === null ||
-    Schema.is(Schema.String)(value) ||
-    Schema.is(Schema.Number)(value) ||
-    Schema.is(Schema.Boolean)(value)
+    Predicate.isString(value) ||
+    Predicate.isNumber(value) ||
+    Predicate.isBoolean(value)
   )
 }
 
@@ -192,10 +196,10 @@ function looksLikeFilesystemPath(value: string): boolean {
 }
 
 function validateTelemetryValue(
-  value: unknown,
+  value: TelemetryInputValue,
   key?: string,
 ): Effect.Effect<void, Error> {
-  const isString = Schema.is(Schema.String)(value)
+  const isString = Predicate.isString(value)
   if (key !== undefined && isRestrictedTelemetryKey(key)) {
     return Effect.fail(
       new Error("Telemetry properties must not include content fields."),
@@ -212,10 +216,10 @@ function validateTelemetryValue(
       discard: true,
     }).pipe(Effect.asVoid)
   }
-  if (Schema.is(Schema.Record(Schema.String, Schema.Unknown))(value)) {
+  if (Predicate.isObject(value)) {
     return Effect.forEach(
       Object.entries(value),
-      ([key, nested]) => validateTelemetryValue(nested, key),
+      ([entryKey, nested]) => validateTelemetryValue(nested, entryKey),
       { discard: true },
     ).pipe(Effect.asVoid)
   }
@@ -228,12 +232,21 @@ function bytesToHex(bytes: Uint8Array): string {
   )
 }
 
+const telemetryEncoder = new TextEncoder()
+
 function hashTelemetryValue(value: string): Effect.Effect<string, Error> {
+  if (typeof Bun !== "undefined" && typeof Bun.CryptoHasher === "function") {
+    return Effect.sync(() => {
+      const hasher = new Bun.CryptoHasher("sha256")
+      hasher.update(value)
+      return hasher.digest("hex").slice(0, 24)
+    })
+  }
   return Effect.tryPromise({
     try: async () => {
       const digest = await crypto.subtle.digest(
         "SHA-256",
-        new TextEncoder().encode(value),
+        telemetryEncoder.encode(value),
       )
       return bytesToHex(new Uint8Array(digest)).slice(0, 24)
     },
@@ -246,6 +259,16 @@ function sanitizedPropertyName(key: string): string {
   return HASH_PROPERTY_KEYS.has(key) ? `${key}Hash` : key
 }
 
+const EMBEDDED_FILESYSTEM_PATH_PATTERN =
+  /(?:^|[\s"'(=:])(?:\/(?:Users|home|private|var|tmp|etc|opt|Library|Volumes)\/[^\s"'`,;)]+|~\/[^\s"'`,;)]+|[A-Za-z]:\\[^\s"'`,;)]+)/gu
+
+function sanitizeTelemetryString(key: string, value: string): string {
+  if (hasSecretShapedText(value)) return "[redacted]"
+  const masked = redactCredentialText(value)
+  if (key === "routeGroup") return masked
+  return masked.replace(EMBEDDED_FILESYSTEM_PATH_PATTERN, " [redacted]")
+}
+
 function sanitizeTelemetryProperties(
   properties: TelemetryProperties | undefined,
 ): Effect.Effect<SanitizedTelemetryProperties, Error> {
@@ -254,7 +277,7 @@ function sanitizeTelemetryProperties(
     for (const [key, value] of Object.entries(properties ?? {})) {
       yield* validateTelemetryValue(value, key)
       if (HASH_PROPERTY_KEYS.has(key)) {
-        if (Schema.is(Schema.String)(value) && value.trim()) {
+        if (Predicate.isString(value) && value.trim()) {
           sanitized[sanitizedPropertyName(key)] = yield* hashTelemetryValue(
             value.trim(),
           )
@@ -262,7 +285,9 @@ function sanitizeTelemetryProperties(
         continue
       }
       if (SAFE_PROPERTY_KEYS.has(key) && isPrimitiveTelemetryValue(value)) {
-        sanitized[key] = value
+        sanitized[key] = Schema.is(Schema.String)(value)
+          ? sanitizeTelemetryString(key, value)
+          : value
       }
     }
     return sanitized
@@ -274,16 +299,15 @@ function trimmedStringProperty(
   key: string,
 ): string | undefined {
   const value = properties[key]
-  return Schema.is(Schema.String)(value) && value.trim()
-    ? value.trim()
-    : undefined
+  return Predicate.isString(value) && value.trim() ? value.trim() : undefined
 }
 
-function evidenceRefsFromUnknown(value: unknown): ReadonlyArray<string> {
-  const isArray = Schema.is(Schema.Array(Schema.Unknown))(value)
-  if (!isArray) return []
+function evidenceRefsFromUnknown(
+  value: TelemetryInputValue,
+): ReadonlyArray<string> {
+  if (!Array.isArray(value)) return []
   return value
-    .filter(Schema.is(Schema.String))
+    .filter(Predicate.isString)
     .map((entry) => entry.trim())
     .filter(Boolean)
 }
@@ -343,6 +367,11 @@ function resolveLaunchSource(): string {
   return "unknown"
 }
 
+const decodeCaptureOperationalEventInput = Schema.decodeUnknownEffect(
+  CaptureOperationalEventInputSchema,
+)
+const decodeSpanInput = Schema.decodeUnknownEffect(SpanInputSchema)
+
 const outerTelemetryServiceLayer = Layer.effect(
   OuterTelemetryService,
   Effect.gen(function* () {
@@ -359,9 +388,7 @@ const outerTelemetryServiceLayer = Layer.effect(
       captureOperationalEvent: (input) =>
         Effect.gen(function* () {
           yield* validateTelemetryValue(input.properties)
-          const parsed = yield* Schema.decodeUnknownEffect(
-            CaptureOperationalEventInputSchema,
-          )(input)
+          const parsed = yield* decodeCaptureOperationalEventInput(input)
           const rawProperties = withLaunchSource(parsed.properties ?? {})
           const properties = yield* sanitizeTelemetryProperties(rawProperties)
           yield* telemetrySink.record(
@@ -375,7 +402,7 @@ const outerTelemetryServiceLayer = Layer.effect(
           yield* analytics.capture({
             event: parsed.event,
             properties,
-            distinctId: Schema.is(Schema.String)(properties.userIdHash)
+            distinctId: Predicate.isString(properties.userIdHash)
               ? properties.userIdHash
               : "gateway",
           })
@@ -383,7 +410,7 @@ const outerTelemetryServiceLayer = Layer.effect(
       span: (name, effect, options) =>
         Effect.gen(function* () {
           yield* validateTelemetryValue(options?.attributes).pipe(Effect.orDie)
-          const parsed = yield* Schema.decodeUnknownEffect(SpanInputSchema)({
+          const parsed = yield* decodeSpanInput({
             name,
             attributes: options?.attributes,
           }).pipe(Effect.orDie)

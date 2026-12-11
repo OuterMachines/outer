@@ -301,6 +301,30 @@ export type TreePatch =
       readonly items: { readonly [index: string]: TreePatch }
     }
 
+const TREE_PATCH_MAX_LIST_LENGTH = 100_000
+const TREE_PATCH_MAX_DEPTH = 64
+const CANONICAL_ARRAY_INDEX = /^(?:0|[1-9][0-9]*)$/u
+
+function validTreePatchDepth(patch: TreePatch, depth = 0): boolean {
+  if (depth > TREE_PATCH_MAX_DEPTH) return false
+  if ("value" in patch) return true
+  if ("fields" in patch) {
+    return Object.values(patch.fields).every((child) =>
+      validTreePatchDepth(child, depth + 1),
+    )
+  }
+  if (patch.length > TREE_PATCH_MAX_LIST_LENGTH) return false
+  for (const [key, child] of Object.entries(patch.items)) {
+    if (!CANONICAL_ARRAY_INDEX.test(key)) return false
+    const index = Number(key)
+    if (!Number.isSafeInteger(index) || index < 0 || index >= patch.length) {
+      return false
+    }
+    if (!validTreePatchDepth(child, depth + 1)) return false
+  }
+  return true
+}
+
 export const TreePatchSchema: Schema.Codec<TreePatch> = Schema.Union([
   Schema.Struct({ value: Schema.Json }),
   Schema.Struct({
@@ -311,17 +335,44 @@ export const TreePatchSchema: Schema.Codec<TreePatch> = Schema.Union([
     removed: Schema.optional(Schema.Array(Schema.String)),
   }),
   Schema.Struct({
-    length: NonNegativeInteger,
+    length: NonNegativeInteger.check(
+      Schema.isLessThanOrEqualTo(TREE_PATCH_MAX_LIST_LENGTH),
+    ),
     items: Schema.Record(
       Schema.String,
       Schema.suspend((): Schema.Codec<TreePatch> => TreePatchSchema),
     ),
-  }),
-]).annotate({
-  identifier: "TreePatch",
-  description:
-    "What changed in a JSON value since the copy the client holds: value replaces it, fields edits an object by the fields that changed and the ones removed, and length with items edits a list, where an item at or past the length the client holds is a new item given whole.",
-})
+  }).check(
+    Schema.makeFilter((patch) => {
+      for (const key of Object.keys(patch.items)) {
+        if (!CANONICAL_ARRAY_INDEX.test(key)) {
+          return "List patch keys must be canonical non-negative integer indices."
+        }
+        const index = Number(key)
+        if (
+          !Number.isSafeInteger(index) ||
+          index < 0 ||
+          index >= patch.length
+        ) {
+          return "List patch indices must be within the declared list length."
+        }
+      }
+      return undefined
+    }),
+  ),
+])
+  .check(
+    Schema.makeFilter((patch) =>
+      validTreePatchDepth(patch)
+        ? undefined
+        : "Tree patch exceeds maximum allowed nesting depth.",
+    ),
+  )
+  .annotate({
+    identifier: "TreePatch",
+    description:
+      "What changed in a JSON value since the copy the client holds: value replaces it, fields edits an object by the fields that changed and the ones removed, and length with items edits a list, where an item at or past the length the client holds is a new item given whole.",
+  })
 
 export const AppSocketTaskViewChangeParamsSchema = Schema.Struct({
   rootId: TaskIdSchema,
@@ -356,23 +407,42 @@ export function treePatch(
   before: Schema.Json,
   after: Schema.Json,
 ): TreePatch | null {
+  return diffTree(before, after, 0)
+}
+
+function diffTree(
+  before: Schema.Json,
+  after: Schema.Json,
+  depth: number,
+): TreePatch | null {
   if (before === after) return null
-  if (isJsonList(before) && isJsonList(after)) {
+  if (
+    depth < TREE_PATCH_MAX_DEPTH &&
+    isJsonList(before) &&
+    isJsonList(after) &&
+    after.length <= TREE_PATCH_MAX_LIST_LENGTH
+  ) {
     const items: Record<string, TreePatch> = {}
     for (const [index, item] of after.entries()) {
       const held = before[index]
-      const patch = held === undefined ? { value: item } : treePatch(held, item)
+      const patch =
+        held === undefined ? { value: item } : diffTree(held, item, depth + 1)
       if (patch !== null) items[String(index)] = patch
     }
     return Object.keys(items).length === 0 && before.length === after.length
       ? null
       : { length: after.length, items }
   }
-  if (isJsonRecord(before) && isJsonRecord(after)) {
+  if (
+    depth < TREE_PATCH_MAX_DEPTH &&
+    isJsonRecord(before) &&
+    isJsonRecord(after)
+  ) {
     const fields: Record<string, TreePatch> = {}
     for (const [key, value] of Object.entries(after)) {
       const held = Object.hasOwn(before, key) ? before[key] : undefined
-      const patch = held === undefined ? { value } : treePatch(held, value)
+      const patch =
+        held === undefined ? { value } : diffTree(held, value, depth + 1)
       if (patch !== null) setOwnField(fields, key, patch)
     }
     const removed = Object.keys(before).filter(
@@ -389,7 +459,11 @@ export function treePatch(
 export function applyTreePatch(
   held: Schema.Json,
   patch: TreePatch,
+  depth = 0,
 ): Schema.Json {
+  if (depth > TREE_PATCH_MAX_DEPTH) {
+    throw new RangeError("Tree patch exceeds maximum allowed nesting depth.")
+  }
   if ("value" in patch) return patch.value
   if ("fields" in patch) {
     const base: Record<string, Schema.Json> = isJsonRecord(held)
@@ -403,13 +477,31 @@ export function applyTreePatch(
         applyTreePatch(
           Object.hasOwn(base, key) ? (base[key] ?? null) : null,
           field,
+          depth + 1,
         ),
       )
     return base
   }
+  if (
+    !Number.isSafeInteger(patch.length) ||
+    patch.length < 0 ||
+    patch.length > TREE_PATCH_MAX_LIST_LENGTH
+  ) {
+    throw new RangeError("Tree patch list length is out of bounds.")
+  }
   const list = isJsonList(held) ? held.slice(0, patch.length) : []
   const next: Array<Schema.Json> = [...list]
-  for (const [index, item] of Object.entries(patch.items))
-    next[Number(index)] = applyTreePatch(next[Number(index)] ?? null, item)
+  for (const [key, item] of Object.entries(patch.items)) {
+    if (!CANONICAL_ARRAY_INDEX.test(key)) {
+      throw new RangeError(`Invalid tree patch list index: ${key}`)
+    }
+    const index = Number(key)
+    if (!Number.isSafeInteger(index) || index < 0 || index >= patch.length) {
+      throw new RangeError(
+        `Tree patch list index ${key} is outside declared length ${patch.length}.`,
+      )
+    }
+    next[index] = applyTreePatch(next[index] ?? null, item, depth + 1)
+  }
   return next
 }

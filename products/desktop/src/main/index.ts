@@ -1161,6 +1161,8 @@ Effect.runSync(
       clientLocalStateHost,
       clientRouteDirectives,
       desktopWindows,
+      isAppFrame: isDesktopAppFrame,
+      localGateway: isThisComputersGateway,
       onServerProfilesChanged: notifyServerProfilesChanged,
     }),
   ),
@@ -1673,7 +1675,38 @@ const startReleaseReports = () => {
   setInterval(reportRelease, RELEASE_REPORT_INTERVAL_MS).unref()
 }
 
+const ALLOWED_DESKTOP_PERMISSIONS = new Set([
+  "media",
+  "clipboard-sanitized-write",
+])
+
+function isAllowedDesktopPermissionOrigin(rawUrl: string | undefined): boolean {
+  const origin = desktopWindows.appOrigin()
+  if (origin === null || rawUrl === undefined || !URL.canParse(rawUrl)) {
+    return false
+  }
+  return new URL(rawUrl).origin === origin
+}
+
 app.on("ready", () => {
+  if (!singleInstanceLockAcquired || startupMachinePolicy.kind === "refused") {
+    return
+  }
+  electronSession.defaultSession.setPermissionCheckHandler(
+    (_webContents, permission, requestingOrigin) =>
+      ALLOWED_DESKTOP_PERMISSIONS.has(permission) &&
+      isAllowedDesktopPermissionOrigin(requestingOrigin),
+  )
+  electronSession.defaultSession.setPermissionRequestHandler(
+    (webContents, permission, callback, details) => {
+      const origin =
+        details.requestingUrl || webContents?.getURL?.() || undefined
+      callback(
+        ALLOWED_DESKTOP_PERMISSIONS.has(permission) &&
+          isAllowedDesktopPermissionOrigin(origin),
+      )
+    },
+  )
   void OuterServer.loadSettings().then(startDesktop, (error) => {
     log.warn("Desktop settings could not be loaded", {
       error: error instanceof Error ? error : new Error(String(error)),
@@ -1718,11 +1751,13 @@ function startDesktop() {
   void Effect.runPromise(
     ensureDesktopClientDefaultAppearance(clientLocalStateHost).pipe(
       Effect.catchCause((cause) =>
-        Effect.sync(() =>
-          log.warn("Desktop local appearance initialization failed", {
-            cause,
-          }),
-        ),
+        Cause.hasInterruptsOnly(cause)
+          ? Effect.interrupt
+          : Effect.sync(() =>
+              log.warn("Desktop local appearance initialization failed", {
+                cause,
+              }),
+            ),
       ),
     ),
   )
@@ -1774,11 +1809,16 @@ app.on("before-quit", (event) => {
   localStateShutdown = Effect.runPromise(
     OuterServer.stopForQuit().pipe(
       Effect.catchCause((cause) =>
-        Effect.sync(() =>
-          log.warn("the local Gateway could not be stopped during app quit", {
-            cause,
-          }),
-        ),
+        Cause.hasInterruptsOnly(cause)
+          ? Effect.interrupt
+          : Effect.sync(() =>
+              log.warn(
+                "the local Gateway could not be stopped during app quit",
+                {
+                  cause,
+                },
+              ),
+            ),
       ),
       Effect.andThen(Effect.sync(releaseGatewayClientForQuit)),
       Effect.andThen(Effect.promise(() => OuterServer.settingsWritten())),

@@ -37,6 +37,12 @@ function skillDirectory(root: string, directory: string) {
   })
 }
 
+const FOLDER_SKILLS_CACHE_LIMIT = 128
+const folderSkillsCacheByRuntime = new WeakMap<
+  object,
+  Map<string, FolderSkills>
+>()
+
 function readLibrary(input: {
   readonly owner: OwnerPrincipalRef
   readonly version: SpaceFolderVersion
@@ -44,16 +50,28 @@ function readLibrary(input: {
   readonly taskId: string | undefined
 }) {
   return Effect.gen(function* () {
+    const folderRuntime = yield* SpaceFolderRuntimeService
+    const cacheable = input.taskId === undefined
+    const ownerKey =
+      input.owner.kind === "context_identity"
+        ? `context_identity\0${input.owner.contextIdentityId}`
+        : `collective\0${input.owner.collectiveContextId}`
+    const cacheKey = cacheable
+      ? `${ownerKey}\0${input.version.ref.folderId}\0${input.version.ref.versionId}\0${input.directory}`
+      : undefined
+    let runtimeCache: Map<string, FolderSkills> | undefined
+    if (cacheKey !== undefined) {
+      runtimeCache = folderSkillsCacheByRuntime.get(folderRuntime)
+      const cached = runtimeCache?.get(cacheKey)
+      if (cached !== undefined) return cached
+    }
     const fs = yield* FileSystem.FileSystem
     const path = yield* Path.Path
-    const tree = yield* (yield* SpaceFolderRuntimeService).folderVersionTree(
-      input.owner,
-      {
-        folderId: input.version.ref.folderId,
-        versionId: input.version.ref.versionId,
-        taskId: input.taskId,
-      },
-    )
+    const tree = yield* folderRuntime.folderVersionTree(input.owner, {
+      folderId: input.version.ref.folderId,
+      versionId: input.version.ref.versionId,
+      taskId: input.taskId,
+    })
     const directory = yield* skillDirectory(tree, input.directory)
     const names = (yield* fs.readDirectory(directory)).sort()
     if (names.length > PREPARED_SKILL_MAX_MEMBERS)
@@ -108,7 +126,19 @@ function readLibrary(input: {
             ),
         })
     }
-    return { entries, diagnostics } satisfies FolderSkills
+    const built = { entries, diagnostics } satisfies FolderSkills
+    if (cacheKey !== undefined) {
+      if (runtimeCache === undefined) {
+        runtimeCache = new Map()
+        folderSkillsCacheByRuntime.set(folderRuntime, runtimeCache)
+      }
+      runtimeCache.set(cacheKey, built)
+      if (runtimeCache.size > FOLDER_SKILLS_CACHE_LIMIT) {
+        const oldest = runtimeCache.keys().next()
+        if (!oldest.done) runtimeCache.delete(oldest.value)
+      }
+    }
+    return built
   }).pipe(Effect.scoped)
 }
 

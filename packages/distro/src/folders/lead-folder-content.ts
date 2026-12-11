@@ -209,6 +209,7 @@ export const leadFolderContentSourcesLayer = Layer.effect(
             address: string,
             expectedByteLength: number | null,
             sources: ReadonlyArray<string>,
+            directOnly = false,
           ) =>
             Option.isNone(contentChannels)
               ? Effect.succeed<Brought>("unreached")
@@ -224,6 +225,7 @@ export const leadFolderContentSourcesLayer = Layer.effect(
                       address,
                       offset: 0,
                       sources,
+                      directOnly,
                       sized: (size) =>
                         !isValidContentSize(size, expectedByteLength) ||
                         receiving !== undefined
@@ -342,7 +344,10 @@ export const leadFolderContentSourcesLayer = Layer.effect(
                   const sources = [
                     ...new Set(
                       [writerId, lead, ...peers, ...active].filter(
-                        (id): id is string => id !== null && id !== selfId,
+                        (id): id is string =>
+                          id !== null &&
+                          id !== selfId &&
+                          (!keepsFiles || id !== lead),
                       ),
                     ),
                   ]
@@ -350,6 +355,7 @@ export const leadFolderContentSourcesLayer = Layer.effect(
                 }),
               )
               let fromPeers = false
+              let tryWriter = true
               const bringOne = (
                 address: string,
                 expectedByteLength: number | null,
@@ -357,12 +363,28 @@ export const leadFolderContentSourcesLayer = Layer.effect(
               ) =>
                 Effect.gen(function* () {
                   const remoteLead = keepsFiles && !here
+                  if ((yield* adoptHere(address)) === "brought")
+                    return "brought" satisfies Brought
+                  if (remoteLead && askPeers && tryWriter) {
+                    const { writerId, sources } = yield* locate
+                    if (writerId && sources.includes(writerId)) {
+                      const peer = yield* fetchFromPeers(
+                        address,
+                        expectedByteLength,
+                        [writerId],
+                        true,
+                      )
+                      if (peer === "brought") {
+                        fromPeers = true
+                        return peer
+                      }
+                      if (peer === "unreached") tryWriter = false
+                    }
+                  }
                   const primary = remoteLead
                     ? yield* fetchFromLead(address, expectedByteLength)
-                    : yield* adoptHere(address)
+                    : ("missing" as const)
                   if (primary === "brought" || !askPeers) return primary
-                  if (remoteLead && (yield* adoptHere(address)) === "brought")
-                    return "brought"
                   const { sources } = yield* locate
                   if (sources.length === 0) return primary
                   const peer = yield* fetchFromPeers(
@@ -429,7 +451,7 @@ export const leadFolderContentSourcesLayer = Layer.effect(
               const unreached = left.some(([, done]) => done === "unreached")
               yield* Effect.logInfo(
                 fromPeers
-                  ? "Folder files were brought from another computer through the lead."
+                  ? "Folder files were brought from another computer."
                   : here
                     ? "Folder files a follower put at this lead joined this computer's Folder store."
                     : "Folder files were brought from the lead.",
@@ -538,6 +560,7 @@ export const leadFolderContentSourcesLayer = Layer.effect(
             address: string,
             expectedByteLength: number,
             sources: ReadonlyArray<string>,
+            directOnly = false,
           ) =>
             Option.isNone(contentChannels)
               ? Effect.succeed(false)
@@ -553,6 +576,7 @@ export const leadFolderContentSourcesLayer = Layer.effect(
                       address,
                       offset: 0,
                       sources,
+                      directOnly,
                       sized: (size) =>
                         !isValidContentSize(size, expectedByteLength) ||
                         receiving !== undefined
@@ -639,6 +663,18 @@ export const leadFolderContentSourcesLayer = Layer.effect(
                 Effect.map((current) => current.computerId),
                 Effect.orElseSucceed(() => null),
               )
+          const writer = yield* writerOfFolderHead(
+            leadOwnerId(owner),
+            input.folderId,
+          )
+          let preferWriter =
+            keepsFiles &&
+            writer !== null &&
+            writer !== selfId &&
+            writer !== leadId
+          const fallbackPeers = peerSources.filter(
+            (id) => id !== leadId || !keepsFiles,
+          )
           for (const step of chain) {
             const address = step.bundle.address
             const already = yield* input.into
@@ -661,6 +697,15 @@ export const leadFolderContentSourcesLayer = Layer.effect(
                     .pipe(Effect.orElseSucceed(() => false))
                 }
               }
+              if (!ok && preferWriter && writer) {
+                ok = yield* fetchAddressFromChannel(
+                  address,
+                  step.bundle.byteLength,
+                  [writer],
+                  true,
+                )
+                if (!ok) preferWriter = false
+              }
               if (!ok && keepsFiles) {
                 const leadChannelSources =
                   leadId !== null && leadId !== selfId ? [leadId] : []
@@ -676,11 +721,11 @@ export const leadFolderContentSourcesLayer = Layer.effect(
                     step.bundle.byteLength,
                   )
               }
-              if (!ok && peerSources.length > 0)
+              if (!ok && fallbackPeers.length > 0)
                 ok = yield* fetchAddressFromChannel(
                   address,
                   step.bundle.byteLength,
-                  peerSources,
+                  fallbackPeers,
                 )
               if (!ok) return Option.none()
             }

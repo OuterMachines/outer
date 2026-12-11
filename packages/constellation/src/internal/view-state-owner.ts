@@ -548,6 +548,10 @@ const makeOwner = <
                   for (;;) {
                     const liveExit = yield* Effect.exit(pullNext)
                     if (Exit.isFailure(liveExit)) {
+                      if (Cause.hasInterruptsOnly(liveExit.cause)) {
+                        yield* Effect.failCause(liveExit.cause)
+                        return
+                      }
                       yield* containLiveSourceCause(liveExit.cause)
                       return
                     }
@@ -583,6 +587,10 @@ const makeOwner = <
                       ),
                     )
                     if (Exit.isFailure(publicationExit)) {
+                      if (Cause.hasInterruptsOnly(publicationExit.cause)) {
+                        yield* Effect.failCause(publicationExit.cause)
+                        return
+                      }
                       yield* containLiveSourceCause(publicationExit.cause)
                       return
                     }

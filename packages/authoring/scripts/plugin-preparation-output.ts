@@ -125,6 +125,8 @@ function copyPluginSourceAssets(input: {
     if (yield* fs.exists(path.join(input.packageRoot, "SKILL.md"))) {
       yield* copy("SKILL.md")
       yield* copy("plugin.json")
+      yield* copy("references")
+      yield* copy("scripts")
     }
   })
 }
@@ -239,10 +241,16 @@ export function preparePluginOutput<E, R>(input: {
               Schema.Struct({
                 files: Schema.Record(
                   Schema.String,
-                  Schema.Struct({ sha256: Schema.String }),
+                  Schema.Union([
+                    Schema.String,
+                    Schema.Struct({ sha256: Schema.String }),
+                  ]),
                 ),
               }),
             )
+            const fileDigest = (
+              entry: string | { readonly sha256: string } | undefined,
+            ) => (typeof entry === "string" ? entry : entry?.sha256)
             const oldFiles = (yield* Schema.decodeUnknownEffect(schema)(
               existing,
             )).files
@@ -253,7 +261,8 @@ export function preparePluginOutput<E, R>(input: {
               ...new Set([...Object.keys(oldFiles), ...Object.keys(newFiles)]),
             ]
               .filter(
-                (file) => oldFiles[file]?.sha256 !== newFiles[file]?.sha256,
+                (file) =>
+                  fileDigest(oldFiles[file]) !== fileDigest(newFiles[file]),
               )
               .sort()
             const rejectedRoot = `${artifactRoot}.rejected-${path.basename(stagingRoot)}`

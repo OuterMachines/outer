@@ -683,23 +683,30 @@ function createMcpProxyTool(
         chatJid: attemptContext?.chatJid || context.chatJid,
         signal: attemptContext?.abort,
       }
-      if (named !== undefined && callInPlace !== undefined) {
-        const answered = await callInPlace({
-          ...fields,
-          place: named.place,
-          modelToolName: toolName,
-        })
-        if (answered !== undefined) return answered
+      const executeDispatch = async (): Promise<ToolResult> => {
+        if (toolDef.runsInPlace === true && callInPlace !== undefined) {
+          const answered = await callInPlace({
+            ...fields,
+            place: named?.place,
+            modelToolName: toolName,
+          })
+          if (answered !== undefined) return answered
+        }
+        return context.callTool(fields)
       }
-      const call = () => context.callTool(fields)
       const runOnce = context.runOnce
-      if (!toolDef.runsOnce || !toolCallId || !runOnce) return call()
+      if (!toolDef.runsOnce || !runOnce) return executeDispatch()
+      if (!toolCallId) {
+        return refused(
+          "This tool requires a tool call identifier to enforce once-only execution.",
+        )
+      }
       return runOnce({
         toolCallId,
         toolName,
         input: given,
         refused,
-        run: call,
+        run: executeDispatch,
       })
     },
   }

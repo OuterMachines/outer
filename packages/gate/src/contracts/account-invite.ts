@@ -50,8 +50,13 @@ export function parseAccountInviteLink(
   if (url.protocol !== "https:" && url.protocol !== "http:") return undefined
   const route = url.hash.replace(/^#/u, "")
   if (!route.startsWith(ACCOUNT_INVITE_LINK_ROUTE)) return undefined
-  const code = decodeURIComponent(
-    route.slice(ACCOUNT_INVITE_LINK_ROUTE.length),
-  ).trim()
+  let code: string
+  try {
+    code = decodeURIComponent(
+      route.slice(ACCOUNT_INVITE_LINK_ROUTE.length),
+    ).trim()
+  } catch {
+    return undefined
+  }
   return code === "" ? undefined : { origin: url.origin, code }
 }

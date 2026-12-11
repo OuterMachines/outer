@@ -470,22 +470,28 @@ function openProfile(grants: OpenSeatbeltGrants) {
     ...(writes.kind === "within"
       ? [
           "(deny file-write*)",
-          `(allow file-write* ${subpaths(openForms(writes.roots))})`,
+          ...(writes.roots.length > 0
+            ? [`(allow file-write* ${subpaths(openForms(writes.roots))})`]
+            : []),
           `(allow file-write* ${literals(WRITABLE_DEVICES)} ${WRITABLE_DEVICE_PREFIXES.map((prefix) => `(prefix ${literal(prefix)})`).join(" ")})`,
           DEVELOPER_TOOL_CACHE,
         ]
-      : [
-          ...(writes.protectedPaths.length > 0
-            ? [`(deny file-write* ${subpaths(writes.protectedPaths)})`]
-            : []),
-          `(allow file-write* ${subpaths(writes.reopened)})`,
-          ...(unwritableWithin(writes.protectedPaths, writes.reopened).length >
-          0
-            ? [
-                `(deny file-write* ${subpaths(unwritableWithin(writes.protectedPaths, writes.reopened))})`,
-              ]
-            : []),
-        ]),
+      : (() => {
+          const protectedPaths = openForms(writes.protectedPaths)
+          const reopened = openForms(writes.reopened)
+          const reProtected = unwritableWithin(protectedPaths, reopened)
+          return [
+            ...(protectedPaths.length > 0
+              ? [`(deny file-write* ${subpaths(protectedPaths)})`]
+              : []),
+            ...(reopened.length > 0
+              ? [`(allow file-write* ${subpaths(reopened)})`]
+              : []),
+            ...(reProtected.length > 0
+              ? [`(deny file-write* ${subpaths(reProtected)})`]
+              : []),
+          ]
+        })()),
     ...(grants.network
       ? []
       : [

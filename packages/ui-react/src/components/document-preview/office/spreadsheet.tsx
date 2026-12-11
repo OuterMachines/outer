@@ -91,6 +91,7 @@ export default function SpreadsheetPreview({
   const attachWorker = useCallback(
     (element: HTMLDivElement | null) => {
       if (!element) return undefined
+      setPreview(undefined)
       const controller = new AbortController()
       const worker = new Worker(
         new URL("./spreadsheet.worker.ts", import.meta.url),

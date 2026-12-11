@@ -4,7 +4,7 @@ import {
   type ToolProgramPrivateFault as ToolProgramPrivateFaultData,
   type ToolProgramPrivateFaultServiceApi,
 } from "@outer/services/execution-surface"
-import { Effect, Fiber, Schema, Scope } from "effect"
+import { Cause, Effect, Fiber, Schema, Scope } from "effect"
 
 function privateFaultServiceError() {
   return normalizeToolProgramFailure({ source: "internal" })
@@ -121,10 +121,12 @@ export function makeInMemoryToolProgramPrivateFaultService(
               lastMaintenanceFailure = undefined
             }),
           ),
-          Effect.catchCause(() =>
-            Effect.sync(() => {
-              lastMaintenanceFailure = privateFaultServiceError()
-            }),
+          Effect.catchCause((cause) =>
+            Cause.hasInterruptsOnly(cause)
+              ? Effect.interrupt
+              : Effect.sync(() => {
+                  lastMaintenanceFailure = privateFaultServiceError()
+                }),
           ),
         ),
       ),

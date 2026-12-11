@@ -217,9 +217,10 @@ class ReactDomViewStateReceipt<
         this.#ownerFiber = undefined
         if (ownerFiber === undefined) return
         yield* Fiber.interrupt(ownerFiber)
+        yield* Fiber.await(ownerFiber)
         const completion = this.#ownerCompletion
-        if (completion !== undefined) {
-          yield* Deferred.await(completion)
+        if (completion !== undefined && !Deferred.isDoneUnsafe(completion)) {
+          yield* Deferred.succeed(completion, Exit.void)
         }
       }).pipe(
         Effect.exit,
@@ -371,6 +372,7 @@ export const makeReactDomViewStateBinding = (options: {
           admitted.definition.viewStates,
         )
         const receipts = new Set<ViewStateReceiptTask>()
+        const issuedReceipts = new WeakSet<ViewStateReceiptTask>()
         const ownerSettlements =
           yield* Queue.unbounded<ViewStateOwnerSettlement>()
         const closeClaim = yield* Ref.make(false)
@@ -458,15 +460,16 @@ export const makeReactDomViewStateBinding = (options: {
               ownerSettlements,
               resourceBinding: options.resourceBinding,
             })
-            receipts.add(receipt)
+            issuedReceipts.add(receipt)
             return receipt
           },
           mount: (receipt) => {
-            if (phase === "closed" || !receipts.has(receipt)) {
+            if (phase === "closed" || !issuedReceipts.has(receipt)) {
               throw new TypeError(
                 "React DOM ViewState binding requires its current issued receipt.",
               )
             }
+            receipts.add(receipt)
             receipt.mount()
           },
           unmount: (receipt) => {

@@ -19,7 +19,11 @@ import {
 } from "#api-client/contracts"
 import { canonicalGatewayOrigin } from "#api-client/configuration"
 import { ApiClientError, apiClientError } from "#api-client/errors"
-import { apiHttpRequest, apiNow } from "#api-client/transport"
+import {
+  apiHttpRequest,
+  apiNow,
+  apiRequestDeadline,
+} from "#api-client/transport"
 import * as Crypto from "@outer/utils/crypto"
 import * as Hex from "effect/encoding/Hex"
 
@@ -51,7 +55,7 @@ export function verifyApiGateway(
       url: `${connection.gatewayUrl}/gateway/v1/connectivity/handshake`,
       correlationId,
       body: JSON.stringify(challenge),
-    })
+    }).pipe(apiRequestDeadline(30_000, "Gateway identity handshake"))
     if (response.status !== 200)
       return yield* new ApiClientError({
         code:

@@ -20,7 +20,14 @@ import {
   canonicalJson as sharedCanonicalJson,
 } from "@outer/utils/canonical-json"
 import { and, eq, inArray, or, sql } from "drizzle-orm"
-import { Data, Effect, Context as EffectContext, Layer, Schema } from "effect"
+import {
+  Cause,
+  Data,
+  Effect,
+  Context as EffectContext,
+  Layer,
+  Schema,
+} from "effect"
 import {
   outerDeletedSpaceReaders,
   outerSpaceBindings,
@@ -563,10 +570,12 @@ export const outerSpacesRepositoryLayer = Layer.effect(
               }).pipe(
                 Effect.provide(withoutSqliteTransaction(context, sqlite)),
                 Effect.catchCause((cause) =>
-                  Effect.logWarning(
-                    "A Space this computer now lists was not announced to the app; it shows on its next read of the Space list.",
-                    cause,
-                  ),
+                  Cause.hasInterruptsOnly(cause)
+                    ? Effect.interrupt
+                    : Effect.logWarning(
+                        "A Space this computer now lists was not announced to the app; it shows on its next read of the Space list.",
+                        cause,
+                      ),
                 ),
               ),
               sqlite,
@@ -639,6 +648,19 @@ export const outerSpacesRepositoryLayer = Layer.effect(
               .get()
               .pipe(Effect.orDie)
             if (held !== undefined) {
+              const heldOwner = toUserSpace(held).ownerPrincipal
+              if (!ownerPrincipalRefsEqual(heldOwner, ownerPrincipal)) {
+                return yield* Effect.fail(
+                  new SpaceOwnerOperationError({
+                    code: "space_owner_mismatch",
+                    message: `Space "${space.id}" belongs to another owner.`,
+                    spaceId: space.id,
+                    spaceSlug: space.slug,
+                    expectedOwnerPrincipal: ownerPrincipal,
+                    actualOwnerPrincipal: heldOwner,
+                  }),
+                )
+              }
               if (
                 held.slug === space.slug ||
                 held.slug === displacedSpaceSlug(space.slug, space.id)

@@ -62,8 +62,9 @@ RUN test "${TARGETARCH}" = "arm64" \
   && chown -R outer:outer /var/lib/outer
 
 COPY --from=certificates /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
-COPY --chown=outer:outer manifest/ /opt/outer/release/manifest/
-COPY --chown=outer:outer targets/ /opt/outer/release/targets/
+COPY --chown=0:0 manifest/ /opt/outer/release/manifest/
+COPY --chown=0:0 targets/ /opt/outer/release/targets/
+RUN chmod -R go-w /opt/outer/release
 
 RUN test -s /etc/ssl/certs/ca-certificates.crt
 
@@ -85,7 +86,7 @@ EXPOSE 4040
 VOLUME ["/var/lib/outer"]
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=5m --retries=5 \
-  CMD ["/bin/bash", "-ec", "exec 3<>/dev/tcp/127.0.0.1/4040; printf 'GET /gateway/ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3; IFS=' ' read -r _ status _ <&3; test \"$status\" = 200"]
+  CMD ["/bin/bash", "-ec", "exec 3<>/dev/tcp/127.0.0.1/4040; printf 'GET /gateway/ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3; IFS=' ' read -r -t 4 _ status _ <&3; test \"$status\" = 200"]
 
 ENTRYPOINT ["/opt/outer/gateway/bin/outer"]
 CMD ["serve"]

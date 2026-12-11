@@ -328,6 +328,28 @@ function findZipEnd(bytes: Uint8Array) {
   return null
 }
 
+const ZIP_CENTRAL_DIRECTORY_MAXIMUM_BYTES = 16 * 1024 * 1024
+
+function readExactAt<E, R>(
+  readAt: BoundedArchiveReadAt<E, R>,
+  offset: number,
+  length: number,
+  label: string,
+) {
+  return readAt(offset, length).pipe(
+    Effect.flatMap((chunk) =>
+      chunk.byteLength === length
+        ? Effect.succeed(chunk)
+        : Effect.fail(
+            archiveError(
+              "invalid_archive",
+              `${label} is truncated (${chunk.byteLength} of ${length} bytes).`,
+            ),
+          ),
+    ),
+  )
+}
+
 function zipMembers<E, R>(input: {
   readonly byteLength: number
   readonly readAt: BoundedArchiveReadAt<E, R>
@@ -338,7 +360,12 @@ function zipMembers<E, R>(input: {
   return Effect.gen(function* () {
     const tailLength = Math.min(input.byteLength, ZIP_END_SEARCH_BYTES)
     const tailStart = input.byteLength - tailLength
-    const tail = yield* input.readAt(tailStart, tailLength)
+    const tail = yield* readExactAt(
+      input.readAt,
+      tailStart,
+      tailLength,
+      "Zip end record",
+    )
     const tailEnd = findZipEnd(tail)
     if (tailEnd === null) {
       return yield* Effect.fail(
@@ -362,7 +389,12 @@ function zipMembers<E, R>(input: {
     const entries = end.getUint16(10, true)
     const centralSize = end.getUint32(12, true)
     const centralStart = end.getUint32(16, true)
+    const maxCentralBytes = Math.min(
+      ZIP_CENTRAL_DIRECTORY_MAXIMUM_BYTES,
+      Math.max(input.maximumExpandedBytes, 65_536),
+    )
     if (
+      centralSize > maxCentralBytes ||
       centralStart + centralSize !== endOffset ||
       end.getUint16(8, true) !== entries ||
       endOffset + 22 + end.getUint16(20, true) !== input.byteLength
@@ -374,7 +406,12 @@ function zipMembers<E, R>(input: {
         ),
       )
     }
-    const central = yield* input.readAt(centralStart, centralSize)
+    const central = yield* readExactAt(
+      input.readAt,
+      centralStart,
+      centralSize,
+      "Zip central directory",
+    )
     const view = new DataView(
       central.buffer,
       central.byteOffset,
@@ -440,7 +477,12 @@ function zipMembers<E, R>(input: {
           archiveError("invalid_archive", "Zip local header is malformed."),
         )
       }
-      const header = yield* input.readAt(localOffset, 30)
+      const header = yield* readExactAt(
+        input.readAt,
+        localOffset,
+        30,
+        "Zip local header",
+      )
       const local = new DataView(
         header.buffer,
         header.byteOffset,
@@ -463,7 +505,12 @@ function zipMembers<E, R>(input: {
         )
       }
       const localName = yield* decodeUtf8(
-        yield* input.readAt(localOffset + 30, localNameLength),
+        yield* readExactAt(
+          input.readAt,
+          localOffset + 30,
+          localNameLength,
+          "Zip local entry path",
+        ),
         "Zip local entry path",
       )
       const localCompressedSize = local.getUint32(18, true)
@@ -985,50 +1032,72 @@ function tarText(bytes: Uint8Array, label: string) {
 }
 
 function paxRecords(bytes: Uint8Array) {
-  return decodeUtf8(bytes, "Tar extended header").pipe(
-    Effect.flatMap((text) => {
-      let offset = 0
-      let path: string | null = null
-      let size: number | null = null
-      while (offset < text.length) {
-        const space = text.indexOf(" ", offset)
-        const length = Number.parseInt(text.slice(offset, space), 10)
-        if (
-          space < 0 ||
-          !Number.isSafeInteger(length) ||
-          length <= space - offset + 1 ||
-          offset + length > text.length ||
-          text[offset + length - 1] !== "\n"
+  return Effect.gen(function* () {
+    let offset = 0
+    let path: string | null = null
+    let size: number | null = null
+    while (offset < bytes.byteLength) {
+      const space = bytes.indexOf(0x20, offset)
+      if (space <= offset) {
+        return yield* Effect.fail(
+          archiveError(
+            "invalid_archive",
+            "Tar extended header record is malformed.",
+          ),
         )
-          return Effect.fail(
+      }
+      const lengthText = yield* decodeUtf8(
+        bytes.subarray(offset, space),
+        "Tar extended header length",
+      )
+      if (!/^(?:0|[1-9]\d*)$/u.test(lengthText)) {
+        return yield* Effect.fail(
+          archiveError(
+            "invalid_archive",
+            "Tar extended header record is malformed.",
+          ),
+        )
+      }
+      const length = Number(lengthText)
+      if (
+        !Number.isSafeInteger(length) ||
+        length <= space - offset + 1 ||
+        offset + length > bytes.byteLength ||
+        bytes[offset + length - 1] !== 0x0a
+      ) {
+        return yield* Effect.fail(
+          archiveError(
+            "invalid_archive",
+            "Tar extended header record is malformed.",
+          ),
+        )
+      }
+      const record = yield* decodeUtf8(
+        bytes.subarray(space + 1, offset + length - 1),
+        "Tar extended header record",
+      )
+      const separator = record.indexOf("=")
+      const key = separator > 0 ? record.slice(0, separator) : null
+      const value = record.slice(separator + 1)
+      if (key === "path") path = value
+      if (key === "size") {
+        if (
+          !/^(0|[1-9]\d*)$/u.test(value) ||
+          !Number.isSafeInteger(Number(value))
+        ) {
+          return yield* Effect.fail(
             archiveError(
               "invalid_archive",
-              "Tar extended header record is malformed.",
+              "Tar extended header size is malformed.",
             ),
           )
-        const record = text.slice(space + 1, offset + length - 1)
-        const separator = record.indexOf("=")
-        const key = separator > 0 ? record.slice(0, separator) : null
-        const value = record.slice(separator + 1)
-        if (key === "path") path = value
-        if (key === "size") {
-          if (
-            !/^(0|[1-9]\d*)$/u.test(value) ||
-            !Number.isSafeInteger(Number(value))
-          )
-            return Effect.fail(
-              archiveError(
-                "invalid_archive",
-                "Tar extended header size is malformed.",
-              ),
-            )
-          size = Number(value)
         }
-        offset += length
+        size = Number(value)
       }
-      return Effect.succeed({ path, size })
-    }),
-  )
+      offset += length
+    }
+    return { path, size }
+  })
 }
 
 export function extractBoundedTarMembers<E, R>(input: {
@@ -1082,8 +1151,13 @@ export function extractBoundedTarMembers<E, R>(input: {
           yield* reader.drainZeros
           break
         }
-        const pendingSize: number | null = overrideSize
-        overrideSize = null
+        const type = String.fromCharCode(header[156] ?? 0)
+        const isMetadataHeader =
+          type === "x" || type === "L" || type === "g" || type === "K"
+        const pendingSize: number | null = isMetadataHeader
+          ? null
+          : overrideSize
+        if (!isMetadataHeader) overrideSize = null
         const size: number | null = pendingSize ?? readTarOctal(header, 124, 12)
         const mode = readTarOctal(header, 100, 8)
         const storedChecksum = readTarOctal(header, 148, 8)
@@ -1101,7 +1175,6 @@ export function extractBoundedTarMembers<E, R>(input: {
           return yield* Effect.fail(
             archiveError("integrity_failed", "Tar header checksum is invalid."),
           )
-        const type = String.fromCharCode(header[156] ?? 0)
         const padding = Math.ceil(size / TAR_BLOCK_BYTES) * TAR_BLOCK_BYTES
         const skipPadding = reader.stream(padding - size, (bytes) =>
           bytes.every((byte) => byte === 0)
@@ -1139,8 +1212,8 @@ export function extractBoundedTarMembers<E, R>(input: {
             readonly path: string | null
             readonly size: number | null
           } = yield* paxRecords(metadata)
-          overridePath = records.path
-          overrideSize = records.size
+          overridePath = records.path ?? overridePath
+          overrideSize = records.size ?? overrideSize
           continue
         }
         if (type === "L") {

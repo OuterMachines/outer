@@ -1,5 +1,10 @@
+import { styles as primitives } from "#internal/presentation/primitives.stylex"
+import { useScrollEdges } from "#hooks/use-scroll-edges/use-scroll-edges"
 import * as stylex from "@stylexjs/stylex"
 import { styles } from "#components/app-sidebar/app-sidebar.stylex"
+import { styles as railStyles } from "#components/navigation-rail/navigation-rail.stylex"
+import { Tooltip } from "@astryxdesign/core/Tooltip"
+import { Icon } from "#components/icon/icon"
 import { Avatar } from "#components/avatar/avatar"
 import { StatusIndicator } from "#components/status-indicator/status-indicator"
 import { ShortcutHint } from "#components/shortcut-hint/shortcut-hint"
@@ -83,6 +88,8 @@ export type AppSidebarProps = {
   readonly onPreviewItem?: (itemId: string) => void
   readonly onReorderItems?: (itemIds: ReadonlyArray<string>) => void
   readonly onCreate?: () => void
+  readonly onCollapse?: () => void
+  readonly rail?: boolean
   readonly showShortcuts?: boolean
   readonly titlebarInset?: boolean
   readonly width?: number
@@ -98,12 +105,15 @@ export function AppSidebar({
   onPreviewItem,
   onReorderItems,
   onCreate,
+  onCollapse,
+  rail = false,
   showShortcuts,
   titlebarInset,
   width,
   focusSearch = false,
   onSearchFocus,
 }: AppSidebarProps) {
+  const [railRef, edges] = useScrollEdges<HTMLDivElement>()
   const [query, setQuery] = useState("")
   const focusSearchInput = useCallback(
     (input: HTMLInputElement | null) => {
@@ -164,6 +174,152 @@ export function AppSidebar({
     if (order.some((id, index) => id !== drag.slots[index]?.id))
       onReorderItems(order)
   }
+  const spaceButton = (item: AppSidebarItem) => {
+    const selected = item.id === selectedItemId
+    const avatar = (
+      <Avatar
+        name={item.label}
+        src={item.avatar}
+        size="rail"
+        selected={selected}
+        color={item.color}
+        initials
+        decorative
+      />
+    )
+    const select = () => onSelectItem(item.id)
+    const preview = () => onPreviewItem?.(item.id)
+    if (!rail)
+      return (
+        <NavigationRow
+          size="large"
+          label={item.label}
+          leading={avatar}
+          description={item.description}
+          timestamp={item.timestamp}
+          shortcut={item.shortcut}
+          showShortcut={showShortcuts}
+          selected={selected}
+          signal={item.signal}
+          onPress={select}
+          onPreview={preview}
+        />
+      )
+    return (
+      <Tooltip
+        placement="end"
+        alignment="center"
+        content={
+          <span {...stylex.props(styles.tooltip)}>
+            {item.label}
+            {item.shortcut && <ShortcutHint keys={item.shortcut} />}
+          </span>
+        }
+      >
+        <button
+          ref={selected ? revealSpace : undefined}
+          {...stylex.props(stylex.defaultMarker(), styles.railButton)}
+          type="button"
+          aria-current={selected ? "page" : undefined}
+          aria-label={item.label}
+          aria-description={item.signal?.label}
+          onClick={select}
+          onPointerEnter={preview}
+          onFocus={preview}
+        >
+          <span
+            {...stylex.props(
+              railStyles.marker,
+              item.signal?.kind === "unread" && railStyles.unread,
+              selected && railStyles.current,
+            )}
+          />
+          <span {...stylex.props(styles.tile)}>{avatar}</span>
+          {showShortcuts && item.shortcut ? (
+            <span {...stylex.props(styles.railShortcut)}>
+              <ShortcutHint keys={item.shortcut} />
+            </span>
+          ) : item.signal && item.signal.kind !== "unread" ? (
+            <span {...stylex.props(styles.railSignal)}>
+              {item.signal.kind === "running" ? (
+                <ActivityDot label={item.signal.label} signal="running" />
+              ) : (
+                <StatusIndicator
+                  signal={item.signal.kind}
+                  label={item.signal.label}
+                />
+              )}
+            </span>
+          ) : null}
+        </button>
+      </Tooltip>
+    )
+  }
+  const rows = remainingItems.map((item) => (
+    <div
+      key={item.id}
+      ref={(element) => {
+        if (element !== null) rowElements.current.set(item.id, element)
+        return () => {
+          rowElements.current.delete(item.id)
+        }
+      }}
+      {...stylex.props(
+        styles.row,
+        drag?.moved === true && styles.rowShifting,
+        drag?.moved === true && drag.itemId === item.id && styles.rowDragging,
+        styles.rowOffset(shifts.get(item.id) ?? 0),
+      )}
+      data-outer-space-row={item.id}
+      onPointerDown={(event) => startDrag(item.id, event)}
+      onPointerMove={moveDrag}
+      onPointerUp={endDrag}
+      onPointerCancel={() => setDrag(undefined)}
+      onClickCapture={(event) => {
+        if (!suppressClick.current) return
+        suppressClick.current = false
+        event.preventDefault()
+        event.stopPropagation()
+      }}
+    >
+      {spaceButton(item)}
+    </div>
+  ))
+  if (rail) {
+    return (
+      <div
+        ref={railRef}
+        {...stylex.props(
+          styles.spaces,
+          (edges.above || edges.below) && styles.scrollable,
+          edges.above && styles.fadeAbove,
+          edges.below && styles.fadeBelow,
+        )}
+        role="group"
+        aria-label="Spaces"
+      >
+        {pinnedItem && spaceButton(pinnedItem)}
+        {rows}
+        {onCreate && (
+          <Tooltip placement="end" content="Create Space">
+            <button
+              {...stylex.props(
+                stylex.defaultMarker(),
+                primitives.glassChip,
+                railStyles.button,
+              )}
+              type="button"
+              aria-label="Create Space"
+              onClick={onCreate}
+            >
+              <span {...stylex.props(railStyles.marker)} />
+              <Icon name="plus" size={20} tone="inherit" />
+            </button>
+          </Tooltip>
+        )}
+      </div>
+    )
+  }
   return (
     <Sidebar
       label="Spaces"
@@ -173,6 +329,13 @@ export function AppSidebar({
       searchPosition="top"
       search={
         <Stack direction="row" align="center" gap="tight">
+          {onCollapse && (
+            <IconButton
+              icon="sidebar"
+              label="Collapse sidebar"
+              onPress={onCollapse}
+            />
+          )}
           <Stack grow>
             <SearchField
               label="Search spaces"
@@ -186,114 +349,14 @@ export function AppSidebar({
         </Stack>
       }
     >
-      {pinnedItem ? (
-        <button
-          {...stylex.props(
-            styles.pinned,
-            pinnedItem.id === selectedItemId && styles.pinnedSelected,
-          )}
-          type="button"
-          aria-current={pinnedItem.id === selectedItemId ? "page" : undefined}
-          aria-label={pinnedItem.label}
-          onClick={() => onSelectItem(pinnedItem.id)}
-          onPointerEnter={() => onPreviewItem?.(pinnedItem.id)}
-          onFocus={() => onPreviewItem?.(pinnedItem.id)}
-        >
-          <span {...stylex.props(styles.avatar)}>
-            <Avatar
-              name={pinnedItem.label}
-              src={pinnedItem.avatar}
-              size="pinned"
-              decorative
-            />
-            {pinnedItem.signal ? (
-              <span
-                {...stylex.props(
-                  styles.signal,
-                  pinnedItem.signal.kind !== "running" &&
-                    pinnedItem.signal.kind !== "unread" &&
-                    styles.signalBadge,
-                )}
-              >
-                {pinnedItem.signal.kind === "running" ||
-                pinnedItem.signal.kind === "unread" ? (
-                  <ActivityDot
-                    label={pinnedItem.signal.label}
-                    signal={pinnedItem.signal.kind}
-                    color={pinnedItem.color}
-                  />
-                ) : (
-                  <StatusIndicator
-                    signal={pinnedItem.signal.kind}
-                    label={pinnedItem.signal.label}
-                  />
-                )}
-              </span>
-            ) : null}
-          </span>
-          <Text
-            size="label"
-            tone={pinnedItem.id === selectedItemId ? "base" : "muted"}
-            truncate
-          >
-            {pinnedItem.label}
-          </Text>
-          {showShortcuts && pinnedItem.shortcut ? (
-            <span {...stylex.props(styles.shortcut)}>
-              <ShortcutHint keys={pinnedItem.shortcut} />
-            </span>
-          ) : null}
-        </button>
-      ) : null}
-      {remainingItems.map((item) => (
-        <div
-          key={item.id}
-          ref={(element) => {
-            if (element !== null) rowElements.current.set(item.id, element)
-            return () => {
-              rowElements.current.delete(item.id)
-            }
-          }}
-          {...stylex.props(
-            styles.row,
-            drag?.moved === true && styles.rowShifting,
-            drag?.moved === true &&
-              drag.itemId === item.id &&
-              styles.rowDragging,
-            styles.rowOffset(shifts.get(item.id) ?? 0),
-          )}
-          data-outer-space-row={item.id}
-          onPointerDown={(event) => startDrag(item.id, event)}
-          onPointerMove={moveDrag}
-          onPointerUp={endDrag}
-          onPointerCancel={() => setDrag(undefined)}
-          onClickCapture={(event) => {
-            if (!suppressClick.current) return
-            suppressClick.current = false
-            event.preventDefault()
-            event.stopPropagation()
-          }}
-        >
-          <NavigationRow
-            size="large"
-            label={item.label}
-            avatar={item.avatar}
-            description={item.description}
-            timestamp={item.timestamp}
-            shortcut={item.shortcut}
-            showShortcut={showShortcuts}
-            selected={item.id === selectedItemId}
-            signal={item.signal}
-            runningIndicator="avatar"
-            activityColor={item.color}
-            onPress={() => onSelectItem(item.id)}
-            onPreview={() => onPreviewItem?.(item.id)}
-          />
-        </div>
-      ))}
+      {pinnedItem && spaceButton(pinnedItem)}
+      {rows}
       {matchingItems.length === 0 ? (
         <Text tone="muted">No spaces found</Text>
       ) : null}
     </Sidebar>
   )
 }
+
+const revealSpace = (button: HTMLButtonElement | null) =>
+  button?.scrollIntoView({ block: "nearest" })

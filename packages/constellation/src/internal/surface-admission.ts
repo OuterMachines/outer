@@ -221,8 +221,9 @@ export const makeSurfaceAdmission = (options: {
   }
   const catalog = options.catalog
   const registry = options.registry
-  const reservedOccurrences = new Set<
-    Schema.Schema.Type<typeof SurfaceOccurrenceKeySchema>
+  const reservedOccurrences = new Map<
+    Schema.Schema.Type<typeof SurfaceOccurrenceKeySchema>,
+    SurfaceAdmissionReservationImplementation
   >()
 
   const reserve: SurfaceAdmission["reserve"] = (request) =>
@@ -355,19 +356,20 @@ export const makeSurfaceAdmission = (options: {
             }
           }
         }
-        reservedOccurrences.add(occurrenceKey)
+        const reservation = new SurfaceAdmissionReservationImplementation({
+          request,
+          decodedInput,
+          occurrenceKey,
+          registration: registration.value,
+          activity,
+          previousRecord,
+          existingRecord,
+          reuse,
+        })
+        reservedOccurrences.set(occurrenceKey, reservation)
         return {
           _tag: "reserved" as const,
-          reservation: new SurfaceAdmissionReservationImplementation({
-            request,
-            decodedInput,
-            occurrenceKey,
-            registration: registration.value,
-            activity,
-            previousRecord,
-            existingRecord,
-            reuse,
-          }),
+          reservation,
         }
       }),
     )
@@ -382,7 +384,12 @@ export const makeSurfaceAdmission = (options: {
         )
       }
       reservation.cancel()
-      reservedOccurrences.delete(reservation.inspection.occurrenceKey)
+      if (
+        reservedOccurrences.get(reservation.inspection.occurrenceKey) ===
+        reservation
+      ) {
+        reservedOccurrences.delete(reservation.inspection.occurrenceKey)
+      }
     })
 
   const acquireReserved: SurfaceAdmission["acquireReserved"] = (
@@ -544,7 +551,11 @@ export const makeSurfaceAdmission = (options: {
       }).pipe(
         Effect.ensuring(
           Effect.sync(() => {
-            reservedOccurrences.delete(reserved.occurrenceKey)
+            if (
+              reservedOccurrences.get(reserved.occurrenceKey) === reservation
+            ) {
+              reservedOccurrences.delete(reserved.occurrenceKey)
+            }
           }),
         ),
       ),
@@ -797,7 +808,11 @@ export const makeSurfaceAdmission = (options: {
       }).pipe(
         Effect.ensuring(
           Effect.sync(() => {
-            reservedOccurrences.delete(reserved.occurrenceKey)
+            if (
+              reservedOccurrences.get(reserved.occurrenceKey) === reservation
+            ) {
+              reservedOccurrences.delete(reserved.occurrenceKey)
+            }
           }),
         ),
       ),

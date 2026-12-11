@@ -134,6 +134,7 @@ type OfferedReport = {
   readonly report: PlaceCapabilityReport
   readonly offer: string
   readonly text: string
+  readonly refreshedAt: number
 }
 
 const offerOf = (report: PlaceCapabilityReport) =>
@@ -178,6 +179,7 @@ const makePlaceRegistry = Effect.gen(function* () {
       next.delete(registrationId)
       return [true, next] as const
     }).pipe(Effect.flatMap(announceWhen))
+  const OFFERED_REFRESH_COOLDOWN_MS = 15_000
   const reread = (registration: RegisteredPlace) =>
     registration.provider.capabilities.pipe(
       Effect.flatMap((fresh) =>
@@ -188,6 +190,7 @@ const makePlaceRegistry = Effect.gen(function* () {
               : Ref.modify(offered, (current) => {
                   const known = current.get(registration.registrationId)
                   const text = JSON.stringify(fresh)
+                  const refreshedAt = Date.now()
                   if (
                     known !== undefined &&
                     known.provider === registration.provider &&
@@ -195,7 +198,10 @@ const makePlaceRegistry = Effect.gen(function* () {
                   )
                     return [
                       { report: known.report, changed: false },
-                      current,
+                      new Map(current).set(registration.registrationId, {
+                        ...known,
+                        refreshedAt,
+                      }),
                     ] as const
                   const offer = offerOf(fresh)
                   return [
@@ -205,6 +211,7 @@ const makePlaceRegistry = Effect.gen(function* () {
                       report: fresh,
                       offer,
                       text,
+                      refreshedAt,
                     }),
                   ] as const
                 }).pipe(
@@ -303,6 +310,8 @@ const makePlaceRegistry = Effect.gen(function* () {
         yield* startFirstRead(registration)
         return known.report
       }
+      if (Date.now() - known.refreshedAt < OFFERED_REFRESH_COOLDOWN_MS)
+        return known.report
       const started = yield* Ref.modify(refreshing, (current) =>
         current.get(id) === registration.provider
           ? ([false, current] as const)

@@ -1,4 +1,3 @@
-import type { Types } from "effect"
 import { OFFICE_FIXTURE_ATTACHMENTS } from "#internal/office-fixtures"
 import { fileTypeLabel, officeDocumentKind } from "#internal/document-preview"
 import type { SpaceThreadAttachment } from "#internal/space-thread-contract"
@@ -499,25 +498,6 @@ function buildInitialTrees(): Map<string, Map<string, FolderExplorerNode>> {
 }
 
 const folderTrees = buildInitialTrees()
-const listeners = new Set<() => void>()
-let revision = 0
-
-function notify() {
-  revision += 1
-  for (const listener of listeners) listener()
-}
-
-export function subscribeFolderExplorer(listener: () => void) {
-  listeners.add(listener)
-  return () => {
-    listeners.delete(listener)
-  }
-}
-
-export function getFolderExplorerRevision(): number {
-  return revision
-}
-
 function treeOf(folderId: string): Map<string, FolderExplorerNode> {
   let tree = folderTrees.get(folderId)
   if (tree === undefined) {
@@ -601,7 +581,6 @@ export function createExplorerDirectory(
   const now = new Date().toISOString()
   ensureParentDirs(tree, nextPath, now)
   tree.set(nextPath, makeDir(nextPath, now))
-  notify()
   return { ok: true, path: nextPath }
 }
 
@@ -644,7 +623,6 @@ export function renameExplorerEntry(
       tree.delete(key)
   }
   for (const [key, node] of updates) tree.set(key, node)
-  notify()
   return { ok: true, path: nextPath }
 }
 
@@ -692,7 +670,6 @@ export function moveExplorerEntry(
       tree.delete(key)
   }
   for (const [key, node] of updates) tree.set(key, node)
-  notify()
   return { ok: true, path: nextPath }
 }
 
@@ -710,7 +687,6 @@ export function deleteExplorerEntry(folderId: string, path: string): boolean {
     )
       tree.delete(key)
   }
-  notify()
   return true
 }
 
@@ -769,7 +745,6 @@ export function addUploadedFilesToExplorer(
     })
     added += 1
   }
-  if (added > 0) notify()
   return added
 }
 
@@ -800,39 +775,7 @@ export function saveAttachmentToExplorerFolder(
     producerTaskId: attachment.sourceTaskId ?? producer?.taskId,
     producerTaskTitle: producer?.taskTitle,
   })
-  notify()
   return finalPath
-}
-
-export function explorerNodeToAttachment(
-  folderId: string,
-  node: FolderExplorerNode,
-): SpaceThreadAttachment {
-  const name = baseNameOf(node.path)
-  const description =
-    node.description ??
-    [fileTypeLabel(name, node.mediaType), formatFileSize(node.sizeBytes)]
-      .filter((part) => part !== "")
-      .join(" · ")
-  const attachment: Types.Mutable<SpaceThreadAttachment> = {
-    id: `explorer:${folderId}:${node.path}`,
-    name,
-    description,
-  }
-  if (node.previewSrc !== undefined) {
-    attachment.preview = { src: node.previewSrc, alt: name }
-  } else if (node.videoSrc !== undefined) {
-    attachment.video = { src: node.videoSrc }
-  } else if (node.src !== undefined) {
-    attachment.document =
-      node.mediaType === undefined
-        ? { src: node.src }
-        : { src: node.src, mediaType: node.mediaType }
-  }
-  if (node.fileKind !== undefined) attachment.fileKind = node.fileKind
-  if (node.producerTaskId !== undefined)
-    attachment.sourceTaskId = node.producerTaskId
-  return attachment
 }
 
 export function formatFileSize(bytes: number): string {

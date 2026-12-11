@@ -43,14 +43,17 @@ function storageClassesMatch(
 function registryMatchesFrozenContract(
   registry: RegisteredFactFamilyRegistry,
 ): boolean {
-  return registry.families.every((family, index) => {
-    const expected = REGISTERED_FACT_FAMILIES.families[index]
-    return (
-      expected !== undefined &&
-      family.recordKind === expected.recordKind &&
-      storageClassesMatch(family.storageClass, expected.storageClass)
-    )
-  })
+  return (
+    registry.families.length === REGISTERED_FACT_FAMILIES.families.length &&
+    registry.families.every((family, index) => {
+      const expected = REGISTERED_FACT_FAMILIES.families[index]
+      return (
+        expected !== undefined &&
+        family.recordKind === expected.recordKind &&
+        storageClassesMatch(family.storageClass, expected.storageClass)
+      )
+    })
+  )
 }
 
 export const decodeRegisteredFactFamilyRegistry = (input: unknown) =>

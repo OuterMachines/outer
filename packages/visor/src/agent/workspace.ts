@@ -1,6 +1,5 @@
 import { PositiveIntegerSchema, RefSchema } from "#visor/shared/primitives"
-import { Effect, Result, Schema } from "effect"
-import * as Base64 from "effect/encoding/Base64"
+import { Effect, Schema } from "effect"
 import { EXEC_WORKSPACE_PROTOCOL_VERSION } from "#visor/agent/protocol"
 
 export const EXEC_WORKSPACE_MAX_PAGE_ENTRIES = 128
@@ -42,6 +41,9 @@ const chunkBytes = (value: string) =>
 const maximumStreamChunkBytes = execWorkspaceStreamChunkBytes(
   EXEC_WORKSPACE_MAX_FRAME_BYTES,
 )
+const BASE64_CHUNK_PATTERN =
+  /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/
+
 const Chunk = Schema.String.check(
   Schema.isMaxLength(4 * Math.ceil(maximumStreamChunkBytes / 3)),
   Schema.makeFilter((value) =>
@@ -50,9 +52,7 @@ const Chunk = Schema.String.check(
       : "Exec server workspace frames carry whole four-character base64 groups.",
   ),
   Schema.makeFilter((value) =>
-    value.indexOf("\r") === -1 &&
-    value.indexOf("\n") === -1 &&
-    Result.isSuccess(Base64.decode(value))
+    BASE64_CHUNK_PATTERN.test(value)
       ? undefined
       : "Exec server workspace frames carry base64 text only.",
   ),
@@ -296,13 +296,26 @@ export class ExecWorkspaceStorageInsufficient extends Schema.TaggedError<ExecWor
   },
 ) {}
 
+export const decodeExecWorkspaceEntry = Schema.decodeUnknownEffect(
+  ExecWorkspaceEntrySchema,
+  { onExcessProperty: "error" },
+)
+
+export const decodeExecWorkspaceRequest = Schema.decodeUnknownEffect(
+  ExecWorkspaceRequestSchema,
+  { onExcessProperty: "error" },
+)
+
+const decodeExecWorkspaceResponse = Schema.decodeUnknownEffect(
+  ExecWorkspaceResponseSchema,
+  { onExcessProperty: "error" },
+)
+
 export const requireExecWorkspaceResponse = (
   request: ExecWorkspaceRequest,
-  response: unknown,
+  response: Schema.Schema.Type<typeof Schema.Unknown>,
 ) =>
-  Schema.decodeUnknownEffect(ExecWorkspaceResponseSchema, {
-    onExcessProperty: "error",
-  })(response).pipe(
+  decodeExecWorkspaceResponse(response).pipe(
     Effect.mapError(
       () =>
         new ExecWorkspaceProtocolError({

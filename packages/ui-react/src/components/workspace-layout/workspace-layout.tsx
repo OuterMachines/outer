@@ -28,20 +28,23 @@ export type WorkspaceDrawer = {
   readonly onOpenChange: (open: boolean) => void
 }
 
-const contentInsetStartPx = (
+const contentInsetStart = (
   collapsed: boolean,
   titlebarInset: boolean,
   compact: boolean,
   navigationRail: boolean,
-): number => {
-  if (!collapsed || compact) return 0
-  return titlebarInset ? TRAFFIC_LIGHT_INSET_PX - (navigationRail ? 48 : 0) : 0
+): string => {
+  if (!collapsed || compact || !titlebarInset) return "0px"
+  return navigationRail
+    ? "var(--outer-sidebar-titlebar-inset)"
+    : `${TRAFFIC_LIGHT_INSET_PX}px`
 }
 
 export function WorkspaceLayout({
   sidebar,
   pageSidebar,
   navigationRail,
+  navigationRailExpanded = false,
   hideSidebar = false,
   spaceNavigation,
   children,
@@ -59,6 +62,7 @@ export function WorkspaceLayout({
   readonly sidebar?: ReactNode
   readonly pageSidebar?: ReactNode
   readonly navigationRail?: ReactNode
+  readonly navigationRailExpanded?: boolean
   readonly hideSidebar?: boolean
   readonly spaceNavigation?: {
     readonly label: string
@@ -147,7 +151,9 @@ export function WorkspaceLayout({
       data-outer-workspace-drawer={drawer === undefined ? undefined : "true"}
       {...stylex.props(
         s0.frame,
-        navigationRail !== undefined && s0.withNavigationRail,
+        navigationRail !== undefined &&
+          !navigationRailExpanded &&
+          s0.withNavigationRail,
         titlebarInset && s0.nativeTitlebar,
         surface === "material" && s0.materialFrame,
         surface === "material" && titlebarInset && s0.nativeMaterialFrame,
@@ -211,7 +217,10 @@ export function WorkspaceLayout({
       >
         {navigationRail === undefined ? null : (
           <div
-            {...stylex.props(s0.navigationRail)}
+            {...stylex.props(
+              s0.navigationRail,
+              navigationRailExpanded && s0.expandedRail,
+            )}
             data-outer-navigation-rail="true"
           >
             {navigationRail}
@@ -281,7 +290,15 @@ export function WorkspaceLayout({
           ref={(element) => {
             element?.style.setProperty(
               WORKSPACE_CONTENT_INSET_START_PROPERTY,
-              `${contentInsetStartPx(hideSidebar || (pageSidebar === undefined && (sidebar === undefined || sidebarOverlay)), titlebarInset, compact, navigationRail !== undefined && !hideSidebar)}px`,
+              contentInsetStart(
+                hideSidebar ||
+                  (!navigationRailExpanded &&
+                    pageSidebar === undefined &&
+                    (sidebar === undefined || sidebarOverlay)),
+                titlebarInset,
+                compact,
+                navigationRail !== undefined && !hideSidebar,
+              ),
             )
           }}
         >

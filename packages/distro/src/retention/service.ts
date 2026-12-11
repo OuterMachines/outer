@@ -978,12 +978,45 @@ export const spaceRetentionServiceLayer = Layer.effect(
         }).pipe(asReadOnlySqliteWork),
       )
 
-    const runPersistedJob = (
+    const activeJobLocks = new Map<
+      string,
+      { readonly semaphore: Semaphore.Semaphore; waiters: number }
+    >()
+    const withJobLock = <A, E, R>(
+      jobId: string,
+      effect: Effect.Effect<A, E, R>,
+    ) =>
+      Effect.acquireUseRelease(
+        Effect.sync(() => {
+          const existing = activeJobLocks.get(jobId)
+          if (existing !== undefined) {
+            existing.waiters += 1
+            return existing
+          }
+          const created = { semaphore: Semaphore.makeUnsafe(1), waiters: 1 }
+          activeJobLocks.set(jobId, created)
+          return created
+        }),
+        (entry) => entry.semaphore.withPermit(effect),
+        (entry) =>
+          Effect.sync(() => {
+            entry.waiters -= 1
+            if (entry.waiters <= 0 && activeJobLocks.get(jobId) === entry) {
+              activeJobLocks.delete(jobId)
+            }
+          }),
+      )
+
+    const runPersistedJobUnlocked = (
       persisted: PersistedRetentionJob,
     ): Effect.Effect<RetentionJob, RetentionContractError> =>
       boundary(
         Effect.gen(function* () {
-          if (persisted.job.status === "completed") return persisted.job
+          if (
+            persisted.job.status === "completed" ||
+            persisted.job.status === "failed_terminal"
+          )
+            return persisted.job
           const now = toIso(yield* nowMillis)
           yield* repository.updateJob({
             jobId: persisted.job.jobId,
@@ -1228,6 +1261,24 @@ export const spaceRetentionServiceLayer = Layer.effect(
               return updated.job
             }),
           ),
+        ),
+      )
+
+    const runPersistedJob = (
+      initialPersisted: PersistedRetentionJob,
+    ): Effect.Effect<RetentionJob, RetentionContractError> =>
+      withJobLock(
+        initialPersisted.job.jobId,
+        boundary(
+          repository
+            .getJob(initialPersisted.job.jobId)
+            .pipe(
+              Effect.flatMap((latest) =>
+                runPersistedJobUnlocked(
+                  Option.getOrElse(latest, () => initialPersisted),
+                ),
+              ),
+            ),
         ),
       )
 

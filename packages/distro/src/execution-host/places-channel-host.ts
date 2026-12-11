@@ -261,6 +261,10 @@ const serveCalls = (input: {
                 yield* refusedLate(id)
                 return
               }
+              if (!(yield* input.channel.stillMember)) {
+                yield* input.channel.abort
+                return
+              }
               yield* input.channel.send(jsonFrame({ id, taken: true }))
               const answer = yield* answerCall({ ...input, frame, id, name })
               yield* input.channel.send(jsonFrame(answer))
@@ -378,7 +382,7 @@ const serveOffer =
         first === null
           ? Option.none<PlacesChannelOpening>()
           : Option.flatMap(readJson(first), decodeOpening)
-      if (Option.isNone(opening)) return
+      if (Option.isNone(opening) || !(yield* channel.stillMember)) return
       if (opening.value.lane === "port") {
         if (offer !== "places") return
         if (served.count >= LEAD_PORT_CHANNELS_EACH_WAY) {

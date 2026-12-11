@@ -116,19 +116,6 @@ export function inspectHistory(input: {
     const task = yield* readInspectionTask(input)
     const cursor = yield* decodeCursor(input)
     const database = yield* SqliteGatewayDatabase
-    if (cursor !== null) {
-      const anchor = yield* database.db
-        .select({ position: outerRecords.position })
-        .from(outerRecords)
-        .where(eq(outerRecords.recordId, cursor.entryId))
-        .get()
-      if (anchor?.position !== cursor.position)
-        return yield* new InspectionRefused({
-          code: "invalid_query",
-          message:
-            "The Task's history was put in a new order since this cursor, as when a record waiting for the lead is placed or set aside; read it again from the newest.",
-        })
-    }
     const journal = yield* JournalReader
     const registry = yield* JournalKinds
     const taskKinds = registry.kinds.filter(
@@ -142,111 +129,174 @@ export function inspectHistory(input: {
     const groups = [...new Set(taskKinds.map((kind) => kind.group))]
     const authoredAt = outerRecords.writtenAt
     const position = outerRecords.position
-    const rows =
-      versions.length === 0
-        ? []
-        : yield* database.db
-            .select({
-              entryId: outerRecords.recordId,
-              recordFamily: outerRecords.recordFamily,
-              recordSchemaVersion: outerRecords.recordSchemaVersion,
-              stream: outerRecords.stream,
-              author: outerRecords.authorComputerId,
-              authoredAt,
-              position,
-              disclosureJson: sql<string>`json_quote(json_extract(${outerRecords.recordJson}, '$.body.value.disclosure'))`,
-              attemptId: sql<
-                string | null
-              >`json_extract(${outerRecords.recordJson}, '$.body.value.value.attemptId')`,
-              dueAt: sql<
-                string | null
-              >`json_extract(${outerRecords.recordJson}, '$.body.value.value.dueAt')`,
-            })
-            .from(outerRecords)
-            .where(
-              and(
-                eq(outerRecords.scopeKind, "space"),
-                eq(outerRecords.scopeIdentityId, task.identity.spaceId),
-                eq(outerRecords.recordRef, input.taskId),
-                inArray(outerRecords.recordFamily, groups),
-                cursor === null
-                  ? undefined
-                  : or(
-                      lt(position, cursor.position),
-                      and(
-                        eq(position, cursor.position),
-                        lt(outerRecords.recordId, cursor.entryId),
-                      ),
-                    ),
-                recordTakesEffect,
+    if (cursor !== null) {
+      const anchor =
+        groups.length === 0
+          ? undefined
+          : yield* database.db
+              .select({
+                position: outerRecords.position,
+                recordFamily: outerRecords.recordFamily,
+                recordSchemaVersion: outerRecords.recordSchemaVersion,
+                disclosureJson: sql<string>`json_quote(json_extract(${outerRecords.recordJson}, '$.body.value.disclosure'))`,
+              })
+              .from(outerRecords)
+              .where(
+                and(
+                  eq(outerRecords.recordId, cursor.entryId),
+                  eq(outerRecords.scopeKind, "space"),
+                  eq(outerRecords.scopeIdentityId, task.identity.spaceId),
+                  eq(outerRecords.recordRef, input.taskId),
+                  inArray(outerRecords.recordFamily, groups),
+                  recordTakesEffect,
+                ),
+              )
+              .get()
+      const anchorGroup =
+        anchor === undefined
+          ? undefined
+          : groups.find((known) => known === anchor.recordFamily)
+      const anchorReadable =
+        anchor === undefined || anchorGroup === undefined
+          ? false
+          : yield* Schema.decodeUnknownEffect(
+              Schema.fromJsonString(JournalDisclosureClassSchema),
+            )(anchor.disclosureJson).pipe(
+              Effect.flatMap((disclosure) =>
+                journal.requireRead({
+                  reader: { kind: "person", personId: input.personId },
+                  scope: journalSpaceScope(task.identity.spaceId),
+                  group: anchorGroup,
+                  subject: input.taskId,
+                  disclosure,
+                }),
               ),
+              Effect.as(true),
+              Effect.catchTag("JournalReadRefused", () =>
+                Effect.succeed(false),
+              ),
+              Effect.catchTag("SchemaError", () => Effect.succeed(false)),
             )
-            .orderBy(desc(position), desc(outerRecords.recordId))
-            .limit(input.limit + 1)
-            .all()
-    const items: InspectionJournalItem[] = []
-    for (const row of rows) {
-      const kind = registry.find(row.recordFamily, row.recordSchemaVersion)
-      const group = groups.find((known) => known === row.recordFamily)
-      if (
-        group === undefined ||
-        (kind !== undefined && !versions.includes(kind.recordSchemaVersion))
-      )
-        continue
-      const disclosure = yield* Schema.decodeUnknownEffect(
-        Schema.fromJsonString(JournalDisclosureClassSchema),
-      )(row.disclosureJson)
-      const readable = yield* journal
-        .requireRead({
-          reader: { kind: "person", personId: input.personId },
-          scope: journalSpaceScope(task.identity.spaceId),
-          group,
-          subject: input.taskId,
-          disclosure,
+      if (!anchorReadable || anchor?.position !== cursor.position)
+        return yield* new InspectionRefused({
+          code: "invalid_query",
+          message:
+            "The Task's history was put in a new order since this cursor, as when a record waiting for the lead is placed or set aside; read it again from the newest.",
         })
-        .pipe(
-          Effect.as(true),
-          Effect.catchTag("JournalReadRefused", () => Effect.succeed(false)),
+    }
+    const items: Array<{
+      readonly item: InspectionJournalItem
+      readonly position: number
+    }> = []
+    let watermark: {
+      readonly position: number
+      readonly entryId: string
+    } | null =
+      cursor === null
+        ? null
+        : { position: cursor.position, entryId: cursor.entryId }
+    const batchSize = Math.max(input.limit + 1, 64)
+    while (versions.length > 0 && items.length <= input.limit) {
+      const rows = yield* database.db
+        .select({
+          entryId: outerRecords.recordId,
+          recordFamily: outerRecords.recordFamily,
+          recordSchemaVersion: outerRecords.recordSchemaVersion,
+          stream: outerRecords.stream,
+          author: outerRecords.authorComputerId,
+          authoredAt,
+          position,
+          disclosureJson: sql<string>`json_quote(json_extract(${outerRecords.recordJson}, '$.body.value.disclosure'))`,
+          attemptId: sql<
+            string | null
+          >`json_extract(${outerRecords.recordJson}, '$.body.value.value.attemptId')`,
+          dueAt: sql<
+            string | null
+          >`json_extract(${outerRecords.recordJson}, '$.body.value.value.dueAt')`,
+        })
+        .from(outerRecords)
+        .where(
+          and(
+            eq(outerRecords.scopeKind, "space"),
+            eq(outerRecords.scopeIdentityId, task.identity.spaceId),
+            eq(outerRecords.recordRef, input.taskId),
+            inArray(outerRecords.recordFamily, groups),
+            watermark === null
+              ? undefined
+              : or(
+                  lt(position, watermark.position),
+                  and(
+                    eq(position, watermark.position),
+                    lt(outerRecords.recordId, watermark.entryId),
+                  ),
+                ),
+            recordTakesEffect,
+          ),
         )
-      if (!readable) continue
-      const item: Types.Mutable<InspectionJournalItem> = {
-        entryId: row.entryId,
-        kind: kind?.kind ?? row.recordSchemaVersion,
-        group,
-        streamId: inspectedStreamId({
-          stream: row.stream,
-          subject: input.taskId,
-          author: row.author,
-        }),
-        authoredAt: row.authoredAt,
-        attemptId: row.attemptId,
+        .orderBy(desc(position), desc(outerRecords.recordId))
+        .limit(batchSize)
+        .all()
+      if (rows.length === 0) break
+      for (const row of rows) {
+        watermark = { position: row.position, entryId: row.entryId }
+        const kind = registry.find(row.recordFamily, row.recordSchemaVersion)
+        const group = groups.find((known) => known === row.recordFamily)
+        if (
+          group === undefined ||
+          (kind !== undefined && !versions.includes(kind.recordSchemaVersion))
+        )
+          continue
+        const disclosure = yield* Schema.decodeUnknownEffect(
+          Schema.fromJsonString(JournalDisclosureClassSchema),
+        )(row.disclosureJson)
+        const readable = yield* journal
+          .requireRead({
+            reader: { kind: "person", personId: input.personId },
+            scope: journalSpaceScope(task.identity.spaceId),
+            group,
+            subject: input.taskId,
+            disclosure,
+          })
+          .pipe(
+            Effect.as(true),
+            Effect.catchTag("JournalReadRefused", () => Effect.succeed(false)),
+          )
+        if (!readable) continue
+        const item: Types.Mutable<InspectionJournalItem> = {
+          entryId: row.entryId,
+          kind: kind?.kind ?? row.recordSchemaVersion,
+          group,
+          streamId: inspectedStreamId({
+            stream: row.stream,
+            subject: input.taskId,
+            author: row.author,
+          }),
+          authoredAt: row.authoredAt,
+          attemptId: row.attemptId,
+        }
+        if (row.dueAt !== null) item.dueAt = row.dueAt
+        if (kind === undefined) item.heldVersion = row.recordSchemaVersion
+        items.push({ item, position: row.position })
+        if (items.length > input.limit) break
       }
-      if (row.dueAt !== null) item.dueAt = row.dueAt
-      if (kind === undefined) item.heldVersion = row.recordSchemaVersion
-      items.push(item)
+      if (rows.length < batchSize) break
     }
     const page = items.slice(0, input.limit)
     const last = page.at(-1)
-    const lastPosition =
-      last === undefined
-        ? undefined
-        : rows.find((row) => row.entryId === last.entryId)?.position
     const history: TaskInspectionHistory = {
       schemaVersion: TASK_INSPECTION_VERSION,
       taskId: input.taskId,
       observedAt: yield* inspectionTime,
-      items: page,
+      items: page.map((entry) => entry.item),
       nextCursor:
-        rows.length > input.limit &&
-        last !== undefined &&
-        lastPosition !== undefined
+        items.length > input.limit && last !== undefined
           ? Base64Url.encode(
               JSON.stringify({
                 version: 2,
                 taskId: input.taskId,
                 personId: input.personId,
-                position: lastPosition,
-                entryId: last.entryId,
+                position: last.position,
+                entryId: last.item.entryId,
               }),
             )
           : null,

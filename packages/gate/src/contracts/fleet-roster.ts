@@ -421,9 +421,14 @@ function isLocalDevelopmentHostname(hostname: string): boolean {
       (octets[0] === 169 && octets[1] === 254)
     )
   }
-  return (
-    host.startsWith("fc") || host.startsWith("fd") || host.startsWith("fe80:")
-  )
+  if (host.includes(":") && /^[0-9a-f:]+$/u.test(host)) {
+    const first = Number.parseInt(host.split(":")[0] ?? "", 16)
+    return (
+      !Number.isNaN(first) &&
+      ((first & 0xfe00) === 0xfc00 || (first & 0xffc0) === 0xfe80)
+    )
+  }
+  return false
 }
 
 function normalizedOriginIssue(input: {

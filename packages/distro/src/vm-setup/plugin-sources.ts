@@ -311,6 +311,13 @@ export const runtimePackHostCopyTarget = (input: {
   readonly packId: string
   readonly entrypoint: string
 }) => {
+  if (
+    packProvisions(input.candidates, input.packId).some(
+      (provision) => provision.revoked,
+    )
+  ) {
+    return null
+  }
   for (const candidate of input.candidates)
     for (const provision of candidate.provisions) {
       if (provision.packId !== input.packId || provision.revoked) continue

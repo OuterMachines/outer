@@ -17,6 +17,7 @@ type HistoryReader = {
 export function recordHistoryTasksRead(input: {
   readonly reader: HistoryReader
   readonly taskIds: ReadonlyArray<string>
+  readonly processorId?: string
 }) {
   return Effect.gen(function* () {
     if (input.taskIds.length === 0) return
@@ -25,13 +26,20 @@ export function recordHistoryTasksRead(input: {
       spaceId: input.reader.identity.spaceId,
       fromTaskIds: input.taskIds,
     })
-    yield* recordTaskRead({ taskId: input.reader.taskId, spaceIds: added })
+    yield* recordTaskRead({
+      taskId: input.reader.taskId,
+      spaceIds: added,
+      ...(input.processorId === undefined
+        ? {}
+        : { processorId: input.processorId }),
+    })
   })
 }
 
 export function recordHistorySpacesRead(input: {
   readonly reader: HistoryReader
   readonly spaceIds: ReadonlyArray<string>
+  readonly processorId?: string
 }) {
   return Effect.gen(function* () {
     const { db } = yield* SqliteGatewayDatabase
@@ -52,6 +60,12 @@ export function recordHistorySpacesRead(input: {
       input.spaceIds,
       carried.map((row) => row.spaceId),
     ).filter((spaceId) => !held.has(spaceId))
-    yield* recordTaskRead({ taskId: input.reader.taskId, spaceIds: added })
+    yield* recordTaskRead({
+      taskId: input.reader.taskId,
+      spaceIds: added,
+      ...(input.processorId === undefined
+        ? {}
+        : { processorId: input.processorId }),
+    })
   })
 }

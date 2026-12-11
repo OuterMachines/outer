@@ -88,8 +88,12 @@ function callOnThisComputer(input: {
   readonly args: Readonly<Record<string, Schema.Json>>
 }) {
   return Effect.gen(function* () {
-    const record = yield* userMcpServerRecord(input)
-    if (record?.place === undefined)
+    const record = yield* userMcpServerRecord({
+      personId: input.personId,
+      serverId: input.serverId,
+      ownerPluginId: input.pluginId,
+    })
+    if (record?.place === undefined || record.ownerPluginId !== input.pluginId)
       return yield* Effect.fail(
         new Error(`MCP server ${input.serverId} does not run in a place.`),
       )

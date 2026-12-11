@@ -905,8 +905,12 @@ function modelEgressBudgetStateFor(input: {
   if (existing) return existing.state
   const expiresAtMs =
     input.binding.attemptGrant?.deadlineAt == null
-      ? Infinity
+      ? nowMs + 60 * 60_000
       : Date.parse(input.binding.attemptGrant.deadlineAt) + 60_000
+  if (input.registry.size >= 4_096) {
+    const oldest = input.registry.keys().next().value
+    if (oldest !== undefined) input.registry.delete(oldest)
+  }
   const state = createAuthorizedModelEgressBudgetState()
   input.registry.set(key, { state, expiresAtMs })
   return state

@@ -1,6 +1,6 @@
 import { SqliteGatewayDatabase } from "@outer/gate-adapters/sqlite"
 import { eq } from "drizzle-orm"
-import { Effect, Stream } from "effect"
+import { Cause, Effect, Stream } from "effect"
 import { outerPluginAccounts } from "#outer/database/identity-auth-schema"
 import {
   openAccountChanges,
@@ -39,10 +39,12 @@ export const startManagedAppAccountWakes = Effect.gen(function* () {
         }),
       ),
       Effect.catchCause((cause) =>
-        Effect.logWarning(
-          "A waiting app could not be started after its account reached this computer; its receiver's next Attempt starts it.",
-          { accountIds: input.accountIds, pluginId: input.pluginId, cause },
-        ),
+        Cause.hasInterruptsOnly(cause)
+          ? Effect.interrupt
+          : Effect.logWarning(
+              "A waiting app could not be started after its account reached this computer; its receiver's next Attempt starts it.",
+              { accountIds: input.accountIds, pluginId: input.pluginId, cause },
+            ),
       ),
     )
   const arrivedHere = (input: {
@@ -66,10 +68,12 @@ export const startManagedAppAccountWakes = Effect.gen(function* () {
           .map((account) => account.accountId),
       ),
       Effect.catchCause((cause) =>
-        Effect.logWarning(
-          "Whether a waiting app's accounts reached this computer could not be read; the next change to the person's accounts reads it again.",
-          { pluginId: input.pluginId, cause },
-        ).pipe(Effect.as([])),
+        Cause.hasInterruptsOnly(cause)
+          ? Effect.interrupt
+          : Effect.logWarning(
+              "Whether a waiting app's accounts reached this computer could not be read; the next change to the person's accounts reads it again.",
+              { pluginId: input.pluginId, cause },
+            ).pipe(Effect.as([])),
       ),
     )
   const pluginsOfTaken = (account: {

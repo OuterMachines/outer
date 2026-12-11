@@ -46,6 +46,11 @@ export function describeChildExit(exit: ChildExit) {
 }
 
 export function signalProcessGroup(pid: number, signal: ProcessSignal) {
+  if (!Number.isInteger(pid) || pid <= 1) {
+    return Effect.fail(
+      new RangeError(`Refusing to signal invalid process group ${pid}.`),
+    )
+  }
   return Effect.try({
     try: () => {
       process.kill(-pid, signal)

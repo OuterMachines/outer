@@ -24,7 +24,6 @@ export const eraseStoppedUserTaskGraphs = (personId: string) =>
       left.id.localeCompare(right.id),
     )
     const primary = orderedSpaces[0]
-    if (!primary) return yield* Effect.void
     const repository = yield* RetentionRepository
     const participants = yield* RetentionParticipantRegistryService
     const retention = yield* SpaceRetentionService
@@ -61,7 +60,7 @@ export const eraseStoppedUserTaskGraphs = (personId: string) =>
       }),
       idempotencyKey: identity,
       personId,
-      spaceId: primary.id,
+      spaceId: primary?.id ?? `user:${personId}`,
       inventoryWatermark: identity,
       plan: yield* Schema.decodeUnknownEffect(RetentionJobPlanSchema)({
         schemaVersion: RETENTION_JOB_PLAN_SCHEMA_VERSION,

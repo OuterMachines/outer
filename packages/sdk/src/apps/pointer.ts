@@ -253,16 +253,33 @@ export const GatewayPointer = {
           })
         }
         const url = pointerFetchUrl(remoteBase)
+        const remoteUrl = new URL(url)
         const response = await fetchFn(url, {
           headers: { authorization: `Bearer ${token}` },
+          redirect: "error",
+          signal: AbortSignal.timeout(15_000),
         })
-        if (response.status === 404)
+        if (response.status === 404) {
+          await response.body?.cancel().catch(() => undefined)
           return await resolvePointer(options.fallback)
+        }
         const body = await readJson(response)
         if (!response.ok) {
           throw remoteErrorFromHttp({ body, status: response.status, url })
         }
         const pointer = decodeRemotePointer(body)
+        if (
+          remoteUrl.protocol === "https:" &&
+          URL.canParse(pointer.url) &&
+          new URL(pointer.url).protocol === "http:"
+        ) {
+          throw new GatewayPointerRemoteError({
+            code: "gateway_pointer_stale",
+            message:
+              "Remote HTTPS gateway pointer refused downgrade to cleartext HTTP.",
+            details: { pointerUrl: pointer.url },
+          })
+        }
         if (pointer.readiness !== "ready") {
           throw new GatewayPointerRemoteError({
             code: "gateway_pointer_stale",

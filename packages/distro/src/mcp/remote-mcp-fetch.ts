@@ -86,6 +86,7 @@ function makeRemoteMcpFetch(input: {
         agent: false,
         servername: isIP(url.hostname) ? "" : url.hostname,
       })
+      const cleanupAbort = () => signal?.removeEventListener("abort", abort)
       const abort = () => request.destroy(signal?.reason ?? refused("aborted"))
       if (signal?.aborted) {
         abort()
@@ -95,7 +96,10 @@ function makeRemoteMcpFetch(input: {
       request.setTimeout(REMOTE_MCP_CONNECT_TIMEOUT_MS, () =>
         request.destroy(refused("the connection timed out.")),
       )
-      request.once("error", reject)
+      request.once("error", (cause) => {
+        cleanupAbort()
+        reject(cause)
+      })
       request.once("socket", (socket) => {
         const send = () =>
           void input
@@ -125,20 +129,46 @@ function makeRemoteMcpFetch(input: {
             headers.set(name, Array.isArray(value) ? value.join(", ") : value)
         const status = response.statusCode ?? 502
         const empty = status === 204 || status === 304 || method === "HEAD"
-        if (empty) response.resume()
+        if (empty) {
+          cleanupAbort()
+          response.resume()
+        }
         resolve(
           new Response(
             empty
               ? null
               : new ReadableStream<Uint8Array>({
                   start: (controller) => {
-                    response.on("data", (chunk: Buffer) =>
-                      controller.enqueue(new Uint8Array(chunk)),
-                    )
-                    response.once("end", () => controller.close())
-                    response.once("error", (cause) => controller.error(cause))
+                    let ended = false
+                    response.on("data", (chunk: Buffer) => {
+                      controller.enqueue(new Uint8Array(chunk))
+                      if ((controller.desiredSize ?? 0) <= 0) response.pause()
+                    })
+                    response.once("end", () => {
+                      ended = true
+                      cleanupAbort()
+                      controller.close()
+                    })
+                    response.once("error", (cause) => {
+                      ended = true
+                      cleanupAbort()
+                      controller.error(cause)
+                    })
+                    response.once("close", () => {
+                      cleanupAbort()
+                      if (!ended) {
+                        ended = true
+                        controller.error(
+                          refused("the remote MCP response closed early."),
+                        )
+                      }
+                    })
+                  },
+                  pull: () => {
+                    response.resume()
                   },
                   cancel: () => {
+                    cleanupAbort()
                     response.destroy()
                   },
                 }),

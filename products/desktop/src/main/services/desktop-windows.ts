@@ -75,6 +75,10 @@ interface DesktopWindowPort
         listener: (event: { preventDefault(): void }, url: string) => void,
       ): void
       (
+        event: "will-attach-webview",
+        listener: (event: { preventDefault(): void }) => void,
+      ): void
+      (
         event: "render-process-gone",
         listener: (
           event: { readonly preventDefault: () => void },
@@ -249,7 +253,22 @@ function statusPageUrl(status: DesktopStatus, drawn: "light" | "dark") {
 }
 
 function appOriginOf(url: string): string | null {
-  return URL.canParse(url) ? new URL(url).origin : null
+  if (!URL.canParse(url)) return null
+  const parsed = new URL(url)
+  return parsed.protocol === "http:" || parsed.protocol === "https:"
+    ? parsed.origin
+    : null
+}
+
+function safeExternalUrl(url: string): string | null {
+  const trimmed = url.trim()
+  if (trimmed.length === 0 || !URL.canParse(trimmed)) return null
+  const parsed = new URL(trimmed)
+  return parsed.protocol === "http:" ||
+    parsed.protocol === "https:" ||
+    parsed.protocol === "mailto:"
+    ? parsed.toString()
+    : null
 }
 
 const supersededNavigation = (cause: unknown) =>
@@ -300,28 +319,31 @@ function loadWindow(input: {
 function installNavigationGuard(input: {
   window: DesktopWindowPort
   appOrigin(): string | null
+  offersDataReset(): boolean
   openExternal: (url: string) => Promise<void>
   requestDataReset?(): void
   logWarn(message: string, metadata?: LogMetadata): void
 }) {
+  input.window.webContents.on("will-attach-webview", (event) => {
+    event.preventDefault()
+  })
   input.window.webContents.on("will-navigate", (event, url) => {
     if (url === RESET_DATA_ADDRESS) {
       event.preventDefault()
-      input.requestDataReset?.()
+      if (input.offersDataReset()) {
+        input.requestDataReset?.()
+      }
       return
     }
     const origin = appOriginOf(url)
-    if (
-      url.startsWith("data:") ||
-      (origin !== null && origin === input.appOrigin())
-    )
-      return
+    if (origin !== null && origin === input.appOrigin()) return
     event.preventDefault()
-    if (origin === null) return
-    void input.openExternal(url).catch((cause) => {
+    const externalUrl = safeExternalUrl(url)
+    if (externalUrl === null) return
+    void input.openExternal(externalUrl).catch((cause) => {
       input.logWarn("failed to open external desktop link", {
         error: cause instanceof Error ? cause : new Error(String(cause)),
-        url,
+        url: externalUrl,
       })
     })
   })
@@ -333,11 +355,12 @@ function installExternalWindowOpenHandler(input: {
   openExternal: (url: string) => Promise<void>
 }) {
   input.window.webContents.setWindowOpenHandler(({ url }) => {
-    if (url.trim()) {
-      void input.openExternal(url).catch((cause) => {
+    const externalUrl = safeExternalUrl(url)
+    if (externalUrl !== null) {
+      void input.openExternal(externalUrl).catch((cause) => {
         input.logWarn("failed to open external desktop link", {
           error: cause instanceof Error ? cause : new Error(String(cause)),
-          url,
+          url: externalUrl,
         })
       })
     }
@@ -454,6 +477,7 @@ export function makeDesktopWindowService(input: DesktopWindowServiceInput) {
         if (windowState.firstLaunch) growToFillScreen(window)
       })
       runtime.attachWindowStatePersistence(window)
+      const record: AppWindowRecord = { route, window, status: null }
       installExternalWindowOpenHandler({
         window,
         openExternal: runtime.openExternal,
@@ -462,6 +486,7 @@ export function makeDesktopWindowService(input: DesktopWindowServiceInput) {
       installNavigationGuard({
         window,
         appOrigin: () => appOrigin,
+        offersDataReset: () => record.status?.offersDataReset === true,
         openExternal: runtime.openExternal,
         requestDataReset: () => input.requestDataReset?.(),
         logWarn: (message, metadata) => input.logWarn(message, metadata),
@@ -481,7 +506,6 @@ export function makeDesktopWindowService(input: DesktopWindowServiceInput) {
         window.on("closed", stopFollowingAppearance)
       }
 
-      const record: AppWindowRecord = { route, window, status: null }
       const stopRedrawingStatus = runtime.onSystemAppearanceChanged(() => {
         const status = record.status
         if (status === null || window.isDestroyed()) return

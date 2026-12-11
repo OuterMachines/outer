@@ -86,7 +86,11 @@ export function ArtifactViewer({
   )
   const load = useCallback(
     (element: HTMLDivElement | null) => {
-      if (element === null || src === undefined) return undefined
+      if (element === null) return undefined
+      if (src === undefined) {
+        setLoaded({ kind: "loading" })
+        return undefined
+      }
       return loadArtifactDocument(element, src, setLoaded)
     },
     [src],
@@ -106,7 +110,8 @@ export function ArtifactViewer({
     if (motion.current) motion.current.close(onClose)
     else onClose()
   }
-  const ready = loaded.kind === "ready" ? loaded : undefined
+  const ready =
+    loaded.kind === "ready" && loaded.src === src ? loaded : undefined
   const showThreadPane = thread !== undefined && threadOpen
   return (
     <Dialog

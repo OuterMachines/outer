@@ -7,7 +7,6 @@ import {
   type FolderAuthority,
   FolderAuthoritySchema,
   FolderCaptureSourceSchema,
-  type FolderLeadBundleRef,
   FolderLeadBundleRefSchema,
   type FolderRemoteRef,
   FolderRemoteRefSchema,
@@ -228,9 +227,8 @@ const decodeAuthority = Schema.decodeUnknownOption(FolderAuthoritySchema)
 const decodeRemotes = Schema.decodeUnknownOption(
   Schema.Array(FolderRemoteRefSchema),
 )
-const decodeLeadBundle = Schema.decodeUnknownOption(FolderLeadBundleRefSchema)
 
-export function authorityFromRow(
+function authorityFromRow(
   row: Pick<
     typeof outerSpaceFolders.$inferSelect,
     "authorityKind" | "authorityComputerId"
@@ -249,20 +247,11 @@ export function authorityFromRow(
   return undefined
 }
 
-export function remotesFromRow(
+function remotesFromRow(
   row: Pick<typeof outerSpaceFolders.$inferSelect, "remotesJson">,
 ): ReadonlyArray<FolderRemoteRef> | undefined {
   if (row.remotesJson === null) return undefined
   return Option.getOrUndefined(decodeRemotes(decodeStoredJson(row.remotesJson)))
-}
-
-export function leadBundleFromRow(
-  row: Pick<typeof outerSpaceFolderVersions.$inferSelect, "leadBundleJson">,
-): FolderLeadBundleRef | undefined {
-  if (row.leadBundleJson === null) return undefined
-  return Option.getOrUndefined(
-    decodeLeadBundle(decodeStoredJson(row.leadBundleJson)),
-  )
 }
 
 interface StoredFolderRecordInput {

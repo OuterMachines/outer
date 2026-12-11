@@ -264,7 +264,7 @@ const makeFleetSeatMutationService = Effect.gen(function* () {
     space: { readonly id: string; readonly slug: string },
   ) =>
     actor.spacesToMake.has(space.slug)
-      ? recordSpaceMadeByApp(database.db, {
+      ? recordSpaceMadeByApp(database, {
           connectionId: actor.appConnectionId,
           name: space.slug,
           spaceId: space.id,

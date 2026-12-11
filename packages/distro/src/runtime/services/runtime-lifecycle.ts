@@ -101,9 +101,11 @@ function startTaskReplayRecovery() {
     })
   }).pipe(
     Effect.catchCause((cause) =>
-      log.error("Runtime lifecycle Task replay recovery failed", {
-        cause: Cause.pretty(cause),
-      }),
+      Cause.hasInterruptsOnly(cause)
+        ? Effect.interrupt
+        : log.error("Runtime lifecycle Task replay recovery failed", {
+            cause: Cause.pretty(cause),
+          }),
     ),
     afterGatewayStarted,
     Effect.forkScoped,
@@ -733,9 +735,11 @@ export function startOuterRuntimeLifecycle() {
         Effect.andThen(startGatewayServices),
         Effect.andThen(startMaintenance),
         Effect.catchCause((cause) =>
-          log.error("Runtime lifecycle startup after setup failed", {
-            cause: Cause.pretty(cause),
-          }),
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.interrupt
+            : log.error("Runtime lifecycle startup after setup failed", {
+                cause: Cause.pretty(cause),
+              }),
         ),
         Effect.forkScoped,
       )
@@ -778,10 +782,12 @@ export function untilStandDown<A, E, R>(start: Effect.Effect<A, E, R>) {
           (stop) =>
             stop.pipe(
               Effect.catchCause((cause) =>
-                Effect.logWarning(
-                  "Part of this duplicate computer's runtime did not stop cleanly.",
-                  { cause: Cause.pretty(cause) },
-                ),
+                Cause.hasInterruptsOnly(cause)
+                  ? Effect.interrupt
+                  : Effect.logWarning(
+                      "Part of this duplicate computer's runtime did not stop cleanly.",
+                      { cause: Cause.pretty(cause) },
+                    ),
               ),
             ),
           { concurrency: "unbounded", discard: true },
@@ -809,10 +815,12 @@ export function prepareOuterRuntimeToStop() {
       askedAt,
     }).pipe(
       Effect.catchCause((cause) =>
-        Effect.logWarning(
-          "This computer's claims were not all released before its Gateway stopped; the next start releases those with nothing to do.",
-          { cause },
-        ),
+        Cause.hasInterruptsOnly(cause)
+          ? Effect.interrupt
+          : Effect.logWarning(
+              "This computer's claims were not all released before its Gateway stopped; the next start releases those with nothing to do.",
+              { cause },
+            ),
       ),
     )
   }).pipe(Effect.interruptible, Effect.timeout("12 seconds"))

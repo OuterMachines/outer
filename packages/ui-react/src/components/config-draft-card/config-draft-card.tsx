@@ -419,13 +419,17 @@ function CopyRow({
   readonly value: string
   readonly large?: boolean
 }) {
-  const [copied, setCopied] = useState(false)
+  const [copiedValue, setCopiedValue] = useState<string>()
+  const copied = copiedValue === value
   return (
     <button
       type="button"
       aria-label={`Copy ${label.toLowerCase()}`}
       onClick={() => {
-        void navigator.clipboard?.writeText(value).then(() => setCopied(true))
+        void navigator.clipboard
+          ?.writeText(value)
+          .then(() => setCopiedValue(value))
+          .catch(() => undefined)
       }}
       {...stylex.props(question.row)}
     >
@@ -1026,10 +1030,12 @@ export function ConfigDraftCardSetupStep({
           )}
         </span>
       </button>
-      {picture === undefined ? null : (
+      {picture === undefined ||
+      !isSafeDownloadPictureSrc(picture.src) ? null : (
         <a
           href={picture.src}
           download={picture.fileName}
+          rel="noopener noreferrer"
           {...stylex.props(question.row)}
         >
           <img
@@ -1044,5 +1050,19 @@ export function ConfigDraftCardSetupStep({
         </a>
       )}
     </div>
+  )
+}
+
+const SAFE_RASTER_DATA_IMAGE_PATTERN =
+  /^data:image\/(?:png|jpeg|webp|gif|avif);base64,[A-Za-z0-9+/]+={0,2}$/u
+
+function isSafeDownloadPictureSrc(src: string): boolean {
+  if (SAFE_RASTER_DATA_IMAGE_PATTERN.test(src)) return true
+  if (!URL.canParse(src)) return false
+  const parsed = new URL(src)
+  return (
+    parsed.protocol === "https:" ||
+    parsed.protocol === "http:" ||
+    parsed.protocol === "blob:"
   )
 }

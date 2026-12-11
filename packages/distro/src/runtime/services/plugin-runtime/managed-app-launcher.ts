@@ -145,10 +145,18 @@ function writeLauncherCredential(input: {
         recursive: true,
       },
     )
-    yield* input.fileSystem.writeFileString(input.credentialPath, content)
-    yield* input.fileSystem
-      .chmod(input.credentialPath, 0o600)
-      .pipe(Effect.ignore)
+    const tempPath = `${input.credentialPath}.${crypto.randomUUID()}.tmp`
+    yield* Effect.gen(function* () {
+      yield* input.fileSystem.writeFileString(tempPath, content, {
+        mode: 0o600,
+      })
+      yield* input.fileSystem.chmod(tempPath, 0o600)
+      yield* input.fileSystem.rename(tempPath, input.credentialPath)
+    }).pipe(
+      Effect.onError(() =>
+        input.fileSystem.remove(tempPath, { force: true }).pipe(Effect.ignore),
+      ),
+    )
   })
 }
 

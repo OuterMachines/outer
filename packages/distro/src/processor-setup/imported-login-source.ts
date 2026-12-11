@@ -71,6 +71,8 @@ export function readAdditionalAccountFile(
   })
 }
 
+const ACCOUNT_IDENTITY_MAX_BYTES = 16 * 1024 * 1024
+
 export function readAccountIdentitySource(
   declaration: ProcessorSetupAccountImport,
 ) {
@@ -78,7 +80,7 @@ export function readAccountIdentitySource(
     if (declaration.accountIdentity === undefined) return Option.none<string>()
     const probes = yield* ProcessorSetupProbes
     return yield* probes.readAccountFile(declaration.accountIdentity.location, {
-      maxBytes: null,
+      maxBytes: ACCOUNT_IDENTITY_MAX_BYTES,
     })
   })
 }
@@ -91,14 +93,23 @@ export function importSourceDeclared(personId: string, importSource: string) {
 
 function importDeclaration(personId: string, importSource: string) {
   return listActiveGatewayPluginRuntimeSourcesForUser(personId).pipe(
-    Effect.map((sources) =>
-      Option.fromNullishOr(
-        sources
-          .flatMap((source) => setupProcessorCapabilities(source.providers))
-          .map((capability) => capability.setup?.accountImport)
-          .find((declaration) => declaration?.source === importSource),
-      ),
-    ),
+    Effect.map((sources) => {
+      const ordered = [...sources].sort((left, right) => {
+        const leftProduct = left.trustClass === "product" ? 0 : 1
+        const rightProduct = right.trustClass === "product" ? 0 : 1
+        if (leftProduct !== rightProduct) return leftProduct - rightProduct
+        return left.pluginId.localeCompare(right.pluginId)
+      })
+      const claimed = new Map<string, ProcessorSetupAccountImport>()
+      for (const source of ordered) {
+        for (const capability of setupProcessorCapabilities(source.providers)) {
+          const declaration = capability.setup?.accountImport
+          if (declaration !== undefined && !claimed.has(declaration.source))
+            claimed.set(declaration.source, declaration)
+        }
+      }
+      return Option.fromNullishOr(claimed.get(importSource))
+    }),
     Effect.mapError(
       () =>
         new AccountSourceUnreadableError({

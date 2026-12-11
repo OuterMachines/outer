@@ -33,11 +33,6 @@
       "types": "./dist/react-native.d.ts",
       "default": "./dist/react-native.js"
     },
-    "./opentui": {
-      "development": "./src/opentui.ts",
-      "types": "./dist/opentui.d.ts",
-      "default": "./dist/opentui.js"
-    },
     "./presentation-cell-driver": {
       "development": "./src/presentation-cell-driver.ts",
       "types": "./dist/presentation-cell-driver.d.ts",
@@ -75,10 +70,6 @@
         "types": "./dist/react-native.d.ts",
         "default": "./dist/react-native.js"
       },
-      "./opentui": {
-        "types": "./dist/opentui.d.ts",
-        "default": "./dist/opentui.js"
-      },
       "./presentation-cell-driver": {
         "types": "./dist/presentation-cell-driver.d.ts",
         "default": "./dist/presentation-cell-driver.js"
@@ -99,25 +90,15 @@
     "react": "catalog:"
   },
   "peerDependencies": {
-    "@opentui/core": "catalog:",
-    "@opentui/react": "catalog:",
     "react-dom": "catalog:"
   },
   "peerDependenciesMeta": {
-    "@opentui/core": {
-      "optional": true
-    },
-    "@opentui/react": {
-      "optional": true
-    },
     "react-dom": {
       "optional": true
     }
   },
   "devDependencies": {
     "@types/bun": "catalog:",
-    "@opentui/core": "catalog:",
-    "@opentui/react": "catalog:",
     "@types/react": "catalog:",
     "@types/react-dom": "catalog:",
     "react-dom": "catalog:",

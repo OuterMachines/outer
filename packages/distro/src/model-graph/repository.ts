@@ -26,6 +26,7 @@ import {
 } from "effect"
 import {
   afterSqliteTransactionCommit,
+  withSqliteReadSnapshot,
   withSqliteTransaction,
 } from "#outer/database/sqlite-transaction"
 import {
@@ -150,15 +151,15 @@ function parseJsonField<A>(
   operation: string,
   raw: string,
   decode: (value: unknown) => A,
-): A {
-  try {
-    return decode(raw)
-  } catch (error) {
-    throw modelGraphDecodeError({
-      operation,
-      message: error instanceof Error ? error.message : String(error),
-    })
-  }
+): Effect.Effect<A, ModelGraphRepositoryDecodeError> {
+  return Effect.try({
+    try: () => decode(raw),
+    catch: (error) =>
+      modelGraphDecodeError({
+        operation,
+        message: error instanceof Error ? error.message : String(error),
+      }),
+  })
 }
 
 const PARSED_ROWS_PER_SLICE = 100
@@ -176,16 +177,16 @@ function insertedInSlices<Row, Inserted, E, R>(
   })
 }
 
-function parsedRows<Row, A>(
+function parsedRows<Row, A, E>(
   rows: ReadonlyArray<Row>,
-  parse: (row: Row) => A,
-): Effect.Effect<ReadonlyArray<A>> {
+  parse: (row: Row) => Effect.Effect<A, E>,
+): Effect.Effect<ReadonlyArray<A>, E> {
   return Effect.gen(function* () {
     const parsed: A[] = []
     for (let start = 0; start < rows.length; start += PARSED_ROWS_PER_SLICE) {
       if (start > 0) yield* Effect.yieldNow
       for (const row of rows.slice(start, start + PARSED_ROWS_PER_SLICE))
-        parsed.push(parse(row))
+        parsed.push(yield* parse(row))
     }
     return parsed
   })
@@ -196,58 +197,71 @@ function activeGraphSnapshot(input: {
   readonly models: ReadonlyArray<ModelIdentity>
   readonly accessProviders: ReadonlyArray<ModelAccessProviderIdentity>
   readonly routes: ReadonlyArray<NormalizedModelRoute>
-}): ModelGraphSnapshot {
-  const metadata = input.revision.metadataJson
-    ? parseJsonField(
-        "listActiveSnapshots",
-        input.revision.metadataJson,
-        decodeMetadataJson,
-      )
-    : null
-  return {
-    schemaVersion: 1,
-    providerId: input.revision.providerId,
-    graphId: input.revision.graphId,
-    generatedAt: input.revision.refreshedAt,
-    models: input.models,
-    accessProviders: input.accessProviders.map((provider) => ({
-      ...provider,
-      metadata: {
-        ...provider.metadata,
-        [MODEL_GRAPH_SOURCE_PLUGIN_ID]: input.revision.sourcePluginId,
-      },
-    })),
-    routes: input.routes,
-    metadata,
-  }
+}): Effect.Effect<ModelGraphSnapshot, ModelGraphRepositoryDecodeError> {
+  return Effect.gen(function* () {
+    const metadata = input.revision.metadataJson
+      ? yield* parseJsonField(
+          "listActiveSnapshots",
+          input.revision.metadataJson,
+          decodeMetadataJson,
+        )
+      : null
+    return {
+      schemaVersion: 1,
+      providerId: input.revision.providerId,
+      graphId: input.revision.graphId,
+      generatedAt: input.revision.refreshedAt,
+      models: input.models,
+      accessProviders: input.accessProviders.map((provider) => ({
+        ...provider,
+        metadata: {
+          ...provider.metadata,
+          [MODEL_GRAPH_SOURCE_PLUGIN_ID]: input.revision.sourcePluginId,
+        },
+      })),
+      routes: input.routes,
+      metadata,
+    }
+  })
 }
 
 function modelGraphRevisionRecord(
   revision: typeof outerModelGraphRevisions.$inferSelect,
-): ModelGraphRevisionRecord {
-  const metadata = revision.metadataJson
-    ? parseJsonField(
-        "listActiveRevisions",
-        revision.metadataJson,
-        decodeMetadataJson,
-      )
-    : null
-  const sourceConfigurationFingerprint =
-    metadata?.[sourceConfigurationFingerprintMetadataKey]
-  const record: ModelGraphRevisionRecord = {
-    revisionId: revision.revisionId,
-    providerId: revision.providerId,
-    graphId: revision.graphId,
-    modelCount: revision.modelCount,
-    accessProviderCount: revision.accessProviderCount,
-    routeCount: revision.routeCount,
-    refreshedAt: revision.refreshedAt,
-  }
-  return Schema.decodeUnknownSync(ModelGraphRevisionRecordSchema)({
-    ...record,
-    sourcePluginId: revision.sourcePluginId ?? undefined,
-    sourceArtifactFingerprint: revision.sourceArtifactFingerprint ?? undefined,
-    sourceConfigurationFingerprint,
+): Effect.Effect<ModelGraphRevisionRecord, ModelGraphRepositoryDecodeError> {
+  return Effect.gen(function* () {
+    const metadata = revision.metadataJson
+      ? yield* parseJsonField(
+          "listActiveRevisions",
+          revision.metadataJson,
+          decodeMetadataJson,
+        )
+      : null
+    const rawFingerprint = metadata?.[sourceConfigurationFingerprintMetadataKey]
+    const sourceConfigurationFingerprint =
+      typeof rawFingerprint === "string" ? rawFingerprint : undefined
+    const record: ModelGraphRevisionRecord = {
+      revisionId: revision.revisionId,
+      providerId: revision.providerId,
+      graphId: revision.graphId,
+      modelCount: revision.modelCount,
+      accessProviderCount: revision.accessProviderCount,
+      routeCount: revision.routeCount,
+      refreshedAt: revision.refreshedAt,
+    }
+    return yield* Schema.decodeUnknownEffect(ModelGraphRevisionRecordSchema)({
+      ...record,
+      sourcePluginId: revision.sourcePluginId ?? undefined,
+      sourceArtifactFingerprint:
+        revision.sourceArtifactFingerprint ?? undefined,
+      sourceConfigurationFingerprint,
+    }).pipe(
+      Effect.mapError((error) =>
+        modelGraphDecodeError({
+          operation: "listActiveRevisions",
+          message: error.message,
+        }),
+      ),
+    )
   })
 }
 
@@ -302,7 +316,7 @@ export const outerModelGraphRepositoryLayer = Layer.effect(
               .all(),
           ])
           snapshots.push(
-            activeGraphSnapshot({
+            yield* activeGraphSnapshot({
               revision,
               models: yield* parsedRows(modelRows, (row) =>
                 parseJsonField(
@@ -349,12 +363,17 @@ export const outerModelGraphRepositoryLayer = Layer.effect(
         .orderBy(outerModelGraphRevisions.providerId)
         .all()
         .pipe(
-          Effect.map((revisions) => revisions.map(modelGraphRevisionRecord)),
+          Effect.flatMap((revisions) =>
+            Effect.forEach(revisions, modelGraphRevisionRecord),
+          ),
           Effect.mapError((error) =>
-            modelGraphDecodeError({
-              operation: "listActiveRevisions",
-              message: error instanceof Error ? error.message : String(error),
-            }),
+            error instanceof ModelGraphRepositoryDecodeError
+              ? error
+              : modelGraphDecodeError({
+                  operation: "listActiveRevisions",
+                  message:
+                    error instanceof Error ? error.message : String(error),
+                }),
           ),
         )
 
@@ -376,7 +395,23 @@ export const outerModelGraphRepositoryLayer = Layer.effect(
         if (Option.isSome(cached) && cached.value.revisionKey === revisionKey) {
           return cached.value.graph
         }
-        const snapshots = yield* loadActiveSnapshots(revisions)
+        const { snapshotRevisionKey, snapshots } =
+          yield* withSqliteReadSnapshot(
+            Effect.gen(function* () {
+              const currentRevisions = yield* db
+                .select()
+                .from(outerModelGraphRevisions)
+                .orderBy(outerModelGraphRevisions.providerId)
+                .all()
+              return {
+                snapshotRevisionKey: currentRevisions
+                  .map((revision) => revision.revisionId)
+                  .join("\n"),
+                snapshots: yield* loadActiveSnapshots(currentRevisions),
+              }
+            }),
+            sqlite,
+          )
         const graph = yield* normalizeDecodedModelGraphSnapshot({
           schemaVersion: 1,
           providerId: "active-model-graphs",
@@ -396,7 +431,10 @@ export const outerModelGraphRepositoryLayer = Layer.effect(
             }),
           ),
         )
-        yield* Ref.set(activeGraphCache, Option.some({ revisionKey, graph }))
+        yield* Ref.set(
+          activeGraphCache,
+          Option.some({ revisionKey: snapshotRevisionKey, graph }),
+        )
         return graph
       }).pipe(
         Effect.mapError((error) =>
@@ -426,17 +464,30 @@ export const outerModelGraphRepositoryLayer = Layer.effect(
             )
             const revisionId = revisionIdFor(input.snapshot)
             const refreshedAt = nowIso()
+            const sanitizedMetadata =
+              input.snapshot.metadata === undefined ||
+              input.snapshot.metadata === null
+                ? undefined
+                : Object.fromEntries(
+                    Object.entries(input.snapshot.metadata).filter(
+                      ([key]) =>
+                        key !== sourceConfigurationFingerprintMetadataKey,
+                    ),
+                  )
             const metadataJson = input.source?.configurationFingerprint
               ? JSON.stringify({
-                  ...input.snapshot.metadata,
+                  ...sanitizedMetadata,
                   [sourceConfigurationFingerprintMetadataKey]:
                     input.source.configurationFingerprint,
                 })
-              : input.snapshot.metadata === undefined
+              : sanitizedMetadata === undefined
                 ? null
-                : JSON.stringify(input.snapshot.metadata)
-            const replacedRevisionIds = (yield* db
-              .select({ revisionId: outerModelGraphRevisions.revisionId })
+                : JSON.stringify(sanitizedMetadata)
+            const existingRevisions = yield* db
+              .select({
+                revisionId: outerModelGraphRevisions.revisionId,
+                sourcePluginId: outerModelGraphRevisions.sourcePluginId,
+              })
               .from(outerModelGraphRevisions)
               .where(
                 eq(
@@ -444,7 +495,26 @@ export const outerModelGraphRepositoryLayer = Layer.effect(
                   input.snapshot.providerId,
                 ),
               )
-              .all()).map((revision) => revision.revisionId)
+              .all()
+            const incomingPluginId = input.source?.pluginId ?? null
+            if (
+              incomingPluginId !== null &&
+              existingRevisions.some(
+                (existing) =>
+                  existing.sourcePluginId !== null &&
+                  existing.sourcePluginId !== incomingPluginId,
+              )
+            ) {
+              return yield* Effect.fail(
+                modelGraphDecodeError({
+                  operation: "upsertActiveSnapshot",
+                  message: `Model graph provider "${input.snapshot.providerId}" is owned by another plugin.`,
+                }),
+              )
+            }
+            const replacedRevisionIds = existingRevisions.map(
+              (revision) => revision.revisionId,
+            )
             if (replacedRevisionIds.length > 0) {
               yield* db
                 .delete(outerModelGraphRoutes)
@@ -541,7 +611,9 @@ export const outerModelGraphRepositoryLayer = Layer.effect(
               sqlite,
               "model-graph-active-cache-invalidate",
             )
-            return Schema.decodeUnknownSync(ModelGraphRevisionRecordSchema)({
+            return yield* Schema.decodeUnknownEffect(
+              ModelGraphRevisionRecordSchema,
+            )({
               revisionId,
               providerId: input.snapshot.providerId,
               graphId: input.snapshot.graphId,
@@ -553,7 +625,14 @@ export const outerModelGraphRepositoryLayer = Layer.effect(
               accessProviderCount: graph.accessProviders.length,
               routeCount: graph.routes.length,
               refreshedAt,
-            })
+            }).pipe(
+              Effect.mapError((error) =>
+                modelGraphDecodeError({
+                  operation: "upsertActiveSnapshot",
+                  message: error.message,
+                }),
+              ),
+            )
           }),
           sqlite,
         ).pipe(

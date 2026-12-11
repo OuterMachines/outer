@@ -18,6 +18,7 @@ import {
 } from "effect"
 import { HttpServerResponse } from "effect/http"
 import { Socket } from "effect/socket"
+import { LeadChannelEndpoint } from "#outer/lead/lead-channel-end"
 import { unauthorized } from "#outer/gateway/http/responses"
 import type {
   GatewayNonApiHandlers,
@@ -57,30 +58,46 @@ const closeOf = (
 function openLeadChannel(context: GatewayRouteContext) {
   const { request, options } = context
   return Effect.gen(function* () {
-    const decoded = yield* Schema.decodeUnknownEffect(
-      ComputerAuthContextSchema,
-    )(context.auth).pipe(Effect.option)
-    if (Option.isNone(decoded))
+    const direct = context.pathname === "/gateway/v1/lead/direct"
+    const accept = direct
+      ? (yield* LeadChannelEndpoint).claim(
+          request.headers["x-outer-direct"] ?? "",
+        )
+      : undefined
+    if (direct && !accept)
       return unauthorized(
         request,
         options,
-        "A channel through the lead is opened only by a paired computer.",
+        "This channel invitation is no longer pending.",
       )
-    const auth = decoded.value
-    const pair = yield* (yield* OuterComputerPairingRepository)
-      .getPairedComputerByPairId(auth.computerPairId)
-      .pipe(Effect.orElseSucceed(() => null))
-    if (
-      pair === null ||
-      pair.status !== "active" ||
-      pair.revokedAt !== null ||
-      pair.peer.computerId !== auth.computerId
-    )
-      return unauthorized(
-        request,
-        options,
-        "A channel through the lead is opened only by an active paired computer.",
+    let computerId = ""
+    if (!direct) {
+      const decoded = yield* Schema.decodeUnknownEffect(
+        ComputerAuthContextSchema,
+      )(context.auth).pipe(Effect.option)
+      if (Option.isNone(decoded))
+        return unauthorized(
+          request,
+          options,
+          "A channel through the lead is opened only by a paired computer.",
+        )
+      const auth = decoded.value
+      const pair = yield* (yield* OuterComputerPairingRepository)
+        .getPairedComputerByPairId(auth.computerPairId)
+        .pipe(Effect.orElseSucceed(() => null))
+      if (
+        pair === null ||
+        pair.status !== "active" ||
+        pair.revokedAt !== null ||
+        pair.peer.computerId !== auth.computerId
       )
+        return unauthorized(
+          request,
+          options,
+          "A channel through the lead is opened only by an active paired computer.",
+        )
+      computerId = auth.computerId
+    }
     const channels = yield* LeadChannels
     const upgraded = yield* Effect.orDie((yield* GatewaySocketUpgrade).upgrade)
     const { write } = yield* upgraded.socket.writer
@@ -140,6 +157,31 @@ function openLeadChannel(context: GatewayRouteContext) {
       Effect.flatMap((exit) => Deferred.succeed(ended, closeOf(exit))),
     )
     const serve = Effect.gen(function* () {
+      if (accept) {
+        arrived.joined = true
+        const taken = yield* accept({
+          send: leg.send,
+          take: Queue.take(frames).pipe(
+            Effect.tap((message) =>
+              Effect.sync(() => {
+                queuedBytes -= message.byteLength
+              }),
+            ),
+          ),
+          rest: Queue.clear(frames),
+          ended,
+          close: (close) =>
+            leg
+              .close(close)
+              .pipe(
+                Effect.andThen(Deferred.succeed(ended, close)),
+                Effect.asVoid,
+              ),
+        })
+        if (!taken) yield* leg.close(LEAD_CHANNEL_CLOSE.gone)
+        else yield* Deferred.await(ended)
+        return
+      }
       const first = yield* Effect.raceFirst(
         Queue.take(frames).pipe(
           Effect.tap((frame) =>
@@ -159,7 +201,7 @@ function openLeadChannel(context: GatewayRouteContext) {
         return
       }
       const arrival = yield* channels.arrive({
-        computer: auth.computerId,
+        computer: computerId,
         first: first.value,
         leg,
       })
@@ -223,4 +265,5 @@ function openLeadChannel(context: GatewayRouteContext) {
 
 export const leadChannelNonApiRoutes = {
   "lead.channel": openLeadChannel,
+  "lead.direct": openLeadChannel,
 } satisfies GatewayNonApiHandlers

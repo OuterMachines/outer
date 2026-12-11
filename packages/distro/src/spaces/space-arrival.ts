@@ -11,12 +11,17 @@ import { outerSpaceMounts } from "#outer/database/space-mount-schema"
 import { publishSpaceProjectionChange } from "#outer/spaces/services/space-projection-publication"
 import { SPACE_TREE_JOINS_COMMAND } from "#outer/spaces/space-mount-stream"
 import { announceMovedSpaceSlug } from "#outer/spaces/space-slug-moves"
-import { journalPersistence, journalRefusal } from "#outer/journal/entry"
+import {
+  journalPersistence,
+  journalRefusal,
+  rejectedJournalEntry,
+} from "#outer/journal/entry"
 import { Journal } from "#outer/journal/journal-service"
 import { defineJournalKind } from "#outer/journal/registry"
 import {
   type DisplacedUserSpace,
   OuterSpacesRepository,
+  SpaceOwnerOperationError,
   outerSpacesRepositoryLayer,
 } from "#outer/spaces/repository"
 
@@ -157,7 +162,15 @@ export const spacePlacedKind = defineJournalKind({
         yield* treeJoinsDueWhenMainArrives(database, space.id)
       }),
     ).pipe(
-      Effect.mapError(journalPersistence("A Space could not be placed here.")),
+      Effect.mapError((error) =>
+        error instanceof SpaceOwnerOperationError &&
+        error.code === "space_owner_mismatch"
+          ? rejectedJournalEntry(
+              entry.entryId,
+              "A Space owned by one principal cannot be claimed by another.",
+            )
+          : journalPersistence("A Space could not be placed here.")(error),
+      ),
     ),
   resetFold: () => Effect.void,
 })

@@ -390,6 +390,10 @@ export interface ExecutorSteer {
 }
 
 export interface ExecutorHostConfiguration {
+  readonly model?: {
+    readonly id: string
+    readonly input: ReadonlyArray<string>
+  }
   readonly executorClass: ExecutorClass
   readonly route?: ProcessorModelTransportRoute
   readonly offersTools: boolean
@@ -442,6 +446,7 @@ export interface ExecutorDefinition<Session = unknown, Host = unknown> {
   readonly description?: string
   readonly version?: string
   readonly runsWithoutModel?: true
+  readonly messageMediaTypes?: ReadonlyArray<string>
   readonly startsBeforePrompt?: true
   readonly readsFolderInstructions?: true
   readonly steersTakenEnterTheTurn?: true
@@ -562,7 +567,79 @@ function modelOf(configuration: ExecutorConfiguration) {
   return configuration.model
 }
 
+const imageMediaTypes = [
+  "image/png",
+  "image/jpeg",
+  "image/gif",
+  "image/webp",
+] as const
+
+function acceptsMediaType(inputs: ReadonlyArray<string>, mediaType: string) {
+  const mime = mediaType.trim().toLowerCase()
+  const slash = mime.indexOf("/")
+  if (slash <= 0 || slash === mime.length - 1) return false
+  const family = mime.slice(0, slash)
+  return inputs.some((input) => {
+    const type = input.trim().toLowerCase()
+    if (type === mime || type === `${family}/*`) return true
+    if (type === "pdf") return mime === "application/pdf"
+    return (
+      (type === "image" || type === "audio" || type === "video") &&
+      type === family
+    )
+  })
+}
+
+function messageMedia(
+  files: ReadonlyArray<ProcessorMessageFile>,
+  primaryDir: string,
+  log: (message: string) => void,
+) {
+  return Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const paths = yield* Path.Path
+    const media = []
+    let remaining = 16 * 1024 * 1024
+    for (const file of files) {
+      const image = file.mediaType.startsWith("image/")
+      const path = paths.resolve(primaryDir, file.path)
+      const name = file.sourcePath ?? file.path
+      const info = yield* fs.stat(path).pipe(Effect.option)
+      if (Option.isNone(info) || info.value.type !== "File") {
+        log(`The model was not given ${name} because it is not in the folder.`)
+        continue
+      }
+      const size = Number(info.value.size)
+      const limit = image ? 5 * 1024 * 1024 : remaining
+      if (size > limit || size === 0) {
+        log(
+          `The model was only told the path of ${name} because its size is outside the attachment limit.`,
+        )
+        continue
+      }
+      if (!image) remaining -= size
+      const read = fs.readFile(path).pipe(
+        Effect.option,
+        Effect.map(Option.filter((bytes) => bytes.byteLength === size)),
+        Effect.tap((bytes) =>
+          Effect.sync(() => {
+            if (Option.isNone(bytes))
+              log(
+                `The model was not given ${name} because it changed or could not be read.`,
+              )
+          }),
+        ),
+      )
+      media.push({ file, path, read })
+    }
+    return media
+  })
+}
+
 export const Executor = {
+  imageMediaTypes,
+  acceptsMediaType,
+  messageMedia,
   make: <Session, Host = unknown>(
     input: ExecutorDefinitionInput<Session, Host>,
   ): ExecutorDefinition<Session, Host> => ({

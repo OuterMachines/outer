@@ -1,4 +1,5 @@
 import { BunRuntime } from "@effect/platform-bun"
+import { createHash } from "node:crypto"
 import os from "node:os"
 import { Config, Duration, Effect, FileSystem, Path, Schema } from "effect"
 import {
@@ -524,17 +525,21 @@ const releaseAssets = (input: {
         "--json",
         "isDraft,assets",
         "--jq",
-        '"draft\\t\\(.isDraft)", (.assets[] | [.name, .size, .state] | @tsv)',
+        '"draft\\t\\(.isDraft)", (.assets[] | [.name, .size, .state, (.digest // "")] | @tsv)',
       ],
       { cwd: input.repoRoot, purpose: "release_publisher" },
     )
     if (!succeeded(listed)) return undefined
-    const assets = new Map<string, number>()
+    const assets = new Map<
+      string,
+      { readonly size: number; readonly digest: string }
+    >()
     let draft = false
     for (const line of listed.stdout.split("\n")) {
-      const [name, size, state] = line.trim().split("\t")
+      const [name, size, state, digest = ""] = line.trim().split("\t")
       if (name === "draft") draft = size === "true"
-      else if (name && state === "uploaded") assets.set(name, Number(size))
+      else if (name && state === "uploaded")
+        assets.set(name, { size: Number(size), digest })
     }
     return { draft, assets }
   })
@@ -655,6 +660,24 @@ const publishBeta = (input: {
     )
     const pluginsFolder = path.join(staging, "plugins")
     yield* fs.makeDirectory(pluginsFolder, { recursive: true })
+    const stagedCommitFile = path.join(staging, ".source-commit")
+    if (resuming) {
+      if (!(yield* fs.exists(stagedCommitFile))) {
+        return yield* Effect.fail(
+          new Error(
+            `${staging} has no recorded source commit for --resume ${tag}; rebuild instead.`,
+          ),
+        )
+      }
+      const stagedCommit = (yield* fs.readFileString(stagedCommitFile)).trim()
+      if (stagedCommit !== sourceCommit) {
+        return yield* Effect.fail(
+          new Error(
+            `--resume ${tag} cannot proceed: HEAD is ${sourceCommit}, but ${staging} was built from ${stagedCommit}. Check out ${stagedCommit} first.`,
+          ),
+        )
+      }
+    }
     if (!resuming) {
       const stagedCatalog = path.join(pluginsFolder, PLUGIN_MARKETPLACE_FILE)
       if (previous.catalog === undefined)
@@ -673,6 +696,7 @@ const publishBeta = (input: {
         ],
         { cwd: repoRoot, purpose: "artifact_builder" },
       )
+      yield* fs.writeFileString(stagedCommitFile, `${sourceCommit}\n`)
     }
 
     const thirdPartyNotices = yield* Effect.try({
@@ -797,15 +821,31 @@ const publishBeta = (input: {
           `${repositoryName} has no release ${tag} to resume; publish anew with bun run release:publish:plugins -- beta.`,
         ),
       )
+    if (resuming && held !== undefined && !held.draft)
+      return yield* Effect.fail(
+        new Error(
+          `${repositoryName} release ${tag} is already published; --resume only finishes a draft release.`,
+        ),
+      )
     const documentNames = new Set(documents.map((file) => file.name))
     const pending: Array<PublishedFile> = []
     for (const file of dated) {
       const uploaded = held?.assets.get(file.name)
+      const localSize = Number((yield* fs.stat(file.source)).size)
+      let matches = false
       if (
-        documentNames.has(file.name) ||
-        uploaded !== Number((yield* fs.stat(file.source)).size)
-      )
-        pending.push(file)
+        !documentNames.has(file.name) &&
+        uploaded !== undefined &&
+        uploaded.size === localSize
+      ) {
+        if (uploaded.digest.startsWith("sha256:")) {
+          const localDigest = `sha256:${createHash("sha256")
+            .update(yield* fs.readFile(file.source))
+            .digest("hex")}`
+          matches = uploaded.digest === localDigest
+        }
+      }
+      if (!matches) pending.push(file)
     }
     const resumeHint = `The release ${tag} keeps every file that went up. Finish it with: bun run release:publish:plugins -- beta --resume ${tag}${options.flags.has("--no-vm") ? " --no-vm" : ""}`
     const withResumeHint = <A, E, R>(effect: Effect.Effect<A, E, R>) =>

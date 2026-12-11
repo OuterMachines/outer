@@ -138,6 +138,9 @@ export const StartSchema = Schema.Struct({
   modelAdapters: Schema.optional(
     Schema.Array(Schema.NonEmptyString).check(Schema.isMaxLength(8)),
   ),
+  modelInputs: Schema.optional(
+    Schema.Record(Schema.NonEmptyString, Schema.Array(Schema.NonEmptyString)),
+  ),
   models: Schema.optional(
     Schema.Array(Schema.NonEmptyString).check(Schema.isMaxLength(100)),
   ),

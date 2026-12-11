@@ -16,7 +16,7 @@ import {
   type CanonicalJsonIssue,
 } from "#internal/canonical-json"
 
-export const ThemeFingerprintMaterialV3Schema = Schema.Struct({
+const ThemeFingerprintMaterialV3Schema = Schema.Struct({
   version: Schema.Literal(3),
   contractVersion: Schema.Literal(1),
   compilerVersion: Schema.Literal(3),
@@ -28,7 +28,7 @@ export const ThemeFingerprintMaterialV3Schema = Schema.Struct({
   compilationContext: ThemeCompilationContextV1Schema,
   output: CompiledThemeTokensV1Schema,
 })
-export type ThemeFingerprintMaterialV3 = Schema.Schema.Type<
+type ThemeFingerprintMaterialV3 = Schema.Schema.Type<
   typeof ThemeFingerprintMaterialV3Schema
 >
 

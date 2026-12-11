@@ -236,10 +236,16 @@ export function outerContractFetch(fetchImpl: typeof fetch): typeof fetch {
           ),
         )
       }
-      const refusalIn = async (response: Response) =>
-        response.status === CONTRACT_REVISION_REFUSED_STATUS
-          ? Option.getOrNull(decodeRefusedBody(await response.clone().text()))
-          : null
+      const refusalIn = async (response: Response) => {
+        if (response.status !== CONTRACT_REVISION_REFUSED_STATUS) return null
+        const decoded = Option.getOrNull(
+          decodeRefusedBody(await response.clone().text()),
+        )
+        if (decoded !== null) {
+          await response.body?.cancel().catch(() => undefined)
+        }
+        return decoded
+      }
       if (refusedLocally(url))
         await relearnGatewayRevision(fetchImpl, url, original.signal)
       const response = await send(contractRevisionToSpeak(url))

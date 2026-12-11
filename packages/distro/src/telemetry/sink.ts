@@ -6,6 +6,7 @@ import {
   TelemetrySinkRecordInputSchema,
 } from "@outer/services/telemetry-sink"
 import { hasSecretShapedText } from "@outer/utils"
+import { redactCredentialText } from "#outer/redaction/shared"
 import { BunFileSystem, BunPath } from "@effect/platform-bun"
 import {
   Array as EffectArray,
@@ -86,6 +87,10 @@ function isRestrictedTelemetryContentKey(key: string): boolean {
   return (
     normalized.includes("authorization") ||
     normalized.includes("cookie") ||
+    normalized.includes("credential") ||
+    normalized.includes("apikey") ||
+    normalized.includes("api_key") ||
+    normalized.includes("api-key") ||
     normalized.includes("secret") ||
     normalized.includes("token") ||
     normalized.includes("password") ||
@@ -125,7 +130,8 @@ function redactTelemetrySinkValue(
     if (
       (key && isRestrictedTelemetryContentKey(key)) ||
       (key !== "routeGroup" && looksLikeFilesystemPath(value)) ||
-      hasSecretShapedText(value)
+      hasSecretShapedText(value) ||
+      redactCredentialText(value) !== value
     )
       return REDACTED_TELEMETRY_VALUE
     return value
@@ -174,8 +180,14 @@ function telemetrySinkRecordFromInput(
   if (input.runId) record = { ...record, runId: input.runId }
   if (input.threadId) record = { ...record, threadId: input.threadId }
   if (input.spaceId) record = { ...record, spaceId: input.spaceId }
-  if (input.evidenceRefs)
-    record = { ...record, evidenceRefs: input.evidenceRefs }
+  if (input.evidenceRefs) {
+    const redactedRefs = input.evidenceRefs.map((ref) =>
+      hasSecretShapedText(ref) || redactCredentialText(ref) !== ref
+        ? REDACTED_TELEMETRY_VALUE
+        : ref,
+    )
+    record = { ...record, evidenceRefs: redactedRefs }
+  }
   if (fields) record = { ...record, fields }
   return record
 }
@@ -227,7 +239,10 @@ function makeOuterTelemetrySinkService(input?: {
     const ring: OuterTelemetrySinkRecord[] = []
     const scope = yield* Effect.scope
     const writing = yield* Semaphore.make(1)
+    const MAX_PENDING_LINES = 10_000
+    const MAX_PENDING_BYTES = 16 * 1024 * 1024
     let pending: string[] = []
+    let pendingBytes = 0
     let flushScheduled = false
     let held: TelemetryFile[] | undefined
     let fileIndex = 0
@@ -281,40 +296,75 @@ function makeOuterTelemetrySinkService(input?: {
       while (total > totalMaxBytes) {
         const oldest = files.find((file) => file.index !== fileIndex)
         if (oldest === undefined) return
-        files.splice(files.indexOf(oldest), 1)
-        total -= oldest.bytes
         yield* fileSystem.remove(
           telemetryFilePath({ path, directory, fileIndex: oldest.index }),
           { force: true },
         )
+        const idx = files.indexOf(oldest)
+        if (idx !== -1) files.splice(idx, 1)
+        total -= oldest.bytes
       }
     })
+
+    const enqueuePendingLine = (line: string) => {
+      const bytes = jsonLineByteLength(line)
+      pending.push(line)
+      pendingBytes += bytes
+      while (
+        pending.length > 1 &&
+        (pending.length > MAX_PENDING_LINES || pendingBytes > MAX_PENDING_BYTES)
+      ) {
+        const dropped = pending.shift()
+        if (dropped !== undefined) pendingBytes -= jsonLineByteLength(dropped)
+      }
+    }
 
     const flushPending = writing.withPermits(1)(
       Effect.gen(function* () {
         const lines = pending
         pending = []
+        pendingBytes = 0
         if (lines.length === 0) return
-        yield* heldFiles
-        let batch = ""
-        let batchBytes = 0
-        for (const line of lines) {
-          const lineBytes = jsonLineByteLength(line)
-          if (
-            currentBytes + batchBytes > 0 &&
-            currentBytes + batchBytes + lineBytes > fileMaxBytes
-          ) {
-            yield* appendToCurrent(batch, batchBytes)
-            batch = ""
-            batchBytes = 0
-            fileIndex += 1
-            currentBytes = 0
+        let writtenCount = 0
+        yield* Effect.gen(function* () {
+          yield* heldFiles
+          let batch = ""
+          let batchBytes = 0
+          let batchCount = 0
+          for (const line of lines) {
+            const lineBytes = jsonLineByteLength(line)
+            if (
+              currentBytes + batchBytes > 0 &&
+              currentBytes + batchBytes + lineBytes > fileMaxBytes
+            ) {
+              yield* appendToCurrent(batch, batchBytes)
+              writtenCount += batchCount
+              batch = ""
+              batchBytes = 0
+              batchCount = 0
+              fileIndex += 1
+              currentBytes = 0
+            }
+            batch += line
+            batchBytes += lineBytes
+            batchCount += 1
           }
-          batch += line
-          batchBytes += lineBytes
-        }
-        yield* appendToCurrent(batch, batchBytes)
-        yield* trimToTotal
+          yield* appendToCurrent(batch, batchBytes)
+          writtenCount += batchCount
+          yield* trimToTotal
+        }).pipe(
+          Effect.tapError(() =>
+            Effect.sync(() => {
+              const unwritten = lines.slice(writtenCount)
+              if (unwritten.length === 0) return
+              const existing = pending
+              pending = []
+              pendingBytes = 0
+              for (const line of unwritten) enqueuePendingLine(line)
+              for (const line of existing) enqueuePendingLine(line)
+            }),
+          ),
+        )
       }),
     )
 
@@ -351,7 +401,7 @@ function makeOuterTelemetrySinkService(input?: {
           while (ring.length > ringSize) {
             ring.shift()
           }
-          pending.push(`${JSON.stringify(record)}\n`)
+          enqueuePendingLine(`${JSON.stringify(record)}\n`)
           yield* flushLater
         }).pipe(Effect.mapError(toTelemetrySinkError)),
       flush: () => flushPending.pipe(Effect.mapError(toTelemetrySinkError)),

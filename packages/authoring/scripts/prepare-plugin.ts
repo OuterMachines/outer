@@ -84,7 +84,7 @@ import {
   prepareTriggerSurfaceContribution,
 } from "@outer/services/trigger"
 import { NodeFileSystem, NodePath } from "@effect/platform-node"
-import { Effect, Predicate, Result, Schema } from "effect"
+import { Effect, Option, Predicate, Result, Schema } from "effect"
 import {
   type FileSystem as EffectFileSystem,
   FileSystem,
@@ -173,6 +173,54 @@ function includeWhen<T extends object>(
 
 const NAMED_PLUGIN_IMAGE = /^[a-z][a-z0-9-]*$/u
 
+function isContainedRelativePath(path: Path, root: string, candidate: string) {
+  const relative = path.relative(root, candidate)
+  return (
+    relative.length > 0 &&
+    relative !== ".." &&
+    !relative.startsWith(`..${path.sep}`) &&
+    !path.isAbsolute(relative)
+  )
+}
+
+function resolveContainedPath(input: {
+  readonly root: string
+  readonly relativePath: string
+  readonly label: string
+  readonly requireExists?: boolean
+}) {
+  return Effect.gen(function* () {
+    const fileSystem = yield* FileSystem
+    const path = yield* Path
+    const canonicalRoot = yield* fileSystem.realPath(input.root)
+    const candidate = path.resolve(canonicalRoot, input.relativePath)
+    if (!isContainedRelativePath(path, canonicalRoot, candidate)) {
+      return yield* Effect.fail(
+        new Error(
+          `${input.label} (${input.relativePath}) escapes its package root.`,
+        ),
+      )
+    }
+    if (yield* fileSystem.exists(candidate)) {
+      const canonicalCandidate = yield* fileSystem.realPath(candidate)
+      if (!isContainedRelativePath(path, canonicalRoot, canonicalCandidate)) {
+        return yield* Effect.fail(
+          new Error(
+            `${input.label} (${input.relativePath}) resolves outside its package root.`,
+          ),
+        )
+      }
+      return canonicalCandidate
+    }
+    if (input.requireExists) {
+      return yield* Effect.fail(
+        new Error(`${input.label} (${input.relativePath}) does not exist.`),
+      )
+    }
+    return candidate
+  })
+}
+
 function requireDeclaredImageFile(input: {
   packageRoot: string
   pluginId: string
@@ -187,15 +235,13 @@ function requireDeclaredImageFile(input: {
       image.startsWith("data:")
     )
       return yield* Effect.void
-    const fileSystem = yield* FileSystem
-    const path = yield* Path
-    const imagePath = path.join(input.packageRoot, image)
-    if (yield* fileSystem.exists(imagePath)) return yield* Effect.void
-    return yield* Effect.fail(
-      new Error(
-        `Plugin ${input.pluginId} declares image ${image}, but ${imagePath} does not exist.`,
-      ),
-    )
+    yield* resolveContainedPath({
+      root: input.packageRoot,
+      relativePath: image,
+      label: `Plugin ${input.pluginId} image`,
+      requireExists: true,
+    })
+    return yield* Effect.void
   })
 }
 
@@ -1137,7 +1183,7 @@ function runBunBuild(input: {
                     : undefined,
                 )
                 builder.onResolve(
-                  { filter: /[.]assets[\\/]watcher[.]computer$/ },
+                  { filter: /[.]assets[\\/]watcher[.]node$/ },
                   (args) =>
                     args.path === `./${assetRootName}/watcher.node`
                       ? { path: args.path, external: true }
@@ -1426,9 +1472,15 @@ function writeCompiledRuntimeEntries(input: {
               ? record.entry
               : null
         if (!entry) continue
-        const surfaceId = String(record.surfaceId ?? service.id)
-        if (!surfaceId) continue
-        const entryPath = path.resolve(input.packageRoot, entry)
+        const rawSurfaceId = String(record.surfaceId ?? service.id).trim()
+        if (!rawSurfaceId) continue
+        const surfaceId = artifactIdSegment(rawSurfaceId)
+        const entryPath = yield* resolveContainedPath({
+          root: input.packageRoot,
+          relativePath: entry,
+          label: `Execution surface ${rawSurfaceId} entry`,
+          requireExists: true,
+        })
         const hostOutputPath = path.join(
           outputRoot,
           "execution-surfaces",
@@ -1501,10 +1553,16 @@ function writeCompiledToolUiEntries(input: {
       ) {
         continue
       }
+      const entryPath = yield* resolveContainedPath({
+        root: input.packageRoot,
+        relativePath: toolUi.browserEntry,
+        label: "Tool UI browserEntry",
+        requireExists: true,
+      })
       yield* buildCompiledToolUiEntry({
         packageRoot: input.packageRoot,
         artifactRoot: input.artifactRoot,
-        entryPath: path.resolve(input.packageRoot, toolUi.browserEntry),
+        entryPath,
         outputPath: path.join(outputRoot, "tool-ui", "index.mjs"),
         preparationInputs: input.preparationInputs,
       })
@@ -1591,14 +1649,17 @@ function writeCompiledPresentationEntries(input: {
         input.artifactRoot,
         presentationCellBundleEntry(definition.contributionId),
       )
+      const entryPath = yield* resolveContainedPath({
+        root: input.packageRoot,
+        relativePath: definition.webBundle.sourcePath,
+        label: `Presentation cell ${definition.contributionId} sourcePath`,
+        requireExists: true,
+      })
       const build = yield* runBunBuild({
         label: `presentation cell ${definition.contributionId}`,
         packageRoot: input.packageRoot,
         artifactRoot: input.artifactRoot,
-        entryPath: path.resolve(
-          input.packageRoot,
-          definition.webBundle.sourcePath,
-        ),
+        entryPath,
         outputPath,
         externals: [],
         preparationInputs: input.preparationInputs,
@@ -1638,10 +1699,16 @@ function writeCompiledManagedAppEntries(input: {
         "apps",
         `${artifactIdSegment(appId)}.mjs`,
       )
+      const entryPath = yield* resolveContainedPath({
+        root: input.packageRoot,
+        relativePath: provide.entry,
+        label: `Managed app ${appId} entry`,
+        requireExists: true,
+      })
       yield* buildCompiledRuntimeEntry({
         packageRoot: input.packageRoot,
         artifactRoot: input.artifactRoot,
-        entryPath: path.resolve(input.packageRoot, provide.entry),
+        entryPath,
         outputPath,
         externals: input.hostExternals,
         preparationInputs: input.preparationInputs,
@@ -1655,6 +1722,12 @@ function writeCompiledManagedAppEntries(input: {
         managedMcpServerTargetEntries(provide).map((target) => target.entry),
       )
       for (const entry of entries) {
+        const entryPath = yield* resolveContainedPath({
+          root: input.packageRoot,
+          relativePath: entry,
+          label: `Managed MCP server ${serverId} entry`,
+          requireExists: true,
+        })
         const outputPath = path.join(
           input.artifactRoot,
           managedMcpCompiledEntry(serverId, entry),
@@ -1662,7 +1735,7 @@ function writeCompiledManagedAppEntries(input: {
         yield* buildCompiledRuntimeEntry({
           packageRoot: input.packageRoot,
           artifactRoot: input.artifactRoot,
-          entryPath: path.resolve(input.packageRoot, entry),
+          entryPath,
           outputPath,
           externals: input.hostExternals,
           preparationInputs: input.preparationInputs,
@@ -1778,20 +1851,55 @@ function copyCompiledRuntimeAssets(input: {
     const path = yield* Path
     const srcRoot = path.dirname(input.entryPath)
     if (!(yield* fileSystem.exists(srcRoot))) return
+    const canonicalSrcRoot = yield* fileSystem.realPath(srcRoot)
+    const visitedDirectories = new Set<string>([canonicalSrcRoot])
 
     const visit = (
       directory: string,
     ): Effect.Effect<
       void,
-      PlatformError.PlatformError,
+      PlatformError.PlatformError | Error,
       PreparePluginPlatform
     > =>
       Effect.gen(function* () {
         for (const entry of yield* fileSystem.readDirectory(directory)) {
           const sourcePath = path.join(directory, entry)
-          const stat = yield* fileSystem.stat(sourcePath)
+          const linkTarget = yield* fileSystem
+            .readLink(sourcePath)
+            .pipe(Effect.option)
+          if (Option.isSome(linkTarget)) {
+            return yield* Effect.fail(
+              new Error(
+                `Compiled runtime asset ${sourcePath} must not be a symbolic link.`,
+              ),
+            )
+          }
+          const canonicalSourcePath = yield* fileSystem.realPath(sourcePath)
+          if (
+            !isContainedRelativePath(
+              path,
+              canonicalSrcRoot,
+              canonicalSourcePath,
+            )
+          ) {
+            return yield* Effect.fail(
+              new Error(
+                `Compiled runtime asset ${sourcePath} escapes its source root.`,
+              ),
+            )
+          }
+          const stat = yield* fileSystem.stat(canonicalSourcePath)
           if (stat.type === "Directory") {
-            yield* visit(sourcePath)
+            if (visitedDirectories.has(canonicalSourcePath)) {
+              return yield* Effect.fail(
+                new Error(
+                  `Compiled runtime asset directory cycle detected at ${sourcePath}.`,
+                ),
+              )
+            }
+            visitedDirectories.add(canonicalSourcePath)
+            yield* visit(canonicalSourcePath)
+            visitedDirectories.delete(canonicalSourcePath)
             continue
           }
           if (stat.type !== "File") continue
@@ -1799,16 +1907,20 @@ function copyCompiledRuntimeAssets(input: {
             continue
           }
 
-          const relativePath = path.relative(srcRoot, sourcePath)
+          const relativePath = path.relative(
+            canonicalSrcRoot,
+            canonicalSourcePath,
+          )
           const outputPath = path.join(input.artifactRoot, "dist", relativePath)
           yield* fileSystem.makeDirectory(path.dirname(outputPath), {
             recursive: true,
           })
-          yield* fileSystem.copyFile(sourcePath, outputPath)
+          yield* fileSystem.copyFile(canonicalSourcePath, outputPath)
         }
+        return yield* Effect.void
       })
 
-    yield* visit(srcRoot)
+    yield* visit(canonicalSrcRoot)
   })
 }
 
@@ -3288,9 +3400,13 @@ export function auditPreparedPayloadPaths(packageRootInput: string) {
       ...Object.keys(integrity.files),
       "integrity.json",
     ].sort()) {
-      const bytes = yield* fileSystem.readFile(
-        path.join(packageRoot, relativePath),
-      )
+      const targetPath = yield* resolveContainedPath({
+        root: packageRoot,
+        relativePath,
+        label: `Prepared artifact ${packageRoot} integrity entry`,
+        requireExists: true,
+      })
+      const bytes = yield* fileSystem.readFile(targetPath)
       yield* Effect.try({
         try: () =>
           assertPreparedArtifactHasNoWorkspaceRoot({
@@ -3339,11 +3455,18 @@ function packageExportArtifactEntries(exportsField: PreparationInput) {
 
     const source = packageExportTarget(value, "development")
     const output = packageExportTarget(value, "default")
+    const hasUnsafeSegment = (candidate: string) =>
+      candidate
+        .replace(/\\/gu, "/")
+        .split("/")
+        .some((segment) => segment === "..")
     if (
       !source?.startsWith("./src/") ||
       !output?.startsWith("./dist/") ||
       output.includes("*") ||
-      source.includes("*")
+      source.includes("*") ||
+      hasUnsafeSegment(source) ||
+      hasUnsafeSegment(output)
     ) {
       return []
     }
@@ -3378,15 +3501,17 @@ function writeCompiledPackageExportEntries(input: {
         .replace(/^\.\//u, "")
         .replace(/\\/gu, "/")
       if (input.generatedOutputPaths.has(normalizedOutput)) continue
-      const entryPath = path.join(input.packageRoot, entry.source)
-      if (!(yield* fileSystem.exists(entryPath))) {
-        return yield* Effect.fail(
-          new Error(
-            `Package export "${entry.key}" points to missing source ${entry.source}.`,
-          ),
-        )
-      }
-      const outputPath = path.join(input.artifactRoot, entry.output)
+      const entryPath = yield* resolveContainedPath({
+        root: input.packageRoot,
+        relativePath: entry.source,
+        label: `Package export "${entry.key}" source`,
+        requireExists: true,
+      })
+      const outputPath = yield* resolveContainedPath({
+        root: input.artifactRoot,
+        relativePath: entry.output,
+        label: `Package export "${entry.key}" output`,
+      })
       yield* fileSystem.makeDirectory(path.dirname(outputPath), {
         recursive: true,
       })

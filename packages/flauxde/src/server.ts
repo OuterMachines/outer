@@ -571,6 +571,7 @@ export type ScriptedModelOptions = {
   readonly script?: ReadonlyArray<ScriptAction>
   readonly rules?: typeof ScriptRulesSchema.Type
   readonly models?: ReadonlyArray<string>
+  readonly modelInputs?: Readonly<Record<string, ReadonlyArray<string>>>
   readonly hold?: boolean
   readonly adapters?: ReadonlyArray<ScriptedModelAdapterFactory>
   readonly requestLimit?: number
@@ -1816,6 +1817,7 @@ export function serveScriptedModel(options: ScriptedModelOptions = {}) {
                   (slug) => ({
                     slug,
                     display_name: slug,
+                    input_modalities: options.modelInputs?.[slug],
                     visibility: "list",
                   }),
                 ),

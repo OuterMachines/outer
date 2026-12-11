@@ -33,7 +33,7 @@ import type { SpaceFolderRepositoryApi } from "#outer/folders/repository"
 const HOLDER_HEAD_WAIT_MILLIS = 1_000
 const FOLDER_CAPTURE_WAIT_MILLIS = 60_000
 
-export type PeerFolderCaptureServices = {
+type PeerFolderCaptureServices = {
   readonly folders: SpaceFolderRepositoryApi
   readonly localComputer: LocalComputerIdentity["Service"]
   readonly database: SqliteGatewayDatabaseService

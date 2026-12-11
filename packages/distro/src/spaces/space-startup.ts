@@ -41,6 +41,8 @@ import {
   folderServices,
   newestFoldersHere,
 } from "#outer/task/invocation/newest-folders-here"
+import { openMemberAccessChanges } from "#outer/spaces/space-member-access"
+import { spaceStanding } from "#outer/spaces/space-standing"
 import type { DeclaredRoot } from "#outer/spaces/declared-root"
 import { defaultRootFor } from "#outer/spaces/default-root"
 import { SpaceConverge } from "#outer/spaces/space-converge-service"
@@ -285,6 +287,7 @@ const announced = (visit: SpaceVisit, rootId: string) =>
   })
 
 const makeSpaceStartup = Effect.gen(function* () {
+  const database = yield* SqliteGatewayDatabase
   const credentials = yield* ProviderCredentialCatalog
   const states = new Map<string, SpaceStartupState>()
   const people = new Map<string, Set<string>>()
@@ -293,6 +296,22 @@ const makeSpaceStartup = Effect.gen(function* () {
     Map<string, Exclude<SpaceStartupState, { state: "ready" }>>
   >()
   const eventBus = yield* GatewayEventBus
+  const forgetPersonInSpace = (spaceId: string, personId: string) => {
+    const watchers = people.get(spaceId)
+    if (watchers !== undefined) {
+      watchers.delete(personId)
+      if (watchers.size === 0) people.delete(spaceId)
+    }
+    const pendingJoins = joins.get(spaceId)
+    if (pendingJoins !== undefined) {
+      pendingJoins.delete(personId)
+      if (pendingJoins.size === 0) joins.delete(spaceId)
+    }
+    const current = states.get(spaceId)
+    if (current?.state === "ready") {
+      current.people.delete(personId)
+    }
+  }
   const status = (
     spaceId: string,
     personId: string,
@@ -322,10 +341,12 @@ const makeSpaceStartup = Effect.gen(function* () {
           )
           .pipe(
             Effect.catchCause((cause) =>
-              Effect.logWarning(
-                "A Space startup state could not be published.",
-                { spaceId: visit.spaceId, cause },
-              ),
+              Cause.hasInterruptsOnly(cause)
+                ? Effect.interrupt
+                : Effect.logWarning(
+                    "A Space startup state could not be published.",
+                    { spaceId: visit.spaceId, cause },
+                  ),
             ),
           )
   const changed = (spaceId: string, next: SpaceStartupState | undefined) =>
@@ -347,13 +368,22 @@ const makeSpaceStartup = Effect.gen(function* () {
           reason: next.reason,
         })
       yield* Effect.forEach(
-        people.get(spaceId) ?? [],
-        (personId) => {
-          const startup = status(spaceId, personId)
-          return startup === undefined
-            ? Effect.void
-            : publish({ spaceId, personId }, startup)
-        },
+        [...(people.get(spaceId) ?? [])],
+        (personId) =>
+          Effect.gen(function* () {
+            const standing = yield* spaceStanding(database, {
+              spaceId,
+              contextIdentityId: personId,
+            }).pipe(Effect.orElseSucceed(() => undefined))
+            if (standing === undefined) {
+              forgetPersonInSpace(spaceId, personId)
+              return
+            }
+            const startup = status(spaceId, personId)
+            if (startup !== undefined) {
+              yield* publish({ spaceId, personId }, startup)
+            }
+          }),
         { discard: true },
       )
     })
@@ -543,6 +573,10 @@ const makeSpaceStartup = Effect.gen(function* () {
             yield* Queue.offer(requests, { ...visit, arrival: false })
         }
       }),
+    forgetPerson: (spaceId: string, personId: string) =>
+      Effect.sync(() => {
+        forgetPersonInSpace(spaceId, personId)
+      }),
     rootsDeclared: (spaceId: string) => blockedBy(WAITING_ON_ROOTS, spaceId),
     syncChanged: (spaceId?: string) => blockedBy(WAITING_ON_ROOTS, spaceId),
     status,
@@ -613,6 +647,16 @@ export const startSpaceStartup = Effect.gen(function* () {
   yield* Stream.fromPubSub(
     yield* openUserSetupChangeHub(yield* SqliteGatewayDatabase),
   ).pipe(Stream.runForEach(startup.conditionsChanged), Effect.forkScoped)
+  yield* Stream.fromPubSub(
+    yield* openMemberAccessChanges(yield* SqliteGatewayDatabase),
+  ).pipe(
+    Stream.runForEach((change) =>
+      change.paused
+        ? startup.forgetPerson(change.spaceId, change.memberId)
+        : Effect.void,
+    ),
+    Effect.forkScoped,
+  )
 })
 
 const withSpaceStartup = <A>(

@@ -338,26 +338,31 @@ export const PluginContributionsSchema = Schema.Struct({
   contributes: PluginContributesSchema,
 })
 
+const Sha256HexSchema = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/u))
+export const MAXIMUM_PLUGIN_INTEGRITY_BYTES = 256 * 1024 * 1024
+
 export const PluginIntegritySchema = Schema.Struct({
   schemaVersion: Schema.Literal(2),
   algorithm: Schema.Literal("sha256"),
-  artifactFingerprint: NonEmptyStringSchema,
+  artifactFingerprint: Sha256HexSchema,
   files: Schema.Record(
     PluginArtifactRelativePathSchema,
     Schema.Struct({
-      sha256: NonEmptyStringSchema,
+      sha256: Sha256HexSchema,
       bytes: Schema.Number.check(
         Schema.isInt(),
         Schema.isGreaterThanOrEqualTo(0),
+        Schema.isLessThanOrEqualTo(MAXIMUM_PLUGIN_INTEGRITY_BYTES),
       ),
     }),
   ),
   totalBytes: Schema.Number.check(
     Schema.isInt(),
     Schema.isGreaterThanOrEqualTo(0),
+    Schema.isLessThanOrEqualTo(MAXIMUM_PLUGIN_INTEGRITY_BYTES),
   ),
-  manifestHash: NonEmptyStringSchema,
-  contributionsHash: NonEmptyStringSchema,
+  manifestHash: Sha256HexSchema,
+  contributionsHash: Sha256HexSchema,
   triggerSurface: Schema.optional(PreparedTriggerSurfaceContributionSchema),
   signature: Schema.optional(Schema.NullOr(UnknownRecordSchema)),
   publisher: Schema.optional(Schema.NullOr(UnknownRecordSchema)),

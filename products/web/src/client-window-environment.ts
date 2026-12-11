@@ -358,13 +358,19 @@ const makeOuterClientWebWindowEnvironmentCore = (
           publishValue(activityState, next, sameActivity),
         ),
         Effect.catchCause((cause) =>
-          terminalize("activity", activityState, cause),
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.interrupt
+            : terminalize("activity", activityState, cause),
         ),
       )
 
       const publishFocus = Effect.sync(readFocus).pipe(
         Effect.flatMap((next) => publishValue(focusState, next, sameFocus)),
-        Effect.catchCause((cause) => terminalize("focus", focusState, cause)),
+        Effect.catchCause((cause) =>
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.interrupt
+            : terminalize("focus", focusState, cause),
+        ),
       )
 
       const processPhysicalEvent = (event: WindowEnvironmentEvent) =>

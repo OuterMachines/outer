@@ -269,9 +269,14 @@ const keptUsers = tableReadFamily<GatewayUserRecord | null>()
 const keptRuntimeTokens = tableReadFamily<
   typeof outerRuntimeAuthTokens.$inferSelect | undefined
 >()
+const keptRuntimeTokensById = tableReadFamily<RuntimeAuthTokenRecord | null>()
 const keptAccessTokens = tableReadFamily<
   typeof outerUserAccessTokens.$inferSelect | undefined
 >()
+const keptAccessTokenStateById = tableReadFamily<{
+  readonly userId: string
+  readonly expiresAt: string | null
+} | null>()
 const keptPersonOfLogin = tableReadFamily<string | null>()
 const keptLoginOfPerson = tableReadFamily<GatewayUserRecord | null>()
 const keptUserLists = tableReadFamily<ReadonlyArray<GatewayUserRecord>>(4)
@@ -997,33 +1002,44 @@ export const outerUsersRepositoryLayer = Layer.effect(
           return updated.length
         }).pipe(Effect.orDie, withOuterUserTables),
       getRuntimeAuthToken: (tokenId) =>
-        Effect.gen(function* () {
-          const row = yield* db
-            .select()
-            .from(outerRuntimeAuthTokens)
-            .where(eq(outerRuntimeAuthTokens.id, tokenId))
-            .limit(1)
-            .get()
-          return row ? toRuntimeTokenRecord(row) : null
-        }).pipe(Effect.orDie, withOuterUserTables),
+        keptRuntimeTokensById(sqlite)
+          .read(
+            tokenId,
+            "",
+            Effect.gen(function* () {
+              const row = yield* db
+                .select()
+                .from(outerRuntimeAuthTokens)
+                .where(eq(outerRuntimeAuthTokens.id, tokenId))
+                .limit(1)
+                .get()
+              return row ? toRuntimeTokenRecord(row) : null
+            }),
+          )
+          .pipe(Effect.orDie, withOuterUserTables),
       accessTokenIsActive: (tokenId) =>
         Effect.gen(function* () {
-          const now = new Date(yield* Clock.currentTimeMillis).toISOString()
-          const row = yield* db
-            .select({
-              userId: outerUserAccessTokens.userId,
-              expiresAt: outerUserAccessTokens.expiresAt,
-            })
-            .from(outerUserAccessTokens)
-            .where(
-              and(
-                eq(outerUserAccessTokens.id, tokenId),
-                eq(outerUserAccessTokens.status, "active"),
-              ),
-            )
-            .limit(1)
-            .get()
+          const row = yield* keptAccessTokenStateById(sqlite).read(
+            tokenId,
+            "",
+            db
+              .select({
+                userId: outerUserAccessTokens.userId,
+                expiresAt: outerUserAccessTokens.expiresAt,
+              })
+              .from(outerUserAccessTokens)
+              .where(
+                and(
+                  eq(outerUserAccessTokens.id, tokenId),
+                  eq(outerUserAccessTokens.status, "active"),
+                ),
+              )
+              .limit(1)
+              .get()
+              .pipe(Effect.map((found) => found ?? null)),
+          )
           if (!row) return false
+          const now = new Date(yield* Clock.currentTimeMillis).toISOString()
           if (row.expiresAt !== null && row.expiresAt <= now) return false
           return (yield* getUser(row.userId))?.status === "active"
         }).pipe(Effect.orDie, withOuterUserTables),

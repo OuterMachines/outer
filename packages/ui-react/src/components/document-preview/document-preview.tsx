@@ -640,7 +640,9 @@ export function DocumentPreview({
               </DocumentBody>
             ) : (
               <DocumentBody name={name} framed={pdfUrl !== undefined}>
-                {pdfUrl !== undefined && failedPdf !== pdfUrl ? (
+                {pdfUrl !== undefined &&
+                isSafePdfUrl(pdfUrl) &&
+                failedPdf !== pdfUrl ? (
                   <iframe
                     key={pdfUrl}
                     src={`${pdfUrl}#toolbar=0&navpanes=0&view=FitH`}
@@ -720,5 +722,16 @@ export function DocumentPreview({
         ) : null}
       </div>
     </Dialog>
+  )
+}
+
+function isSafePdfUrl(url: string): boolean {
+  if (!URL.canParse(url)) return false
+  const parsed = new URL(url)
+  return (
+    parsed.protocol === "blob:" ||
+    ((parsed.protocol === "https:" || parsed.protocol === "http:") &&
+      parsed.username === "" &&
+      parsed.password === "")
   )
 }

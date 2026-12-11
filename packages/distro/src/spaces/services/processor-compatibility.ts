@@ -125,6 +125,7 @@ type ProcessorModelResolution = Schema.Schema.Type<
 >
 
 export type ProcessorExecutionModel = SpaceModelCatalogItem & {
+  readonly inputModalities?: ReadonlyArray<string>
   readonly credentialProviderId?: string
   readonly permissionOnly?: true
   readonly listPrice?: ModelListPrice
@@ -168,6 +169,7 @@ function catalogItem(input: {
   const candidate = input.candidate
   const result: ProcessorExecutionModel = {
     modelRouteSource: "model_access_provider",
+    inputModalities: candidate.capabilities?.inputModalities ?? candidate.input,
     accessProviderId: candidate.providerID,
     routeId: candidate.modelRouteRef.routeId,
     modelId: candidate.modelID,
@@ -226,6 +228,7 @@ function processorNativeCatalogItem(input: {
     )
   const result: ProcessorExecutionModel = {
     modelRouteSource: "processor_native",
+    inputModalities: input.processorModel.capabilities?.inputModalities,
     accessProviderId: input.processor.processorId,
     routeId: input.processorModel.processorModelId,
     nativeModelId: input.processorModel.processorModelId,
@@ -280,7 +283,10 @@ function modelCapabilityClasses(
 ): ReadonlySet<string> {
   const classes = new Set<string>()
   if (model.input.includes("text")) classes.add("text")
-  if (model.input.includes("image")) classes.add("vision")
+  if (
+    model.input.some((input) => input === "image" || input.startsWith("image/"))
+  )
+    classes.add("vision")
   if (model.reasoning) classes.add("reasoning")
   if (model.contextWindow >= 32_000) classes.add("large_context")
   if (model.contextWindow >= 128_000) classes.add("long_context")
@@ -479,6 +485,12 @@ export function resolveProcessorExecutionCatalog(input: {
             candidate: discovered
               ? {
                   ...model,
+                  capabilities: {
+                    ...model.capabilities,
+                    inputModalities:
+                      discovered.capabilities?.inputModalities ??
+                      model.capabilities?.inputModalities,
+                  },
                   variants: discovered.variants ?? model.variants,
                   speedTiers: discovered.speedTiers ?? model.speedTiers,
                 }

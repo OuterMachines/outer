@@ -20,7 +20,7 @@ type Tile = {
   readonly clipY: number
 }
 
-export type Frame = {
+type Frame = {
   readonly list: DisplayList
   readonly tiles: ReadonlyArray<Tile>
   readonly viewport: SheetViewport

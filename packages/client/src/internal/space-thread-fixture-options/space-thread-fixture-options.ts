@@ -1,4 +1,4 @@
-import { type Duration, Schema } from "effect"
+import { type Duration, Option, Schema } from "effect"
 
 /** Storage keys that switch fixture behaviours on where the location cannot carry them. */
 export const SPACE_THREAD_FIXTURE_STREAM_STORAGE_KEY = "outer-fixture-stream"
@@ -13,7 +13,15 @@ const SPACE_THREAD_FIXTURE_STREAM_DEFAULT = "1 second" as const
 /** How many turns preloading seeds when switched on without a value. */
 const SPACE_THREAD_FIXTURE_PRELOAD_DEFAULT = 5000
 
+const decodeSpaceCount = Schema.decodeUnknownOption(
+  Schema.NumberFromString.check(
+    Schema.isInt(),
+    Schema.isBetween({ minimum: 1, maximum: 500 }),
+  ),
+)
+
 export interface SpaceThreadFixtureOptions {
+  readonly spaceCount?: number | undefined
   /** Appends a synthetic Space turn on this interval while a Space is observed. */
   readonly stream?:
     | {
@@ -88,6 +96,7 @@ export const readSpaceThreadFixtureOptions = (source: {
     params.get("preload") ??
     readStorage(source.storage, SPACE_THREAD_FIXTURE_PRELOAD_STORAGE_KEY)
   return {
+    spaceCount: Option.getOrUndefined(decodeSpaceCount(params.get("spaces"))),
     stream: stream === null ? undefined : { every: parseEvery(stream.trim()) },
     preload:
       preload === null

@@ -1,3 +1,4 @@
+import { channelRotation } from "#outer/lead/channel-rotation"
 import { leadOwnerId, type LeadOwner } from "@outer/gate/contracts/lead"
 import {
   LEAD_CONTENT_DATA_BYTES,
@@ -104,6 +105,7 @@ type GetInput<E> = {
   readonly offset: number
   readonly length?: number
   readonly sources?: ReadonlyArray<string>
+  readonly directOnly?: boolean
   readonly sized?: (size: number) => Effect.Effect<void, E>
   readonly write: (bytes: Uint8Array) => Effect.Effect<void, E>
 }
@@ -284,6 +286,8 @@ export const leadContentChannelsLayer = Layer.effect(
     const lead = yield* Lead
     const scope = yield* Effect.scope
     const links = new Map<string, Link>()
+    const retired = new Set<Link>()
+    const improve = channelRotation(endpoint, links, retired, scope)
     const kept = new Map<
       string,
       { readonly lead: string; readonly fiber: Fiber.Fiber<void> }
@@ -304,6 +308,7 @@ export const leadContentChannelsLayer = Layer.effect(
     )
     const forget = (link: Link, why: LeadContentChannelFailure) =>
       Effect.gen(function* () {
+        retired.delete(link)
         if (links.get(link.key) === link) links.delete(link.key)
         const waiting = [...link.pending.values()]
         link.pending.clear()
@@ -461,11 +466,12 @@ export const leadContentChannelsLayer = Layer.effect(
       computer: string,
       key: string,
       openWithin: Duration.Duration = OPEN_WITHIN,
+      directOnly = false,
     ) =>
       Effect.gen(function* () {
         const linkScope = yield* Scope.fork(scope)
         const channel = yield* endpoint
-          .open(owner, { computer, offer: "content" }, "calls")
+          .open(owner, { computer, offer: "content" }, "calls", directOnly)
           .pipe(
             Scope.provide(linkScope),
             Effect.mapError(failureOfLost),
@@ -527,24 +533,62 @@ export const leadContentChannelsLayer = Layer.effect(
     const linkTo = (
       owner: LeadOwner,
       computer: string,
-      options?: { readonly peer?: boolean },
+      options?: { readonly peer?: boolean; readonly directOnly?: boolean },
     ) =>
       Effect.gen(function* () {
         const key = `${leadOwnerId(owner)}|${computer}`
         const waitMillis = options?.peer
           ? PEER_RESUME_WITHIN_MILLIS
           : RESUME_WITHIN_MILLIS
-        const openWithin = options?.peer ? PEER_OPEN_WITHIN : OPEN_WITHIN
+        const openWithin = options?.directOnly
+          ? Duration.millis(750)
+          : options?.peer
+            ? PEER_OPEN_WITHIN
+            : OPEN_WITHIN
         const held = links.get(key)
         if (held !== undefined && (yield* usable(held, waitMillis))) {
+          if (options?.peer)
+            yield* improve(
+              key,
+              held,
+              openLink(owner, computer, key, Duration.seconds(2), true),
+            )
+          if (
+            options?.directOnly &&
+            held.channel.snapshot().transport !== "direct"
+          )
+            return yield* new LeadContentChannelFailure({
+              message: "No direct route",
+              reached: "no",
+            })
           held.lastUsed = yield* Clock.currentTimeMillis
           return held
         }
         const already = opening.get(key)
-        if (already !== undefined) return yield* Deferred.await(already)
+        if (already !== undefined) {
+          if (!options?.directOnly) return yield* Deferred.await(already)
+          const ready = yield* Deferred.await(already).pipe(
+            Effect.timeoutOption(openWithin),
+          )
+          if (
+            Option.isSome(ready) &&
+            ready.value.channel.snapshot().transport === "direct"
+          )
+            return ready.value
+          return yield* new LeadContentChannelFailure({
+            message: "No direct route",
+            reached: "no",
+          })
+        }
         const made = yield* Deferred.make<Link, LeadContentChannelFailure>()
         opening.set(key, made)
-        yield* openLink(owner, computer, key, openWithin).pipe(
+        yield* openLink(
+          owner,
+          computer,
+          key,
+          openWithin,
+          options?.directOnly,
+        ).pipe(
           Effect.exit,
           Effect.flatMap((opened) =>
             Effect.gen(function* () {
@@ -553,14 +597,7 @@ export const leadContentChannelsLayer = Layer.effect(
                 const before = links.get(key)
                 links.set(key, opened.value)
                 if (before !== undefined && before !== opened.value)
-                  yield* forget(
-                    before,
-                    new LeadContentChannelFailure({
-                      message:
-                        "the content channel did not resume in time and was replaced",
-                      reached: "unknown",
-                    }),
-                  )
+                  retired.add(before)
               }
               yield* Deferred.done(made, opened)
             }),
@@ -868,9 +905,10 @@ export const leadContentChannelsLayer = Layer.effect(
         let lastRefusal: LeadContentGetAnswer | undefined
         let lastFailure: LeadContentChannelFailure | undefined
         for (const computer of candidates) {
-          const opened = yield* linkTo(owner, computer, { peer: true }).pipe(
-            Effect.result,
-          )
+          const opened = yield* linkTo(owner, computer, {
+            peer: true,
+            directOnly: input.directOnly === true,
+          }).pipe(Effect.result)
           if (opened._tag === "Failure") {
             lastFailure = opened.failure
             continue
@@ -990,7 +1028,31 @@ export const leadContentChannelsLayer = Layer.effect(
     ).pipe(Effect.forkIn(scope))
     const sweep = Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis
-      for (const link of Array.from(links.values()))
+      for (const link of retired) {
+        if (link.pending.size > 0) continue
+        retired.delete(link)
+        yield* link.channel.end.pipe(
+          Effect.ignore,
+          Effect.andThen(Scope.close(link.scope, Exit.void)),
+          Effect.forkIn(scope),
+        )
+      }
+      for (const link of Array.from(links.values())) {
+        if (
+          kept.get(link.owner)?.lead !== link.computer &&
+          now - link.lastUsed < IDLE_AFTER_MILLIS
+        )
+          yield* improve(
+            link.key,
+            link,
+            openLink(
+              link.channel.owner,
+              link.computer,
+              link.key,
+              Duration.seconds(2),
+              true,
+            ),
+          )
         if (
           kept.get(link.owner)?.lead !== link.computer &&
           link.pending.size === 0 &&
@@ -1001,6 +1063,7 @@ export const leadContentChannelsLayer = Layer.effect(
           yield* Deferred.succeed(link.gone, undefined)
           yield* Scope.close(link.scope, Exit.void)
         }
+      }
     })
     yield* sweep.pipe(
       Effect.repeat(Schedule.spaced(SWEEP_EVERY)),

@@ -57,6 +57,8 @@ export function useComposerRecording(
     | undefined
   >(undefined)
   const mounted = useRef(true)
+  const onAudioRef = useRef(onAudio)
+  onAudioRef.current = onAudio
 
   const mount = useCallback(() => {
     mounted.current = true
@@ -113,7 +115,7 @@ export function useComposerRecording(
           Effect.sync(() => {
             if (!mounted.current || current.discarded) return
             setAudio(result)
-            if (result) onAudio?.(result)
+            if (result) onAudioRef.current?.(result)
           }),
         ),
         Effect.catch((failure) =>

@@ -36,6 +36,7 @@ export class DelegatedTaskAuthorityRefused extends Schema.TaggedError<DelegatedT
       "author_not_member",
       "approver_not_member",
       "member_approval_missing",
+      "delegation_refused",
       "authority_unavailable",
     ]),
     message: Schema.String,
@@ -158,17 +159,17 @@ function requestDecided(request: Pick<TaskRecord, "external" | "settlement">) {
   )
 }
 
-function requiresMemberApproval(spaceId: string) {
+function inboundDelegationLaw(spaceId: string) {
   return Effect.gen(function* () {
-    const law = yield* (yield* SpaceRepository).loadCurrentLaw(spaceId).pipe(
-      Effect.map(Option.some),
+    return yield* (yield* SpaceRepository).loadCurrentLaw(spaceId).pipe(
+      Effect.map((law) => law.inboundDelegation),
       Effect.catchTag("SpaceRepositoryError", (error) =>
-        error.code === "not_found" ? Effect.succeedNone : Effect.fail(error),
+        error.code === "not_found"
+          ? Effect.succeed<
+              "allow" | "member_approval_required" | "refuse" | undefined
+            >(undefined)
+          : Effect.fail(error),
       ),
-    )
-    return (
-      Option.isSome(law) &&
-      law.value.inboundDelegation === "member_approval_required"
     )
   })
 }
@@ -210,12 +211,21 @@ function authorizeDelegatedTask(input: {
     const approver =
       authority.value.approver ??
       (member === null ? null : Option.getOrNull(member.approver))
+    const crossSpace =
+      input.task.returnTo?.route !== undefined &&
+      input.task.returnTo.route.spaceId !== spaceId
+    const inboundLaw = crossSpace
+      ? yield* inboundDelegationLaw(spaceId)
+      : undefined
+    if (inboundLaw === "refuse")
+      return yield* new DelegatedTaskAuthorityRefused({
+        code: "delegation_refused",
+        message: "This Space refuses delegated Tasks from other Spaces.",
+      })
     if (
       approver === null &&
       member?.asked !== true &&
-      input.task.returnTo?.route !== undefined &&
-      input.task.returnTo.route.spaceId !== spaceId &&
-      (yield* requiresMemberApproval(spaceId))
+      inboundLaw === "member_approval_required"
     )
       return yield* new DelegatedTaskAuthorityRefused({
         code: "member_approval_missing",

@@ -118,6 +118,7 @@ import {
   type MarkdownArtifactPreview,
   type MarkdownArtifactPreviewLine,
   type MarkdownMediaEmbed,
+  foldedMessageBodyHeight,
   markMessagesShown,
   Message,
   MessageCardRow,
@@ -270,6 +271,8 @@ import {
   SpaceThreadMentionTasksAction,
   SpaceThreadThreadOpenedAction,
   SPACE_THREAD_SEND_FAILED,
+  forgetAttachedBlob,
+  registerSpaceThreadCacheReset,
   rememberAttachedBlob,
   rememberSpaceThreadComposer,
   stopSendingFile,
@@ -871,7 +874,11 @@ function estimateSpaceThreadTargetHeight(
     }
     const wrappedLines = Math.max(1, Math.ceil(body.length / 64))
     const codeFences = body.includes("```") ? 56 : 0
-    height += wrappedLines * 21 + lineBreaks * 10 + codeFences
+    const bodyHeight = wrappedLines * 21 + lineBreaks * 10 + codeFences
+    height +=
+      message.sender.isSelf === true
+        ? foldedMessageBodyHeight(bodyHeight)
+        : bodyHeight
   }
   height += estimateAttachmentIntrinsicHeight(message.attachments)
   for (const link of message.links ?? []) {
@@ -3492,6 +3499,13 @@ const rememberedPanelViews = new Map<string, SpaceThreadPanelView>()
 
 const rememberedOpenSections = new Map<string, boolean>()
 
+registerSpaceThreadCacheReset(() => {
+  rememberedDocumentPlaces.clear()
+  seenDocumentVersions.clear()
+  rememberedPanelViews.clear()
+  rememberedOpenSections.clear()
+})
+
 const rememberedSectionOpen = (
   space: string,
   list: "tasks" | "routines",
@@ -4923,7 +4937,25 @@ type PreviewModalContent =
     }
 
 const openWebAddress = (url: string) => {
-  window.open(url, "_blank", "noopener,noreferrer")
+  if (!URL.canParse(url)) return
+  const parsed = new URL(url)
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return
+  window.open(parsed.toString(), "_blank", "noopener,noreferrer")
+}
+
+const forgetAttachmentBlobs = (attachment: SpaceThreadAttachment) => {
+  if (attachment.preview?.src !== undefined) {
+    forgetAttachedBlob(attachment.preview.src)
+  }
+  if (attachment.audio?.src !== undefined) {
+    forgetAttachedBlob(attachment.audio.src)
+  }
+  if (attachment.video?.src !== undefined) {
+    forgetAttachedBlob(attachment.video.src)
+  }
+  if (attachment.document?.src !== undefined) {
+    forgetAttachedBlob(attachment.document.src)
+  }
 }
 
 function SpaceThreadPortLinkCard({
@@ -6562,9 +6594,12 @@ const DocumentPreviewTaskOverlay = ({
                 <AttachmentTray
                   attachments={attachments}
                   onRemove={(id) =>
-                    setAttachments((current) =>
-                      current.filter((item) => item.id !== id),
-                    )
+                    setAttachments((current) => {
+                      for (const item of current) {
+                        if (item.id === id) forgetAttachmentBlobs(item)
+                      }
+                      return current.filter((item) => item.id !== id)
+                    })
                   }
                   onOpen={(id, thumbnail) => {
                     const found = attachments.find((item) => item.id === id)
@@ -8254,6 +8289,12 @@ const SpaceThreadTranscriptView = ({
                           currentLocation.reset()
                           return
                         }
+                        const removed = view.state.attachments.find(
+                          (attachment) => attachment.id === id,
+                        )
+                        if (removed !== undefined) {
+                          forgetAttachmentBlobs(removed)
+                        }
                         view.dispatch({
                           version: 1,
                           _tag: "attachment-removed",
@@ -8530,6 +8571,12 @@ const SpaceThreadTranscriptView = ({
                               ) {
                                 currentLocation.reset()
                                 return
+                              }
+                              const removed = view.state.attachments.find(
+                                (attachment) => attachment.id === id,
+                              )
+                              if (removed !== undefined) {
+                                forgetAttachmentBlobs(removed)
                               }
                               view.dispatch({
                                 version: 1,

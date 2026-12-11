@@ -3,7 +3,18 @@ import {
   LeadContentAddressSchema,
   LeadRevisionSchema,
 } from "@outer/gate/contracts/lead"
-import { and, eq, inArray, isNull, like, lte, or, sql } from "drizzle-orm"
+import {
+  and,
+  eq,
+  gte,
+  inArray,
+  isNull,
+  like,
+  lt,
+  lte,
+  or,
+  sql,
+} from "drizzle-orm"
 import { Effect, Option, Schema } from "effect"
 import { withSqliteTransaction } from "#outer/database/sqlite-transaction"
 import { forgetJournalSubjectReads } from "#outer/journal/journal-read-cache"
@@ -154,6 +165,10 @@ export const releaseStaleJournalHolds = (
     return released.length
   })
 
+const decodeCheckpointObject = Schema.decodeUnknownOption(
+  Schema.fromJsonString(CheckpointObject),
+)
+
 export const discoverCheckpointReports = (
   database: SqliteGatewayDatabaseService,
   owner: string,
@@ -186,6 +201,8 @@ export const discoverCheckpointReports = (
         and(
           eq(feed.owner, owner),
           eq(feed.kind, "write"),
+          gte(feed.objectKey, "computer/"),
+          lt(feed.objectKey, "computer0"),
           like(feed.objectKey, "computer/%/checkpoint-%"),
           sql`${revision} >= ${from}`,
           sql`json_extract(${feed.entryJson}, '$.item.write.body.value.schema') = 'task-checkpoint.v1'`,
@@ -202,9 +219,7 @@ export const discoverCheckpointReports = (
       .limit(32)
       .all()
     for (const row of reports) {
-      const decoded = Schema.decodeUnknownOption(
-        Schema.fromJsonString(CheckpointObject),
-      )(row.fields)
+      const decoded = decodeCheckpointObject(row.fields)
       if (
         row.author !== null &&
         Option.isSome(decoded) &&

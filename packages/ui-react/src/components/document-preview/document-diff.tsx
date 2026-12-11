@@ -241,6 +241,8 @@ export function DiffFileBody({
   const load = useCallback(
     (element: HTMLDivElement | null) => {
       if (!element) return undefined
+      let cancelled = false
+      setLoaded({ kind: "loading" })
       const fiber = Effect.runFork(
         Effect.gen(function* () {
           const [diffs, react] = yield* diffModules
@@ -258,18 +260,23 @@ export function DiffFileBody({
           return { file: resolved, View: react.FileDiff }
         }).pipe(
           Effect.match({
-            onSuccess: (ready) =>
-              setLoaded(
-                ready.file === undefined
-                  ? { kind: "unreadable" }
-                  : { kind: "ready", file: ready.file, View: ready.View },
-              ),
-            onFailure: () => setLoaded({ kind: "unreadable" }),
+            onSuccess: (ready) => {
+              if (!cancelled)
+                setLoaded(
+                  ready.file === undefined
+                    ? { kind: "unreadable" }
+                    : { kind: "ready", file: ready.file, View: ready.View },
+                )
+            },
+            onFailure: () => {
+              if (!cancelled) setLoaded({ kind: "unreadable" })
+            },
           }),
         ),
       )
       return () => {
-        Effect.runFork(Fiber.interrupt(fiber))
+        cancelled = true
+        fiber.interruptUnsafe()
       }
     },
     [text, file],

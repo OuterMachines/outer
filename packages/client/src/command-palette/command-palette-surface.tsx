@@ -91,7 +91,6 @@ import {
   writeSpaceSeen,
 } from "#internal/space-unread"
 import {
-  OUTER_DEFAULT_IDENTITY_COLOR_ID,
   OuterIdentityColorIdSchema,
   identityColorValue,
 } from "#internal/identity-palette"
@@ -352,7 +351,6 @@ export function OuterCommandPaletteSurface(props: {
   }
   const sidebarItems = items.map((item) => ({
     ...item,
-    color: item.color ?? identityColorValue(OUTER_DEFAULT_IDENTITY_COLOR_ID),
     signal:
       item.id !== currentSpace &&
       spaceUnread({
@@ -481,9 +479,6 @@ export function OuterCommandPaletteSurface(props: {
     enabled: true,
     priority: 0,
   })
-  const sidebarShortcut = useOuterClientCommandShortcut(
-    AppSidebarToggleCommand.id,
-  )
   useCommandRegistration(AppSidebarHideToggleCommand, {
     input: { version: 1 },
     enabled: true,
@@ -748,13 +743,7 @@ export function OuterCommandPaletteSurface(props: {
         onAppSidebarWidthChange={appearance.setAppSidebarWidth}
         appSidebarOpen={appearance.appSidebarOpen}
         hideSidebar={appearance.hideSidebar}
-        onOpenSpaces={() => {
-          appearance.setAppSidebarOpen(true)
-          setFoldersOpen(false)
-          if (addressedPage) backToSpaces()
-        }}
         onToggleSpaces={() => toggleSidebar.execute({ version: 1 })}
-        sidebarShortcut={sidebarShortcut}
         commandPaletteShortcut={paletteShortcut?.label}
         commandPaletteShortcutKeys={paletteShortcut}
       />

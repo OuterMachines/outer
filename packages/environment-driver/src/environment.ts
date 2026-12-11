@@ -531,6 +531,7 @@ export function makeEnvironment(
       (yield* serveScriptedModel({
         adapters,
         models: config.models,
+        modelInputs: config.modelInputs,
         requestLimit: 128,
       }).pipe(Effect.provideService(Clock.Clock, modelClock.clock)))
     const modelChaos =

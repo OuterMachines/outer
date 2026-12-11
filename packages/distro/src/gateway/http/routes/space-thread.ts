@@ -10,7 +10,8 @@ import {
   SpaceThreadSnapshotRequestSchema,
   SpaceThreadStartedRunsRequestSchema,
 } from "@outer/gate/contracts/space-thread"
-import { Effect } from "effect"
+import { Effect, Option } from "effect"
+import { TaskQueryService } from "#outer/task/queries/service"
 import {
   forbidden,
   jsonResponse,
@@ -148,6 +149,10 @@ function remoteSpaceIdForThreadScope(
       const row = yield* findJoinedRemoteSpaceRow(personId, spaceId)
       return row?.spaceId ?? null
     }
+    const localRoot = yield* (yield* TaskQueryService)
+      .getTask(scope.rootRef.taskId)
+      .pipe(Effect.orElseSucceed(() => Option.none()))
+    if (Option.isSome(localRoot)) return null
     return lookupRememberedRemoteTaskSpace(personId, scope.rootRef.taskId)
   })
 }

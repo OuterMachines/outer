@@ -10,10 +10,7 @@ import {
 import { ThemeProfileSchema } from "#contracts/theme-profile"
 import { evaluateThemeAccessibility } from "#internal/theme-accessibility"
 import { compileThemeRecipesV3 } from "#internal/theme-recipes-v3"
-import {
-  hashThemeFingerprintMaterial,
-  type ThemeFingerprintMaterialV3,
-} from "#internal/theme-fingerprint"
+import { hashThemeFingerprintMaterial } from "#internal/theme-fingerprint"
 
 const strictDecodeOptions = { onExcessProperty: "error" as const }
 const decodeTokens = Schema.decodeUnknownSync(
@@ -99,21 +96,18 @@ export function admitThemeRendererGenerationDataV3(
   )(input).pipe(Effect.mapError(() => invalidInput))
   return Effect.gen(function* () {
     const generationData = yield* decodedGenerationData
-    const material = {
-      version: generationData.version,
-      contractVersion: generationData.contractVersion,
-      compilerVersion: generationData.compilerVersion,
-      vocabularyVersion: generationData.vocabularyVersion,
-      source: generationData.source,
-      compilationContext: generationData.compilationContext,
-      output: generationData.output,
-    } satisfies ThemeFingerprintMaterialV3
-    const expectedFingerprint = yield* Effect.sync(() =>
-      hashThemeFingerprintMaterial(material),
-    )
-    if (generationData.fingerprint !== expectedFingerprint) {
+    const recompiled = yield* compileThemeProfileV3(
+      {
+        version: 1,
+        name: "Admitted Theme",
+        appearance: generationData.source.appearance,
+        inputs: generationData.source.inputs,
+      },
+      generationData.compilationContext,
+    ).pipe(Effect.mapError(() => invalidInput))
+    if (generationData.fingerprint !== recompiled.fingerprint) {
       return yield* Effect.fail(invalidInput)
     }
-    return deepFreeze(generationData)
+    return deepFreeze(recompiled)
   })
 }

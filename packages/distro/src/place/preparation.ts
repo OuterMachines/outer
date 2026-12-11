@@ -2262,13 +2262,17 @@ export const taskPlacePreparationLayer = Layer.effect(
         const entry = unplaced
           ? { attachment: undefined, network: undefined }
           : chosenPlace === undefined
-            ? (yield* places.launchOrder(taskId))?.entries.find(
+            ? ((yield* places.launchOrder(taskId))?.entries.find(
                 (candidate) =>
                   candidate.choice.placeId === selection.place.placeId &&
                   (candidate.choice.host === undefined ||
                     candidate.choice.host.computerId ===
                       (placeHost ?? computer.computerId)),
-              )
+              ) ??
+              (source?.place === undefined
+                ? undefined
+                : ((yield* places.checkTask(taskId, selection.place)) ??
+                  undefined)))
             : ((yield* places.checkTask(taskId, chosenPlace)) ?? undefined)
         if (
           entry === undefined ||

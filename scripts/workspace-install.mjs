@@ -24,7 +24,7 @@ export async function workspaceInstallFingerprint() {
   return hasher.digest("hex")
 }
 
-export async function workspaceInstallRequirement(desktop) {
+export async function workspaceInstallRequirement() {
   const fingerprint = await workspaceInstallFingerprint()
   const receipt = Bun.file(receiptPath)
   let installed = null
@@ -35,32 +35,12 @@ export async function workspaceInstallRequirement(desktop) {
       installed = null
     }
   }
-  let missingNativePackages = false
-  if (desktop) {
-    const root = await Bun.file(`${repoRoot}package.json`).json()
-    const version = root.workspaces.catalog["@opentui/core"]
-    const nativePackages = new Bun.Glob(
-      `node_modules/.bun/@opentui+core-linux-${process.arch}@${version}*/node_modules/@opentui/core-linux-${process.arch}/package.json`,
-    )
-    missingNativePackages = !nativePackages.scanSync({ cwd: repoRoot }).next()
-      .value
-  }
-  const reason =
-    installed?.fingerprint !== fingerprint
-      ? "Workspace dependencies need installation"
-      : missingNativePackages
-        ? "Desktop compilation needs cross-platform dependencies"
-        : null
-  return reason === null
-    ? null
-    : {
-        reason,
-        args: [
-          "install",
-          "--frozen-lockfile",
-          ...(missingNativePackages ? ["--os=*", "--cpu=*"] : []),
-        ],
+  return installed?.fingerprint !== fingerprint
+    ? {
+        reason: "Workspace dependencies need installation",
+        args: ["install", "--frozen-lockfile"],
       }
+    : null
 }
 
 if (import.meta.main) {

@@ -199,11 +199,6 @@ function prunePairPollAttempts(
       attempts.delete(key)
     }
   }
-  while (attempts.size >= MAX_PAIR_POLL_TRACKED_ENTRIES) {
-    const oldest = attempts.keys().next().value
-    if (oldest === undefined) break
-    attempts.delete(oldest)
-  }
 }
 
 export function pairPollLimitResponse(input: {
@@ -220,6 +215,15 @@ export function pairPollLimitResponse(input: {
   const windowMs = pairPollWindowMs(input.config)
   const maxAttempts = pairPollMaxAttempts(input.config)
   if (!current || current.resetAtMs <= input.nowMs) {
+    if (
+      !current &&
+      input.state.pairPollAttempts.size >= MAX_PAIR_POLL_TRACKED_ENTRIES
+    ) {
+      return pairingRateLimitResponse(input.context, input.config, {
+        message: `Too many ${input.config.label} pairing poll attempts.`,
+        retryAfterSeconds: Math.max(1, Math.ceil(windowMs / 1000)),
+      })
+    }
     input.state.pairPollAttempts.delete(input.pairingId)
     input.state.pairPollAttempts.set(input.pairingId, {
       resetAtMs: input.nowMs + windowMs,

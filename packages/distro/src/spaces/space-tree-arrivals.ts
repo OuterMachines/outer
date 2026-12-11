@@ -6,7 +6,7 @@ import {
 } from "@outer/gate-adapters/sqlite"
 import { canonicalJson } from "@outer/utils/canonical-json"
 import { inArray } from "drizzle-orm"
-import { Effect, PubSub, Stream } from "effect"
+import { Cause, Effect, PubSub, Stream } from "effect"
 import { afterSqliteTransactionCommit } from "#outer/database/sqlite-transaction"
 import { outerSpaceMounts } from "#outer/database/space-mount-schema"
 import { createRuntimeEvent } from "#outer/runtime/events"
@@ -116,10 +116,12 @@ export const startArrivedSpaceTreeAnnouncements = Effect.gen(function* () {
                 ),
               ),
               Effect.catchCause((cause) =>
-                Effect.logWarning(
-                  "A Space tree change from another computer was not announced; the app shows it on its next read.",
-                  { viewer, cause },
-                ),
+                Cause.hasInterruptsOnly(cause)
+                  ? Effect.interrupt
+                  : Effect.logWarning(
+                      "A Space tree change from another computer was not announced; the app shows it on its next read.",
+                      { viewer, cause },
+                    ),
               ),
             ),
           { discard: true },

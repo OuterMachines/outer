@@ -49,6 +49,7 @@ export default function WordDocumentPreview({
     (element: HTMLDivElement | null) => {
       viewRef.current = element
       if (!element) return undefined
+      setOpened(undefined)
 
       const controller = new AbortController()
       const bookmarks = following.current

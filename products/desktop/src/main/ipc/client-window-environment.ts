@@ -248,10 +248,12 @@ export const registerClientWindowEnvironmentIpc = (
           Stream.runDrain,
           Effect.matchCauseEffect({
             onFailure: (cause) =>
-              Effect.sync(() => {
-                if (retainTerminal("activity", cause))
-                  terminalizeActivitySubscribers()
-              }),
+              Cause.hasInterruptsOnly(cause)
+                ? Effect.interrupt
+                : Effect.sync(() => {
+                    if (retainTerminal("activity", cause))
+                      terminalizeActivitySubscribers()
+                  }),
             onSuccess: () =>
               Effect.sync(() => {
                 const cause = Cause.die(
@@ -274,10 +276,12 @@ export const registerClientWindowEnvironmentIpc = (
           Stream.runDrain,
           Effect.matchCauseEffect({
             onFailure: (cause) =>
-              Effect.sync(() => {
-                if (retainTerminal("focus", cause))
-                  terminalizeFocusSubscribers()
-              }),
+              Cause.hasInterruptsOnly(cause)
+                ? Effect.interrupt
+                : Effect.sync(() => {
+                    if (retainTerminal("focus", cause))
+                      terminalizeFocusSubscribers()
+                  }),
             onSuccess: () =>
               Effect.sync(() => {
                 const cause = Cause.die(

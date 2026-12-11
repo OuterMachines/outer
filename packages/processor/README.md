@@ -38,6 +38,12 @@ An executor may also implement:
 - `compact(session)` to shorten the session's history. When a turn rejects with an `ExecutorRefusal` whose code is `context_length_exceeded` or `request_too_large`, the session is compacted, and the turn is taken again if it had not called a tool.
 - `llm(input)`, a one-turn session for a program's `llm()` calls.
 
+## Native attachments
+
+A model declares the files it can read in `capabilities.inputModalities`. An executor declares the files it can encode in `messageMediaTypes`. Both lists accept exact MIME types such as `audio/wav` or `application/pdf` and families such as `video/*`. Catalogs can also use `image`, `audio`, `video` and `pdf`. An explicit `["text"]` disables native attachments. Omitting the lists preserves the original image behavior.
+
+The runner supplies a file to the executor when both lists accept it. Use `Executor.messageMedia` for the checked path or to read the bytes. It allows up to 5 MiB per image and 16 MiB total for other files per message. The Task keeps the original files by path even when native delivery is unavailable.
+
 ## Defining tools
 
 `tool()` makes a typed tool from an Effect schema. The input is decoded with the schema before `execute()` runs.

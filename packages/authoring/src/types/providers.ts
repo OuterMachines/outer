@@ -82,7 +82,7 @@ export type PluginProviderModelDefinition = {
   reasoning: boolean
   reasoningEfforts?: string[]
   variants?: string[]
-  input: Array<"text" | "image">
+  input: string[]
   cost: {
     input: number
     output: number

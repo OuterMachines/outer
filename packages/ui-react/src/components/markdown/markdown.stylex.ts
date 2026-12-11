@@ -106,7 +106,7 @@ export const styles = stylex.create({
     lineHeight: 1,
     paddingInline: "0.3em",
     paddingBlock: "0.12em",
-    borderRadius: 4,
+    borderRadius: 7,
     backgroundColor: "color-mix(in srgb, currentColor 9%, transparent)",
     color: "inherit",
   },
@@ -122,7 +122,7 @@ export const styles = stylex.create({
     height: 16,
     marginInlineStart: 3,
     verticalAlign: -3,
-    borderRadius: 3,
+    borderRadius: 5,
     color: {
       default: "color-mix(in srgb, currentColor 55%, transparent)",
       ":hover": "inherit",
@@ -178,6 +178,15 @@ export const styles = stylex.create({
     whiteSpace: "pre",
     tabSize: 2,
   },
+  outgoingCodeBlock: {
+    borderColor: "transparent",
+    backgroundColor: "var(--outer-bubble-code-surface, rgb(0 0 0 / 26%))",
+    color: "inherit",
+    colorScheme: "var(--outer-bubble-code-scheme, dark)",
+  },
+  codeToken: (color: string) => ({ color }),
+  codeTokenItalic: { fontStyle: "italic" },
+  codeTokenBold: { fontWeight: 600 },
   blockquote: {
     margin: 0,
     paddingLeft: 10,

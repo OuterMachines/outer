@@ -9,6 +9,7 @@ import {
 } from "#outer/database/space-schema"
 import { outerUserSpaces } from "#outer/database/space-ownership-schema"
 import { withSqliteTransaction } from "#outer/database/sqlite-transaction"
+import { tableReadFamily } from "#outer/database/table-read-cache"
 import { SpaceMountRepository } from "#outer/spaces/space-mount-repository"
 import type { SpaceLawRecord } from "@outer/gate/contracts/space-rules"
 import { makeSpaceLawReader } from "#outer/spaces/space-law"
@@ -261,6 +262,8 @@ export function registrationFromRow(row: RegistrationRow) {
   })
 }
 
+const keptSpaceOwners = tableReadFamily<OwnerPrincipalRef | null>()
+
 export const spaceRepositoryLayer = Layer.effect(
   SpaceRepository,
   Effect.gen(function* () {
@@ -331,23 +334,46 @@ export const spaceRepositoryLayer = Layer.effect(
 
     const loadSpaceOwner: SpaceRepositoryApi["loadSpaceOwner"] = (spaceId) =>
       storageBoundary(
-        Effect.gen(function* () {
-          const space = yield* db
-            .select({
-              kind: outerUserSpaces.ownerPrincipalKind,
-              id: outerUserSpaces.ownerPrincipalId,
-            })
-            .from(outerUserSpaces)
-            .where(eq(outerUserSpaces.id, spaceId))
-            .get()
-          if (!space)
-            return yield* Effect.fail(
-              repositoryError("not_found", `Space ${spaceId} was not found.`),
-            )
-          return space.kind === "collective"
-            ? { kind: "collective" as const, collectiveContextId: space.id }
-            : { kind: "context_identity" as const, contextIdentityId: space.id }
-        }),
+        keptSpaceOwners(database)
+          .read(
+            spaceId,
+            "",
+            db
+              .select({
+                kind: outerUserSpaces.ownerPrincipalKind,
+                id: outerUserSpaces.ownerPrincipalId,
+              })
+              .from(outerUserSpaces)
+              .where(eq(outerUserSpaces.id, spaceId))
+              .get()
+              .pipe(
+                Effect.map((space) =>
+                  space === undefined
+                    ? null
+                    : space.kind === "collective"
+                      ? ({
+                          kind: "collective",
+                          collectiveContextId: space.id,
+                        } as const)
+                      : ({
+                          kind: "context_identity",
+                          contextIdentityId: space.id,
+                        } as const),
+                ),
+              ),
+          )
+          .pipe(
+            Effect.flatMap((owner) =>
+              owner === null
+                ? Effect.fail(
+                    repositoryError(
+                      "not_found",
+                      `Space ${spaceId} was not found.`,
+                    ),
+                  )
+                : Effect.succeed(owner),
+            ),
+          ),
       )
 
     const loadCurrentRegistration: SpaceRepositoryApi["loadCurrentRegistration"] =

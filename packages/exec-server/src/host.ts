@@ -141,75 +141,91 @@ export const hostExecServersLayer = (
             )
           const log = path.join(folder, EXEC_SERVER_LOG)
           const spawned = yield* Scope.make()
-          const handle = yield* spawnProjectedCommand(
-            makeProjectedCommand(
-              executablePath,
-              [
-                "dial",
-                "--socket",
-                hub.socketPath,
-                "--state-path",
-                path.join(folder, "fence.json"),
-                "--max-frame-bytes",
-                String(EXEC_SERVER_FRAME_BYTES),
-                "--log",
-                log,
-              ],
-              {
-                stdin: "pipe",
-                stdout: "ignore",
-                stderr: "ignore",
-                detached: true,
-                environmentProjection:
-                  yield* makeRuntimeExecutableEnvironmentProjection({
-                    projectionClass: "confinement_provider_host",
-                    launchDeclaration: {
-                      PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
-                      LANG: "C",
-                    },
-                  }),
-              },
-            ),
-          ).pipe(Scope.provide(spawned))
-          yield* Stream.make(
-            new TextEncoder().encode(
-              `${JSON.stringify({ instanceId: minted.instanceId, credential: minted.credential })}\n`,
-            ),
-          ).pipe(Stream.run(handle.stdin), Effect.ignore)
-          const processId = Number(handle.pid)
-          yield* keepProcessTreeAtExit(processId)
-          const birthIdentity = yield* observeLocalProcessBirth(processId)
-          if (birthIdentity !== null)
-            yield* hub
-              .launched({
+          let handedOver = false
+          return yield* Effect.gen(function* () {
+            const handle = yield* spawnProjectedCommand(
+              makeProjectedCommand(
+                executablePath,
+                [
+                  "dial",
+                  "--socket",
+                  hub.socketPath,
+                  "--state-path",
+                  path.join(folder, "fence.json"),
+                  "--max-frame-bytes",
+                  String(EXEC_SERVER_FRAME_BYTES),
+                  "--log",
+                  log,
+                ],
+                {
+                  stdin: "pipe",
+                  stdout: "ignore",
+                  stderr: "ignore",
+                  detached: true,
+                  environmentProjection:
+                    yield* makeRuntimeExecutableEnvironmentProjection({
+                      projectionClass: "confinement_provider_host",
+                      launchDeclaration: {
+                        PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
+                        LANG: "C",
+                      },
+                    }),
+                },
+              ),
+            ).pipe(Scope.provide(spawned))
+            yield* Stream.make(
+              new TextEncoder().encode(
+                `${JSON.stringify({ instanceId: minted.instanceId, credential: minted.credential })}\n`,
+              ),
+            ).pipe(Stream.run(handle.stdin), Effect.ignore)
+            const processId = Number(handle.pid)
+            yield* keepProcessTreeAtExit(processId)
+            const birthIdentity = yield* observeLocalProcessBirth(processId)
+            if (birthIdentity !== null)
+              yield* hub.launched({
                 instanceId: minted.instanceId,
                 processId,
                 birthIdentity,
               })
-              .pipe(Effect.onError(() => Scope.close(spawned, Exit.void)))
-          const connected = yield* Effect.exit(
-            birthIdentity === null
-              ? failure("The exec server exited as it started.")
-              : hub.connected(minted.instanceId),
-          )
-          if (Exit.isSuccess(connected)) {
-            yield* handle.unref.pipe(Effect.asVoid)
+            const connected = yield* Effect.exit(
+              birthIdentity === null
+                ? failure("The exec server exited as it started.")
+                : hub.connected(minted.instanceId),
+            )
+            if (Exit.isSuccess(connected)) {
+              handedOver = true
+              yield* handle.unref.pipe(Effect.asVoid)
+              yield* Scope.close(spawned, Exit.void)
+              return connected.value
+            }
+            const written = yield* fs
+              .readFileString(log)
+              .pipe(Effect.orElseSucceed(() => ""))
+            yield* hub.end(minted.instanceId, "it did not connect to Outer")
             yield* Scope.close(spawned, Exit.void)
-            return connected.value
-          }
-          const written = yield* fs
-            .readFileString(log)
-            .pipe(Effect.orElseSucceed(() => ""))
-          yield* hub.end(minted.instanceId, "it did not connect to Outer")
-          yield* Scope.close(spawned, Exit.void)
-          yield* Effect.logWarning("The exec server did not start.", {
-            log: written.split("\n").slice(-20).join("\n"),
-          })
-          return yield* failure(
-            "The exec server did not start.",
-            written.includes(EXEC_SERVER_DISK_FULL)
-              ? { code: "ENOSPC" }
-              : undefined,
+            handedOver = true
+            yield* Effect.logWarning("The exec server did not start.", {
+              log: written.split("\n").slice(-20).join("\n"),
+            })
+            return yield* failure(
+              "The exec server did not start.",
+              written.includes(EXEC_SERVER_DISK_FULL)
+                ? { code: "ENOSPC" }
+                : undefined,
+            )
+          }).pipe(
+            Effect.onError(() =>
+              handedOver
+                ? Effect.void
+                : hub
+                    .end(minted.instanceId, "launch was aborted")
+                    .pipe(
+                      Effect.ignore,
+                      Effect.andThen(
+                        Scope.close(spawned, Exit.void).pipe(Effect.ignore),
+                      ),
+                    ),
+            ),
           )
         })
       const openWith = (instanceKey: string | null) =>
@@ -218,15 +234,18 @@ export const hostExecServersLayer = (
           const path = yield* Path.Path
           const hub = yield* localPlaceHub
           const executablePath = yield* fs.realPath(yield* executable)
-          const adopted =
-            instanceKey === null
-              ? Option.none()
-              : yield* hub.takeAdopted(instanceKey)
-          const instance = Option.isSome(adopted)
-            ? adopted.value
-            : yield* launchInstance(hub, executablePath, instanceKey)
-          yield* Effect.addFinalizer(() =>
-            hub.end(instance.instanceId, "its place instance ended"),
+          const instance = yield* Effect.acquireRelease(
+            Effect.gen(function* () {
+              const adopted =
+                instanceKey === null
+                  ? Option.none()
+                  : yield* hub.takeAdopted(instanceKey)
+              return Option.isSome(adopted)
+                ? adopted.value
+                : yield* launchInstance(hub, executablePath, instanceKey)
+            }),
+            (acquired) =>
+              hub.end(acquired.instanceId, "its place instance ended"),
           )
           const processTools =
             process.platform === "darwin"

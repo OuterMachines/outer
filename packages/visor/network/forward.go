@@ -56,6 +56,13 @@ func (g *gateway) target(destination netip.Addr, port uint16) (string, bool) {
 
 func (g *gateway) tcpForwarder() *tcp.Forwarder {
 	return tcp.NewForwarder(g.stack, 0, tcpMaxInFlight, func(request *tcp.ForwarderRequest) {
+		select {
+		case g.tcpSlots <- struct{}{}:
+		default:
+			request.Complete(true)
+			return
+		}
+		defer func() { <-g.tcpSlots }()
 		id := request.ID()
 		target, ok := g.target(toAddr(id.LocalAddress), id.LocalPort)
 		if !ok {
@@ -101,15 +108,25 @@ func (g *gateway) udpForwarder() *udp.Forwarder {
 		if id.LocalAddress == header.IPv4Broadcast || id.LocalPort != 53 {
 			return true
 		}
+		select {
+		case g.dnsSlots <- struct{}{}:
+		default:
+			return false
+		}
 		var queue waiter.Queue
 		endpoint, tcpErr := request.CreateEndpoint(&queue)
 		if tcpErr != nil {
+			<-g.dnsSlots
 			if _, refused := tcpErr.(*tcpip.ErrConnectionRefused); !refused {
 				log.Errorf("guest endpoint: %v", tcpErr)
 			}
 			return false
 		}
-		go g.dns.exchange(gonet.NewUDPConn(&queue, endpoint))
+		conn := gonet.NewUDPConn(&queue, endpoint)
+		go func() {
+			defer func() { <-g.dnsSlots }()
+			g.dns.exchange(conn)
+		}()
 		return true
 	})
 }

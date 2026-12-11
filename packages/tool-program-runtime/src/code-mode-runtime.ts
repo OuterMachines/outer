@@ -366,6 +366,8 @@ type ToolProgramExecutionState = {
     | "expired"
   terminated: boolean
   currentPause?: CodeModePausedExecution
+  pausePermit: Semaphore.Semaphore
+  liveLogBytes: number
   pauseQueue: Queue.Queue<ToolProgramPauseStateData>
   startedAt: string
   updatedAt: string
@@ -1196,106 +1198,146 @@ async function pauseToolProgramExecution(input: {
     expired: false,
   }
 
-  input.execution.currentPause = paused
-  input.execution.status = "paused"
-  suspendToolProgramActiveClock(input.execution)
-  input.execution.updatedAt = now
-  const configuredPauseLeaseExpiresAt =
-    Date.now() + input.execution.pauseLeaseMs
-  const parsedRuntimeLeaseExpiresAt = input.execution.runtimeLease
-    ? Date.parse(input.execution.runtimeLease.expiresAt)
-    : Number.POSITIVE_INFINITY
-  const runtimeLeaseExpiresAt = Number.isFinite(parsedRuntimeLeaseExpiresAt)
-    ? parsedRuntimeLeaseExpiresAt
-    : Number.POSITIVE_INFINITY
-  const pauseLeaseExpiresAt = new Date(
-    Math.min(configuredPauseLeaseExpiresAt, runtimeLeaseExpiresAt),
-  ).toISOString()
-  const pausedEvent = {
-    kind: "paused",
-    pauseId,
-    pauseLeaseExpiresAt,
-    authority: request.authority,
-    requestedActionDigest: actionDigest,
-    occurredAt: now,
-  } as const
-  if (request.toolCallId) {
-    Object.assign(pausedEvent, { childToolCallId: request.toolCallId })
-  }
-  if (request.toolPath) {
-    Object.assign(pausedEvent, { toolPath: request.toolPath })
-  }
-  await emitToolProgramLifecycle(
-    input.executionId,
-    input.execution,
-    pausedEvent,
-  )
-  if (request.authority === "host" && request.toolCallId && request.toolPath) {
-    await emitToolProgramLifecycle(input.executionId, input.execution, {
-      kind: "host_resolution_requested",
-      pauseId,
-      childToolCallId: request.toolCallId,
-      toolPath: request.toolPath,
-      requestedActionDigest: actionDigest,
-      occurredAt: now,
-    })
-  }
-  await Effect.runPromise(Queue.offer(input.execution.pauseQueue, pauseState))
-  signalActivity(input.execution)
-
-  let pauseLeaseTimer: ReturnType<typeof setTimeout> | undefined
-  try {
-    const remainingPauseLeaseMs = Math.max(
-      0,
-      Date.parse(pauseLeaseExpiresAt) - Date.now(),
-    )
-    const pauseLeaseExpiry = new Promise<never>((_resolve, reject) => {
-      pauseLeaseTimer = setTimeout(() => {
-        if (input.execution.currentPause !== paused || paused.expired) return
-        paused.expired = true
-        input.execution.pauseLeaseExpired = true
-        closeOperationScope(input.execution, "pause_lease_expired")
-        if (!input.execution.abortController.signal.aborted) {
-          input.execution.abortController.abort(
-            "Tool Program pause lease expired.",
+  return await Effect.runPromise(
+    input.execution.pausePermit.withPermits(1)(
+      Effect.tryPromise({
+        try: async () => {
+          if (
+            input.execution.terminated ||
+            input.execution.abortController.signal.aborted
+          ) {
+            throw new Error("Tool Program execution was cancelled.")
+          }
+          input.execution.currentPause = paused
+          input.execution.status = "paused"
+          suspendToolProgramActiveClock(input.execution)
+          input.execution.updatedAt = now
+          const configuredPauseLeaseExpiresAt =
+            Date.now() + input.execution.pauseLeaseMs
+          const parsedRuntimeLeaseExpiresAt = input.execution.runtimeLease
+            ? Date.parse(input.execution.runtimeLease.expiresAt)
+            : Number.POSITIVE_INFINITY
+          const runtimeLeaseExpiresAt = Number.isFinite(
+            parsedRuntimeLeaseExpiresAt,
           )
-        }
-        cancelExecutionActivity(input.execution)
-        const error = new Error("Tool Program pause lease expired.")
-        void Effect.runPromise(Deferred.fail(response, error))
-        reject(error)
-      }, remainingPauseLeaseMs)
-    })
-    return await Promise.race([
-      Effect.runPromise(Deferred.await(response)),
-      pauseLeaseExpiry,
-    ])
-  } finally {
-    if (pauseLeaseTimer) clearTimeout(pauseLeaseTimer)
-    if (input.execution.currentPause === paused) {
-      input.execution.currentPause = undefined
-      let resumed = false
-      if (
-        !paused.expired &&
-        !input.execution.terminated &&
-        input.execution.status === "paused"
-      ) {
-        input.execution.status = "running"
-        resumeToolProgramActiveClock(input.execution)
-        resumed = true
-      }
-      input.execution.updatedAt = currentIsoTimestamp()
-      if (resumed) {
-        await emitToolProgramLifecycle(input.executionId, input.execution, {
-          kind: "resumed",
-          pauseId,
-          authority: request.authority,
-          occurredAt: input.execution.updatedAt,
-        })
-      }
-      signalActivity(input.execution)
-    }
-  }
+            ? parsedRuntimeLeaseExpiresAt
+            : Number.POSITIVE_INFINITY
+          const pauseLeaseExpiresAt = new Date(
+            Math.min(configuredPauseLeaseExpiresAt, runtimeLeaseExpiresAt),
+          ).toISOString()
+          const pausedEvent = {
+            kind: "paused",
+            pauseId,
+            pauseLeaseExpiresAt,
+            authority: request.authority,
+            requestedActionDigest: actionDigest,
+            occurredAt: now,
+          } as const
+          if (request.toolCallId) {
+            Object.assign(pausedEvent, { childToolCallId: request.toolCallId })
+          }
+          if (request.toolPath) {
+            Object.assign(pausedEvent, { toolPath: request.toolPath })
+          }
+          await emitToolProgramLifecycle(
+            input.executionId,
+            input.execution,
+            pausedEvent,
+          )
+          if (
+            request.authority === "host" &&
+            request.toolCallId &&
+            request.toolPath
+          ) {
+            await emitToolProgramLifecycle(input.executionId, input.execution, {
+              kind: "host_resolution_requested",
+              pauseId,
+              childToolCallId: request.toolCallId,
+              toolPath: request.toolPath,
+              requestedActionDigest: actionDigest,
+              occurredAt: now,
+            })
+          }
+          await Effect.runPromise(
+            Queue.offer(input.execution.pauseQueue, pauseState),
+          )
+          signalActivity(input.execution)
+
+          let pauseLeaseTimer: ReturnType<typeof setTimeout> | undefined
+          const signal = input.execution.abortController.signal
+          const onAbort = () => {
+            if (paused.expired) return
+            paused.expired = true
+            const error = new Error("Tool Program execution was cancelled.")
+            void Effect.runPromise(Deferred.fail(response, error))
+          }
+          signal.addEventListener("abort", onAbort, { once: true })
+          try {
+            if (signal.aborted) {
+              onAbort()
+            }
+            const remainingPauseLeaseMs = Math.max(
+              0,
+              Date.parse(pauseLeaseExpiresAt) - Date.now(),
+            )
+            const pauseLeaseExpiry = new Promise<never>((_resolve, reject) => {
+              pauseLeaseTimer = setTimeout(() => {
+                if (paused.expired) return
+                paused.expired = true
+                input.execution.pauseLeaseExpired = true
+                closeOperationScope(input.execution, "pause_lease_expired")
+                if (!input.execution.abortController.signal.aborted) {
+                  input.execution.abortController.abort(
+                    "Tool Program pause lease expired.",
+                  )
+                }
+                cancelExecutionActivity(input.execution)
+                const error = new Error("Tool Program pause lease expired.")
+                void Effect.runPromise(Deferred.fail(response, error))
+                reject(error)
+              }, remainingPauseLeaseMs)
+            })
+            return await Promise.race([
+              Effect.runPromise(Deferred.await(response)),
+              pauseLeaseExpiry,
+            ])
+          } finally {
+            signal.removeEventListener("abort", onAbort)
+            if (pauseLeaseTimer) clearTimeout(pauseLeaseTimer)
+            if (input.execution.currentPause === paused) {
+              input.execution.currentPause = undefined
+              let resumed = false
+              if (
+                !paused.expired &&
+                !input.execution.terminated &&
+                input.execution.status === "paused"
+              ) {
+                input.execution.status = "running"
+                resumeToolProgramActiveClock(input.execution)
+                resumed = true
+              }
+              input.execution.updatedAt = currentIsoTimestamp()
+              if (resumed) {
+                await emitToolProgramLifecycle(
+                  input.executionId,
+                  input.execution,
+                  {
+                    kind: "resumed",
+                    pauseId,
+                    authority: request.authority,
+                    occurredAt: input.execution.updatedAt,
+                  },
+                )
+              }
+              signalActivity(input.execution)
+            }
+          }
+        },
+        catch: (cause) =>
+          cause instanceof Error ? cause : new Error(String(cause)),
+      }),
+    ),
+  )
 }
 
 function modelMediaToTraceArtifacts(
@@ -1985,7 +2027,11 @@ function createCodeModeToolDispatchHost(
                 isError: true,
               })
             }
-            return decodeCodeModeProgramToolResult(resultInput)
+            const decoded = decodeCodeModeProgramToolResult(resultInput)
+            const privateFault = readToolDispatchPrivateFault(result)
+            return privateFault === undefined
+              ? decoded
+              : { ...decoded, privateFault }
           },
         }
       : {}),
@@ -2048,8 +2094,24 @@ function normalizePrivateToolDispatchResult(input: {
   }
 }
 
-function delay(ms: number) {
-  return new Promise((resolve) => setTimeout(resolve, ms))
+async function raceWithTimeout<T>(
+  promise: Promise<T>,
+  ms: number,
+): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    await Promise.race([
+      promise.then(
+        () => undefined,
+        () => undefined,
+      ),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, Math.max(0, Math.trunc(ms)))
+      }),
+    ])
+  } finally {
+    if (timer !== undefined) clearTimeout(timer)
+  }
 }
 
 async function runHostOperationWithCancellation<T>(
@@ -2136,7 +2198,6 @@ function sanitizeBridgeString(
 }
 
 function buildExecutionSource(
-  code: string,
   bridgeExtensions: ReadonlyArray<ToolProgramBridgeExtension>,
   catalog: ReadonlyArray<CatalogEntry>,
   programInput: Schema.Json | undefined,
@@ -2163,6 +2224,7 @@ function buildExecutionSource(
     ]),
   )
   return [
+    "(() => {",
     '"use strict";',
     `const __maxBridgeStringLength = ${MAX_BRIDGE_STRING_LENGTH};`,
     `const __maxLogArgLength = ${MAX_LOG_ARGUMENT_LENGTH};`,
@@ -2451,21 +2513,59 @@ function buildExecutionSource(
     "globalThis.fetch = (..._args) => {",
     "  throw new Error('fetch is not available in code mode');",
     "};",
-    `const input = ${JSON.stringify(programInput ?? null)};`,
+    `globalThis.input = ${JSON.stringify(programInput ?? null)};`,
+    "})();",
+  ].join("\n")
+}
+
+function buildGuestProgramSource(code: string): string {
+  return [
     "(async () => {",
     code,
     "})().then((value) => {",
-    "  const checked = __assertPlainData(value === undefined ? null : value, 'Tool Program result');",
+    "  const checked = (() => {",
+    "    const seen = new Set();",
+    "    const visit = (current, label) => {",
+    "      if (current === null || typeof current === 'boolean' || typeof current === 'string') return current;",
+    "      if (typeof current === 'number') {",
+    "        if (!Number.isFinite(current)) throw new TypeError(label + ' cannot contain non-finite numbers.');",
+    "        return current;",
+    "      }",
+    "      if (typeof current !== 'object') throw new TypeError(label + ' must be plain JSON data.');",
+    "      if (seen.has(current)) throw new TypeError(label + ' cannot contain circular references.');",
+    "      seen.add(current);",
+    "      if (Array.isArray(current)) {",
+    "        const out = current.map((item) => visit(item, label));",
+    "        seen.delete(current);",
+    "        return out;",
+    "      }",
+    "      const proto = Object.getPrototypeOf(current);",
+    "      if (proto !== Object.prototype && proto !== null) throw new TypeError(label + ' must be plain JSON data.');",
+    "      const out = {};",
+    "      for (const [k, v] of Object.entries(current)) {",
+    "        if (v !== undefined) out[k] = visit(v, label);",
+    "      }",
+    "      seen.delete(current);",
+    "      return out;",
+    "    };",
+    "    return visit(value === undefined ? null : value, 'Tool Program result');",
+    "  })();",
     "  return JSON.stringify({ value: checked });",
     "})",
   ].join("\n")
 }
 
+const ALLOWED_SHOWN_IMAGE_MIME = /^image\/(?:png|jpeg|gif|webp)$/u
+
 const decodeShownImage = Schema.decodeUnknownOption(
   Schema.fromJsonString(
     Schema.Struct({
       ...ToolProgramInputImageContent.fields,
-      bytes: Schema.Finite,
+      mime: Schema.String.check(Schema.isPattern(ALLOWED_SHOWN_IMAGE_MIME)),
+      bytes: Schema.Int.check(
+        Schema.isGreaterThanOrEqualTo(0),
+        Schema.isLessThanOrEqualTo(TOOL_RESULT_IMAGE_MAX_BYTES),
+      ),
     }),
   ),
 )
@@ -2515,14 +2615,11 @@ function appendExecutionModelMedia(
 ) {
   if (media.length === 0) return
 
-  const seen = new Set(
-    execution.modelMedia.map((item) => `${item.mime}:${item.imageUrl}`),
-  )
+  const seen = new Set(execution.modelMedia.map((item) => item.imageUrl))
 
   for (const item of media) {
-    const key = `${item.mime}:${item.imageUrl}`
-    if (seen.has(key)) continue
-    seen.add(key)
+    if (seen.has(item.imageUrl)) continue
+    seen.add(item.imageUrl)
     execution.modelMedia.push(item)
   }
   execution.updatedAt = currentIsoTimestamp()
@@ -3496,9 +3593,18 @@ async function runQuickJsProgramExecution(input: {
   const handleSyncCall = (name: string, args: string): string | undefined => {
     switch (name) {
       case "__outerLog": {
-        input.execution.logs.push(
-          sanitizeBridgeString(args, MAX_LOG_LINE_LENGTH),
+        const line = sanitizeBridgeString(args, MAX_LOG_LINE_LENGTH)
+        const lineBytes = Buffer.byteLength(line, "utf8") + 1
+        const maxLiveLogBytes = Math.max(
+          input.execution.outputBudget.maxBytes * 2,
+          64 * 1024,
         )
+        if (input.execution.liveLogBytes + lineBytes <= maxLiveLogBytes) {
+          input.execution.logs.push(line)
+          input.execution.liveLogBytes += lineBytes
+        } else {
+          input.execution.outputBudget.truncated = true
+        }
         input.execution.updatedAt = currentIsoTimestamp()
         return undefined
       }
@@ -3516,16 +3622,18 @@ async function runQuickJsProgramExecution(input: {
           Option.isNone(shown) ||
           !shown.value.imageUrl.startsWith(TOOL_FILE_REFERENCE_PREFIX)
         )
-          return undefined
+          return "image(entry) requires a valid PNG, JPEG, GIF, or WebP file reference within the image byte limit."
         const refusal = shownImageRefusal(input.execution, shown.value)
         if (refusal !== undefined) return refusal
         const { bytes, ...image } = shown.value
         if (
-          !input.execution.modelMedia.some(
+          input.execution.modelMedia.some(
             (item) => item.imageUrl === image.imageUrl,
           )
-        )
-          input.execution.modelMediaBytes += bytes
+        ) {
+          return undefined
+        }
+        input.execution.modelMediaBytes += bytes
         appendExecutionModelMedia(input.execution, [image])
         return undefined
       }
@@ -3598,6 +3706,11 @@ async function runQuickJsProgramExecution(input: {
         )
       }
       case "__outerPrepareTool": {
+        if (preparedToolCalls.size + preparedBridgeCalls.size >= 256) {
+          throw new Error(
+            "Tool Program exceeded maximum queued pending operations.",
+          )
+        }
         const payload = decodePrepareToolPayload(args)
         const parsedArgs = parseSerializedBridgeInput(payload.serialized)
         const operationId = registerDeferredOperation({
@@ -3611,6 +3724,11 @@ async function runQuickJsProgramExecution(input: {
         return operationId
       }
       case "__outerPrepareBridge": {
+        if (preparedToolCalls.size + preparedBridgeCalls.size >= 256) {
+          throw new Error(
+            "Tool Program exceeded maximum queued pending operations.",
+          )
+        }
         const parsed = Schema.decodeUnknownSync(
           ToolProgramRegisteredBridgeInvocation,
         )(parseJsonPlainInput(args), { onExcessProperty: "error" })
@@ -3630,7 +3748,6 @@ async function runQuickJsProgramExecution(input: {
       }
       case "__outerClearTimeout": {
         const timerId = Math.trunc(Number(args))
-        clearedTimerIds.add(timerId)
         const activeTimer = input.execution.activeTimers.get(timerId)
         if (activeTimer) {
           clearTimeout(activeTimer.timer)
@@ -3640,6 +3757,13 @@ async function runQuickJsProgramExecution(input: {
             kind: "resolveJson",
             value: "false",
           })
+        } else if (
+          Number.isInteger(timerId) &&
+          timerId > 0 &&
+          timerId < input.execution.nextTimerId &&
+          clearedTimerIds.size < 1_024
+        ) {
+          clearedTimerIds.add(timerId)
         }
         return undefined
       }
@@ -3660,17 +3784,36 @@ async function runQuickJsProgramExecution(input: {
         })
         return
       }
-      const timer = setTimeout(
-        () => {
-          input.execution.activeTimers.delete(timerId)
-          enqueueCryoSettlement(input.execution, {
-            callId: call.callId,
-            kind: "resolveJson",
-            value: input.execution.terminated ? "false" : "true",
-          })
-        },
+      const existing = input.execution.activeTimers.get(timerId)
+      if (existing) {
+        clearTimeout(existing.timer)
+        input.execution.activeTimers.delete(timerId)
+        enqueueCryoSettlement(input.execution, {
+          callId: existing.callId,
+          kind: "resolveJson",
+          value: "false",
+        })
+      }
+      if (input.execution.activeTimers.size >= 256) {
+        enqueueCryoSettlement(input.execution, {
+          callId: call.callId,
+          kind: "reject",
+          message: "Tool Program exceeded maximum concurrent active timers.",
+        })
+        return
+      }
+      const boundedDelay = Math.min(
         Math.max(0, Math.trunc(delayMs)),
+        input.execution.activeTimeoutMs,
       )
+      const timer = setTimeout(() => {
+        input.execution.activeTimers.delete(timerId)
+        enqueueCryoSettlement(input.execution, {
+          callId: call.callId,
+          kind: "resolveJson",
+          value: input.execution.terminated ? "false" : "true",
+        })
+      }, boundedDelay)
       input.execution.activeTimers.set(timerId, {
         timer,
         callId: call.callId,
@@ -3915,6 +4058,12 @@ async function runQuickJsProgramExecution(input: {
     }
   }
   if (vm === undefined) {
+    if (
+      savedSnapshot !== undefined &&
+      input.execution.replay.fallbackValues !== undefined
+    ) {
+      await input.values.seed?.(input.execution.replay.fallbackValues)
+    }
     vm = CryoWasmVm.createRaw({
       maxMemoryBytes: input.memoryLimitBytes,
       maxStackBytes: input.maxStackSizeBytes,
@@ -3977,7 +4126,9 @@ async function runQuickJsProgramExecution(input: {
         inFlightCalls,
       }
       await input.execution.replay.checkpoint(snapshot)
+      if (input.execution.terminated) return
     }
+    if (input.execution.terminated) return
     for (const callId of queuedCallIds) {
       const entry = activeInFlightCalls.get(callId)
       if (entry) dispatchInFlightCall(entry)
@@ -4050,13 +4201,24 @@ async function runQuickJsProgramExecution(input: {
       }
     } else {
       const programCode = prepareToolProgramSource(input.code)
-      const evalStatus = vm.eval(
+      const preludeStatus = vm.eval(
         buildExecutionSource(
-          programCode,
           input.bridgeExtensions,
           input.catalog,
           input.programInput,
         ),
+        "outer-tool-program-prelude.js",
+      )
+      if (preludeStatus === CRYO_STATUS.ERROR) {
+        throw new Error(
+          normalizeExecutionError(
+            formatCryoError(vm.resultText()),
+            input.execution,
+          ),
+        )
+      }
+      const evalStatus = vm.eval(
+        buildGuestProgramSource(programCode),
         EXECUTION_FILENAME,
       )
       checkExecutionGuards(input.execution)
@@ -4101,6 +4263,15 @@ async function runQuickJsProgramExecution(input: {
         if (input.execution.pendingDeferreds.size > 0) {
           await waitForActivity(input.execution)
           continue
+        }
+        for (const [operationId, operation] of input.execution
+          .operationRecords) {
+          if (
+            operation.record.lifecycle === "queued" ||
+            operation.record.lifecycle === "running"
+          ) {
+            cancelOperation(input.execution, operationId, "parent_failed")
+          }
         }
         const unhandledFailure = [
           ...input.execution.operationRecords.entries(),
@@ -4208,6 +4379,8 @@ async function startToolProgramExecution(input: {
     permissionManifest: emptyPermissionManifest(),
     status: "running",
     terminated: false,
+    pausePermit: Semaphore.makeUnsafe(1),
+    liveLogBytes: 0,
     pauseQueue,
     startedAt,
     updatedAt: startedAt,
@@ -4405,17 +4578,21 @@ async function startToolProgramExecution(input: {
 
   execution.promise = settledPromise
 
-  await Promise.race([
-    settledPromise.catch(() => undefined),
-    input.yieldTimeMs === 0
-      ? Promise.race([
+  const clampedYieldTimeMs = Math.min(
+    Math.max(0, Math.trunc(input.yieldTimeMs)),
+    input.timeoutMs,
+  )
+  await (clampedYieldTimeMs === 0
+    ? raceWithTimeout(
+        Promise.race([
+          settledPromise.catch(() => undefined),
           execution.firstActivity.then(() =>
-            Promise.race([settledPromise.catch(() => undefined), delay(10)]),
+            raceWithTimeout(settledPromise, 10),
           ),
-          delay(25),
-        ])
-      : delay(input.yieldTimeMs),
-  ])
+        ]),
+        25,
+      )
+    : raceWithTimeout(settledPromise, clampedYieldTimeMs))
   return {
     executionId,
     execution,
@@ -4842,6 +5019,7 @@ function makeQuickJsToolProgramExecutorService(input: {
   const terminalExecutions = new Map<string, RetainedTerminalExecution>()
   const consumedHostResolutions = new Map<string, string>()
   const consumedHostPauses = new Set<string>()
+  const inFlightHostPauses = new Set<string>()
   const reservedExecutions = new Set<string>()
   let liveExecutionCount = 0
   let admissionOpen = true
@@ -5105,6 +5283,13 @@ function makeQuickJsToolProgramExecutorService(input: {
           )
         }
         liveExecutionCount += 1
+        let slotAccounted = false
+        const releaseSlotIfUnaccounted = () => {
+          if (!slotAccounted) {
+            slotAccounted = true
+            liveExecutionCount = Math.max(0, liveExecutionCount - 1)
+          }
+        }
         const parentToolCallId = request.parentToolCallId
         const replay = input.replays.get(parentToolCallId)
         input.replays.delete(parentToolCallId)
@@ -5121,7 +5306,13 @@ function makeQuickJsToolProgramExecutorService(input: {
               replay,
               executions,
               parentToolCallId,
-              yieldTimeMs: request.yieldTimeMs ?? input.initialYieldMs,
+              yieldTimeMs: Math.min(
+                Math.max(
+                  0,
+                  Math.trunc(request.yieldTimeMs ?? input.initialYieldMs),
+                ),
+                input.timeoutMs,
+              ),
               timeoutMs: input.timeoutMs,
               pauseLeaseMs: input.pauseLeaseMs,
               memoryLimitBytes: input.memoryLimitBytes,
@@ -5138,20 +5329,43 @@ function makeQuickJsToolProgramExecutorService(input: {
               surfaceId: input.surfaceId,
               owner: input.owner,
             }),
-          catch: (_cause) => {
-            liveExecutionCount = Math.max(0, liveExecutionCount - 1)
-            return executorError({
+          catch: (_cause) =>
+            executorError({
               code: "tool_program_run_failed",
               message: "Tool Program execution could not be started.",
-            })
-          },
-        })
-        reservedExecutions.add(started.executionId)
-
-        const result = executionLifecycleResult(
-          started.executionId,
-          started.execution,
+            }),
+        }).pipe(
+          Effect.onExit((exit) =>
+            Exit.isFailure(exit)
+              ? Effect.sync(releaseSlotIfUnaccounted)
+              : Effect.void,
+          ),
         )
+        reservedExecutions.add(started.executionId)
+        slotAccounted = true
+
+        let result: ToolProgramLifecycleResultData
+        try {
+          result = executionLifecycleResult(
+            started.executionId,
+            started.execution,
+          )
+        } catch {
+          yield* Effect.tryPromise({
+            try: () => cleanupTerminalExecution(started),
+            catch: () =>
+              executorError({
+                code: "tool_program_cleanup_failed",
+                message: "Tool Program execution cleanup failed.",
+              }),
+          }).pipe(Effect.ignore)
+          return yield* Effect.fail(
+            executorError({
+              code: "tool_program_run_failed",
+              message: "Tool Program execution result could not be encoded.",
+            }),
+          )
+        }
         if (
           started.execution.status === "completed" ||
           started.execution.status === "failed" ||
@@ -5234,10 +5448,10 @@ function makeQuickJsToolProgramExecutorService(input: {
           }
           yield* Effect.tryPromise({
             try: () =>
-              Promise.race([
-                execution.promise.catch(() => undefined),
-                delay(yieldTimeMs),
-              ]),
+              raceWithTimeout(
+                execution.promise,
+                Math.min(Math.max(0, Math.trunc(yieldTimeMs)), input.timeoutMs),
+              ),
             catch: () =>
               executorError({
                 code: "tool_program_poll_failed",
@@ -5359,7 +5573,7 @@ function makeQuickJsToolProgramExecutorService(input: {
           copiedResponse.value,
           { onExcessProperty: "error" },
         )
-        yield* Effect.tryPromise({
+        const resumed = yield* Effect.tryPromise({
           try: () =>
             Effect.runPromise(
               Deferred.succeed(paused.response, {
@@ -5376,12 +5590,26 @@ function makeQuickJsToolProgramExecutorService(input: {
               message: "Tool Program model resume failed.",
             }),
         })
+        if (!resumed) {
+          return yield* Effect.fail(
+            executorError({
+              code: "tool_program_model_resume_failed",
+              message: "Tool Program pause is no longer active.",
+            }),
+          )
+        }
         yield* Effect.tryPromise({
           try: () =>
-            Promise.race([
-              execution.promise.catch(() => undefined),
-              delay(request.yieldTimeMs ?? input.initialYieldMs),
-            ]),
+            raceWithTimeout(
+              execution.promise,
+              Math.min(
+                Math.max(
+                  0,
+                  Math.trunc(request.yieldTimeMs ?? input.initialYieldMs),
+                ),
+                input.timeoutMs,
+              ),
+            ),
           catch: () =>
             executorError({
               code: "tool_program_model_resume_failed",
@@ -5445,7 +5673,8 @@ function makeQuickJsToolProgramExecutorService(input: {
         const pauseKey = `${command.executionId}\u0000${command.pauseId}\u0000${command.requestedActionDigest}`
         if (
           consumedHostResolutions.has(command.resolutionId) ||
-          consumedHostPauses.has(pauseKey)
+          consumedHostPauses.has(pauseKey) ||
+          inFlightHostPauses.has(pauseKey)
         ) {
           return refuse(
             "HOST_RESOLUTION_REPLAYED",
@@ -5492,59 +5721,107 @@ function makeQuickJsToolProgramExecutorService(input: {
           )
         }
 
-        consumedHostResolutions.set(command.resolutionId, command.executionId)
-        consumedHostPauses.add(pauseKey)
         if (!input.toolDispatchHost.resolvePaused) {
           return refuse(
             "HOST_RESOLUTION_CONTINUATION_UNAVAILABLE",
             "The paused child tool has no host-owned continuation.",
           )
         }
-        const dispatchResult = yield* Effect.tryPromise({
-          try: () => input.toolDispatchHost.resolvePaused!(command),
-          catch: () =>
-            executorError({
-              code: "tool_program_host_dispatch_resume_failed",
-              message: "The paused child tool could not be resolved.",
-            }),
-        })
-        if (dispatchResult.status === "paused") {
-          return refuse(
-            "HOST_RESOLUTION_CONTINUATION_PAUSED_AGAIN",
-            "The approved child tool did not reach a terminal outcome.",
-          )
-        }
-        const inertOutcome = {
-          decision: command.decision,
-          outcome: dispatchResult.result,
-        }
-        yield* Effect.tryPromise({
-          try: () =>
-            Effect.runPromise(
-              Deferred.succeed(paused.response, {
-                pauseId: paused.state.pauseId,
-                action:
-                  command.decision === "allow"
-                    ? "accept"
-                    : command.decision === "deny"
-                      ? "decline"
-                      : "cancel",
-                content: inertOutcome,
-                dispatchResult,
+        inFlightHostPauses.add(pauseKey)
+        return yield* Effect.gen(function* () {
+          const rawDispatchResult = yield* Effect.tryPromise({
+            try: () => input.toolDispatchHost.resolvePaused!(command),
+            catch: () =>
+              executorError({
+                code: "tool_program_host_dispatch_resume_failed",
+                message: "The paused child tool could not be resolved.",
               }),
-            ),
-          catch: (_cause) =>
-            executorError({
-              code: "tool_program_host_resume_failed",
-              message: "Tool Program host resume failed.",
-            }),
-        })
+          })
+          const normalizedDispatchResult = normalizePrivateToolDispatchResult({
+            execution,
+            result: rawDispatchResult,
+          })
+          if (normalizedDispatchResult.status === "paused") {
+            return refuse(
+              "HOST_RESOLUTION_CONTINUATION_PAUSED_AGAIN",
+              "The approved child tool did not reach a terminal outcome.",
+            )
+          }
+          const copiedResult = copyToolProgramPlainData({
+            value: normalizedDispatchResult,
+            mode: "outbound_result",
+          })
+          if (!copiedResult.ok) {
+            return refuse(
+              "HOST_RESOLUTION_INVALID_RESULT",
+              "The resolved child tool returned invalid Tool Program data.",
+            )
+          }
+          if (containsEmbeddedDataUrl(copiedResult.value)) {
+            return refuse(
+              "HOST_RESOLUTION_EMBEDDED_MEDIA_FORBIDDEN",
+              "The resolved child tool returned embedded base64 media.",
+            )
+          }
+          const sanitizedResult = decodeCodeModeProgramToolResult(
+            copiedResult.value,
+          )
+          if (
+            paused.expired ||
+            execution.terminated ||
+            execution.currentPause !== paused
+          ) {
+            return refuse(
+              "HOST_RESOLUTION_EXPIRED",
+              "The paused child tool is no longer active.",
+            )
+          }
+          const inertOutcome = {
+            decision: command.decision,
+            outcome: sanitizedResult.result,
+          }
+          const settled = yield* Effect.tryPromise({
+            try: () =>
+              Effect.runPromise(
+                Deferred.succeed(paused.response, {
+                  pauseId: paused.state.pauseId,
+                  action:
+                    command.decision === "allow"
+                      ? "accept"
+                      : command.decision === "deny"
+                        ? "decline"
+                        : "cancel",
+                  content: inertOutcome,
+                  dispatchResult: sanitizedResult,
+                }),
+              ),
+            catch: (_cause) =>
+              executorError({
+                code: "tool_program_host_resume_failed",
+                message: "Tool Program host resume failed.",
+              }),
+          })
+          if (!settled) {
+            return refuse(
+              "HOST_RESOLUTION_EXPIRED",
+              "The paused child tool is no longer awaiting resolution.",
+            )
+          }
+          consumedHostResolutions.set(command.resolutionId, command.executionId)
+          consumedHostPauses.add(pauseKey)
 
-        return {
-          status: "consumed" as const,
-          resolutionId: command.resolutionId,
-          consumedAt: currentIsoTimestamp(),
-        }
+          return {
+            status: "consumed" as const,
+            resolutionId: command.resolutionId,
+            consumedAt: currentIsoTimestamp(),
+          }
+        }).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              inFlightHostPauses.delete(pauseKey)
+            }),
+          ),
+        )
       }),
     getExecution: (rawRequest) =>
       Effect.gen(function* () {
@@ -5793,19 +6070,27 @@ export function createCodeModeRuntimeKernel(input: CodeModeRuntimeKernelInput) {
           await values.seed(opened.values)
         }
         replays.set(context.toolCallId, opened.replay)
-        const lifecycleResult = await Effect.runPromise(
-          executorService
-            .run({
-              source,
-              parentToolCallId: context.toolCallId,
-              yieldTimeMs:
-                typeof yield_time_ms === "number" &&
-                Number.isFinite(yield_time_ms)
-                  ? Math.max(0, Math.trunc(yield_time_ms))
-                  : initialYieldMs,
-            })
-            .pipe(Effect.mapError((error) => new Error(error.message))),
-        )
+        let lifecycleResult: ToolProgramLifecycleResultData
+        try {
+          lifecycleResult = await Effect.runPromise(
+            executorService
+              .run({
+                source,
+                parentToolCallId: context.toolCallId,
+                yieldTimeMs:
+                  typeof yield_time_ms === "number" &&
+                  Number.isFinite(yield_time_ms)
+                    ? Math.min(
+                        Math.max(0, Math.trunc(yield_time_ms)),
+                        timeoutMs,
+                      )
+                    : initialYieldMs,
+              })
+              .pipe(Effect.mapError((error) => new Error(error.message))),
+          )
+        } finally {
+          replays.delete(context.toolCallId)
+        }
         await values.settle(
           lifecycleResult.executionId,
           !isToolProgramLiveStatus(lifecycleResult.status),

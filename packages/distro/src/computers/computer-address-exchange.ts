@@ -206,7 +206,10 @@ export const localComputerAddresses = Effect.gen(function* () {
 })
 
 export const verifyPeerComputerAddresses = (
-  pair: Pick<GatewayPairedComputer, "peer" | "peerKey">,
+  pair: {
+    readonly peer: { readonly computerId: string }
+    readonly peerKey: GatewayPairedComputer["peerKey"]
+  },
   document: SignedComputerAddresses,
 ) =>
   Effect.gen(function* () {

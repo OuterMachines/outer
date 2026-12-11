@@ -134,6 +134,28 @@ func fetchJoinRuntime(runtimeRoot string, asked *joinFetchAsked) joinRuntimeFetc
 	return result
 }
 
+const joinFailureBufferLimit = 8192
+
+type boundedFailureBuffer struct {
+	buf bytes.Buffer
+}
+
+func (b *boundedFailureBuffer) Write(p []byte) (int, error) {
+	remaining := joinFailureBufferLimit - b.buf.Len()
+	if remaining > 0 {
+		if len(p) > remaining {
+			_, _ = b.buf.Write(p[:remaining])
+		} else {
+			_, _ = b.buf.Write(p)
+		}
+	}
+	return len(p), nil
+}
+
+func (b *boundedFailureBuffer) String() string {
+	return b.buf.String()
+}
+
 func downloadJoinRuntime(runtimeRoot string, asked *joinFetchAsked) error {
 	if !visor.ValidDigest(asked.digest) {
 		return errors.New("the Gateway named no runtime digest this place can check")
@@ -164,14 +186,14 @@ func downloadJoinRuntime(runtimeRoot string, asked *joinFetchAsked) error {
 	wanted := strings.TrimPrefix(asked.digest, "sha256:")
 	member := fmt.Sprintf("place-%s-%s-%s/%s/%s", asked.version, joinArchivePlatform(), visor.Architecture(), placePackageRuntimeFolder, wanted)
 	unpack := exec.CommandContext(ctx, tarPath, "-xzOf", "-", member)
-	var downloadFailure, unpackFailure bytes.Buffer
+	var downloadFailure, unpackFailure boundedFailureBuffer
 	download.Stderr = &downloadFailure
 	unpack.Stderr = &unpackFailure
 	archive, err := download.StdoutPipe()
 	if err != nil {
 		return errors.New("this place could not start its download")
 	}
-	unpack.Stdin = archive
+	unpack.Stdin = io.LimitReader(archive, joinRuntimeArchiveMostBytes+1)
 	runtimeBytes, err := unpack.StdoutPipe()
 	if err != nil {
 		return errors.New("this place could not start its download")
@@ -185,6 +207,14 @@ func downloadJoinRuntime(runtimeRoot string, asked *joinFetchAsked) error {
 		return errors.New("this place could not start unpacking it")
 	}
 	installed := installFetchedRuntime(runtimeRoot, wanted, runtimeBytes)
+	if installed != nil {
+		cancel()
+		_ = runtimeBytes.Close()
+		_ = archive.Close()
+		_ = unpack.Wait()
+		_ = download.Wait()
+		return installed
+	}
 	_, _ = io.Copy(io.Discard, runtimeBytes)
 	unpacked := unpack.Wait()
 	downloaded := download.Wait()
@@ -196,7 +226,7 @@ func downloadJoinRuntime(runtimeRoot string, asked *joinFetchAsked) error {
 	case unpacked != nil:
 		return failureLine("its archive holds no runtime with the digest the Gateway named", unpackFailure.String())
 	}
-	return installed
+	return nil
 }
 
 func failureLine(what string, said string) error {
@@ -220,7 +250,7 @@ func joinDownloadCommand(ctx context.Context, address string) (*exec.Cmd, error)
 		return exec.CommandContext(ctx, curl, "-fsSL", "--proto", "=https,http", "--max-redirs", "5", "--max-filesize", fmt.Sprint(joinRuntimeArchiveMostBytes), address), nil
 	}
 	if wget, err := exec.LookPath("wget"); err == nil {
-		return exec.CommandContext(ctx, wget, "-q", "-O", "-", address), nil
+		return exec.CommandContext(ctx, wget, "-q", "--max-redirect=5", "-O", "-", address), nil
 	}
 	return nil, errors.New("this machine has neither curl nor wget to download it with")
 }

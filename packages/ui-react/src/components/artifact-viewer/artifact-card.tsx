@@ -74,7 +74,11 @@ export function ArtifactCard({
   })
   const load = useCallback(
     (element: HTMLDivElement | null) => {
-      if (element === null || src === undefined) return undefined
+      if (element === null) return undefined
+      if (src === undefined) {
+        setLoaded({ kind: "loading" })
+        return undefined
+      }
       return loadArtifactDocument(element, src, setLoaded)
     },
     [src],
@@ -82,7 +86,7 @@ export function ArtifactCard({
   return (
     <div {...stylex.props(s.card)} data-outer-artifact-card="">
       <div ref={load} {...stylex.props(s.preview)} aria-hidden="true">
-        {loaded.kind === "ready" ? (
+        {loaded.kind === "ready" && loaded.src === src ? (
           <iframe
             sandbox={ARTIFACT_FRAME_SANDBOX}
             srcDoc={prepare(loaded.document, loaded.theme, loaded.colors)}

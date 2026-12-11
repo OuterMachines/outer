@@ -31,12 +31,23 @@ function readEnv(name: string | undefined): string | undefined {
 
 function normalizeOtlpTraceEndpoint(endpoint: string): string {
   const trimmed = endpoint.trim()
-  if (trimmed.endsWith("/v1/traces")) return trimmed
-  return `${trimmed.replace(/\/+$/, "")}/v1/traces`
+  if (URL.canParse(trimmed)) {
+    const parsed = new URL(trimmed)
+    const stripped = parsed.pathname.replace(/\/+$/u, "")
+    parsed.pathname = stripped.endsWith("/v1/traces")
+      ? stripped
+      : `${stripped}/v1/traces`
+    return parsed.toString()
+  }
+  const stripped = trimmed.replace(/\/+$/u, "")
+  if (stripped.endsWith("/v1/traces")) return stripped
+  return `${stripped}/v1/traces`
 }
 
 export function openTelemetry(input: OpenTelemetryInput) {
-  const endpoint = input.endpoint?.trim() ?? readEnv(input.endpointEnv)
+  const explicit = input.endpoint?.trim()
+  const endpoint =
+    explicit && explicit.length > 0 ? explicit : readEnv(input.endpointEnv)
   const layer = endpoint
     ? Layer.mergeAll(
         NodeSdk.layer(() => ({

@@ -564,6 +564,7 @@ function strictOperation<Request, Response>(
       Effect.mapError(() => boundaryFailure(operation, "request")),
       Effect.flatMap((input) =>
         Effect.catchCause(method(input), (cause) => {
+          if (Cause.hasInterruptsOnly(cause)) return Effect.interrupt
           const failure = Cause.findErrorOption(cause)
           const decoded = Option.isSome(failure)
             ? Schema.decodeUnknownOption(FolderKindProviderFailureSchema)(

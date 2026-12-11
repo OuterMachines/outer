@@ -1200,9 +1200,43 @@ export class OuterApp {
       !dispositionMatch[2] ||
       !validDispositionFileName(dispositionMatch[2])
     ) {
+      await response.body?.cancel().catch(() => undefined)
       throw new Error("Outer file content headers were invalid")
     }
-    const bytes = new Uint8Array(await response.arrayBuffer())
+    let bytes: Uint8Array<ArrayBuffer>
+    if (response.body) {
+      const reader = response.body.getReader()
+      const chunks: Uint8Array[] = []
+      let totalBytes = 0
+      let completed = false
+      try {
+        while (true) {
+          const { done, value } = await reader.read()
+          if (done) {
+            completed = true
+            break
+          }
+          totalBytes += value.byteLength
+          if (totalBytes > declaredByteLength) {
+            throw new Error("Outer file content exceeded declared length")
+          }
+          chunks.push(value)
+        }
+      } finally {
+        if (!completed) {
+          await reader.cancel().catch(() => undefined)
+        }
+        reader.releaseLock()
+      }
+      bytes = new Uint8Array(totalBytes)
+      let offset = 0
+      for (const chunk of chunks) {
+        bytes.set(chunk, offset)
+        offset += chunk.byteLength
+      }
+    } else {
+      bytes = new Uint8Array(await response.arrayBuffer())
+    }
     if (bytes.byteLength !== declaredByteLength) {
       throw new Error("Outer file content did not match its headers")
     }
@@ -1243,8 +1277,16 @@ export class OuterApp {
       const reconnectDelayMs = Math.max(0, options.reconnectDelayMs ?? 500)
 
       const scheduleReconnect = () => {
-        if (closed || !reconnect || signal.aborted) return
+        if (
+          closed ||
+          !reconnect ||
+          signal.aborted ||
+          reconnectTimer !== undefined
+        )
+          return
         reconnectTimer = setTimeout(() => {
+          reconnectTimer = undefined
+          if (closed || signal.aborted) return
           void connectRootView().catch((error) => {
             options.onError?.(error)
             scheduleReconnect()
@@ -1253,26 +1295,61 @@ export class OuterApp {
       }
 
       const connectRootView = async () => {
-        socket = await this.connect({
+        const nextSocket = await this.connect({
           signal,
           onError: options.onError,
-          onClose: (closed) => {
-            options.onClose?.(closed)
+          onClose: (closedEvent) => {
+            options.onClose?.(closedEvent)
             scheduleReconnect()
           },
         })
-        await socket.taskViews.subscribe(rootId, listener)
+        if (closed || signal.aborted) {
+          nextSocket.close(1000, "task view subscription closed")
+          return
+        }
+        const previous = socket
+        socket = nextSocket
+        previous?.close(1000, "task view subscription reconnected")
+        try {
+          await nextSocket.taskViews.subscribe(rootId, listener)
+        } catch (error) {
+          if (socket === nextSocket) {
+            socket = undefined
+          }
+          nextSocket.close(1000, "task view subscribe failed")
+          throw error
+        }
+        if (closed || signal.aborted) {
+          if (socket === nextSocket) {
+            socket = undefined
+          }
+          nextSocket.close(1000, "task view subscription closed")
+        }
       }
 
-      await connectRootView()
       const close = () => {
         if (closed) return
         closed = true
         signal.removeEventListener("abort", close)
-        if (reconnectTimer) clearTimeout(reconnectTimer)
-        socket?.close(1000, "task view subscription closed")
+        if (reconnectTimer !== undefined) {
+          clearTimeout(reconnectTimer)
+          reconnectTimer = undefined
+        }
+        const current = socket
+        socket = undefined
+        current?.close(1000, "task view subscription closed")
       }
       signal.addEventListener("abort", close, { once: true })
+      if (signal.aborted) {
+        close()
+        return { close }
+      }
+      try {
+        await connectRootView()
+      } catch (error) {
+        close()
+        throw error
+      }
       if (signal.aborted) close()
       return { close }
     },
@@ -1468,15 +1545,25 @@ export class OuterApp {
       options: OuterSocketOptions = {},
     ) => {
       const socket = await this.connect(options)
-      return await socket.tools.registerProvider(input)
+      try {
+        return await socket.tools.registerProvider(input)
+      } catch (error) {
+        socket.close(1000, "provider registration failed")
+        throw error
+      }
     },
     serve: async (
       input: OuterToolServeInput,
       options: OuterSocketOptions = {},
     ): Promise<OuterAppSocket> => {
       const socket = await this.connect(options)
-      await socket.tools.serve(input)
-      return socket
+      try {
+        await socket.tools.serve(input)
+        return socket
+      } catch (error) {
+        socket.close(1000, "tool serve failed")
+        throw error
+      }
     },
   }
 
@@ -2256,6 +2343,7 @@ export class OuterApp {
         method: input.method,
         headers,
         body,
+        redirect: "error",
         signal: input.signal,
       },
     )

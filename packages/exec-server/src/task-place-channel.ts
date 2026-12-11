@@ -126,10 +126,19 @@ export const makeTaskPlaceChannel = (input: {
       ),
       Effect.forkScoped,
     )
-    const stdin = yield* Queue.unbounded<Uint8Array>()
+    const stdin = yield* Queue.bounded<Uint8Array>(256)
+    const stdinQueuedBytes = yield* Semaphore.make(CHANNEL_QUEUED_BYTES)
+    const stdinHeldBy = (payload: Uint8Array) =>
+      Math.min(CHANNEL_QUEUED_BYTES, Math.max(1, payload.byteLength))
     const inputFailed = yield* Deferred.make<never, PlaceError>()
     yield* Queue.take(stdin).pipe(
-      Effect.flatMap(process.write),
+      Effect.flatMap((payload) =>
+        process
+          .write(payload)
+          .pipe(
+            Effect.ensuring(stdinQueuedBytes.release(stdinHeldBy(payload))),
+          ),
+      ),
       Effect.forever,
       Effect.mapError(placeErrorFromVisor),
       Effect.catch((cause: PlaceError) => Deferred.fail(inputFailed, cause)),
@@ -139,11 +148,20 @@ export const makeTaskPlaceChannel = (input: {
       send: (frame) =>
         frame.kind === "data" && frame.streamId === "stdin"
           ? Deferred.isDone(inputFailed).pipe(
-              Effect.flatMap((failed) =>
-                failed
-                  ? Deferred.await(inputFailed)
-                  : Queue.offer(stdin, frame.payload ?? new Uint8Array()),
-              ),
+              Effect.flatMap((failed) => {
+                if (failed) return Deferred.await(inputFailed)
+                const payload = frame.payload ?? new Uint8Array()
+                const weight = stdinHeldBy(payload)
+                return stdinQueuedBytes
+                  .take(weight)
+                  .pipe(
+                    Effect.andThen(
+                      Queue.offer(stdin, payload).pipe(
+                        Effect.onError(() => stdinQueuedBytes.release(weight)),
+                      ),
+                    ),
+                  )
+              }),
               Effect.asVoid,
             )
           : frame.kind === "heartbeat"

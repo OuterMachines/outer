@@ -109,7 +109,15 @@ export const UserThemeProfileSchema = Schema.Struct({
   id: UserThemeProfileIdSchema,
   origin: UserThemeProfileOriginSchema,
   profile: ThemeProfileSchema,
-})
+}).check(
+  Schema.makeFilter((entry) =>
+    entry.origin.kind === "bundled-copy" &&
+    bundledThemeProfileAppearance(entry.origin.sourceProfileId) !==
+      entry.profile.appearance
+      ? "Bundled-copy user theme profiles must match their source profile appearance."
+      : undefined,
+  ),
+)
 export type UserThemeProfile = Schema.Schema.Type<typeof UserThemeProfileSchema>
 
 function compareUnicodeScalars(left: string, right: string): number {

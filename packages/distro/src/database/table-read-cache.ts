@@ -121,6 +121,7 @@ const readDependsOnTime = Effect.gen(function* () {
   if (marker !== null) marker.timed = true
 })
 
+const EMPTY_STRING_SET: ReadonlySet<string> = new Set<string>()
 let knownReachers: ReadonlyMap<string, ReadonlySet<string>> | undefined
 
 function reachersOf(table: string): ReadonlySet<string> {
@@ -134,7 +135,7 @@ function reachersOf(table: string): ReadonlySet<string> {
       }
     knownReachers = reachers
   }
-  return knownReachers.get(table) ?? new Set<string>()
+  return knownReachers.get(table) ?? EMPTY_STRING_SET
 }
 
 export function lastWrittenAt(clock: WriteClock, tables: Iterable<string>) {

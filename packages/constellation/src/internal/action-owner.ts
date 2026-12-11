@@ -5,6 +5,7 @@ import {
   Effect,
   Exit,
   Fiber,
+  Option,
   Result,
   Schema,
   Scope,
@@ -166,10 +167,11 @@ export class ActionOwner<
   readonly #closeCompletion: Deferred.Deferred<Exit.Exit<void>>
   readonly #viewStateTransition: ActionViewStateTransitionExecution | undefined
   readonly #jobs = new Map<ActionExecutionId, ErasedJob>()
-  readonly #admissionOrder: Array<ErasedJob> = []
+  readonly #admissionOrder = new Set<ErasedJob>()
   readonly #pendingAdmissions = new Set<PendingActionAdmission>()
   #phase: OwnerPhase = "open"
   #nextExecutionId = 1
+  #nextAdmissionOrder = 0
   #dropAdmissionClaimed = false
 
   constructor(options: {
@@ -445,12 +447,13 @@ export class ActionOwner<
           }),
         )
 
+        const activeJobs = [...this.#admissionOrder]
         yield* Effect.forEach(
-          this.#admissionOrder,
+          activeJobs,
           (job) => Deferred.succeed(job.cancellation, "closed"),
           { discard: true },
         )
-        const exits = yield* Effect.forEach(this.#admissionOrder, (job) =>
+        const exits = yield* Effect.forEach(activeJobs, (job) =>
           job.fiber === undefined
             ? Effect.succeed(Exit.void)
             : Fiber.await(job.fiber),
@@ -466,7 +469,7 @@ export class ActionOwner<
           ...exits.flatMap((exit, index) =>
             Exit.isFailure(exit) &&
             !Cause.hasInterruptsOnly(exit.cause) &&
-            this.#admissionOrder[index]?.defectCustody === "surface"
+            activeJobs[index]?.defectCustody === "surface"
               ? [exit.cause]
               : [],
           ),
@@ -480,6 +483,7 @@ export class ActionOwner<
           Effect.sync(() => {
             this.#phase = "closed"
             this.#jobs.clear()
+            this.#admissionOrder.clear()
             this.#keyedLanes.clear()
             this.#pendingAdmissions.clear()
           }),
@@ -630,7 +634,7 @@ export class ActionOwner<
             this.#nextExecutionId += 1
             const admitted: ErasedJob = {
               id,
-              admissionOrder: this.#admissionOrder.length,
+              admissionOrder: this.#nextAdmissionOrder++,
               canonicalKey,
               cancellation,
               defectCustody,
@@ -646,11 +650,12 @@ export class ActionOwner<
                 })
                 prior.phase = "retired"
                 this.#jobs.delete(prior.id)
+                this.#admissionOrder.delete(prior)
               }
               yield* Deferred.succeed(prior.cancellation, "replaced")
             }
             this.#jobs.set(id, admitted)
-            this.#admissionOrder.push(admitted)
+            this.#admissionOrder.add(admitted)
             yield* this.#execution.transition({
               _tag: "enqueued",
               executionId: id,
@@ -715,36 +720,59 @@ export class ActionOwner<
     return Effect.uninterruptibleMask((restore) =>
       Effect.gen({ self: this }, function* () {
         const lane = this.#laneFor(options.canonicalKey)
-        const laneResult = yield* restore(
-          Effect.raceFirst(
-            lane.take(1).pipe(Effect.as({ _tag: "acquired" as const })),
-            Deferred.await(options.job.cancellation).pipe(
-              Effect.map((reason) => ({
-                _tag: "cancelled" as const,
-                reason,
-              })),
-            ),
-          ),
-        )
-        const acquired = laneResult._tag === "acquired"
-        const executionResult = acquired
-          ? yield* restore(
+        let acquired = false
+        const preCancelled = yield* Deferred.poll(options.job.cancellation)
+        const laneResult = Option.isSome(preCancelled)
+          ? {
+              _tag: "cancelled" as const,
+              reason: yield* preCancelled.value,
+            }
+          : yield* restore(
               Effect.raceFirst(
-                Effect.exit(this.#execute(options)).pipe(
-                  Effect.map((exit) => ({
-                    _tag: "execution" as const,
-                    exit,
-                  })),
-                ),
                 Deferred.await(options.job.cancellation).pipe(
                   Effect.map((reason) => ({
                     _tag: "cancelled" as const,
                     reason,
                   })),
                 ),
+                lane.take(1).pipe(
+                  Effect.tap(() =>
+                    Effect.sync(() => {
+                      acquired = true
+                    }),
+                  ),
+                  Effect.as({ _tag: "acquired" as const }),
+                ),
               ),
             )
-          : laneResult
+        const postAcquireCancel =
+          laneResult._tag === "acquired"
+            ? yield* Deferred.poll(options.job.cancellation)
+            : Option.none()
+        const executionResult =
+          laneResult._tag === "cancelled"
+            ? laneResult
+            : Option.isSome(postAcquireCancel)
+              ? {
+                  _tag: "cancelled" as const,
+                  reason: yield* postAcquireCancel.value,
+                }
+              : yield* restore(
+                  Effect.raceFirst(
+                    Deferred.await(options.job.cancellation).pipe(
+                      Effect.map((reason) => ({
+                        _tag: "cancelled" as const,
+                        reason,
+                      })),
+                    ),
+                    Effect.exit(this.#execute(options)).pipe(
+                      Effect.map((exit) => ({
+                        _tag: "execution" as const,
+                        exit,
+                      })),
+                    ),
+                  ),
+                )
         let completion:
           | ActionDispatchCompletion<
               Success["Type"],
@@ -807,6 +835,7 @@ export class ActionOwner<
         yield* this.#permit.withPermit(
           Effect.sync(() => {
             this.#jobs.delete(options.job.id)
+            this.#admissionOrder.delete(options.job)
             if (
               options.canonicalKey !== undefined &&
               ![...this.#jobs.values()].some(

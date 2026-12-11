@@ -25,7 +25,7 @@ import {
 } from "effect"
 import { outerRequestTaskProjection } from "#outer/database/task-schema"
 import { taskRows } from "#outer/execution-core/task-row-schema"
-import { declaredRootOf } from "#outer/spaces/default-root"
+import { declaredRootOf, privateRootHides } from "#outer/spaces/default-root"
 import {
   type TaskSearchRequest,
   type TaskTextCoverage,
@@ -239,7 +239,12 @@ export const spaceSubtreeTaskSearchLayer = Layer.effect(
                   onNone: () => ({ conversation: false, hidden: false }),
                   onSome: (declared) => ({
                     conversation: declared.declaration.withoutGoal === true,
-                    hidden: input.viewer.kind !== "context_identity",
+                    hidden:
+                      input.viewer.kind !== "context_identity" ||
+                      privateRootHides({
+                        root: declared,
+                        viewer: input.viewer.contextIdentityId,
+                      }),
                   }),
                 },
               )

@@ -1,7 +1,7 @@
 import type { GatewayUnknownValue } from "@outer/gate/contracts/common"
 import { connect } from "node:net"
 import { BunFileSystem, BunHttpServer } from "@effect/platform-bun"
-import { Context, Effect, Exit, Layer, Option, Scope } from "effect"
+import { Cause, Context, Effect, Exit, Layer, Option, Scope } from "effect"
 import { FileSystem } from "effect/FileSystem"
 import {
   HttpMiddleware,
@@ -276,10 +276,12 @@ export function startGatewayHttpServer(
             frontEntrances: undefined,
           }).pipe(
             Effect.catchCause((cause) =>
-              Effect.logWarning(
-                "The Gateway binds only a non-loopback address and could not also listen on loopback, so its Tasks have no route to the Outer API.",
-                { host, port: actualPort, cause },
-              ).pipe(Effect.as(undefined)),
+              Cause.hasInterruptsOnly(cause)
+                ? Effect.interrupt
+                : Effect.logWarning(
+                    "The Gateway binds only a non-loopback address and could not also listen on loopback, so its Tasks have no route to the Outer API.",
+                    { host, port: actualPort, cause },
+                  ).pipe(Effect.as(undefined)),
             ),
           )
 

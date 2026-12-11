@@ -1,3 +1,4 @@
+import { channelRotation } from "#outer/lead/channel-rotation"
 import { OuterComputerPairingRepository } from "#outer/computers/pairing-repository"
 import { personRef } from "@outer/gate/contracts/context-identity"
 import {
@@ -104,6 +105,7 @@ type Link = {
 }
 
 type PlacesChannelsApi = {
+  readonly direct: (input: LinkAsked) => boolean
   readonly ask: <N extends PlacesChannelCallName>(input: {
     readonly personId: string
     readonly computerId: string
@@ -271,17 +273,11 @@ export const placesChannelsLayer = Layer.effect(
     const gaps = new Map<string, string>()
     const portsOpen = new Map<string, number>()
     const changes = yield* PubSub.unbounded<string>()
-    const keyOf = (input: {
-      readonly personId: string
-      readonly computerId: string
-      readonly offer: LeadChannelOffer
-      readonly lane: Lane
-    }) =>
-      Effect.map(
-        connections.linkedTo(personRef(input.personId)),
-        (lead) =>
-          `${input.personId}|${input.computerId}|${input.offer}|${input.lane}|${lead ?? "unlinked"}`,
-      )
+    const keyOf = (input: LinkAsked) =>
+      `${input.personId}|${input.computerId}|${input.offer}|${input.lane}`
+    const direct = (input: LinkAsked) =>
+      links.get(keyOf(input))?.channel.snapshot().transport === "direct"
+    const improve = channelRotation(endpoint, links, retired, scope)
     const forget = (key: string, link: Link, why: PlacesChannelFailure) =>
       Effect.gen(function* () {
         if (links.get(key) === link) links.delete(key)
@@ -356,12 +352,14 @@ export const placesChannelsLayer = Layer.effect(
         readonly use: LeadOpen["use"]
       },
       into: Scope.Scope,
+      directOnly = false,
     ) =>
       endpoint
         .open(
           personRef(input.personId),
           { computer: input.computerId, offer: input.offer },
           input.use,
+          directOnly,
         )
         .pipe(
           Scope.provide(into),
@@ -387,6 +385,7 @@ export const placesChannelsLayer = Layer.effect(
         readonly lane: Lane
       },
       key: string,
+      directOnly = false,
     ) =>
       Effect.gen(function* () {
         const linkScope = yield* Scope.fork(scope)
@@ -394,6 +393,7 @@ export const placesChannelsLayer = Layer.effect(
           const channel = yield* openWithin(
             { ...input, use: "calls" },
             linkScope,
+            directOnly,
           ).pipe(
             Effect.tapError((lost) =>
               lost.gap === true
@@ -437,7 +437,7 @@ export const placesChannelsLayer = Layer.effect(
       readonly lane: Lane
     }): Effect.Effect<Link, PlacesChannelFailure> =>
       Effect.gen(function* () {
-        const key = yield* keyOf(input)
+        const key = keyOf(input)
         const held = links.get(key)
         if (held !== undefined && !held.channel.joined())
           yield* Effect.sleep(REJOIN_POLL).pipe(
@@ -447,6 +447,7 @@ export const placesChannelsLayer = Layer.effect(
             }),
           )
         if (held !== undefined && held.channel.joined()) {
+          yield* improve(key, held, openLink(input, key, true))
           held.lastUsed = yield* Clock.currentTimeMillis
           return held
         }
@@ -565,10 +566,12 @@ export const placesChannelsLayer = Layer.effect(
     const asked: PlacesChannelsApi["ask"] = (input) =>
       Effect.gen(function* () {
         const began = yield* Clock.currentTimeMillis
-        const reached = yield* connections.leadWithin(
-          personRef(input.personId),
-          Duration.min(LEAD_FOR_CALL_WITHIN, input.within),
-        )
+        const reached = direct(input)
+          ? "reached"
+          : yield* connections.leadWithin(
+              personRef(input.personId),
+              Duration.min(LEAD_FOR_CALL_WITHIN, input.within),
+            )
         if (reached !== "reached")
           return yield* cannotReachLead(input.computerId)
         const going = yield* goingNow(input.personId, input.computerId)
@@ -738,6 +741,8 @@ export const placesChannelsLayer = Layer.effect(
         yield* Scope.close(link.scope, Exit.void).pipe(Effect.forkIn(scope))
       }
       for (const [key, link] of Array.from(links.entries())) {
+        if (now - link.lastUsed < Duration.toMillis(IDLE_AFTER))
+          yield* improve(key, link, openLink(link.asked, key, true))
         if (
           link.pending.size > 0 ||
           now - link.lastUsed < Duration.toMillis(IDLE_AFTER)
@@ -1103,6 +1108,7 @@ export const placesChannelsLayer = Layer.effect(
         while (!(yield* heard(computerId))) yield* Effect.sleep(ANSWERING_EVERY)
       })
     return PlacesChannels.of({
+      direct,
       ask,
       dialPort,
       away,

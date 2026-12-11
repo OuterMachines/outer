@@ -1,10 +1,4 @@
 import {
-  TUI_COMPATIBILITY_POLICY_VERSION,
-  TUI_CREDENTIAL_SCHEMA_VERSION,
-  TUI_CURRENT_LOCAL_SCHEMA_VERSION,
-  TUI_GATEWAY_SUPERVISOR_CONTRACT_VERSION,
-} from "@outer/gate/contracts/terminal-companion-release"
-import {
   signDarwinNativeHelperResources,
   stageNativeHelperResources,
   verifyNativeHelperRoster,
@@ -92,15 +86,11 @@ import {
   type GatewayExecutableTarget,
   gatewayExecutableTargetConfiguration,
   SUPPORTED_GATEWAY_EXECUTABLE_TARGETS,
-  type TerminalCompanionReleaseAsset,
-  type TerminalCompanionReleaseManifest,
-  TerminalCompanionReleaseManifestSchema,
   RELEASED_EXEC_SERVER_RELATIVE_PATH,
   type ReleasedExecServer,
   type ReleasedNativeHelper,
   DISTRO_CURRENT_SCHEMA_BASELINE_SCHEMA_VERSION,
   EMBEDDED_WEB_SHELL_SCHEMA_VERSION,
-  TERMINAL_COMPANION_RELEASE_SCHEMA_VERSION,
 } from "#outer/runtime-executable/release"
 import * as BunServices from "@outer/utils/bun-services"
 
@@ -120,10 +110,7 @@ const GATEWAY_EXECUTABLE_ENTRYPOINT_MODULE_SPECIFIERS = {
   productDistribution:
     "outer:runtime-executable-module:product-distribution" as const,
   runtimeEntrypoint: "outer:runtime-executable-module:entrypoint" as const,
-  runtimePlatform: "outer:runtime-executable-module:platform" as const,
 }
-const OPENTUI_NATIVE_PACKAGE_SPECIFIER_PATTERN =
-  /^@opentui\/core-(?:darwin|linux|win32)-(?:arm64|x64)(?:-musl)?$/
 
 const RUN_INLINE_WORKER_SOURCE_MODULE =
   /[\\/]node_modules[\\/]run[\\/]dist[\\/]runtime[\\/]worker-source\.js$/u
@@ -162,16 +149,6 @@ type DistroCurrentSchemaBaselineInput = {
   readonly document: DistroCurrentSchemaBaseline
   readonly bytes: Uint8Array
   readonly manifest: GatewayExecutableReleaseManifest["databaseBaseline"]
-}
-
-type TerminalCompanionReleaseAssetInput = {
-  readonly asset: TerminalCompanionReleaseAsset
-  readonly sourcePath: string
-}
-
-type TerminalCompanionReleaseInput = {
-  readonly manifest: TerminalCompanionReleaseManifest
-  readonly assets: ReadonlyArray<TerminalCompanionReleaseAssetInput>
 }
 
 const GATEWAY_EXECUTABLE_NATIVE_ARTIFACTS: ReadonlyArray<string> = []
@@ -383,7 +360,6 @@ function signDarwinGatewayTarget(input: {
   readonly targetRoot: string
   readonly executablePath: string
   readonly execServer: ReleasedExecServer
-  readonly terminalCompanion: TerminalCompanionReleaseInput
   readonly nativeHelpers: ReadonlyArray<ReleasedNativeHelper>
   readonly signing: DarwinCodeSigningOptions
   readonly withCodesignLock: <A, E, R>(
@@ -439,50 +415,6 @@ function signDarwinGatewayTarget(input: {
         hardenedRuntime: true,
       }),
     )
-    const signedTerminalAssets: Array<TerminalCompanionReleaseAsset> = []
-    const signedTerminalPaths: Array<string> = []
-    for (const asset of input.terminalCompanion.manifest.assets) {
-      if (asset.kind !== "native-library") {
-        signedTerminalAssets.push(asset)
-        continue
-      }
-      const relativePath = `${input.terminalCompanion.manifest.releaseRelativeRoot}/${asset.relativePath}`
-      const assetPath = path.join(input.targetRoot, relativePath)
-      yield* input.withCodesignLock(
-        codesignDarwinBinary({
-          repositoryRoot: input.repositoryRoot,
-          filePath: assetPath,
-          identity: input.signing.identity,
-          timestamp: input.signing.timestamp,
-          hardenedRuntime: false,
-        }),
-      )
-      yield* fileSystem.chmod(assetPath, 0o644)
-      const bytes = yield* fileSystem.readFile(assetPath)
-      signedTerminalAssets.push({
-        ...asset,
-        byteCount: bytes.byteLength,
-        sha256: sha256(bytes),
-      })
-      signedTerminalPaths.push(relativePath)
-    }
-    const terminalCompanionManifest = yield* Schema.decodeUnknownEffect(
-      TerminalCompanionReleaseManifestSchema,
-      { onExcessProperty: "error" },
-    )({
-      ...input.terminalCompanion.manifest,
-      assets: signedTerminalAssets,
-    }).pipe(
-      Effect.mapError(
-        (cause) =>
-          new GatewayExecutableCompileError({
-            code: "compile_output_invalid",
-            message:
-              "Signed terminal companion release manifest failed validation.",
-            details: cause,
-          }),
-      ),
-    )
     const signedHelpers = yield* signDarwinNativeHelperResources({
       targetRoot: input.targetRoot,
       resources: input.nativeHelpers,
@@ -505,7 +437,6 @@ function signDarwinGatewayTarget(input: {
       ...new Set([
         "bin/outer",
         input.execServer.relativePath,
-        ...signedTerminalPaths,
         ...signedHelpers.signedRelativePaths,
       ]),
     ].sort((left, right) => left.localeCompare(right))
@@ -517,7 +448,6 @@ function signDarwinGatewayTarget(input: {
         byteCount: signedExecServerBytes.byteLength,
         sha256: sha256(signedExecServerBytes),
       } satisfies ReleasedExecServer,
-      terminalCompanionManifest,
       nativeHelpers: signedHelpers.resources,
       signingEnvelopeInventory,
     }
@@ -587,238 +517,6 @@ function parseJson(input: {
         }),
     ),
   )
-}
-
-const PackageIdentitySchema = Schema.Struct({
-  name: Schema.Trim.check(Schema.isMinLength(1)),
-  version: Schema.Trim.check(Schema.isMinLength(1)),
-})
-
-const TERMINAL_COMPANION_TARGET_CONFIGURATIONS = {
-  "bun-darwin-arm64": {
-    packageName: "@opentui/core-darwin-arm64",
-    fileName: "libopentui.dylib",
-    credentialBackend: "macos_keychain",
-  },
-  "bun-darwin-x64": {
-    packageName: "@opentui/core-darwin-x64",
-    fileName: "libopentui.dylib",
-    credentialBackend: "macos_keychain",
-  },
-  "bun-darwin-x64-baseline": {
-    packageName: "@opentui/core-darwin-x64",
-    fileName: "libopentui.dylib",
-    credentialBackend: "macos_keychain",
-  },
-  "bun-linux-arm64": {
-    packageName: "@opentui/core-linux-arm64",
-    fileName: "libopentui.so",
-    credentialBackend: "linux_secret_service",
-  },
-  "bun-linux-arm64-musl": {
-    packageName: "@opentui/core-linux-arm64-musl",
-    fileName: "libopentui.so",
-    credentialBackend: "linux_secret_service",
-  },
-  "bun-linux-x64": {
-    packageName: "@opentui/core-linux-x64",
-    fileName: "libopentui.so",
-    credentialBackend: "linux_secret_service",
-  },
-  "bun-linux-x64-musl": {
-    packageName: "@opentui/core-linux-x64-musl",
-    fileName: "libopentui.so",
-    credentialBackend: "linux_secret_service",
-  },
-  "bun-linux-x64-baseline": {
-    packageName: "@opentui/core-linux-x64",
-    fileName: "libopentui.so",
-    credentialBackend: "linux_secret_service",
-  },
-} satisfies Readonly<
-  Record<
-    GatewayExecutableTarget,
-    {
-      readonly packageName: string
-      readonly fileName: "libopentui.dylib" | "libopentui.so"
-      readonly credentialBackend: "linux_secret_service" | "macos_keychain"
-    }
-  >
->
-
-function terminalCompanionTargetConfiguration(target: GatewayExecutableTarget) {
-  return TERMINAL_COMPANION_TARGET_CONFIGURATIONS[target]
-}
-
-function readPackageIdentity(packageJsonPath: string) {
-  return Effect.gen(function* () {
-    const fileSystem = yield* FileSystem
-    const source = yield* fileSystem.readFileString(packageJsonPath)
-    const value = yield* parseJson({
-      source,
-      logicalPath: packageJsonPath,
-    })
-    return yield* Schema.decodeUnknownEffect(PackageIdentitySchema, {
-      onExcessProperty: "preserve",
-    })(value).pipe(
-      Effect.mapError(
-        (cause) =>
-          new GatewayExecutableCompileError({
-            code: "compile_input_invalid",
-            message: `Package identity ${packageJsonPath} is invalid.`,
-            details: cause,
-          }),
-      ),
-    )
-  })
-}
-
-function resolvePackageEntry(input: {
-  readonly packageName: string
-  readonly resolveFrom: string
-  readonly target: GatewayExecutableTarget
-}) {
-  return Effect.try({
-    try: () => Bun.resolveSync(input.packageName, input.resolveFrom),
-    catch: (cause) =>
-      new GatewayExecutableCompileError({
-        code: "compile_target_invalid",
-        message: `Terminal companion target ${input.target} requires ${input.packageName}.`,
-        details: cause,
-      }),
-  })
-}
-
-/**
- * The terminal companion installs its local store from one compiled current
- * schema; this names that schema (id and generation) instead of a shipped
- * migration folder.
- */
-
-export function inventoryTerminalCompanionRelease(input: {
-  readonly repositoryRoot: string
-  readonly productId: string
-  readonly target: GatewayExecutableTarget
-}) {
-  return Effect.gen(function* () {
-    const fileSystem = yield* FileSystem
-    const path = yield* Path
-    const tuiRoot = path.join(input.repositoryRoot, "products", "tui")
-    const native = terminalCompanionTargetConfiguration(input.target)
-    const tuiPackage = yield* readPackageIdentity(
-      path.join(tuiRoot, "package.json"),
-    )
-    const sdkPackage = yield* readPackageIdentity(
-      path.join(input.repositoryRoot, "packages", "sdk", "package.json"),
-    )
-    const opentuiEntry = yield* resolvePackageEntry({
-      packageName: "@opentui/core",
-      resolveFrom: tuiRoot,
-      target: input.target,
-    })
-    const opentuiPackage = yield* readPackageIdentity(
-      path.join(path.dirname(opentuiEntry), "package.json"),
-    )
-    const parserWorkerPath = yield* resolvePackageEntry({
-      packageName: "@opentui/core/parser.worker",
-      resolveFrom: tuiRoot,
-      target: input.target,
-    })
-    const bunStoreRoot = path.join(input.repositoryRoot, "node_modules", ".bun")
-    const nativeStorePrefix = `${native.packageName.replace("/", "+")}@${opentuiPackage.version}`
-    const nativeStoreEntries = (yield* fileSystem.readDirectory(bunStoreRoot))
-      .filter(
-        (entry) =>
-          entry === nativeStorePrefix ||
-          entry.startsWith(`${nativeStorePrefix}+`),
-      )
-      .sort((left, right) => left.localeCompare(right))
-    if (nativeStoreEntries.length !== 1) {
-      return yield* Effect.fail(
-        new GatewayExecutableCompileError({
-          code: "compile_target_invalid",
-          message: `Terminal companion target ${input.target} requires one exact ${native.packageName}@${opentuiPackage.version} package.`,
-        }),
-      )
-    }
-    const nativeRoot = path.join(
-      bunStoreRoot,
-      nativeStoreEntries[0]!,
-      "node_modules",
-      native.packageName,
-    )
-    const nativePackage = yield* readPackageIdentity(
-      path.join(nativeRoot, "package.json"),
-    )
-    const nativeLibraryPath = path.join(nativeRoot, native.fileName)
-    if (!(yield* fileSystem.exists(nativeLibraryPath))) {
-      return yield* Effect.fail(
-        new GatewayExecutableCompileError({
-          code: "compile_target_invalid",
-          message: `Terminal companion target ${input.target} is missing ${native.packageName}/${native.fileName}.`,
-        }),
-      )
-    }
-    const parserWorkerBytes = yield* fileSystem.readFile(parserWorkerPath)
-    const nativeLibraryBytes = yield* fileSystem.readFile(nativeLibraryPath)
-    const assets: TerminalCompanionReleaseAssetInput[] = [
-      {
-        sourcePath: nativeLibraryPath,
-        asset: {
-          kind: "native-library" as const,
-          relativePath: `native/${native.fileName}`,
-          byteCount: nativeLibraryBytes.byteLength,
-          sha256: sha256(nativeLibraryBytes),
-          mode: "0644" as const,
-        },
-      },
-      {
-        sourcePath: parserWorkerPath,
-        asset: {
-          kind: "parser-worker" as const,
-          relativePath: "parser/parser.worker.js",
-          byteCount: parserWorkerBytes.byteLength,
-          sha256: sha256(parserWorkerBytes),
-          mode: "0644" as const,
-        },
-      },
-    ].sort((left, right) =>
-      left.asset.relativePath.localeCompare(right.asset.relativePath),
-    )
-    const manifest = yield* Schema.decodeUnknownEffect(
-      TerminalCompanionReleaseManifestSchema,
-      { onExcessProperty: "error" },
-    )({
-      schemaVersion: TERMINAL_COMPANION_RELEASE_SCHEMA_VERSION,
-      releaseRelativeRoot: "resources/tui",
-      productId: input.productId,
-      tuiVersion: tuiPackage.version,
-      sdkVersion: sdkPackage.version,
-      gatewayContractVersion: String(CONTRACT_REVISION),
-      compatibilityPolicyVersion: TUI_COMPATIBILITY_POLICY_VERSION,
-      supervisorContractVersion: TUI_GATEWAY_SUPERVISOR_CONTRACT_VERSION,
-      opentuiPackage: opentuiPackage.name,
-      opentuiVersion: opentuiPackage.version,
-      nativePackage: nativePackage.name,
-      nativePackageVersion: nativePackage.version,
-      credentialBackend: native.credentialBackend,
-      credentialSchemaVersion: TUI_CREDENTIAL_SCHEMA_VERSION,
-      localSchemaVersion: TUI_CURRENT_LOCAL_SCHEMA_VERSION,
-      buildVariant: "production",
-      target: input.target,
-      assets: assets.map(({ asset }) => asset),
-    }).pipe(
-      Effect.mapError(
-        (cause) =>
-          new GatewayExecutableCompileError({
-            code: "compile_input_invalid",
-            message: `Terminal companion release metadata for ${input.target} is invalid.`,
-            details: cause,
-          }),
-      ),
-    )
-    return { manifest, assets } satisfies TerminalCompanionReleaseInput
-  })
 }
 
 function runCommand(input: {
@@ -1566,81 +1264,6 @@ function stageBuiltInBundleResources(input: {
   })
 }
 
-export function stageTerminalCompanionRelease(input: {
-  readonly targetRoot: string
-  readonly release: TerminalCompanionReleaseInput
-}) {
-  return Effect.gen(function* () {
-    const fileSystem = yield* FileSystem
-    const path = yield* Path
-    const resourceRoot = path.join(
-      input.targetRoot,
-      input.release.manifest.releaseRelativeRoot,
-    )
-    for (const { asset, sourcePath } of input.release.assets) {
-      const targetPath = containedArtifactPath({
-        path,
-        root: resourceRoot,
-        relativePath: asset.relativePath,
-      })
-      const bytes = yield* fileSystem.readFile(sourcePath)
-      const stat = yield* fileSystem.stat(sourcePath)
-      if (
-        stat.type !== "File" ||
-        bytes.byteLength !== asset.byteCount ||
-        sha256(bytes) !== asset.sha256
-      ) {
-        return yield* Effect.fail(
-          new GatewayExecutableCompileError({
-            code: "compile_input_invalid",
-            message: `Terminal companion source asset ${asset.relativePath} changed before staging.`,
-          }),
-        )
-      }
-      yield* fileSystem.makeDirectory(path.dirname(targetPath), {
-        recursive: true,
-      })
-      yield* fileSystem.copyFile(sourcePath, targetPath)
-      yield* fileSystem.chmod(targetPath, 0o644)
-      const copied = yield* fileSystem.readFile(targetPath)
-      const copiedStat = yield* fileSystem.stat(targetPath)
-      if (
-        copiedStat.type !== "File" ||
-        (copiedStat.mode & 0o777) !== 0o644 ||
-        copied.byteLength !== asset.byteCount ||
-        sha256(copied) !== asset.sha256
-      ) {
-        return yield* Effect.fail(
-          new GatewayExecutableCompileError({
-            code: "compile_output_invalid",
-            message: `Terminal companion release asset ${asset.relativePath} changed while staging.`,
-          }),
-        )
-      }
-    }
-    const actualFiles = (yield* listRegularFiles({
-      root: resourceRoot,
-      invalidCode: "compile_output_invalid",
-    })).map((file) => normalizedRelativePath(path, resourceRoot, file))
-    const expectedFiles = input.release.manifest.assets.map(
-      (asset) => asset.relativePath,
-    )
-    if (
-      canonicalReleaseJsonText(actualFiles) !==
-      canonicalReleaseJsonText(expectedFiles)
-    ) {
-      return yield* Effect.fail(
-        new GatewayExecutableCompileError({
-          code: "compile_output_invalid",
-          message:
-            "Terminal companion release contains an undeclared or missing asset.",
-        }),
-      )
-    }
-    return yield* Effect.void
-  })
-}
-
 function gatewayExecutableCompileConfiguration(
   target: GatewayExecutableTarget,
 ): GatewayExecutableCompileConfiguration {
@@ -1689,13 +1312,6 @@ function gatewayExecutableEntrypointModules(input: {
       path.join(
         repositoryRoot,
         "packages/distro/src/runtime-executable/entrypoint.ts",
-      ),
-    ],
-    [
-      GATEWAY_EXECUTABLE_ENTRYPOINT_MODULE_SPECIFIERS.runtimePlatform,
-      path.join(
-        repositoryRoot,
-        "packages/distro/src/runtime-executable/platform.ts",
       ),
     ],
   ]
@@ -2191,7 +1807,6 @@ function gatewayExecutableCompilePlugins(input?: {
   readonly entrypointModules?: Readonly<Record<string, string>>
   readonly entrypointFiles?: Readonly<Record<string, Uint8Array>>
   readonly repositoryRoot: string
-  readonly terminalNativeLibraryRelativePath?: string
 }): Bun.BunPlugin[] {
   const virtualEntrypoint =
     input?.entrypointSource !== undefined
@@ -2210,7 +1825,6 @@ function gatewayExecutableCompilePlugins(input?: {
     effectPlatformBun: `${syntheticModuleRoot}/effect-platform-bun.js`,
     effectPlatformNode: `${syntheticModuleRoot}/effect-platform-node.js`,
     nodeHttpClient: `${syntheticModuleRoot}/node-http-client.js`,
-    opentuiNativePackage: `${syntheticModuleRoot}/opentui-native-package.js`,
     openapiGeneratorUnavailable: `${syntheticModuleRoot}/openapi-generator-unavailable.js`,
   } as const
   return [
@@ -2472,26 +2086,6 @@ export function bashParserWasmFiles() {
             }),
           )
         }
-        if (input?.terminalNativeLibraryRelativePath) {
-          build.onResolve(
-            { filter: OPENTUI_NATIVE_PACKAGE_SPECIFIER_PATTERN },
-            () => ({ path: syntheticModulePaths.opentuiNativePackage }),
-          )
-          build.onLoad(
-            {
-              filter:
-                /[\\/]\.outer-runtime-executable-compile[\\/]opentui-native-package\.js$/,
-            },
-            () => ({
-              loader: "js",
-              contents: `
-import { dirname, resolve } from "node:path"
-import { currentRuntimeExecutablePath } from ${JSON.stringify(GATEWAY_EXECUTABLE_ENTRYPOINT_MODULE_SPECIFIERS.runtimePlatform)}
-export default resolve(dirname(currentRuntimeExecutablePath()), "..", "resources/tui", ${JSON.stringify(input.terminalNativeLibraryRelativePath)})
-`,
-            }),
-          )
-        }
         build.onResolve({ filter: /^msgpackr-extract$/u }, () => ({
           path: "optional-native-acceleration",
           namespace: "outer-msgpackr-javascript",
@@ -2704,7 +2298,6 @@ function compileGatewayExecutableTarget(input: {
   readonly outfile: string
   readonly target: GatewayExecutableTarget
   readonly identity: GatewayExecutableRuntimeIdentityInput
-  readonly terminalNativeLibraryRelativePath: string
 }) {
   const configuration = gatewayExecutableCompileConfiguration(input.target)
   return Effect.gen(function* () {
@@ -2746,8 +2339,6 @@ function compileGatewayExecutableTarget(input: {
             entrypointModules: input.entrypointModules,
             entrypointFiles: input.entrypointFiles,
             repositoryRoot: input.repositoryRoot,
-            terminalNativeLibraryRelativePath:
-              input.terminalNativeLibraryRelativePath,
           }),
           define: gatewayExecutableCompileDefines(input.identity),
         }),
@@ -2851,71 +2442,6 @@ function containedReleasePath(input: {
     })
   }
   return resolved
-}
-
-function verifyTerminalCompanionRelease(input: {
-  readonly outputRoot: string
-  readonly target: GatewayExecutableTarget
-  readonly manifest: GatewayExecutableReleaseManifest
-}) {
-  return Effect.gen(function* () {
-    const fileSystem = yield* FileSystem
-    const path = yield* Path
-    const terminal = input.manifest.terminalCompanion
-    if (
-      terminal.target !== input.target ||
-      terminal.gatewayContractVersion !==
-        input.manifest.releaseIdentity.gatewayContractVersion
-    ) {
-      return yield* Effect.fail(
-        new GatewayExecutableCompileError({
-          code: "compile_output_invalid",
-          message: `Release target ${input.target} has inconsistent terminal companion identity.`,
-        }),
-      )
-    }
-    const targetRoot = path.join(input.outputRoot, "targets", input.target)
-    const resourceRoot = containedReleasePath({
-      path,
-      outputRoot: targetRoot,
-      relativePath: terminal.releaseRelativeRoot,
-    })
-    const releaseFiles: string[] = []
-    for (const asset of terminal.assets) {
-      const assetPath = containedReleasePath({
-        path,
-        outputRoot: resourceRoot,
-        relativePath: asset.relativePath,
-      })
-      if (!(yield* fileSystem.exists(assetPath))) {
-        return yield* Effect.fail(
-          new GatewayExecutableCompileError({
-            code: "compile_output_invalid",
-            message: `Release target ${input.target} is missing terminal companion asset ${asset.relativePath}.`,
-          }),
-        )
-      }
-      const bytes = yield* fileSystem.readFile(assetPath)
-      const stat = yield* fileSystem.stat(assetPath)
-      if (
-        stat.type !== "File" ||
-        (stat.mode & 0o777) !== 0o644 ||
-        bytes.byteLength !== asset.byteCount ||
-        sha256(bytes) !== asset.sha256
-      ) {
-        return yield* Effect.fail(
-          new GatewayExecutableCompileError({
-            code: "compile_output_invalid",
-            message: `Release target ${input.target} has a mutated terminal companion asset ${asset.relativePath}.`,
-          }),
-        )
-      }
-      releaseFiles.push(
-        `targets/${input.target}/${terminal.releaseRelativeRoot}/${asset.relativePath}`,
-      )
-    }
-    return releaseFiles
-  })
 }
 
 function verifyBuiltInBundleResources(input: {
@@ -3224,12 +2750,6 @@ export function verifyGatewayExecutableReleaseRoot(outputRoot: string) {
         target: target.target,
         manifest,
       })
-      const terminalCompanionResourcePaths =
-        yield* verifyTerminalCompanionRelease({
-          outputRoot: root,
-          target: target.target,
-          manifest,
-        })
       const databaseBaselinePath = path.join(
         root,
         "targets",
@@ -3308,7 +2828,6 @@ export function verifyGatewayExecutableReleaseRoot(outputRoot: string) {
             (bundle) =>
               `resources/bundles/${bundle.artifactFingerprint.slice("sha256:".length)}`,
           ),
-          manifest.terminalCompanion.releaseRelativeRoot,
           "resources/database",
           "resources/exec-server",
         ]),
@@ -3410,7 +2929,6 @@ export function verifyGatewayExecutableReleaseRoot(outputRoot: string) {
       }
       resourceRelativePaths.push(
         ...builtInResourcePaths,
-        ...terminalCompanionResourcePaths,
         `targets/${target.target}/${manifest.databaseBaseline.relativePath}`,
         `targets/${target.target}/${manifest.execServer.relativePath}`,
       )
@@ -3879,22 +3397,6 @@ export function buildGatewayExecutableRelease(
       Effect.gen(function* () {
         const configuration = gatewayExecutableTargetConfiguration(target)
         const compileConfig = gatewayExecutableCompileConfiguration(target)
-        const terminalCompanion = yield* inventoryTerminalCompanionRelease({
-          repositoryRoot,
-          productId: distribution.identity.id,
-          target,
-        })
-        const terminalNativeLibrary = terminalCompanion.manifest.assets.find(
-          (asset) => asset.kind === "native-library",
-        )
-        if (!terminalNativeLibrary) {
-          return yield* Effect.fail(
-            new GatewayExecutableCompileError({
-              code: "compile_input_invalid",
-              message: `Terminal companion target ${target} has no native library.`,
-            }),
-          )
-        }
         const entrypointSource = generatedCompileEntrypoint({
           trustedBoundaryModule,
           manifest: webShell,
@@ -3941,7 +3443,6 @@ export function buildGatewayExecutableRelease(
           outfile: executablePath,
           target,
           identity: identityInput,
-          terminalNativeLibraryRelativePath: terminalNativeLibrary.relativePath,
         })
         yield* fileSystem.chmod(executablePath, 0o755)
         const executableBytes = yield* fileSystem.readFile(executablePath)
@@ -3957,8 +3458,6 @@ export function buildGatewayExecutableRelease(
             outfile: repeatedPath,
             target,
             identity: identityInput,
-            terminalNativeLibraryRelativePath:
-              terminalNativeLibrary.relativePath,
           })
           const repeatedBytes = yield* fileSystem.readFile(repeatedPath)
           if (
@@ -3993,10 +3492,6 @@ export function buildGatewayExecutableRelease(
           targetRoot,
           bundles: builtInBundleInputs,
         })
-        yield* stageTerminalCompanionRelease({
-          targetRoot,
-          release: terminalCompanion,
-        })
         yield* stageDistroCurrentSchemaBaseline({
           targetRoot,
           baseline: databaseBaseline,
@@ -4028,7 +3523,6 @@ export function buildGatewayExecutableRelease(
                 targetRoot,
                 executablePath,
                 execServer,
-                terminalCompanion,
                 nativeHelpers,
                 signing: options.darwinSigning,
                 withCodesignLock: codesignSemaphore.withPermits(1),
@@ -4038,8 +3532,6 @@ export function buildGatewayExecutableRelease(
         const executableByteCount =
           signedDarwin?.executableByteCount ?? executableBytes.byteLength
         const finalExecServer = signedDarwin?.execServer ?? execServer
-        const finalTerminalCompanion =
-          signedDarwin?.terminalCompanionManifest ?? terminalCompanion.manifest
         const finalNativeHelpers = signedDarwin?.nativeHelpers ?? nativeHelpers
         const releaseIdentity = {
           releaseVersion: identityInput.releaseVersion,
@@ -4071,7 +3563,6 @@ export function buildGatewayExecutableRelease(
           embeddedWebShell: webShell,
           builtInBundles,
           builtInBundleCatalogSha256,
-          terminalCompanion: finalTerminalCompanion,
           databaseBaseline: databaseBaseline.manifest,
           execServer: finalExecServer,
           nativeHelpers: finalNativeHelpers,
@@ -4082,7 +3573,6 @@ export function buildGatewayExecutableRelease(
                 (bundle) =>
                   `resources/bundles/${bundle.artifactFingerprint.slice("sha256:".length)}`,
               ),
-              finalTerminalCompanion.releaseRelativeRoot,
               "resources/database",
               "resources/exec-server",
             ]),

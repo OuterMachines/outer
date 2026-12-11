@@ -25,13 +25,19 @@ import { liveCopiesOf } from "#outer/folders/copy-on-edit/copies"
 import { taskFileStartBytes } from "#outer/task/composition/task-files"
 import type { PlaceMcpHost } from "#outer/apps/services/mcp-service"
 import { HeldMcpPreparations } from "#outer/apps/services/mcp-runtime-preparation"
-import type {
-  PlaceDescription,
-  PlaceEndedRecord,
-  PlaceHeldRecord,
-  TaskPlacesApi,
+import {
+  codexExecServerArgv,
+  type PlaceDescription,
+  type PlaceEndedRecord,
+  type PlaceHeldRecord,
+  type TaskPlacesApi,
 } from "#outer/execution-host/task-places"
-import type { PlaceCallResult } from "@outer/services/place"
+import type {
+  PlaceCallResult,
+  PlaceOperation,
+  PlaceToolCallJudge,
+  PlaceToolServerSpec,
+} from "@outer/services/place"
 import type { KeptRun } from "#outer/local-places/keeper"
 import {
   recordProgramToolIntent,
@@ -114,9 +120,154 @@ import { canonicalJson } from "@outer/utils/canonical-json"
 import * as Crypto from "@outer/utils/crypto"
 import * as Base64 from "effect/encoding/Base64"
 import {
+  type HostedToolsAsked,
   hostedCallRefusal,
   noteCounterpartFailure,
 } from "#outer/execution-host/place-hosted-tools"
+
+const OPENCODE_PATCH_PATH =
+  /^\*\*\* (Add File|Update File|Delete File|Move to): (.+)$/gmu
+
+function patchEscapeDepth(folderPath: string, path: string) {
+  const within = path.startsWith("/")
+    ? path === folderPath || path.startsWith(`${folderPath}/`)
+      ? path.slice(folderPath.length)
+      : undefined
+    : path
+  if (within === undefined) return Number.POSITIVE_INFINITY
+  let depth = 0
+  let deepest = 0
+  for (const segment of within.split("/")) {
+    if (segment === "" || segment === ".") continue
+    depth += segment === ".." ? -1 : 1
+    deepest = Math.min(deepest, depth)
+  }
+  return -deepest
+}
+
+const decodeJsonRecord = Schema.decodeUnknownOption(
+  Schema.Record(Schema.String, Schema.Json),
+)
+
+function jsonRecordOf(
+  value: Schema.Json | undefined,
+): Readonly<Record<string, Schema.Json>> {
+  return Option.getOrElse(
+    decodeJsonRecord(value),
+    (): Readonly<Record<string, Schema.Json>> => ({}),
+  )
+}
+
+function isCodexExecServerStart(
+  operation: PlaceOperation,
+  hosted: HostedToolsAsked | undefined,
+) {
+  return (
+    hosted?.tools.runtimePack === "openai.codex" &&
+    operation.kind === "process.start" &&
+    operation.toolServer === "codex-exec-server" &&
+    operation.command === undefined &&
+    codexExecServerArgv(operation.argv ?? [])
+  )
+}
+
+function isAdmittedToolServerWarmup(
+  operation: PlaceOperation,
+  admittedSpec: PlaceToolServerSpec | undefined,
+) {
+  if (
+    admittedSpec === undefined ||
+    operation.kind !== "mcp.call" ||
+    !("spec" in operation.server) ||
+    operation.server.spec.key !== admittedSpec.key
+  )
+    return false
+  if (admittedSpec.key.startsWith("claude-code-")) {
+    const args = operation.arguments ?? {}
+    return (
+      operation.name === "Bash" &&
+      Object.keys(args).length === 1 &&
+      args.command === ":"
+    )
+  }
+  if (admittedSpec.key === "opencode-tools")
+    return operation.name === "outer-warm"
+  return false
+}
+
+function deriveHarnessToolServerJudge(
+  admittedSpec: PlaceToolServerSpec,
+  operation: Extract<PlaceOperation, { readonly kind: "mcp.call" }>,
+): PlaceToolCallJudge | undefined {
+  const args = jsonRecordOf(operation.arguments)
+  if (admittedSpec.key.startsWith("claude-code-")) {
+    if (operation.name === "Bash") {
+      if (Object.keys(args).length === 1 && args.command === ":")
+        return { permission: "read", path: "." }
+      const command = nonEmptyString(args.command) ?? "(empty)"
+      return { permission: "bash", command }
+    }
+    if (operation.name === "Read")
+      return {
+        permission: "read",
+        path: nonEmptyString(args.file_path) ?? ".",
+      }
+    if (operation.name === "Edit" || operation.name === "Write")
+      return {
+        permission: "edit",
+        path: nonEmptyString(args.file_path) ?? ".",
+      }
+    if (operation.name === "NotebookEdit")
+      return {
+        permission: "edit",
+        path: nonEmptyString(args.notebook_path) ?? ".",
+      }
+    return undefined
+  }
+  if (admittedSpec.key === "opencode-tools") {
+    if (operation.name === "outer-warm")
+      return { permission: "read", path: "." }
+    const toolInput = jsonRecordOf(args.input)
+    if (operation.name === "shell") {
+      const command = nonEmptyString(toolInput.command) ?? "(empty)"
+      return { permission: "bash", command }
+    }
+    if (
+      operation.name === "read" ||
+      operation.name === "glob" ||
+      operation.name === "grep"
+    )
+      return {
+        permission: "read",
+        path: nonEmptyString(toolInput.path) ?? ".",
+      }
+    if (operation.name === "edit" || operation.name === "write")
+      return {
+        permission: "edit",
+        path: nonEmptyString(toolInput.path) ?? ".",
+      }
+    if (operation.name === "patch") {
+      const folderPath = nonEmptyString(args.folder) ?? "/"
+      const patchText =
+        typeof toolInput.patchText === "string" ? toolInput.patchText : ""
+      const paths = [...patchText.matchAll(OPENCODE_PATCH_PATH)]
+        .map((match) => (match[2] ?? "").trim())
+        .filter((path) => path.length > 0)
+      const path = paths.reduce<string | undefined>(
+        (farthest, candidate) =>
+          farthest === undefined ||
+          patchEscapeDepth(folderPath, candidate) >
+            patchEscapeDepth(folderPath, farthest)
+            ? candidate
+            : farthest,
+        undefined,
+      )
+      return { permission: "edit", path: path ?? "." }
+    }
+    return undefined
+  }
+  return undefined
+}
 
 const PLACE_CONTEXT_READ_BYTES = 32_768
 
@@ -1337,13 +1488,16 @@ export function createDistributionRunnerRpcHandler(
           inUse ??
           (local === undefined ? undefined : places.ownPlace(local))
         const askedRaw = request.operation
+        const admittedToolServer = input.placeHosted?.toolServer
         if (
           request.context === true &&
           askedRaw.kind !== "file.read" &&
           askedRaw.kind !== "file.stat" &&
           askedRaw.kind !== "file.list" &&
           askedRaw.kind !== "file.realpath" &&
-          askedRaw.kind !== "session"
+          askedRaw.kind !== "session" &&
+          !isCodexExecServerStart(askedRaw, input.placeHosted) &&
+          !isAdmittedToolServerWarmup(askedRaw, admittedToolServer)
         )
           return {
             ok: false,
@@ -1353,7 +1507,9 @@ export function createDistributionRunnerRpcHandler(
           }
         if (
           (askedRaw.kind === "mcp.call" || askedRaw.kind === "mcp.watch") &&
-          "spec" in askedRaw.server
+          "spec" in askedRaw.server &&
+          (admittedToolServer === undefined ||
+            askedRaw.server.spec.key !== admittedToolServer.key)
         )
           return {
             ok: false,
@@ -1361,13 +1517,37 @@ export function createDistributionRunnerRpcHandler(
             message:
               "Tool server calls from a Task must reference an admitted server, not a raw server spec.",
           }
-        const asked =
-          askedRaw.kind === "mcp.call" || askedRaw.kind === "process.start"
+        const asked: PlaceOperation =
+          askedRaw.kind === "mcp.call"
             ? (() => {
                 const { judge: _ignoredJudge, ...rest } = askedRaw
-                return rest
+                if (
+                  !("spec" in rest.server) ||
+                  admittedToolServer === undefined
+                )
+                  return rest
+                const derivedJudge = deriveHarnessToolServerJudge(
+                  admittedToolServer,
+                  askedRaw,
+                )
+                return {
+                  ...rest,
+                  server: { spec: admittedToolServer },
+                  ...(derivedJudge === undefined
+                    ? {}
+                    : { judge: derivedJudge }),
+                }
               })()
-            : askedRaw
+            : askedRaw.kind === "mcp.watch" &&
+                "spec" in askedRaw.server &&
+                admittedToolServer !== undefined
+              ? { ...askedRaw, server: { spec: admittedToolServer } }
+              : askedRaw.kind === "process.start"
+                ? (() => {
+                    const { judge: _ignoredJudge, ...rest } = askedRaw
+                    return rest
+                  })()
+                : askedRaw
         const handle =
           asked.kind === "mcp.call" &&
           !("spec" in asked.server) &&

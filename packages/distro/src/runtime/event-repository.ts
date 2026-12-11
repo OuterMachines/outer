@@ -4,12 +4,22 @@ import {
 } from "@outer/gate"
 import { SqliteGatewayDatabase } from "@outer/gate-adapters/sqlite"
 import { and, asc, count, eq, inArray, max } from "drizzle-orm"
-import { Effect, Context as EffectContext, Layer, Option, Schema } from "effect"
+import {
+  Effect,
+  Context as EffectContext,
+  Exit,
+  Layer,
+  Option,
+  Schema,
+} from "effect"
 import {
   outerRuntimeEventReceipts,
   outerRuntimeEvents,
 } from "#outer/database/runtime-event-schema"
-import { withSqliteTransaction } from "#outer/database/sqlite-transaction"
+import {
+  afterSqliteTransactionRollback,
+  withSqliteTransaction,
+} from "#outer/database/sqlite-transaction"
 
 type RuntimeEventAppendResult = {
   readonly event: RuntimeEventEnvelope
@@ -73,11 +83,20 @@ function toRuntimeEvent(
   })
 }
 
+const RECEIPT_PRUNE_BATCH_SLACK = 256
+
+type PersonEventCounters = {
+  nextSequence: number
+  replayCount: number
+  receiptCount: number
+}
+
 export const outerRuntimeEventRepositoryLayer = Layer.effect(
   OuterRuntimeEventRepository,
   Effect.gen(function* () {
     const sqlite = yield* SqliteGatewayDatabase
     const db = sqlite.db
+    const countersByPerson = new Map<string, PersonEventCounters>()
 
     return OuterRuntimeEventRepository.of({
       appendRuntimeEvent: (input) =>
@@ -101,23 +120,52 @@ export const outerRuntimeEventRepositoryLayer = Layer.effect(
                 }
               }
 
+              yield* afterSqliteTransactionRollback(
+                Effect.sync(() => {
+                  countersByPerson.delete(event.personId)
+                }),
+                sqlite,
+                `runtime-event-counters:${event.personId}`,
+              )
+
+              let counters = countersByPerson.get(event.personId)
+              if (counters === undefined) {
+                const recorded = yield* tx
+                  .select({
+                    maxSeq: max(outerRuntimeEvents.sequence),
+                    total: count(),
+                  })
+                  .from(outerRuntimeEvents)
+                  .where(eq(outerRuntimeEvents.personId, event.personId))
+                  .get()
+                const receiptRow = yield* tx
+                  .select({ value: count() })
+                  .from(outerRuntimeEventReceipts)
+                  .where(eq(outerRuntimeEventReceipts.personId, event.personId))
+                  .get()
+                counters = {
+                  nextSequence: (recorded?.maxSeq ?? 0) + 1,
+                  replayCount: recorded?.total ?? 0,
+                  receiptCount: receiptRow?.value ?? 0,
+                }
+                countersByPerson.set(event.personId, counters)
+              }
+
+              const sequence = counters.nextSequence
+              const eventJson = JSON.stringify(event)
+              const propertiesJson = JSON.stringify(event.properties)
               yield* tx.insert(outerRuntimeEventReceipts).values({
                 eventId: event.eventId,
                 personId: event.personId,
-                eventJson: JSON.stringify(event),
+                eventJson,
                 recordedAt: event.occurredAt,
               })
-              const recorded = yield* tx
-                .select({ value: max(outerRuntimeEvents.sequence) })
-                .from(outerRuntimeEvents)
-                .where(eq(outerRuntimeEvents.personId, event.personId))
-                .get()
               yield* tx
                 .insert(outerRuntimeEvents)
                 .values({
                   eventId: event.eventId,
                   occurredAt: event.occurredAt,
-                  sequence: (recorded?.value ?? 0) + 1,
+                  sequence,
                   type: event.type,
                   personId: event.personId,
                   tenantId: event.tenantId ?? null,
@@ -128,7 +176,7 @@ export const outerRuntimeEventRepositoryLayer = Layer.effect(
                   threadId: event.threadId ?? null,
                   chatJid: event.chatJid ?? null,
                   connectionId: event.connectionId ?? null,
-                  propertiesJson: JSON.stringify(event.properties),
+                  propertiesJson,
                 })
                 .onConflictDoUpdate({
                   target: outerRuntimeEvents.eventId,
@@ -144,51 +192,47 @@ export const outerRuntimeEventRepositoryLayer = Layer.effect(
                     threadId: event.threadId ?? null,
                     chatJid: event.chatJid ?? null,
                     connectionId: event.connectionId ?? null,
-                    propertiesJson: JSON.stringify(event.properties),
+                    propertiesJson,
                   },
                 })
+              counters.nextSequence = sequence + 1
+              counters.replayCount += 1
+              counters.receiptCount += 1
 
-              const replayCount = yield* tx
-                .select({ value: count() })
-                .from(outerRuntimeEvents)
-                .where(eq(outerRuntimeEvents.personId, event.personId))
-                .get()
               const overflowCount = Math.max(
                 0,
-                (replayCount?.value ?? 0) - input.maxReplayEvents,
+                counters.replayCount - input.maxReplayEvents,
               )
-              const overflow =
-                overflowCount > 0
-                  ? yield* tx
-                      .select({ eventId: outerRuntimeEvents.eventId })
-                      .from(outerRuntimeEvents)
-                      .where(eq(outerRuntimeEvents.personId, event.personId))
-                      .orderBy(
-                        asc(outerRuntimeEvents.occurredAt),
-                        asc(outerRuntimeEvents.sequence),
-                      )
-                      .limit(overflowCount)
-                      .all()
-                  : []
-              if (overflow.length > 0) {
-                yield* tx.delete(outerRuntimeEvents).where(
-                  inArray(
-                    outerRuntimeEvents.eventId,
-                    overflow.map((eventRow) => eventRow.eventId),
-                  ),
-                )
+              if (overflowCount > 0) {
+                const overflow = yield* tx
+                  .select({ eventId: outerRuntimeEvents.eventId })
+                  .from(outerRuntimeEvents)
+                  .where(eq(outerRuntimeEvents.personId, event.personId))
+                  .orderBy(
+                    asc(outerRuntimeEvents.occurredAt),
+                    asc(outerRuntimeEvents.sequence),
+                  )
+                  .limit(overflowCount)
+                  .all()
+                if (overflow.length > 0) {
+                  yield* tx.delete(outerRuntimeEvents).where(
+                    inArray(
+                      outerRuntimeEvents.eventId,
+                      overflow.map((eventRow) => eventRow.eventId),
+                    ),
+                  )
+                  counters.replayCount = Math.max(
+                    0,
+                    counters.replayCount - overflow.length,
+                  )
+                }
               }
               const maxReceipts = Math.max(input.maxReplayEvents * 4, 10_000)
-              const receiptCount = yield* tx
-                .select({ value: count() })
-                .from(outerRuntimeEventReceipts)
-                .where(eq(outerRuntimeEventReceipts.personId, event.personId))
-                .get()
-              const receiptOverflow = Math.max(
-                0,
-                (receiptCount?.value ?? 0) - maxReceipts,
-              )
-              if (receiptOverflow > 0) {
+              if (
+                counters.receiptCount >=
+                maxReceipts + RECEIPT_PRUNE_BATCH_SLACK
+              ) {
+                const receiptOverflow = counters.receiptCount - maxReceipts
                 const staleReceipts = yield* tx
                   .select({ eventId: outerRuntimeEventReceipts.eventId })
                   .from(outerRuntimeEventReceipts)
@@ -203,11 +247,23 @@ export const outerRuntimeEventRepositoryLayer = Layer.effect(
                       staleReceipts.map((row) => row.eventId),
                     ),
                   )
+                  counters.receiptCount = Math.max(
+                    0,
+                    counters.receiptCount - staleReceipts.length,
+                  )
                 }
               }
               return { event, inserted: true }
             }),
             sqlite,
+          ).pipe(
+            Effect.onExit((exit) =>
+              Exit.isFailure(exit)
+                ? Effect.sync(() => {
+                    countersByPerson.delete(event.personId)
+                  })
+                : Effect.void,
+            ),
           )
         }).pipe(Effect.orDie),
       getRuntimeEventById: (eventId) =>

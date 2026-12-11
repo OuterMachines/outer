@@ -19,6 +19,7 @@ import {
   Config,
   Context,
   Data,
+  Duration,
   Effect,
   Fiber,
   Layer,
@@ -71,6 +72,15 @@ export class ProcessorSetupProbes extends Context.Service<
 >()("@outer/distro/ProcessorSetupProbes") {}
 
 const ACCOUNT_FILE_MAX_BYTES = 256 * 1024
+const ACCOUNT_IDENTITY_FILE_MAX_BYTES = 16 * 1024 * 1024
+const KEYCHAIN_LOOKUP_TIMEOUT = Duration.seconds(10)
+const ALLOWED_DIRECTORY_ENV_VARS = new Set([
+  "PI_CODING_AGENT_DIR",
+  "XDG_DATA_HOME",
+  "XDG_CONFIG_HOME",
+  "CODEX_HOME",
+  "CLAUDE_CONFIG_DIR",
+])
 
 function makeProcessorSetupProbes(input: {
   readonly host: ProcessorSetupHost
@@ -95,7 +105,8 @@ function makeProcessorSetupProbes(input: {
   const locate = (location: ProcessorSetupFileLocation) =>
     Effect.gen(function* () {
       const override =
-        location.directoryEnvironmentVariable === undefined
+        location.directoryEnvironmentVariable === undefined ||
+        !ALLOWED_DIRECTORY_ENV_VARS.has(location.directoryEnvironmentVariable)
           ? Option.none<string>()
           : (yield* input.environmentVariable(
               location.directoryEnvironmentVariable,
@@ -108,9 +119,22 @@ function makeProcessorSetupProbes(input: {
         : (yield* input.homeDirectory).pipe(
             Option.map((home) => input.path.join(home, location.homeDirectory)),
           )
-      return directory.pipe(
-        Option.map((root) => input.path.join(root, location.relativePath)),
-      )
+      if (Option.isNone(directory)) return Option.none<string>()
+      const root = directory.value
+      const candidate = input.path.join(root, location.relativePath)
+      const realRoot = yield* input.fileSystem
+        .realPath(root)
+        .pipe(Effect.orElseSucceed(() => null))
+      if (realRoot === null) return Option.none<string>()
+      const realFile = yield* input.fileSystem
+        .realPath(candidate)
+        .pipe(Effect.orElseSucceed(() => null))
+      if (realFile === null) return Option.none<string>()
+      const prefix = realRoot.endsWith(input.path.sep)
+        ? realRoot
+        : `${realRoot}${input.path.sep}`
+      if (!realFile.startsWith(prefix)) return Option.none<string>()
+      return Option.some(realFile)
     })
 
   const signIn: ProcessorSetupProbesApi["signIn"] = (probe) =>
@@ -170,20 +194,45 @@ function makeProcessorSetupProbes(input: {
     location,
     options,
   ) =>
-    Effect.gen(function* () {
-      if (input.host !== "local") return Option.none()
-      const file = yield* locate(location)
-      if (Option.isNone(file)) return Option.none()
-      const info = yield* input.fileSystem.stat(file.value)
-      const maxBytes =
-        options === undefined ? ACCOUNT_FILE_MAX_BYTES : options.maxBytes
-      if (
-        info.type !== "File" ||
-        (maxBytes !== null && Number(info.size) > maxBytes)
-      )
-        return Option.none()
-      return Option.some(yield* input.fileSystem.readFileString(file.value))
-    }).pipe(
+    Effect.scoped(
+      Effect.gen(function* () {
+        if (input.host !== "local") return Option.none()
+        const file = yield* locate(location)
+        if (Option.isNone(file)) return Option.none()
+        const info = yield* input.fileSystem.stat(file.value)
+        const requestedMax =
+          options === undefined || options.maxBytes === null
+            ? ACCOUNT_IDENTITY_FILE_MAX_BYTES
+            : options.maxBytes
+        const maxBytes = Math.min(
+          Math.max(0, requestedMax),
+          ACCOUNT_IDENTITY_FILE_MAX_BYTES,
+        )
+        const effectiveMax =
+          options === undefined ? ACCOUNT_FILE_MAX_BYTES : maxBytes
+        if (info.type !== "File" || Number(info.size) > effectiveMax)
+          return Option.none()
+        const opened = yield* input.fileSystem.open(file.value, { flag: "r" })
+        const chunks: Array<Uint8Array> = []
+        let total = 0
+        while (total <= effectiveMax) {
+          const read = yield* opened.readAlloc(
+            Math.min(65_536, effectiveMax - total + 1),
+          )
+          if (Option.isNone(read) || read.value.byteLength === 0) break
+          total += read.value.byteLength
+          if (total > effectiveMax) return Option.none()
+          chunks.push(read.value)
+        }
+        const combined = new Uint8Array(total)
+        let offset = 0
+        for (const chunk of chunks) {
+          combined.set(chunk, offset)
+          offset += chunk.byteLength
+        }
+        return Option.some(new TextDecoder().decode(combined))
+      }),
+    ).pipe(
       Effect.catchTag("PlatformError", (cause) =>
         cause.reason._tag === "NotFound"
           ? Effect.succeed(Option.none<string>())
@@ -259,6 +308,12 @@ function macKeychainItemPresent(service: string, account?: string) {
 
 const KEYCHAIN_ITEM_NOT_FOUND_EXIT_CODE = 44
 
+type KeychainStdoutBuffer = {
+  readonly chunks: Array<Uint8Array>
+  total: number
+  overflow: boolean
+}
+
 function macKeychainLookup(service: string, args: ReadonlyArray<string>) {
   const unreadable = new AccountSourceUnreadableError({
     source: service,
@@ -279,18 +334,40 @@ function macKeychainLookup(service: string, args: ReadonlyArray<string>) {
           stdin: "ignore",
         }),
       )
-      const stdout = yield* Stream.mkString(
-        Stream.decodeText(lookup.stdout),
+      const stdout = yield* Stream.runFold(
+        lookup.stdout,
+        (): KeychainStdoutBuffer => ({ chunks: [], total: 0, overflow: false }),
+        (state, chunk) => {
+          if (state.overflow) return state
+          const nextTotal = state.total + chunk.byteLength
+          if (nextTotal > ACCOUNT_FILE_MAX_BYTES)
+            return { chunks: [], total: nextTotal, overflow: true }
+          state.chunks.push(chunk)
+          state.total = nextTotal
+          return state
+        },
       ).pipe(Effect.forkScoped)
       yield* Stream.runDrain(lookup.stderr)
       const exitCode = Number(yield* lookup.exitCode)
-      const text = (yield* Fiber.join(stdout)).trim()
+      const collected = yield* Fiber.join(stdout)
+      if (collected.overflow) return yield* unreadable
+      const combined = new Uint8Array(collected.total)
+      let offset = 0
+      for (const chunk of collected.chunks) {
+        combined.set(chunk, offset)
+        offset += chunk.byteLength
+      }
+      const text = new TextDecoder().decode(combined).trim()
       if (exitCode === 0) return Option.some(text)
       if (exitCode === KEYCHAIN_ITEM_NOT_FOUND_EXIT_CODE)
         return Option.none<string>()
       return yield* unreadable
     }),
   ).pipe(
+    Effect.timeoutOrElse({
+      duration: KEYCHAIN_LOOKUP_TIMEOUT,
+      orElse: () => Effect.fail(unreadable),
+    }),
     Effect.provide(processLayer),
     Effect.catchIf(
       (cause) => !(cause instanceof AccountSourceUnreadableError),

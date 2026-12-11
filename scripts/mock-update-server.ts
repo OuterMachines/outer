@@ -44,7 +44,8 @@ export const startMockUpdateServer = (input: {
         relative === "" ||
         relative === ".." ||
         relative.startsWith(`..${path.sep}`) ||
-        path.isAbsolute(relative)
+        path.isAbsolute(relative) ||
+        relative.split(path.sep).some((segment) => segment.startsWith("."))
       )
     }
     const servedFile = (pathname: string) =>

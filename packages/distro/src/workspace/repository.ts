@@ -5,7 +5,7 @@ import {
   WorkspaceGrantListInputSchema,
 } from "@outer/gate/contracts/workspace"
 import { SqliteGatewayDatabase } from "@outer/gate-adapters/sqlite"
-import { eq } from "drizzle-orm"
+import { and, eq, isNull, ne, type SQL } from "drizzle-orm"
 import { Effect, Context as EffectContext, Layer, Option, Schema } from "effect"
 import {
   type GatewayRecord,
@@ -85,9 +85,17 @@ function grantFromRow(
   })
 }
 
+function isExpiredAt(grant: WorkspaceAccessGrant, nowMs: number): boolean {
+  if (grant.status === "expired") return true
+  if (grant.expiresAt === null) return false
+  const expiresAtMs = Date.parse(grant.expiresAt)
+  return !Number.isFinite(expiresAtMs) || expiresAtMs <= nowMs
+}
+
 function matchesGrantListInput(
   grant: WorkspaceAccessGrant,
   input: WorkspaceGrantListInput,
+  nowMs: number,
 ): boolean {
   if (input.personId && grant.personId !== input.personId) return false
   if (input.spaceId && grant.spaceId !== input.spaceId) return false
@@ -107,7 +115,7 @@ function matchesGrantListInput(
   if (input.scope && grant.scope !== input.scope) return false
   if (input.sourceKind && grant.sourceKind !== input.sourceKind) return false
   if (input.status && grant.status !== input.status) return false
-  if (!input.status && !input.includeExpired && grant.status === "expired") {
+  if (!input.includeExpired && isExpiredAt(grant, nowMs)) {
     return false
   }
   return true
@@ -194,10 +202,57 @@ export const outerWorkspaceRepositoryLayer = Layer.effect(
       listGrants: (input) =>
         Effect.gen(function* () {
           const decoded = decodeGrantListInput(input)
-          const rows = yield* db.select().from(outerWorkspaceAccessGrants).all()
-          return rows
-            .map(grantFromRow)
-            .filter((grant) => matchesGrantListInput(grant, decoded))
+          const predicates: Array<SQL> = []
+          if (decoded.personId)
+            predicates.push(
+              eq(outerWorkspaceAccessGrants.personId, decoded.personId),
+            )
+          if (decoded.spaceId)
+            predicates.push(
+              eq(outerWorkspaceAccessGrants.spaceId, decoded.spaceId),
+            )
+          if (decoded.threadId !== undefined)
+            predicates.push(
+              decoded.threadId === null
+                ? isNull(outerWorkspaceAccessGrants.threadId)
+                : eq(outerWorkspaceAccessGrants.threadId, decoded.threadId),
+            )
+          if (decoded.runId !== undefined)
+            predicates.push(
+              decoded.runId === null
+                ? isNull(outerWorkspaceAccessGrants.runId)
+                : eq(outerWorkspaceAccessGrants.runId, decoded.runId),
+            )
+          if (decoded.scope)
+            predicates.push(eq(outerWorkspaceAccessGrants.scope, decoded.scope))
+          if (decoded.sourceKind)
+            predicates.push(
+              eq(outerWorkspaceAccessGrants.sourceKind, decoded.sourceKind),
+            )
+          if (decoded.status)
+            predicates.push(
+              eq(outerWorkspaceAccessGrants.status, decoded.status),
+            )
+          else if (!decoded.includeExpired)
+            predicates.push(ne(outerWorkspaceAccessGrants.status, "expired"))
+          const query = db.select().from(outerWorkspaceAccessGrants)
+          const rows =
+            predicates.length === 0
+              ? yield* query.all()
+              : yield* query.where(and(...predicates)).all()
+          const nowMs = Date.now()
+          const grants: Array<WorkspaceAccessGrant> = []
+          for (const row of rows) {
+            try {
+              const grant = grantFromRow(row)
+              if (matchesGrantListInput(grant, decoded, nowMs)) {
+                grants.push(grant)
+              }
+            } catch {
+              // Skip malformed/legacy grant rows rather than crashing all queries
+            }
+          }
+          return grants
         }).pipe(Effect.orDie),
       revokeGrant: (input) =>
         Effect.gen(function* () {

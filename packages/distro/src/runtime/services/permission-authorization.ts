@@ -169,18 +169,6 @@ function stringField(record: Readonly<GatewayRecord> | undefined, key: string) {
   return isString(value) && value.trim() ? value.trim() : undefined
 }
 
-function stringArrayField(
-  record: Readonly<GatewayRecord> | undefined,
-  key: string,
-) {
-  const value = record?.[key]
-  return Array.isArray(value)
-    ? value.flatMap((item) =>
-        isString(item) && item.trim() ? [item.trim()] : [],
-      )
-    : []
-}
-
 function recordFieldValue(
   value: GatewayUnknownValue,
 ): GatewayRecord | undefined {
@@ -287,15 +275,8 @@ function taskProviderStorageAuthority(input: {
     stringField(context, "authorityScope") ??
     stringField(rawInput, "authorityScope") ??
     `${PROVIDER_STORAGE_SCOPE}:${providerId}:${input.runtimeScope.serviceId}:${scope}`
-  const grantedScopes = [
-    ...stringArrayField(context, "grantedScopes"),
-    ...stringArrayField(context, "providerStorageGrantedScopes"),
-  ]
-  const evidenceIds = [
-    ...stringArrayField(context, "grantRefs"),
-    ...stringArrayField(context, "authorityEvidenceRefs"),
-    ...stringArrayField(context, "providerStorageGrantRefs"),
-  ]
+  const grantedScopes: ReadonlyArray<string> = []
+  const evidenceIds: ReadonlyArray<string> = []
   const authorityContext: TaskAuthorityContext = {
     taskId,
     attemptId,
@@ -328,6 +309,80 @@ function taskProviderStorageAuthority(input: {
   }
 }
 
+function assertBoundProviderStorageScope(
+  hostCall: PluginArtifactHostCallInput,
+  decoded: {
+    readonly pluginId: string
+    readonly personId: string
+    readonly scope: "user" | "space"
+    readonly spaceId?: string
+  },
+) {
+  const caller = hostCall.identity
+  if (caller === undefined) {
+    return Effect.fail(
+      new Error(
+        "Provider storage host calls require verified caller identity.",
+      ),
+    )
+  }
+  if (decoded.pluginId !== caller.pluginId) {
+    return Effect.fail(
+      new Error(
+        `Provider storage plugin mismatch: caller "${caller.pluginId}" cannot access plugin "${decoded.pluginId}".`,
+      ),
+    )
+  }
+  if (caller.authority.kind === "gateway") {
+    return Effect.fail(
+      new Error(
+        "Provider storage host calls require a person-scoped or space-scoped authority.",
+      ),
+    )
+  }
+  const ownerPrincipal = caller.authority.ownerPrincipal
+  if (
+    ownerPrincipal === undefined ||
+    ownerPrincipal.kind !== "context_identity"
+  ) {
+    return Effect.fail(
+      new Error(
+        "Provider storage host calls require a person-scoped or space-scoped authority.",
+      ),
+    )
+  }
+  if (decoded.personId !== ownerPrincipal.contextIdentityId) {
+    return Effect.fail(
+      new Error(
+        "Provider storage person mismatch: caller cannot access another person's storage.",
+      ),
+    )
+  }
+  if (
+    caller.authority.kind === "space" &&
+    decoded.scope === "space" &&
+    decoded.spaceId !== caller.authority.spaceId
+  ) {
+    return Effect.fail(
+      new Error(
+        "Provider storage space mismatch: caller cannot access another Space's storage.",
+      ),
+    )
+  }
+  if (
+    caller.authority.kind === "owner" &&
+    decoded.scope === "space" &&
+    decoded.spaceId !== undefined
+  ) {
+    return Effect.fail(
+      new Error(
+        "User-scoped plugin authority cannot access space-scoped provider storage.",
+      ),
+    )
+  }
+  return Effect.void
+}
+
 function handlePermissionHostCall(input: {
   readonly providerStorage: Option.Option<RuntimeProviderStorageServiceApi>
   readonly taskProviderStorage: Option.Option<TaskProviderStorageServiceApi>
@@ -339,6 +394,7 @@ function handlePermissionHostCall(input: {
         const decoded = yield* Schema.decodeUnknownEffect(
           RuntimeProviderStorageKvGetInputSchema,
         )(input.hostCall.input)
+        yield* assertBoundProviderStorageScope(input.hostCall, decoded)
         const taskAuthority = taskProviderStorageAuthority({
           context: input.hostCall.context,
           runtimeScope: decoded,
@@ -367,6 +423,7 @@ function handlePermissionHostCall(input: {
         const decoded = yield* Schema.decodeUnknownEffect(
           RuntimeProviderStorageKvSetInputSchema,
         )(input.hostCall.input)
+        yield* assertBoundProviderStorageScope(input.hostCall, decoded)
         const taskAuthority = taskProviderStorageAuthority({
           context: input.hostCall.context,
           runtimeScope: decoded,
@@ -396,6 +453,7 @@ function handlePermissionHostCall(input: {
         const decoded = yield* Schema.decodeUnknownEffect(
           RuntimeProviderStorageKvGetInputSchema,
         )(input.hostCall.input)
+        yield* assertBoundProviderStorageScope(input.hostCall, decoded)
         const taskAuthority = taskProviderStorageAuthority({
           context: input.hostCall.context,
           runtimeScope: decoded,
@@ -424,6 +482,7 @@ function handlePermissionHostCall(input: {
         const decoded = yield* Schema.decodeUnknownEffect(
           RuntimeProviderStorageKvListInputSchema,
         )(input.hostCall.input)
+        yield* assertBoundProviderStorageScope(input.hostCall, decoded)
         const taskAuthority = taskProviderStorageAuthority({
           context: input.hostCall.context,
           runtimeScope: decoded,
@@ -452,6 +511,7 @@ function handlePermissionHostCall(input: {
         const decoded = yield* Schema.decodeUnknownEffect(
           RuntimeProviderStorageBlobPutInputSchema,
         )(input.hostCall.input)
+        yield* assertBoundProviderStorageScope(input.hostCall, decoded)
         const taskAuthority = taskProviderStorageAuthority({
           context: input.hostCall.context,
           runtimeScope: decoded,
@@ -485,6 +545,7 @@ function handlePermissionHostCall(input: {
         const decoded = yield* Schema.decodeUnknownEffect(
           RuntimeProviderStorageBlobGetInputSchema,
         )(input.hostCall.input)
+        yield* assertBoundProviderStorageScope(input.hostCall, decoded)
         const taskAuthority = taskProviderStorageAuthority({
           context: input.hostCall.context,
           runtimeScope: decoded,
@@ -513,6 +574,7 @@ function handlePermissionHostCall(input: {
         const decoded = yield* Schema.decodeUnknownEffect(
           RuntimeProviderStorageBlobPutBytesInputSchema,
         )(input.hostCall.input)
+        yield* assertBoundProviderStorageScope(input.hostCall, decoded)
         const taskAuthority = taskProviderStorageAuthority({
           context: input.hostCall.context,
           runtimeScope: decoded,
@@ -546,6 +608,7 @@ function handlePermissionHostCall(input: {
         const decoded = yield* Schema.decodeUnknownEffect(
           RuntimeProviderStorageBlobGetInputSchema,
         )(input.hostCall.input)
+        yield* assertBoundProviderStorageScope(input.hostCall, decoded)
         const taskAuthority = taskProviderStorageAuthority({
           context: input.hostCall.context,
           runtimeScope: decoded,

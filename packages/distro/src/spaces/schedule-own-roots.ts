@@ -10,7 +10,15 @@ import { SPACE_WIDE_TASK_FOLDER_SCOPE } from "@outer/gate/contracts/space-folder
 import type { TaskView } from "@outer/gate/contracts/task"
 import type { TaskForkedTurns } from "@outer/gate/contracts/task-execution"
 import { and, eq, isNotNull, isNull } from "drizzle-orm"
-import { Clock, Effect, FileSystem, Option, Path, type Types } from "effect"
+import {
+  Cause,
+  Clock,
+  Effect,
+  FileSystem,
+  Option,
+  Path,
+  type Types,
+} from "effect"
 import { carryTaskBranches } from "#outer/folders/branches/ended"
 import { folderUses } from "#outer/folders/copy-on-edit/schema"
 import { setAsideFromTaskFolder } from "#outer/folders/copy-on-edit/task-folder"
@@ -347,10 +355,12 @@ export function liftSchedulesToOwnRoots(
         return Option.none<string>()
       }).pipe(
         Effect.catchCause((cause) =>
-          Effect.logWarning(
-            "A schedule stored under a parent could not be made a root of its own here; the next convergence tries again.",
-            { spaceId, taskId: row.taskId, cause },
-          ).pipe(Effect.as(Option.none<string>())),
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.interrupt
+            : Effect.logWarning(
+                "A schedule stored under a parent could not be made a root of its own here; the next convergence tries again.",
+                { spaceId, taskId: row.taskId, cause },
+              ).pipe(Effect.as(Option.none<string>())),
         ),
       )
       if (Option.isSome(outcome)) lifted.push(outcome.value)

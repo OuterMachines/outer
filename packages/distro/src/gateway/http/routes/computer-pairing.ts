@@ -1,3 +1,5 @@
+import { personRef } from "@outer/gate/contracts/context-identity"
+import { LeadChannelEndpoint } from "#outer/lead/lead-channel-end"
 import { ComputerLeadOrderInputSchema } from "@outer/gate/contracts/computer-lead"
 import {
   leadOverviewFor,
@@ -176,13 +178,19 @@ export const computerPairingOperations = {
             ),
             requestOrigin: requestOrigin(context),
           })
-          const lead = yield* leadOverviewFor(
-            yield* service.whoAsks,
-            overview.leadConnection,
-          )
-          return Option.isSome(lead)
-            ? { ...overview, lead: lead.value }
+          const who = yield* service.whoAsks
+          const lead = yield* leadOverviewFor(who, overview.leadConnection)
+          const endpoints = yield* LeadChannelEndpoint
+          const view = overview.leadConnection
+            ? {
+                ...overview,
+                leadConnection: {
+                  ...overview.leadConnection,
+                  channels: endpoints.snapshots(personRef(who.personId)),
+                },
+              }
             : overview
+          return Option.isSome(lead) ? { ...view, lead: lead.value } : view
         }),
       )
     }),

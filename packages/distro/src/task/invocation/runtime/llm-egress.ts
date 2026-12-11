@@ -126,6 +126,7 @@ export function makeLlmEgress(input: {
         actingPersonId: input.identity.personId,
         credentials: input.credentials,
         agentId: input.agentId,
+        spaceId: input.identity.spaceId,
       }).pipe(Effect.mapError((cause) => unreachable(cause.message)))
       accounts.set(harness, selected)
       return selected

@@ -510,8 +510,12 @@ export function makePlaceLifecycle<A>(input: {
             }).pipe(
               Effect.catchCause((cause) =>
                 Effect.gen(function* () {
-                  if (entry.state === "closing" || entry.state === "closed")
+                  if (entry.state === "closing" || entry.state === "closed") {
+                    if (Cause.hasInterruptsOnly(cause)) {
+                      yield* Effect.interrupt
+                    }
                     return
+                  }
                   entry.state = "failed"
                   yield* Effect.logWarning(
                     "The Task place could not finish preparation.",
@@ -535,6 +539,9 @@ export function makePlaceLifecycle<A>(input: {
                   )
                   entry.preparation = undefined
                   yield* close(entry).pipe(Effect.forkIn(ownerScope))
+                  if (Cause.hasInterruptsOnly(cause)) {
+                    yield* Effect.interrupt
+                  }
                 }),
               ),
               Effect.ensuring(

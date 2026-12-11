@@ -418,7 +418,8 @@ export async function fetchRuntimeCommandLease(
     method: "POST",
     headers,
     body: JSON.stringify(body),
-    signal: input.signal,
+    redirect: "error",
+    signal: input.signal ?? AbortSignal.timeout(30_000),
   })
 
   if (!response.ok) {

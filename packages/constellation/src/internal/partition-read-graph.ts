@@ -628,6 +628,7 @@ class PartitionReadGraphImplementation implements PartitionReadGraph {
           }
           const contributions = new Map(this.#state.contributions)
           contributions.delete(occurrence.owner)
+          this.#state.revisions.delete(occurrence.owner)
           yield* this.#stageAndApply(contributions, undefined)
         }),
       ),
@@ -917,13 +918,19 @@ class PartitionReadGraphImplementation implements PartitionReadGraph {
             nextFamily.set(current.encodedKey, node)
           } else {
             if (!sameValue(family, existing.value, current.value)) {
+              const updatedNode = Object.freeze({
+                ...current,
+                bridge: existing.bridge,
+              })
               updates.push({
-                node: existing,
+                node: updatedNode,
                 value: current.value,
                 prepared: yield* existing.bridge.prepare(current.value),
               })
+              nextFamily.set(current.encodedKey, updatedNode)
+            } else {
+              nextFamily.set(current.encodedKey, existing)
             }
-            nextFamily.set(current.encodedKey, existing)
           }
         }
         nextNodes.set(family, nextFamily)
@@ -1090,10 +1097,7 @@ export const makePartitionReadGraph = (options: {
       permit: yield* Semaphore.make(1),
     })
     const scope = yield* Scope.Scope
-    yield* Scope.addFinalizer(
-      scope,
-      graph.close.pipe(Effect.catchCause((cause) => Effect.die(cause))),
-    )
+    yield* Scope.addFinalizer(scope, graph.close)
     yield* graph.initialize
     return Option.some(graph)
   })

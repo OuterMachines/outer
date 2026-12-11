@@ -338,7 +338,17 @@ export const uncommittedInputs = (
   capture("git", ["status", "--porcelain", "--", ...inputs], {
     cwd: repoRoot,
     purpose: "artifact_builder",
-  }).pipe(Effect.map((result) => result.stdout.trimEnd()))
+  }).pipe(
+    Effect.flatMap((result) =>
+      succeeded(result)
+        ? Effect.succeed(result.stdout.trimEnd())
+        : Effect.fail(
+            new Error(
+              `git status failed while checking uncommitted inputs: ${result.stderr.trim()}`,
+            ),
+          ),
+    ),
+  )
 
 const signMacExecutables = (input: {
   readonly repoRoot: string
@@ -422,8 +432,7 @@ const signMacExecutables = (input: {
       ["-c", "-k", "--keepParent", folder, archive],
       tools,
     )
-    yield* run(
-      "Notarizing the Mac executables",
+    const notarizationResult = yield* capture(
       "xcrun",
       [
         "notarytool",
@@ -431,10 +440,44 @@ const signMacExecutables = (input: {
         archive,
         "--keychain-profile",
         input.signing.notaryProfile,
+        "--output-format",
+        "json",
         "--wait",
       ],
       tools,
     )
+    if (!succeeded(notarizationResult)) {
+      yield* Effect.fail(
+        new Error(
+          `Notarizing the Mac executables failed: ${notarizationResult.stderr.trim() || notarizationResult.stdout.trim()}`,
+        ),
+      )
+      return
+    }
+    const verdict = yield* Schema.decodeUnknownEffect(
+      Schema.fromJsonString(
+        Schema.Struct({
+          status: Schema.String,
+          id: Schema.optional(Schema.String),
+        }),
+      ),
+    )(notarizationResult.stdout).pipe(
+      Effect.mapError(
+        (cause) =>
+          new Error(
+            `Could not parse Apple notarytool verdict: ${notarizationResult.stdout.trim()}`,
+            { cause },
+          ),
+      ),
+    )
+    if (verdict.status !== "Accepted") {
+      yield* Effect.fail(
+        new Error(
+          `Apple notarization was not accepted (status: ${verdict.status}${verdict.id ? `, id: ${verdict.id}; inspect with xcrun notarytool log ${verdict.id} --keychain-profile ${input.signing.notaryProfile}` : ""}).`,
+        ),
+      )
+      return
+    }
   })
 
 export type ToolPublishing = {
@@ -540,8 +583,23 @@ const pemText = (value: string) => {
 const publicPem = (key: KeyObject) =>
   createPublicKey(key).export({ type: "spki", format: "pem" }).toString()
 
-const sameKey = (left: string, right: string) =>
-  left.replace(/\s+/gu, "") === right.replace(/\s+/gu, "")
+const sameKey = (left: string, right: string) => {
+  try {
+    const leftKey = createPublicKey(left)
+    const rightKey = createPublicKey(right)
+    if (
+      leftKey.asymmetricKeyType !== "ed25519" ||
+      rightKey.asymmetricKeyType !== "ed25519"
+    ) {
+      return false
+    }
+    return leftKey
+      .export({ type: "spki", format: "der" })
+      .equals(rightKey.export({ type: "spki", format: "der" }))
+  } catch {
+    return false
+  }
+}
 
 const optionalConfig = (name: string) =>
   Config.String(name).pipe(
@@ -617,12 +675,27 @@ const signingChecks = (repoRoot: string, names: Names) =>
       ["find-identity", "-v", "-p", "codesigning"],
       { cwd: repoRoot, purpose: "artifact_builder" },
     )
+    const developerIdMatches = succeeded(identities)
+      ? [
+          ...identities.stdout.matchAll(
+            /^\s*\d+\)\s+([0-9A-F]{40})\s+"(Developer ID Application: [^"]+)"/gmu,
+          ),
+        ].map((match) => ({
+          fingerprint: match[1]!,
+          name: match[2]!,
+        }))
+      : []
     const identity = Option.getOrElse(
       yield* optionalConfig("APPLE_SIGN_IDENTITY"),
-      () =>
-        /"(Developer ID Application: [^"]+)"/u.exec(identities.stdout)?.[1] ??
-        "",
+      () => developerIdMatches[0]?.name ?? "",
     )
+    const matchedDeveloperId =
+      identity !== "" &&
+      developerIdMatches.some(
+        (entry) =>
+          entry.name === identity ||
+          entry.fingerprint.toUpperCase() === identity.toUpperCase(),
+      )
     const notaryProfile = Option.getOrElse(
       yield* optionalConfig("APPLE_KEYCHAIN_PROFILE"),
       () => NOTARY_PROFILE_DEFAULT,
@@ -650,7 +723,7 @@ const signingChecks = (repoRoot: string, names: Names) =>
         ? publicPem(key.success.value)
         : undefined
     const checks: Array<Check> = [
-      identity !== "" && identities.stdout.includes(identity)
+      matchedDeveloperId
         ? { name: "Developer ID Application", detail: identity }
         : {
             name: "Developer ID Application",
@@ -778,7 +851,23 @@ const nextVersion = (input: {
       : version
   })
 
-type ReleaseState = "absent" | "draft" | "published"
+const GitHubReleaseViewSchema = Schema.fromJsonString(
+  Schema.Struct({
+    isDraft: Schema.Boolean,
+    isPrerelease: Schema.Boolean,
+    targetCommitish: Schema.String,
+    assets: Schema.Array(Schema.Struct({ name: Schema.String })),
+  }),
+)
+
+type ReleaseView =
+  | { readonly state: "absent" }
+  | {
+      readonly state: "draft" | "published"
+      readonly isPrerelease: boolean
+      readonly targetCommitish: string
+      readonly assets: ReadonlyArray<string>
+    }
 
 const releaseState = (repoRoot: string, repository: string, tag: string) =>
   capture(
@@ -790,19 +879,26 @@ const releaseState = (repoRoot: string, repository: string, tag: string) =>
       "--repo",
       repository,
       "--json",
-      "isDraft",
-      "--jq",
-      ".isDraft",
+      "isDraft,isPrerelease,targetCommitish,assets",
     ],
     { cwd: repoRoot, purpose: "release_publisher" },
   ).pipe(
     Effect.flatMap((result) => {
       if (succeeded(result))
-        return Effect.succeed<ReleaseState>(
-          result.stdout.trim() === "true" ? "draft" : "published",
+        return Schema.decodeUnknownEffect(GitHubReleaseViewSchema)(
+          result.stdout,
+        ).pipe(
+          Effect.map(
+            (parsed): ReleaseView => ({
+              state: parsed.isDraft ? "draft" : "published",
+              isPrerelease: parsed.isPrerelease,
+              targetCommitish: parsed.targetCommitish,
+              assets: parsed.assets.map((entry) => entry.name),
+            }),
+          ),
         )
       return /release not found/iu.test(result.stderr)
-        ? Effect.succeed<ReleaseState>("absent")
+        ? Effect.succeed<ReleaseView>({ state: "absent" })
         : Effect.fail(
             new Error(
               `Could not tell whether ${repository} has the release ${tag}: ${result.stderr.trim()}`,
@@ -840,7 +936,12 @@ const manifestFile = (names: Names, folder: string, version: string) =>
     Effect.map((path) => path.join(folder, `${names.command}-${version}.json`)),
   )
 
-const readPublication = (names: Names, folder: string, version: string) =>
+const readPublication = (
+  names: Names,
+  folder: string,
+  version: string,
+  expectedPublicKeyPem?: string,
+) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
     const path = yield* Path.Path
@@ -851,8 +952,25 @@ const readPublication = (names: Names, folder: string, version: string) =>
       "base64",
     )
     const keyText = yield* fs.readFileString(path.join(folder, names.keyFile))
+    if (
+      expectedPublicKeyPem !== undefined &&
+      !sameKey(expectedPublicKeyPem, keyText)
+    ) {
+      return yield* Effect.fail(
+        new Error(
+          `${folder}'s manifest is signed by a key that is not ${names.pinnedKey}.`,
+        ),
+      )
+    }
     const verified = yield* Effect.try({
-      try: () => verify(null, bytes, createPublicKey(keyText), signature),
+      try: () => {
+        const publicKey = createPublicKey(keyText)
+        return (
+          publicKey.asymmetricKeyType === "ed25519" &&
+          signature.byteLength === 64 &&
+          verify(null, bytes, publicKey, signature)
+        )
+      },
       catch: (cause) =>
         new Error(
           `${path.join(folder, names.keyFile)} cannot verify ${file}.sig: ${cause instanceof Error ? cause.message : String(cause)}`,
@@ -987,11 +1105,44 @@ const finishOnline = (input: {
           )
         : []),
     ]
-    const state = yield* releaseState(
+    const existing = yield* releaseState(
       input.repoRoot,
       publication.repository,
       publication.tag,
     )
+    const state = existing.state
+    if (existing.state !== "absent") {
+      if (existing.targetCommitish !== publication.snapshotCommit) {
+        yield* Effect.fail(
+          new Error(
+            `Existing release ${publication.tag} in ${publication.repository} targets ${existing.targetCommitish}, not snapshot ${publication.snapshotCommit}.`,
+          ),
+        )
+      }
+      const expectedPrerelease = publication.channel === "beta"
+      if (existing.isPrerelease !== expectedPrerelease) {
+        yield* Effect.fail(
+          new Error(
+            `Existing release ${publication.tag} in ${publication.repository} has isPrerelease=${String(existing.isPrerelease)}, expected ${String(expectedPrerelease)}.`,
+          ),
+        )
+      }
+      if (existing.state === "draft") {
+        const allowedNames = new Set(
+          assets.map((asset) => path.basename(asset)),
+        )
+        const unexpected = existing.assets.filter(
+          (name) => !allowedNames.has(name),
+        )
+        if (unexpected.length > 0) {
+          yield* Effect.fail(
+            new Error(
+              `Existing draft release ${publication.tag} holds unexpected assets: ${unexpected.join(", ")}.`,
+            ),
+          )
+        }
+      }
+    }
     if (state === "absent")
       yield* run(
         `Making the draft release ${publication.tag} in ${publication.repository}`,
@@ -1141,7 +1292,24 @@ const resumePublication = (input: {
           `${folder} holds no signed publication of ${input.version}; --resume finishes only a run that signed its manifest.`,
         ),
       )
-    const kept = yield* readPublication(input.names, folder, input.version)
+    const fs = yield* FileSystem.FileSystem
+    const pinned = yield* fs
+      .readFileString(path.join(input.repoRoot, input.names.pinnedKey))
+      .pipe(Effect.option)
+    if (Option.isNone(pinned)) {
+      yield* Effect.fail(
+        new Error(
+          `There is no ${input.names.pinnedKey}, so the key that signed ${folder}'s manifest cannot be checked.`,
+        ),
+      )
+      return
+    }
+    const kept = yield* readPublication(
+      input.names,
+      folder,
+      input.version,
+      pinned.value,
+    )
     const repository = input.tool.readRepository(input.repoRoot).fullName
     const manifest = yield* readToolManifest(input.tool.packaging)
     const held = kept.publication
@@ -1178,21 +1346,6 @@ const resumePublication = (input: {
       yield* Effect.fail(
         new Error(
           `${folder} holds a publication signed ${kept.publication.signed}, not with Developer ID and the release key; only those are published.`,
-        ),
-      )
-    const fs = yield* FileSystem.FileSystem
-    const pinned = yield* fs
-      .readFileString(path.join(input.repoRoot, input.names.pinnedKey))
-      .pipe(Effect.option)
-    const keptKey = yield* fs.readFileString(
-      path.join(folder, input.names.keyFile),
-    )
-    if (Option.isNone(pinned) || !sameKey(pinned.value, keptKey))
-      yield* Effect.fail(
-        new Error(
-          Option.isNone(pinned)
-            ? `There is no ${input.names.pinnedKey}, so the key that signed ${folder}'s manifest cannot be checked.`
-            : `${folder}'s manifest is signed by a key that is not ${input.names.pinnedKey}.`,
         ),
       )
     yield* reportChecks(yield* publishingChecks(input.repoRoot, repository))
@@ -1236,10 +1389,17 @@ const publication = (tool: ToolPublishing) =>
       yield* Effect.fail(new Error(`${to} is not empty.`))
     const repository = tool.readRepository(repoRoot)
     const manifest = yield* readToolManifest(tool.packaging)
-    const sourceCommit = (yield* capture("git", ["rev-parse", "HEAD"], {
+    const headResult = yield* capture("git", ["rev-parse", "HEAD"], {
       cwd: repoRoot,
       purpose: "artifact_builder",
-    })).stdout.trim()
+    })
+    if (!succeeded(headResult)) {
+      yield* Effect.fail(
+        new Error(`git rev-parse HEAD failed: ${headResult.stderr.trim()}`),
+      )
+      return
+    }
+    const sourceCommit = headResult.stdout.trim()
     const online = to === undefined
     const mirror =
       options.mirror === undefined
@@ -1309,7 +1469,7 @@ const publication = (tool: ToolPublishing) =>
       )
       if (
         signedBefore ||
-        (yield* releaseState(repoRoot, repository.fullName, tag)) !==
+        (yield* releaseState(repoRoot, repository.fullName, tag)).state !==
           "absent" ||
         (yield* npmHolds({ repoRoot, name: manifest.name, version }))
       )

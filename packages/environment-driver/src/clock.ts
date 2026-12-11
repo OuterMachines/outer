@@ -177,7 +177,7 @@ const ClockResponseSchema = Schema.Union([
   }),
 ])
 
-export type GatewayClockBridge = {
+type GatewayClockBridge = {
   readonly port: number
   readonly token: string
   readonly currentOffsetMs: () => number

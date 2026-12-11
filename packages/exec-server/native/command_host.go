@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net"
 	"os"
@@ -370,7 +371,9 @@ func hostedOutcome(ctx interface{ Done() <-chan struct{} }, command *hostedComma
 	if report, ended, finished := await(time.After(visor.ProcessStopDelay)); finished {
 		return report, ended
 	}
-	_ = command.Signal(syscall.SIGKILL)
-	report, ended, _ := await(nil)
+	if err := command.Signal(syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
+		return hostedReport{}, false
+	}
+	report, ended, _ := await(time.After(visor.ConnectionDeadline))
 	return report, ended
 }

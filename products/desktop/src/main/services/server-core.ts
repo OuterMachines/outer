@@ -1693,6 +1693,24 @@ export function createServerCore(deps: ServerCoreDeps): ServerCore {
       return
     }
     try {
+      const previousStored = readStoredSettings()
+      const preservedCiphertexts = new Map<
+        string,
+        PersistedServerProfileToken
+      >()
+      for (const existing of previousStored.serverProfiles ?? []) {
+        if (
+          existing.kind === "remote" &&
+          existing.id !== undefined &&
+          existing.token !== null &&
+          existing.token !== undefined &&
+          typeof existing.token === "object" &&
+          "encrypted" in existing.token &&
+          !decryptedByCiphertext.has(existing.token.encrypted)
+        ) {
+          preservedCiphertexts.set(existing.id, existing.token)
+        }
+      }
       const normalized = normalizeSettings({
         input: settings,
         decrypted: noDecryptedProfileTokens,
@@ -1702,11 +1720,17 @@ export function createServerCore(deps: ServerCoreDeps): ServerCore {
         JSON.stringify(
           {
             ...normalized,
-            serverProfiles: normalized.serverProfiles?.map((profile) =>
-              profile.kind === "remote"
-                ? { ...profile, token: storedRemoteToken(profile) }
-                : profile,
-            ),
+            serverProfiles: normalized.serverProfiles?.map((profile) => {
+              if (profile.kind !== "remote") return profile
+              const nextToken = storedRemoteToken(profile)
+              return {
+                ...profile,
+                token:
+                  nextToken !== null
+                    ? nextToken
+                    : (preservedCiphertexts.get(profile.id) ?? null),
+              }
+            }),
           },
           null,
           2,

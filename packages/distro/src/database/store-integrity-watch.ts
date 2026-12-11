@@ -24,23 +24,26 @@ self.onmessage = (event) => {
 
 const quickCheckOffTheMainThread = (databasePath: string) =>
   Effect.callback<ReadonlyArray<string>>((resume) => {
-    const worker = new Worker(
-      URL.createObjectURL(
-        new Blob([quickCheckWorkerSource], {
-          type: "application/javascript",
-        }),
-      ),
+    const url = URL.createObjectURL(
+      new Blob([quickCheckWorkerSource], {
+        type: "application/javascript",
+      }),
     )
-    worker.onmessage = (event: MessageEvent<ReadonlyArray<string>>) => {
+    const worker = new Worker(url)
+    const dispose = () => {
       worker.terminate()
+      URL.revokeObjectURL(url)
+    }
+    worker.onmessage = (event: MessageEvent<ReadonlyArray<string>>) => {
+      dispose()
       resume(Effect.succeed(event.data))
     }
     worker.onerror = (event) => {
-      worker.terminate()
+      dispose()
       resume(Effect.succeed([event.message]))
     }
     worker.postMessage(databasePath)
-    return Effect.sync(() => worker.terminate())
+    return Effect.sync(dispose)
   })
 
 export const startStoreIntegrityCheck = Effect.gen(function* () {

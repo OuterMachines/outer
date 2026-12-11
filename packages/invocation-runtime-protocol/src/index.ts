@@ -739,11 +739,7 @@ const RunnerSandboxModelDescriptorSchema = Schema.Struct({
 
 const RunnerSandboxModelProviderMetadataSchema = Schema.Struct({
   ...RunnerSandboxModelDescriptorSchema.fields,
-  input: Schema.optional(
-    Schema.Array(
-      Schema.Union([Schema.Literal("text"), Schema.Literal("image")]),
-    ),
-  ),
+  input: Schema.optional(Schema.Array(NonEmptyString)),
   speedTiers: Schema.optional(Schema.Array(Schema.String)),
   speedTierMappings: Schema.optional(StringRecord),
 })
@@ -1425,7 +1421,7 @@ function runnerToolProgramLifecycleAddressIssue(input: {
 const RunnerToolProgramLifecycleEventSchema = Schema.Struct({
   ...RunnerTurnRefSchema.fields,
   type: Schema.Literal("runner.tool_program.lifecycle"),
-  sequence: Schema.Number,
+  sequence: PositiveInteger,
   at: NonEmptyString,
   frame: RunnerToolProgramLifecycleFrameSchema,
 }).check(Schema.makeFilter(runnerToolProgramLifecycleAddressIssue))
@@ -1435,28 +1431,28 @@ const RunnerEventSchema = Schema.Union([
     ...RunnerTurnRefSchema.fields,
     type: Schema.Literal("runner.state"),
     state: RunnerLifecycleStateSchema,
-    sequence: Schema.Number,
+    sequence: PositiveInteger,
     at: NonEmptyString,
     detail: Schema.optional(UnknownRecord),
   }),
   Schema.Struct({
     ...RunnerTurnRefSchema.fields,
     type: Schema.Literal("runner.heartbeat"),
-    sequence: Schema.Number,
+    sequence: PositiveInteger,
     at: NonEmptyString,
     state: RunnerLifecycleStateSchema,
   }),
   Schema.Struct({
     ...RunnerTurnRefSchema.fields,
     type: Schema.Literal("runner.stream"),
-    sequence: Schema.Number,
+    sequence: PositiveInteger,
     at: NonEmptyString,
     event: Schema.Unknown,
   }),
   Schema.Struct({
     ...RunnerTurnRefSchema.fields,
     type: Schema.Literal("runner.permission.pause"),
-    sequence: Schema.Number,
+    sequence: PositiveInteger,
     at: NonEmptyString,
     requestId: NonEmptyString,
     permission: UnknownRecord,
@@ -1464,7 +1460,7 @@ const RunnerEventSchema = Schema.Union([
   Schema.Struct({
     ...RunnerTurnRefSchema.fields,
     type: Schema.Literal("runner.error"),
-    sequence: Schema.Number,
+    sequence: PositiveInteger,
     at: NonEmptyString,
     error: RunnerErrorSchema,
   }),

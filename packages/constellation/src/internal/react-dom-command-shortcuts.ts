@@ -187,7 +187,9 @@ export const installReactDomCommandShortcutsImplementation = (options: {
             Effect.flatMap(({ commandId }) =>
               dispatchApplicationCommand(options.application, commandId).pipe(
                 Effect.catchCause((cause) =>
-                  Effect.sync(() => signalTerminal(cause)),
+                  Cause.hasInterruptsOnly(cause)
+                    ? Effect.failCause(cause)
+                    : Effect.sync(() => signalTerminal(cause)),
                 ),
               ),
             ),

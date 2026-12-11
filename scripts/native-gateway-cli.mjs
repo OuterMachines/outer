@@ -425,14 +425,38 @@ ${envEntries}
 `
 }
 
-function systemdQuote(value) {
+function assertNoControlChars(value, label) {
   const text = String(value)
-  if (/^[A-Za-z0-9_/:=.,@%+-]+$/.test(text)) return text
-  return `'${text.replaceAll("'", "'\\''")}'`
+  if (/[\r\n\0]/.test(text)) {
+    throw new Error(`${label} must not contain control characters or newlines.`)
+  }
+  return text
+}
+
+function systemdEscapePercent(text) {
+  return text.replaceAll("%", "%%")
+}
+
+function systemdQuote(value) {
+  const text = systemdEscapePercent(
+    assertNoControlChars(value, "systemd value"),
+  )
+  if (/^[A-Za-z0-9_/:=.,@+-]+$/.test(text)) return text
+  return `"${text.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`
+}
+
+function systemdWorkingDirectory(value) {
+  return systemdEscapePercent(
+    assertNoControlChars(value, "systemd WorkingDirectory"),
+  )
 }
 
 function systemdEnv(value) {
-  return String(value).replaceAll("\\", "\\\\").replaceAll('"', '\\"')
+  return systemdEscapePercent(
+    assertNoControlChars(value, "systemd Environment"),
+  )
+    .replaceAll("\\", "\\\\")
+    .replaceAll('"', '\\"')
 }
 
 function renderSystemdUserService(input) {
@@ -462,7 +486,7 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-WorkingDirectory=${systemdQuote(nativeHome)}
+WorkingDirectory=${systemdWorkingDirectory(nativeHome)}
 ${envLines}
 ExecStart=${command}
 Restart=on-failure
@@ -474,26 +498,29 @@ WantedBy=default.target
 }
 
 function servicePaths(input) {
-  return input.manager === "launchd"
-    ? {
-        manager: "launchd",
-        serviceFile: path.join(
-          os.homedir(),
-          "Library",
-          "LaunchAgents",
-          `${input.serviceLabel}.plist`,
-        ),
-      }
-    : {
-        manager: "systemd",
-        serviceFile: path.join(
-          os.homedir(),
-          ".config",
-          "systemd",
-          "user",
-          input.systemdUnit,
-        ),
-      }
+  if (input.manager === "launchd") {
+    const label = assertNoControlChars(input.serviceLabel, "service label")
+    if (!/^[A-Za-z0-9._-]+$/.test(label) || label.includes("..")) {
+      throw new Error(`Invalid launchd service label: ${label}`)
+    }
+    return {
+      manager: "launchd",
+      serviceFile: path.join(
+        os.homedir(),
+        "Library",
+        "LaunchAgents",
+        `${label}.plist`,
+      ),
+    }
+  }
+  const unit = assertNoControlChars(input.systemdUnit, "systemd unit")
+  if (!/^[A-Za-z0-9@._-]+\.service$/.test(unit) || unit.includes("..")) {
+    throw new Error(`Invalid systemd unit name: ${unit}`)
+  }
+  return {
+    manager: "systemd",
+    serviceFile: path.join(os.homedir(), ".config", "systemd", "user", unit),
+  }
 }
 
 function renderServiceFile(input) {
@@ -710,51 +737,92 @@ async function fetchUpdateManifest(options) {
   }
 }
 
-function fetchUrlBuffer(urlString, redirects = 0) {
+const MAX_UPDATE_DOWNLOAD_BYTES = 1024 * 1024 * 1024
+const UPDATE_REQUEST_TIMEOUT_MS = 60_000
+
+function fetchUrlBuffer(urlString, redirects = 0, originalProtocol = null) {
   const url = new URL(urlString)
   if (url.protocol === "file:") {
-    return Promise.resolve(fs.readFileSync(fileURLToPath(url)))
+    if (redirects > 0) {
+      return Promise.reject(
+        new Error("Refusing redirect from network URL to file:// URL."),
+      )
+    }
+    return fs.promises.readFile(fileURLToPath(url))
   }
   if (url.protocol !== "http:" && url.protocol !== "https:") {
     return Promise.reject(
       new Error(`Unsupported update URL protocol: ${url.protocol}`),
     )
   }
+  if (originalProtocol === "https:" && url.protocol !== "https:") {
+    return Promise.reject(
+      new Error(`Refusing HTTPS downgrade redirect to ${url.href}`),
+    )
+  }
+  const initialProtocol = originalProtocol ?? url.protocol
   const transport = url.protocol === "https:" ? https : http
   return new Promise((resolve, reject) => {
-    const request = transport.get(url, (response) => {
-      const status = response.statusCode ?? 0
-      if (status >= 300 && status < 400 && response.headers.location) {
-        response.resume()
-        if (redirects >= 5) {
+    const request = transport.get(
+      url,
+      { timeout: UPDATE_REQUEST_TIMEOUT_MS },
+      (response) => {
+        const status = response.statusCode ?? 0
+        if (status >= 300 && status < 400 && response.headers.location) {
+          response.resume()
+          if (redirects >= 5) {
+            reject(
+              new Error(
+                `Update download for ${urlString} redirected too often.`,
+              ),
+            )
+            return
+          }
+          let nextUrl
+          try {
+            nextUrl = new URL(response.headers.location, url)
+          } catch (error) {
+            reject(error)
+            return
+          }
+          resolve(fetchUrlBuffer(nextUrl.href, redirects + 1, initialProtocol))
+          return
+        }
+        if (
+          (response.statusCode ?? 0) < 200 ||
+          (response.statusCode ?? 0) > 299
+        ) {
+          response.resume()
           reject(
-            new Error(`Update download for ${urlString} redirected too often.`),
+            new Error(
+              `Update download failed for ${urlString}: HTTP ${response.statusCode}`,
+            ),
           )
           return
         }
-        resolve(
-          fetchUrlBuffer(
-            new URL(response.headers.location, url).href,
-            redirects + 1,
-          ),
-        )
-        return
-      }
-      if (
-        (response.statusCode ?? 0) < 200 ||
-        (response.statusCode ?? 0) > 299
-      ) {
-        response.resume()
-        reject(
-          new Error(
-            `Update download failed for ${urlString}: HTTP ${response.statusCode}`,
-          ),
-        )
-        return
-      }
-      const chunks = []
-      response.on("data", (chunk) => chunks.push(Buffer.from(chunk)))
-      response.on("end", () => resolve(Buffer.concat(chunks)))
+        const chunks = []
+        let totalBytes = 0
+        response.on("error", reject)
+        response.on("data", (chunk) => {
+          const buf = Buffer.from(chunk)
+          totalBytes += buf.byteLength
+          if (totalBytes > MAX_UPDATE_DOWNLOAD_BYTES) {
+            response.destroy()
+            request.destroy()
+            reject(
+              new Error(
+                `Update download for ${urlString} exceeded maximum allowed size.`,
+              ),
+            )
+            return
+          }
+          chunks.push(buf)
+        })
+        response.on("end", () => resolve(Buffer.concat(chunks)))
+      },
+    )
+    request.on("timeout", () => {
+      request.destroy(new Error(`Update download for ${urlString} timed out.`))
     })
     request.on("error", reject)
   })
@@ -884,7 +952,60 @@ function readUpdateManifest(text, source) {
   if (!/^[a-f0-9]{64}$/i.test(manifest.archive.sha256)) {
     throw new Error(`Invalid archive sha256 in ${source}.`)
   }
+  const archiveName = manifest.archive.name
+  if (
+    !archiveName ||
+    archiveName !== path.basename(archiveName) ||
+    archiveName.includes("/") ||
+    archiveName.includes("\\") ||
+    archiveName === "." ||
+    archiveName === ".."
+  ) {
+    throw new Error(`Invalid archive name "${archiveName}" in ${source}.`)
+  }
   return manifest
+}
+
+function compareSemverStrings(left, right) {
+  const parse = (value) => {
+    const clean = String(value).replace(/^v/u, "")
+    const [core, prerelease = ""] = clean.split("-", 2)
+    const parts = core.split(".").map((n) => Number.parseInt(n, 10))
+    if (parts.length !== 3 || parts.some((n) => !Number.isInteger(n) || n < 0))
+      return null
+    return {
+      parts,
+      pre: prerelease ? prerelease.split(".") : [],
+    }
+  }
+  const a = parse(left)
+  const b = parse(right)
+  if (!a || !b) return null
+  for (let i = 0; i < 3; i += 1) {
+    if (a.parts[i] !== b.parts[i]) return a.parts[i] - b.parts[i]
+  }
+  if (a.pre.length === 0 && b.pre.length === 0) return 0
+  if (a.pre.length === 0) return 1
+  if (b.pre.length === 0) return -1
+  const len = Math.max(a.pre.length, b.pre.length)
+  for (let i = 0; i < len; i += 1) {
+    const x = a.pre[i]
+    const y = b.pre[i]
+    if (x === undefined) return -1
+    if (y === undefined) return 1
+    const xn = /^\d+$/.test(x) ? Number(x) : null
+    const yn = /^\d+$/.test(y) ? Number(y) : null
+    if (xn !== null && yn !== null) {
+      if (xn !== yn) return xn - yn
+    } else if (xn !== null) {
+      return -1
+    } else if (yn !== null) {
+      return 1
+    } else if (x !== y) {
+      return x < y ? -1 : 1
+    }
+  }
+  return 0
 }
 
 async function fetchPublishedUpdate(options) {
@@ -906,6 +1027,14 @@ async function fetchPublishedUpdate(options) {
     throw new Error(
       `Update target ${manifest.platform}/${manifest.arch} does not match requested ${options.platform}/${options.arch}.`,
     )
+  }
+  if (options.version && options.version !== "latest") {
+    const requestedVersion = options.version.replace(/^v/u, "")
+    if (manifest.version.trim() !== requestedVersion) {
+      throw new Error(
+        `Update manifest version ${manifest.version} does not match requested version ${requestedVersion}.`,
+      )
+    }
   }
   const archiveUrl = childUrl(urls.releaseUrl, manifest.archive.name)
   const checksumUrl = `${archiveUrl}.sha256`
@@ -1180,7 +1309,12 @@ function switchCurrentLink(targetDir) {
   const previousTarget = readCurrentLinkTarget()
   const tmpLink = `${linkPath}.update-${process.pid}-${Date.now()}`
   fs.symlinkSync(targetDir, tmpLink)
-  fs.renameSync(tmpLink, linkPath)
+  try {
+    fs.renameSync(tmpLink, linkPath)
+  } catch (error) {
+    fs.rmSync(tmpLink, { force: true })
+    throw error
+  }
   return previousTarget
 }
 
@@ -1317,6 +1451,14 @@ async function startForegroundAfterUpdate(input) {
 }
 
 async function restorePreviousUpdate(input) {
+  if (input.serviceOptions?.manager === "launchd" && input.serviceFile) {
+    const domain = `gui/${process.getuid?.() ?? os.userInfo().uid}`
+    await runServiceCommand("launchctl", [
+      "bootout",
+      domain,
+      input.serviceFile,
+    ]).catch(() => {})
+  }
   if (input.previousTarget) {
     switchCurrentLink(input.previousTarget)
   }
@@ -1373,6 +1515,14 @@ async function updateGateway(argv) {
   const current = await currentUpdateVersion(options)
   const availableVersion = published.manifest.version.trim()
   const isCurrent = current.version === availableVersion
+  if (!options.version || options.version === "latest") {
+    const order = compareSemverStrings(availableVersion, current.version)
+    if (order !== null && order < 0) {
+      throw new Error(
+        `Refusing downgrade from ${current.version} to ${availableVersion}; pass --version ${availableVersion} explicitly to downgrade.`,
+      )
+    }
+  }
   if (options.check || isCurrent) {
     printUpdateResult(
       {
@@ -1411,12 +1561,15 @@ async function updateGateway(argv) {
   }
   const wasRunning = Boolean(service || state)
   let previousTarget = null
+  let stopped = false
   let switched = false
   try {
     if (service) {
       await stopInstalledService(service)
+      stopped = true
     } else if (state) {
       await stopGateway()
+      stopped = true
     }
     previousTarget = switchCurrentLink(targetDir)
     switched = true
@@ -1434,12 +1587,12 @@ async function updateGateway(argv) {
       })
     }
   } catch (error) {
-    if (switched) {
+    if (switched || stopped) {
       await restorePreviousUpdate({
         host: restartOptions.host,
         port: restartOptions.port,
         previousServiceFile,
-        previousTarget,
+        previousTarget: switched ? previousTarget : null,
         runtimeRoot: restartOptions.runtimeRoot,
         serviceFile,
         serviceOptions,
@@ -1677,10 +1830,18 @@ async function stopInstalledService(service) {
 
 async function withActivationLock(action, timeoutMs = defaultBootTimeoutMs) {
   ensureDir(defaultStateDir)
+  const ownerFile = path.join(activationLockPath, "owner.json")
   const deadline = Date.now() + timeoutMs
   while (true) {
     try {
       fs.mkdirSync(activationLockPath, { mode: 0o700 })
+      try {
+        fs.writeFileSync(
+          ownerFile,
+          JSON.stringify({ pid: process.pid, startedAt: Date.now() }),
+          { mode: 0o600 },
+        )
+      } catch {}
       break
     } catch (error) {
       if (
@@ -1696,6 +1857,31 @@ async function withActivationLock(action, timeoutMs = defaultBootTimeoutMs) {
         assertOwnedRegistration(status, "start")
         return { reused: status }
       }
+      try {
+        const owner = readJsonFile(ownerFile)
+        const ownerPid =
+          owner && typeof owner === "object" && Number.isInteger(owner.pid)
+            ? owner.pid
+            : null
+        let ownerAlive = false
+        if (ownerPid !== null && ownerPid > 0) {
+          try {
+            process.kill(ownerPid, 0)
+            ownerAlive = true
+          } catch (killErr) {
+            ownerAlive = killErr?.code === "EPERM"
+          }
+        }
+        const lockStat = fs.statSync(activationLockPath)
+        const lockAgeMs = Date.now() - lockStat.mtimeMs
+        if (
+          (ownerPid !== null && !ownerAlive) ||
+          (ownerPid === null && lockAgeMs > 10_000)
+        ) {
+          fs.rmSync(activationLockPath, { force: true, recursive: true })
+          continue
+        }
+      } catch {}
       if (Date.now() >= deadline) {
         throw new Error(
           "Timed out behind another native Gateway activation; no process was replaced.",

@@ -66,30 +66,37 @@ export const outerAppPairRequests = sqliteTable("outer_app_pair_requests", {
   resolvedAt: text("resolved_at"),
 })
 
-export const outerAppConnections = sqliteTable("outer_app_connections", {
-  id: text("id").primaryKey(),
-  credentialAuthorityGeneration: integer("credential_authority_generation")
-    .notNull()
-    .default(1),
-  personId: text("person_id").notNull(),
-  tenantId: text("tenant_id"),
-  appId: text("app_id").notNull(),
-  name: text("name").notNull(),
-  appVersion: text("app_version"),
-  deviceName: text("device_name"),
-  scopesJson: text("scopes_json").notNull(),
-  spaceIdsJson: text("space_ids_json").notNull(),
-  spacesToMakeJson: text("spaces_to_make_json").notNull(),
-  status: text("status").notNull(),
-  createdAt: text("created_at").notNull(),
-  updatedAt: text("updated_at").notNull(),
-  revokedAt: text("revoked_at"),
-  lastUsedAt: text("last_used_at"),
-  token: text("token").notNull(),
-  pairedDevice: integer("paired_device", { mode: "boolean" })
-    .notNull()
-    .default(false),
-})
+export const outerAppConnections = sqliteTable(
+  "outer_app_connections",
+  {
+    id: text("id").primaryKey(),
+    credentialAuthorityGeneration: integer("credential_authority_generation")
+      .notNull()
+      .default(1),
+    personId: text("person_id").notNull(),
+    tenantId: text("tenant_id"),
+    appId: text("app_id").notNull(),
+    name: text("name").notNull(),
+    appVersion: text("app_version"),
+    deviceName: text("device_name"),
+    scopesJson: text("scopes_json").notNull(),
+    spaceIdsJson: text("space_ids_json").notNull(),
+    spacesToMakeJson: text("spaces_to_make_json").notNull(),
+    status: text("status").notNull(),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+    revokedAt: text("revoked_at"),
+    lastUsedAt: text("last_used_at"),
+    token: text("token").notNull(),
+    pairedDevice: integer("paired_device", { mode: "boolean" })
+      .notNull()
+      .default(false),
+  },
+  (table) => [
+    index("outer_app_connections_token_idx").on(table.token),
+    index("outer_app_connections_person_idx").on(table.personId),
+  ],
+)
 
 export const outerAppEventTypes = sqliteTable("outer_app_event_types", {
   id: text("id").primaryKey(),

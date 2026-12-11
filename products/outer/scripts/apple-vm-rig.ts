@@ -1,6 +1,9 @@
 import { BunRuntime } from "@effect/platform-bun"
 import * as BunServices from "@outer/utils/bun-services"
 import { semver } from "bun"
+import { createHash } from "node:crypto"
+import { createReadStream } from "node:fs"
+import { pipeline } from "node:stream/promises"
 import {
   Clock,
   Config,
@@ -53,9 +56,13 @@ class AppleVmRigError extends Schema.TaggedError<AppleVmRigError>()(
 
 const refuse = (message: string) => new AppleVmRigError({ message })
 
+const Sha256DigestSchema = Schema.String.check(
+  Schema.isPattern(/^(?:sha256:)?[a-f0-9]{64}$/u),
+)
+
 const PackFileSchema = Schema.Struct({
   path: Schema.String,
-  sha256: Schema.String,
+  sha256: Sha256DigestSchema,
   bytes: Schema.Number,
   executable: Schema.Boolean,
 })
@@ -72,7 +79,7 @@ const ArchiveTargetSchema = Schema.Struct({
   source: Schema.Struct({
     kind: Schema.Literal("https-archive"),
     url: Schema.String,
-    sha256: Schema.String,
+    sha256: Sha256DigestSchema,
     bytes: Schema.Number,
   }),
   target: Schema.Struct({
@@ -373,18 +380,61 @@ function feedPack(input: {
         `The local release feed ${input.feed} holds no ${PACK_ID} pack for an Apple silicon Mac in ${input.range}, the range ${input.checkout}'s place-apple-virtualization plugin takes (it holds ${held === "" ? "none" : held}). Build one with bun run release:local:plugins in a checkout whose plugin takes ${input.range}, or name another feed with --feed.`,
       )
     }
-    const archive = path.join(packsRoot, chosen.target.source.url)
-    const archiveBytes = yield* fs.stat(archive).pipe(
+    const canonicalPacksRoot = yield* fs.realPath(packsRoot)
+    const archive = path.resolve(canonicalPacksRoot, chosen.target.source.url)
+    const archiveRel = path.relative(canonicalPacksRoot, archive)
+    if (
+      !archiveRel ||
+      archiveRel === ".." ||
+      archiveRel.startsWith(`..${path.sep}`) ||
+      path.isAbsolute(archiveRel)
+    )
+      return yield* refuse(
+        `The feed's ${PACK_ID} archive path ${chosen.target.source.url} escapes ${canonicalPacksRoot}.`,
+      )
+    const canonicalArchive = yield* fs
+      .realPath(archive)
+      .pipe(Effect.mapError(() => refuse(`${archive} is missing.`)))
+    const canonicalArchiveRel = path.relative(
+      canonicalPacksRoot,
+      canonicalArchive,
+    )
+    if (
+      !canonicalArchiveRel ||
+      canonicalArchiveRel === ".." ||
+      canonicalArchiveRel.startsWith(`..${path.sep}`) ||
+      path.isAbsolute(canonicalArchiveRel)
+    )
+      return yield* refuse(
+        `The feed's ${PACK_ID} archive ${archive} resolves outside ${canonicalPacksRoot}.`,
+      )
+    const archiveBytes = yield* fs.stat(canonicalArchive).pipe(
       Effect.map((info) => Number(info.size)),
       Effect.orElseSucceed(() => -1),
     )
     if (archiveBytes !== chosen.target.source.bytes)
       return yield* refuse(
-        `${archive}, the feed's ${PACK_ID} ${chosen.version} archive, is ${archiveBytes < 0 ? "missing" : `${archiveBytes} bytes where provisions.json says ${chosen.target.source.bytes}`}. Publish the VM packs again with bun run release:local:plugins.`,
+        `${canonicalArchive}, the feed's ${PACK_ID} ${chosen.version} archive, is ${archiveBytes < 0 ? "missing" : `${archiveBytes} bytes where provisions.json says ${chosen.target.source.bytes}`}. Publish the VM packs again with bun run release:local:plugins.`,
+      )
+    const actualArchiveSha = yield* Effect.tryPromise({
+      try: async () => {
+        const hash = createHash("sha256")
+        await pipeline(createReadStream(canonicalArchive), hash)
+        return hash.digest("hex")
+      },
+      catch: () => refuse(`Could not hash ${canonicalArchive}.`),
+    })
+    const expectedArchiveSha = chosen.target.source.sha256.replace(
+      /^sha256:/u,
+      "",
+    )
+    if (actualArchiveSha !== expectedArchiveSha)
+      return yield* refuse(
+        `${canonicalArchive} sha256 ${actualArchiveSha} does not match provisions.json (${expectedArchiveSha}).`,
       )
     const pack: FeedPack = {
       version: chosen.version,
-      archive,
+      archive: canonicalArchive,
       archiveBytes,
       archiveSha256: chosen.target.source.sha256,
       files: chosen.target.files,
@@ -401,49 +451,84 @@ function extractedPack(input: {
   return Effect.gen(function* () {
     const fs = yield* FileSystem
     const path = yield* Path
-    const key = `${input.pack.version}-${input.pack.archiveSha256.replace(/^sha256:/u, "")}`
-    const root = path.join(input.packs, key)
+    const safeVersion = input.pack.version.replace(/[^A-Za-z0-9._+-]/gu, "_")
+    const key = `${safeVersion}-${input.pack.archiveSha256.replace(/^sha256:/u, "")}`
+    const packsLink = yield* fs.readLink(input.packs).pipe(Effect.option)
+    if (Option.isSome(packsLink))
+      return yield* refuse(
+        `Packs cache folder ${input.packs} must not be a symbolic link.`,
+      )
+    yield* fs.makeDirectory(input.packs, { recursive: true, mode: 0o700 })
+    const canonicalPacks = yield* fs.realPath(input.packs)
+    const root = path.resolve(canonicalPacks, key)
+    const rootRel = path.relative(canonicalPacks, root)
+    if (
+      !rootRel ||
+      rootRel === ".." ||
+      rootRel.startsWith(`..${path.sep}`) ||
+      path.isAbsolute(rootRel)
+    )
+      return yield* refuse(`Pack cache path ${root} escapes ${canonicalPacks}.`)
     const reused = yield* fs.exists(root)
     if (!reused) {
-      yield* fs.makeDirectory(input.packs, { recursive: true })
-      const staging = path.join(
-        input.packs,
-        `.${key}.extracting-${String(process.pid)}`,
-      )
-      yield* Effect.gen(function* () {
-        yield* fs.makeDirectory(staging)
-        yield* logged({
-          name: `Extracting ${input.pack.archive}`,
-          log: input.log,
-          cwd: input.packs,
-          command: "tar",
-          args: ["-xzSf", input.pack.archive, "-C", staging],
-        })
-        const placed = yield* fs.rename(staging, root).pipe(
-          Effect.as(true),
-          Effect.orElseSucceed(() => false),
-        )
-        if (!placed && !(yield* fs.exists(root)))
-          yield* refuse(`Could not move ${staging} to ${root}.`)
-      }).pipe(
-        Effect.ensuring(
-          fs
-            .remove(staging, { recursive: true, force: true })
-            .pipe(Effect.ignore),
-        ),
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const staging = yield* fs.makeTempDirectoryScoped({
+            directory: canonicalPacks,
+            prefix: `.${key}.extracting-`,
+          })
+          yield* logged({
+            name: `Extracting ${input.pack.archive}`,
+            log: input.log,
+            cwd: canonicalPacks,
+            command: "tar",
+            args: ["-xzSf", input.pack.archive, "-C", staging],
+          })
+          const placed = yield* fs.rename(staging, root).pipe(
+            Effect.as(true),
+            Effect.orElseSucceed(() => false),
+          )
+          if (!placed && !(yield* fs.exists(root)))
+            yield* refuse(`Could not move ${staging} to ${root}.`)
+        }),
       )
     }
+    const canonicalRoot = yield* fs.realPath(root)
     for (const file of input.pack.files) {
-      const bytes = yield* fs.stat(path.join(root, file.path)).pipe(
+      const targetPath = path.resolve(canonicalRoot, file.path)
+      const rel = path.relative(canonicalRoot, targetPath)
+      if (
+        !rel ||
+        rel === ".." ||
+        rel.startsWith(`..${path.sep}`) ||
+        path.isAbsolute(rel)
+      )
+        return yield* refuse(`Pack file ${file.path} escapes ${canonicalRoot}.`)
+      const canonicalFile = yield* fs.realPath(targetPath).pipe(Effect.option)
+      if (Option.isNone(canonicalFile))
+        return yield* refuse(
+          `${canonicalRoot} does not hold the pack's ${file.path}.`,
+        )
+      const canonicalRel = path.relative(canonicalRoot, canonicalFile.value)
+      if (
+        !canonicalRel ||
+        canonicalRel === ".." ||
+        canonicalRel.startsWith(`..${path.sep}`) ||
+        path.isAbsolute(canonicalRel)
+      )
+        return yield* refuse(
+          `Pack file ${file.path} resolves outside ${canonicalRoot}.`,
+        )
+      const bytes = yield* fs.stat(canonicalFile.value).pipe(
         Effect.map((info) => Number(info.size)),
         Effect.orElseSucceed(() => -1),
       )
       if (bytes !== file.bytes)
         return yield* refuse(
-          `${root} does not hold the pack's ${file.path} at ${file.bytes} bytes; remove ${root} and run again.`,
+          `${canonicalRoot} does not hold the pack's ${file.path} at ${file.bytes} bytes; remove ${canonicalRoot} and run again.`,
         )
     }
-    return { root, reused }
+    return { root: canonicalRoot, reused }
   })
 }
 

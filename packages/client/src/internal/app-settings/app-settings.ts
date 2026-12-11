@@ -1,3 +1,5 @@
+import { clearSpaceThreadMemoryCaches } from "#internal/space-thread"
+import { forgetSpaceThreadOutbox } from "#internal/space-thread-outbox"
 import {
   Action,
   Resource,
@@ -309,6 +311,8 @@ export const AppSettingsSignOutAction = Action.define({
             }) as const,
         ),
       )
+      forgetSpaceThreadOutbox()
+      clearSpaceThreadMemoryCaches()
       return { version: 1 as const }
     }),
 })

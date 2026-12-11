@@ -5,6 +5,9 @@ export type ToolProgramValueStore = {
   readonly load: (executionId: string, key: string) => string | undefined
   readonly store: (executionId: string, key: string, serialized: string) => void
   readonly end: (executionId: string) => void
+  readonly seed?: (
+    values: Readonly<Record<string, Schema.Json>>,
+  ) => Promise<void>
 }
 
 export type TaskValueStore = ToolProgramValueStore & {
@@ -131,16 +134,44 @@ export function makeTaskValueStore(host?: TaskValuesHost): TaskValueStore {
     return write.serialized
   }
 
+  const MAX_STORED_KEYS = 256
+  const MAX_STORED_VALUE_BYTES = 256 * 1024
+  const MAX_UNACKNOWLEDGED_WRITES = 128
+
   const store = (executionId: string, key: string, serialized: string) => {
     const refusal = refused.get(executionId)
     if (refusal)
       throw new Error(
         `The program's stored values could not be kept (${describeCause(refusal.cause)}), so ${key} was not stored.`,
       )
+    if (!/^[^{}\s]{1,128}$/u.test(key)) {
+      throw new Error(
+        `store(key, value) requires a non-empty key without whitespace or braces.`,
+      )
+    }
+    if (Buffer.byteLength(serialized, "utf8") > MAX_STORED_VALUE_BYTES) {
+      throw new Error(
+        `store(${key}, value) exceeded the maximum stored value size of ${MAX_STORED_VALUE_BYTES} bytes.`,
+      )
+    }
+    if (
+      !kept.has(key) &&
+      !latest.has(key) &&
+      kept.size + latest.size >= MAX_STORED_KEYS
+    ) {
+      throw new Error(
+        `store() exceeded the maximum of ${MAX_STORED_KEYS} stored keys.`,
+      )
+    }
     const value = decodeJson(serialized)
     if (!host) {
       kept.set(key, serialized)
       return
+    }
+    if (unacknowledged.size >= MAX_UNACKNOWLEDGED_WRITES) {
+      throw new Error(
+        `store() exceeded the maximum of ${MAX_UNACKNOWLEDGED_WRITES} pending writes.`,
+      )
     }
     live.add(executionId)
     const write: UnacknowledgedWrite = {
@@ -153,6 +184,11 @@ export function makeTaskValueStore(host?: TaskValuesHost): TaskValueStore {
     unacknowledged.add(write)
     void enqueue(async () => {
       if (!unacknowledged.has(write)) return
+      if (!live.has(executionId)) {
+        unacknowledged.delete(write)
+        if (latest.get(key) === write) latest.delete(key)
+        return
+      }
       try {
         const stored = await host.invoke({ operation: "store", key, value })
         if (stored.operation !== "store" || stored.key !== key)

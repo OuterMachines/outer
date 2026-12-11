@@ -1,7 +1,16 @@
 import type { ApiCredential } from "#api-client/contracts"
-import { ApiBrokerTransport, brokerRequest } from "#api-client/transport"
+import {
+  API_REDACTED_HEADERS,
+  ApiBrokerTransport,
+  brokerRequest,
+} from "#api-client/transport"
 import { Clock, Context, Effect, Schema, Stream } from "effect"
-import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http"
+import {
+  FetchHttpClient,
+  Headers,
+  HttpClient,
+  HttpClientRequest,
+} from "effect/http"
 import {
   TASK_INSPECTION_MAX_BYTES,
   TaskInspectionFrameSchema,
@@ -9,7 +18,7 @@ import {
   taskInspectionOperation,
   type TaskInspectionFrame,
 } from "@outer/gate/contracts/task-inspection"
-import { apiClientError } from "#api-client/errors"
+import { ApiClientError, apiClientError } from "#api-client/errors"
 
 export type InspectorConnection = {
   readonly origin: string
@@ -27,13 +36,37 @@ export function inspectionGet(
   watch = false,
 ) {
   return Effect.gen(function* () {
-    const operation = taskInspectionOperation(path.split("?")[0] ?? "")
+    if (!path.startsWith("/") || path.startsWith("//"))
+      return yield* apiClientError(
+        "invalid_input",
+        "Inspection path must be a relative Gateway route.",
+      )
+    if (!URL.canParse(path, connection.origin))
+      return yield* apiClientError(
+        "invalid_input",
+        "Inspection URL is invalid.",
+      )
+    const parsedUrl = new URL(path, connection.origin)
+    if (
+      parsedUrl.origin !== connection.origin ||
+      (connection.broker !== undefined &&
+        connection.broker.endpoint !== connection.origin)
+    )
+      return yield* apiClientError(
+        "gateway_mismatch",
+        "Inspection request cannot leave the configured Gateway origin.",
+      )
+    const operation = taskInspectionOperation(parsedUrl.pathname)
+    if (operation === undefined)
+      return yield* apiClientError(
+        "invalid_input",
+        "The requested route is not a valid task inspection endpoint.",
+      )
     const delegated = connection.delegated
     if (
       delegated &&
       (!connection.broker ||
         connection.broker.endpoint !== connection.origin ||
-        !operation ||
         Date.parse(delegated.expiresAt) <= (yield* Clock.currentTimeMillis))
     )
       return yield* apiClientError(
@@ -41,10 +74,7 @@ export function inspectionGet(
         "The protected handle does not authorize this inspection.",
       )
     const client = yield* HttpClient.HttpClient
-    const route = brokerRequest(
-      connection.broker,
-      `${connection.origin}${path}`,
-    )
+    const route = brokerRequest(connection.broker, parsedUrl.href)
     const response = yield* client
       .execute(
         HttpClientRequest.get(route.url).pipe(
@@ -68,6 +98,18 @@ export function inspectionGet(
           credentials: "omit",
           ...route.init,
         }),
+        Effect.provideService(
+          Headers.CurrentRedactedNames,
+          API_REDACTED_HEADERS,
+        ),
+        Effect.mapError((error) =>
+          error instanceof ApiClientError
+            ? error
+            : apiClientError(
+                "transport_unavailable",
+                "The Gateway could not complete the inspection request.",
+              ),
+        ),
       )
     if (response.status !== 200)
       return yield* apiClientError(
@@ -117,31 +159,67 @@ export function boundedInspectionLines<E, R>(
   source: Stream.Stream<Uint8Array, E, R>,
 ) {
   return Stream.suspend(() => {
-    let pending = ""
+    let pendingParts: Array<Uint8Array> = []
+    let pendingBytes = 0
+    const decoder = new TextDecoder()
+    const flushPending = () => {
+      if (pendingParts.length === 0) return ""
+      if (pendingParts.length === 1) {
+        const text = decoder.decode(pendingParts[0])
+        pendingParts = []
+        pendingBytes = 0
+        return text
+      }
+      const combined = new Uint8Array(pendingBytes)
+      let offset = 0
+      for (const part of pendingParts) {
+        combined.set(part, offset)
+        offset += part.byteLength
+      }
+      pendingParts = []
+      pendingBytes = 0
+      return decoder.decode(combined)
+    }
     return source.pipe(
-      Stream.decodeText(),
       Stream.mapEffect((chunk) =>
         Effect.gen(function* () {
-          const lines = (pending + chunk).split("\n")
-          pending = lines.pop() ?? ""
-          if (
-            [pending, ...lines].some(
-              (line) =>
-                new TextEncoder().encode(line).byteLength >
-                TASK_INSPECTION_MAX_BYTES,
-            )
-          )
-            return yield* apiClientError(
-              "response_too_large",
-              "Inspection frame exceeds one MiB.",
-            )
+          const lines: Array<string> = []
+          let start = 0
+          for (let index = 0; index < chunk.byteLength; index += 1) {
+            if (chunk[index] === 0x0a) {
+              const slice = chunk.subarray(start, index)
+              if (pendingBytes + slice.byteLength > TASK_INSPECTION_MAX_BYTES)
+                return yield* apiClientError(
+                  "response_too_large",
+                  "Inspection frame exceeds one MiB.",
+                )
+              if (pendingBytes > 0) {
+                pendingParts.push(slice)
+                pendingBytes += slice.byteLength
+                lines.push(flushPending())
+              } else {
+                lines.push(decoder.decode(slice))
+              }
+              start = index + 1
+            }
+          }
+          if (start < chunk.byteLength) {
+            const remainder = chunk.subarray(start)
+            if (pendingBytes + remainder.byteLength > TASK_INSPECTION_MAX_BYTES)
+              return yield* apiClientError(
+                "response_too_large",
+                "Inspection frame exceeds one MiB.",
+              )
+            pendingParts.push(remainder)
+            pendingBytes += remainder.byteLength
+          }
           return lines
         }),
       ),
       Stream.flatMap(Stream.fromIterable),
       Stream.concat(
         Stream.suspend(() =>
-          pending.length === 0
+          pendingBytes === 0
             ? Stream.empty
             : Stream.fail(
                 apiClientError(
@@ -188,6 +266,7 @@ export function inspectionEvents(
   }
   return Stream.unwrap(
     inspectionGet(connection, path, true).pipe(
+      Effect.timeout("30 seconds"),
       Effect.map((response) =>
         boundedInspectionLines(response.stream).pipe(
           Stream.filter((line) => line.startsWith("data: ")),

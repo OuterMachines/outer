@@ -88,10 +88,12 @@ export const registerClientAppearanceEnvironmentIpc = (
           Stream.runDrain,
           Effect.matchCauseEffect({
             onFailure: (cause) =>
-              Effect.sync(() => {
-                retainedTerminalCauses.push(cause)
-                publish(unavailable())
-              }),
+              Cause.hasInterruptsOnly(cause)
+                ? Effect.interrupt
+                : Effect.sync(() => {
+                    retainedTerminalCauses.push(cause)
+                    publish(unavailable())
+                  }),
             onSuccess: () =>
               Effect.sync(() => {
                 retainedTerminalCauses.push(

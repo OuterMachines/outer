@@ -148,15 +148,18 @@ export const DictationSelectAction = Action.define({
 
 const DictationTranscribeInputSchema = Schema.Struct({
   version: Schema.Literal(1),
+  requestId: Schema.optional(Schema.NonEmptyString),
   transcription: DictationTranscriptionSchema,
 })
 const DictationTranscribeSuccessSchema = Schema.Struct({
   version: Schema.Literal(1),
+  requestId: Schema.optional(Schema.NonEmptyString),
   text: Schema.String,
 })
 const DictationTranscribeFailureSchema = Schema.Struct({
   version: Schema.Literal(1),
   _tag: Schema.Literal("dictation-transcribe-failure"),
+  requestId: Schema.optional(Schema.NonEmptyString),
   reason: OuterClientDictationUnavailable.fields.reason,
   redacted: Schema.Literal(true),
 })
@@ -173,9 +176,13 @@ export const DictationTranscribeAction = Action.define({
     map: () => ({ redacted: true }),
   },
   failurePresentation: {
-    codec: Schema.Struct({ label: Schema.String }),
-    map: () => ({
+    codec: Schema.Struct({
+      label: Schema.String,
+      requestId: Schema.optional(Schema.NonEmptyString),
+    }),
+    map: (failure) => ({
       label: "Your dictation could not be transcribed. Please try again.",
+      requestId: failure.requestId,
     }),
   },
   run: ({ input }) =>
@@ -187,12 +194,13 @@ export const DictationTranscribeAction = Action.define({
             ({
               version: 1,
               _tag: "dictation-transcribe-failure",
+              requestId: input.requestId,
               reason: failure.reason,
               redacted: true,
             }) as const,
         ),
       )
-      return { version: 1 as const, text }
+      return { version: 1 as const, requestId: input.requestId, text }
     }),
 })
 

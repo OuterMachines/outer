@@ -275,7 +275,11 @@ const program = Effect.gen(function* () {
         ].join("\n"),
       ),
     )
-  const workRoot = path.join(releaseRoot, ".work", "app")
+  const workRoot = yield* fs.realPath(
+    yield* fs.makeTempDirectoryScoped({
+      prefix: "outer-release-local-",
+    }),
+  )
   const gatewayRoot = path.join(workRoot, "gateway")
   const hostedArchiveDir = path.join(workRoot, "hosted-gateway-archives")
   const includesLinux = targets.some((target) => target.platform === "linux")
@@ -284,8 +288,6 @@ const program = Effect.gen(function* () {
     : undefined
   const placeSigningKey = yield* makePlaceSigningKey
   yield* fs.makeDirectory(releaseRoot, { recursive: true })
-  yield* fs.remove(workRoot, { recursive: true, force: true })
-  yield* fs.makeDirectory(workRoot, { recursive: true })
   yield* Effect.log(
     `Building local release ${version} for ${targets.map((target) => `${target.platform}-${target.arch}`).join(", ")}`,
   )
@@ -467,4 +469,6 @@ const program = Effect.gen(function* () {
   )
 })
 
-BunRuntime.runMain(program.pipe(Effect.provide(BunServices.layer)))
+BunRuntime.runMain(
+  Effect.scoped(program).pipe(Effect.provide(BunServices.layer)),
+)

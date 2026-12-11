@@ -1,11 +1,15 @@
 import {
   easeConversationToBottom as easeToBottom,
+  holdConversationAnchor,
   stopConversationScroll as stopEasing,
   observeConversationGrowth,
   observeReceivedMessages,
   prefersReducedMotion,
 } from "#components/space-thread-pane/conversation-motion"
-import { ConversationScrollerContext } from "#components/space-thread-pane/conversation-scroller-context"
+import {
+  ConversationAnchorContext,
+  ConversationScrollerContext,
+} from "#components/space-thread-pane/conversation-scroller-context"
 import {
   MessageSelectionQuoteMenu,
   type MessageSelectionQuote,
@@ -389,9 +393,10 @@ export function SpaceThreadPane({
         reading,
         scroller,
         () =>
-          scroller.dataset.outerFollowing !== undefined ||
-          scroller.scrollTop === 0 ||
-          scroller.dataset.outerEasing !== undefined,
+          scroller.dataset.outerSeeking === undefined &&
+          (scroller.dataset.outerFollowing !== undefined ||
+            scroller.scrollTop === 0 ||
+            scroller.dataset.outerEasing !== undefined),
       )
       return () => {
         if (scrollSettle.current !== undefined) {
@@ -409,9 +414,16 @@ export function SpaceThreadPane({
   // Reader-driven movement away from the bottom ends the follow and any
   // ease under way; the pane's own eases arrive as scroll events only, which
   // never count, and moving toward the bottom is welcome.
-  const stopFollowing = () => {
-    if (scroller !== null) stopEasing(scroller)
-    if (following) setFollowing(false)
+  const stopFollowing = useCallback(() => {
+    if (scroller !== null) {
+      stopEasing(scroller)
+      delete scroller.dataset.outerFollowing
+    }
+    setFollowing(false)
+  }, [scroller])
+  const holdReaderAnchor = (element: HTMLElement) => {
+    stopFollowing()
+    if (scroller !== null) holdConversationAnchor(scroller, element)
   }
   const scrollSettle = useRef<ReturnType<typeof setTimeout>>(undefined)
   const noteScrolling = (element: HTMLDivElement) => {
@@ -598,9 +610,12 @@ export function SpaceThreadPane({
                 setAtBottom(nowAtBottom)
                 onAtBottomChange?.(nowAtBottom)
               }
+              const seeking = target.dataset.outerSeeking !== undefined
+              if (seeking && scrollTop !== 0 && following) setFollowing(false)
               const towardBottom = scrollTop > lastScrollTop.current
               lastScrollTop.current = scrollTop
               if (
+                !seeking &&
                 towardBottom &&
                 scrollTop !== 0 &&
                 -scrollTop <= PULL_TO_BOTTOM_PX
@@ -616,7 +631,9 @@ export function SpaceThreadPane({
               ref={observeReading}
             >
               <ConversationScrollerContext value={scroller}>
-                {children}
+                <ConversationAnchorContext value={holdReaderAnchor}>
+                  {children}
+                </ConversationAnchorContext>
               </ConversationScrollerContext>
               {typingLabel ? (
                 <SpaceTypingIndicator

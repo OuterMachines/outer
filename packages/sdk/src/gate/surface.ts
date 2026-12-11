@@ -335,6 +335,8 @@ function sseJsonPayloads(input: string): readonly SdkBoundaryValue[] {
   })
 }
 
+const MAX_GATEWAY_SSE_BUFFER_CHARS = 4 * 1024 * 1024
+
 async function* decodeGatewayEventStream<T>(input: {
   readonly body: ReadableStream<Uint8Array>
   readonly decodeEvent: (value: SdkBoundaryValue) => T
@@ -342,13 +344,22 @@ async function* decodeGatewayEventStream<T>(input: {
   const reader = input.body.getReader()
   const decoder = new TextDecoder()
   let buffer = ""
+  let finished = false
   try {
     while (true) {
       const { done, value } = await reader.read()
-      if (done) break
+      if (done) {
+        finished = true
+        break
+      }
       buffer += decoder.decode(value, { stream: true })
       const frames = buffer.split(/\r?\n\r?\n/)
       buffer = frames.pop() ?? ""
+      if (buffer.length > MAX_GATEWAY_SSE_BUFFER_CHARS) {
+        throw new Error(
+          "Gateway event stream frame exceeded maximum buffer size.",
+        )
+      }
       for (const event of sseJsonPayloads(`${frames.join("\n\n")}\n\n`)) {
         yield input.decodeEvent(event)
       }
@@ -358,6 +369,9 @@ async function* decodeGatewayEventStream<T>(input: {
       yield input.decodeEvent(event)
     }
   } finally {
+    if (!finished) {
+      await reader.cancel().catch(() => undefined)
+    }
     reader.releaseLock()
   }
 }

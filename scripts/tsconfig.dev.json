@@ -12,6 +12,8 @@
     "release-local.ts",
     "release-publish.ts",
     "release-publish-plugins.ts",
+    "release-cryo.ts",
+    "release-publish-cryo.ts",
     "release-terminals.ts",
     "release-publish-terminals.ts",
     "release-publish-holo.ts",

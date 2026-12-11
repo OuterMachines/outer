@@ -56,25 +56,36 @@ function VideoPlayer({
     readonly height: number
   }>()
   const [error, setError] = useState<string>()
+  const playAttempt = useRef(0)
   const attachVideo = useCallback((element: HTMLVideoElement | null) => {
     video.current = element
-    if (element !== null && element.error !== null)
+    if (element === null) {
+      playAttempt.current += 1
+      return
+    }
+    if (element.error !== null)
       setError("This video can't be played. Try downloading it instead.")
   }, [])
   const togglePlayback = () => {
     const element = video.current
     if (!element) return
     if (!element.paused) {
+      playAttempt.current += 1
       element.pause()
       return
     }
     setError(undefined)
+    const attempt = (playAttempt.current += 1)
     void Effect.runPromise(
       Effect.tryPromise(() => element.play()).pipe(
-        Effect.catch(() =>
-          Effect.sync(() =>
-            setError("This video can't be played. Try downloading it instead."),
-          ),
+        Effect.catch((cause) =>
+          Effect.sync(() => {
+            if (playAttempt.current !== attempt) return
+            const inner = cause.cause
+            if (inner instanceof DOMException && inner.name === "AbortError")
+              return
+            setError("This video can't be played. Try downloading it instead.")
+          }),
         ),
       ),
     )

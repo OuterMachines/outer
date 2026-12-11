@@ -90,6 +90,7 @@ type WarmRunner = {
   readonly gone: Deferred.Deferred<void>
   readonly lock: Semaphore.Semaphore
   usedAt: number
+  busy: boolean
 }
 
 export class HistoryQuery extends Context.Service<
@@ -317,44 +318,49 @@ export const historyQueryLayer = Layer.effect(
     const startWarm = (launch: Effect.Success<ReturnType<typeof launchFor>>) =>
       Effect.gen(function* () {
         const scope = yield* Scope.make()
-        const inbox = yield* Queue.unbounded<Uint8Array>()
-        const answers = yield* Queue.unbounded<string>()
-        const gone = yield* Deferred.make<void>()
-        const child = yield* spawnProjectedCommand(
-          makeProjectedCommand(launch.command, [...launch.args, "serve"], {
-            environmentProjection: launch.environmentProjection,
-            stdin: { stream: Stream.fromQueue(inbox) },
-            killSignal: "SIGKILL",
-          }),
-        ).pipe(
-          Effect.provideService(Scope.Scope, scope),
-          Effect.onError(() => Scope.close(scope, Exit.void)),
-        )
-        yield* Stream.decodeText(child.stdout).pipe(
-          Stream.splitLines,
-          Stream.runForEach((line) => Queue.offer(answers, line)),
-          Effect.ignore,
-          Effect.ensuring(Deferred.succeed(gone, undefined)),
-          Effect.forkIn(scope),
-        )
-        const runner: WarmRunner = {
-          scope,
-          inbox,
-          answers,
-          gone,
-          lock: yield* Semaphore.make(1),
-          usedAt: yield* Clock.currentTimeMillis,
-        }
-        const oldest = [...warm].toSorted(
-          ([, left], [, right]) => left.usedAt - right.usedAt,
-        )
-        for (const [key, stale] of oldest.slice(
-          0,
-          Math.max(0, warm.size + 1 - WARM_RUNNERS),
-        ))
-          yield* stopWarm(key, stale)
-        warm.set(launch.key, runner)
-        return runner
+        return yield* Effect.gen(function* () {
+          const inbox = yield* Queue.unbounded<Uint8Array>()
+          const answers = yield* Queue.unbounded<string>()
+          const gone = yield* Deferred.make<void>()
+          const child = yield* spawnProjectedCommand(
+            makeProjectedCommand(launch.command, [...launch.args, "serve"], {
+              environmentProjection: launch.environmentProjection,
+              stdin: { stream: Stream.fromQueue(inbox) },
+              killSignal: "SIGKILL",
+            }),
+          ).pipe(Effect.provideService(Scope.Scope, scope))
+          yield* Stream.decodeText(child.stdout).pipe(
+            Stream.splitLines,
+            Stream.runForEach((line) => Queue.offer(answers, line)),
+            Effect.ignore,
+            Effect.ensuring(Deferred.succeed(gone, undefined)),
+            Effect.forkIn(scope),
+          )
+          const runner: WarmRunner = {
+            scope,
+            inbox,
+            answers,
+            gone,
+            lock: yield* Semaphore.make(1),
+            usedAt: yield* Clock.currentTimeMillis,
+            busy: false,
+          }
+          const existing = warm.get(launch.key)
+          if (existing !== undefined) {
+            yield* Scope.close(scope, Exit.void)
+            return existing
+          }
+          const oldest = [...warm]
+            .filter(([, candidate]) => !candidate.busy)
+            .toSorted(([, left], [, right]) => left.usedAt - right.usedAt)
+          for (const [key, stale] of oldest.slice(
+            0,
+            Math.max(0, warm.size + 1 - WARM_RUNNERS),
+          ))
+            yield* stopWarm(key, stale)
+          warm.set(launch.key, runner)
+          return runner
+        }).pipe(Effect.onError(() => Scope.close(scope, Exit.void)))
       })
 
     const askWarm = (input: {
@@ -365,29 +371,48 @@ export const historyQueryLayer = Layer.effect(
     }) =>
       input.runner.lock.withPermitsIfAvailable(1)(
         Effect.gen(function* () {
-          input.runner.usedAt = yield* Clock.currentTimeMillis
-          yield* Queue.offer(
-            input.runner.inbox,
-            new TextEncoder().encode(`${JSON.stringify(input.request)}\n`),
-          )
-          const line = yield* Queue.take(input.runner.answers).pipe(
-            Effect.map(Option.some),
-            Effect.raceFirst(
-              Deferred.await(input.runner.gone).pipe(Effect.as(Option.none())),
+          input.runner.busy = true
+          let consumed = false
+          return yield* Effect.gen(function* () {
+            input.runner.usedAt = yield* Clock.currentTimeMillis
+            yield* Queue.offer(
+              input.runner.inbox,
+              new TextEncoder().encode(`${JSON.stringify(input.request)}\n`),
+            )
+            const line = yield* Queue.take(input.runner.answers).pipe(
+              Effect.map(Option.some),
+              Effect.raceFirst(
+                Deferred.await(input.runner.gone).pipe(
+                  Effect.as(Option.none()),
+                ),
+              ),
+              Effect.timeoutOption(input.deadline),
+            )
+            if (Option.isNone(line)) {
+              yield* stopWarm(input.key, input.runner)
+              return pastDeadline(input.deadline)
+            }
+            if (Option.isNone(line.value)) {
+              yield* stopWarm(input.key, input.runner)
+              return yield* new HistoryUnavailable({
+                message: "The history query runner stopped before it answered.",
+              })
+            }
+            consumed = true
+            return yield* decodeLine(line.value.value)
+          }).pipe(
+            Effect.onExit((exit) =>
+              Effect.sync(() => {
+                input.runner.busy = false
+              }).pipe(
+                Effect.andThen(
+                  Exit.isSuccess(exit) && consumed
+                    ? Effect.void
+                    : stopWarm(input.key, input.runner),
+                ),
+              ),
             ),
-            Effect.timeoutOption(input.deadline),
           )
-          if (Option.isNone(line)) {
-            yield* stopWarm(input.key, input.runner)
-            return pastDeadline(input.deadline)
-          }
-          if (Option.isNone(line.value)) {
-            yield* stopWarm(input.key, input.runner)
-            return yield* new HistoryUnavailable({
-              message: "The history query runner stopped before it answered.",
-            })
-          }
-          return yield* decodeLine(line.value.value)
         }),
       )
 
@@ -422,7 +447,8 @@ export const historyQueryLayer = Layer.effect(
     yield* Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis
       for (const [key, runner] of warm)
-        if (now - runner.usedAt > WARM_IDLE_MS) yield* stopWarm(key, runner)
+        if (!runner.busy && now - runner.usedAt > WARM_IDLE_MS)
+          yield* stopWarm(key, runner)
     }).pipe(
       Effect.delay(Duration.seconds(30)),
       Effect.forever,

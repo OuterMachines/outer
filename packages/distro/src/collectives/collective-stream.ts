@@ -918,6 +918,7 @@ export const collectiveGatewayEnrolledKind = defineCollectiveKind({
       .delete(outerCollectiveGateways)
       .run()
       .pipe(
+        Effect.andThen(bumpManagedPolicyRevision(database)),
         Effect.asVoid,
         Effect.mapError(
           journalPersistence("The collective's Gateways could not be reset."),
@@ -1038,6 +1039,7 @@ export const collectivePolicySetKind = defineCollectiveKind({
       .delete(outerCollectivePolicies)
       .run()
       .pipe(
+        Effect.andThen(bumpManagedPolicyRevision(database)),
         Effect.asVoid,
         Effect.mapError(
           journalPersistence("The collective's policy could not be reset."),

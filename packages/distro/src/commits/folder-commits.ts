@@ -67,7 +67,11 @@ type HeldCommitSettings =
       readonly settings: FolderCommitSettings | null
       readonly personId: string | null
     }
-  | { readonly kind: "unread"; readonly why: string }
+  | {
+      readonly kind: "unread"
+      readonly why: string
+      readonly permanent?: boolean
+    }
 
 const decodeFolderId = Schema.decodeUnknownEffect(SpaceFolderIdSchema)
 
@@ -218,15 +222,16 @@ const settingsElsewhere = (input: {
         candidate.revokedAt === null &&
         candidate.peer.computerId === input.computerId,
     )
-    const pair =
-      pairs.find((candidate) => candidate.personId === input.personId) ??
-      pairs[0]
-    const unread = (why: string): HeldCommitSettings => ({
+    const pair = pairs.find(
+      (candidate) => candidate.personId === input.personId,
+    )
+    const unread = (why: string, permanent = false): HeldCommitSettings => ({
       kind: "unread",
       why: `The name and email set up on ${name} are not known: ${why} Check out again once they can be.`,
+      ...(permanent ? { permanent: true } : {}),
     })
     if (pair === undefined)
-      return unread("it is not one of your paired computers.")
+      return unread("it is not one of your paired computers.", true)
     const reply = yield* askComputerService({
       personId: pair.personId,
       computerId: input.computerId,
@@ -265,6 +270,7 @@ const settingsElsewhere = (input: {
       reply.success.kind === "not_held"
         ? "it does not hold the folder now."
         : reply.success.message,
+      true,
     )
   })
 
@@ -291,7 +297,16 @@ const heldSettings = (
         personId,
         computerId: holder,
       })
-      return asked.kind === "read" ? asked : Option.getOrElse(kept, () => asked)
+      if (asked.kind === "read") return asked
+      if (asked.permanent === true) {
+        yield* (yield* SqliteGatewayDatabase).db
+          .delete(outerFolderCommitSettings)
+          .where(eq(outerFolderCommitSettings.folderId, folder.folderId))
+          .run()
+          .pipe(Effect.ignore)
+        return asked
+      }
+      return Option.getOrElse(kept, () => asked)
     }
     const read: HeldCommitSettings = {
       kind: "read",
@@ -304,15 +319,17 @@ const heldSettings = (
     return read
   }).pipe(
     Effect.catchCause((cause) =>
-      Effect.logWarning(
-        "What a Folder's folder says about commits made in it could not be read.",
-        { folderId: folder.folderId, cause: Cause.pretty(cause) },
-      ).pipe(
-        Effect.as<HeldCommitSettings>({
-          kind: "unread",
-          why: `The name and email set up for the folder could not be read${READ_AGAIN}`,
-        }),
-      ),
+      Cause.hasInterruptsOnly(cause)
+        ? Effect.interrupt
+        : Effect.logWarning(
+            "What a Folder's folder says about commits made in it could not be read.",
+            { folderId: folder.folderId, cause: Cause.pretty(cause) },
+          ).pipe(
+            Effect.as<HeldCommitSettings>({
+              kind: "unread",
+              why: `The name and email set up for the folder could not be read${READ_AGAIN}`,
+            }),
+          ),
     ),
   )
 
@@ -544,18 +561,26 @@ export const folderCommitsLayer = Layer.effect(
         resolved(input).pipe(
           Effect.provide(services),
           Effect.tapCause((cause) =>
-            Effect.logWarning(
-              "Whose commits are made in a Folder could not be read.",
-              { ...input, cause: Cause.pretty(cause) },
-            ),
+            Cause.hasInterruptsOnly(cause)
+              ? Effect.void
+              : Effect.logWarning(
+                  "Whose commits are made in a Folder could not be read.",
+                  { ...input, cause: Cause.pretty(cause) },
+                ),
           ),
-          Effect.catchCause(() => Effect.succeed(unreadCommits(input.named))),
+          Effect.catchCause((cause) =>
+            Cause.hasInterruptsOnly(cause)
+              ? Effect.interrupt
+              : Effect.succeed(unreadCommits(input.named)),
+          ),
         ),
       missingElsewhere: (spaceId) =>
         committerElsewhere(spaceId).pipe(
           Effect.provide(services),
-          Effect.catchCause(() =>
-            Effect.succeed(`${OUTSIDE_COPIES} have no committer.`),
+          Effect.catchCause((cause) =>
+            Cause.hasInterruptsOnly(cause)
+              ? Effect.interrupt
+              : Effect.succeed(`${OUTSIDE_COPIES} have no committer.`),
           ),
         ),
       settingsHere: (folderId, personId) =>

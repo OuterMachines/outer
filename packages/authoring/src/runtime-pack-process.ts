@@ -66,6 +66,7 @@ class RuntimePackProcess
   private currentExitCode: number | null = null
   private currentKilled = false
   private requestedSignal: "SIGTERM" | "SIGKILL" | null = null
+  private signalDispatchedOnOpen = false
   private afterSequence = -1
   private settled = false
   readonly opened: Promise<PluginRuntimePackProcessOpening>
@@ -114,6 +115,7 @@ class RuntimePackProcess
         this.sessionId = sessionId
         this.processId = processId
         if (this.requestedSignal) {
+          this.signalDispatchedOnOpen = true
           await this.context.hostControl.runtimePack.signalSession({
             sessionId,
             signal: this.requestedSignal,
@@ -159,9 +161,17 @@ class RuntimePackProcess
     const normalized = signal === "SIGKILL" ? "SIGKILL" : "SIGTERM"
     this.currentKilled = true
     this.requestedSignal = normalized
+    const sessionAlreadyOpened = this.sessionId !== null
     void this.opened
       .then(() => {
-        if (!this.sessionId) return undefined
+        if (!this.sessionId || this.settled) return undefined
+        if (
+          !sessionAlreadyOpened &&
+          this.signalDispatchedOnOpen &&
+          this.requestedSignal === normalized
+        ) {
+          return undefined
+        }
         return this.context.hostControl.runtimePack.signalSession({
           sessionId: this.sessionId,
           signal: normalized,
@@ -218,9 +228,18 @@ class RuntimePackProcess
     if (this.settled) return
     this.settled = true
     const error = this.errorFromUnknown(cause)
+    if (this.sessionId) {
+      const sessionId = this.sessionId
+      void this.context.hostControl.runtimePack
+        .closeSession({ sessionId })
+        .catch(() => undefined)
+    }
+    this.stdin.destroy(error)
     this.stdout.destroy(error)
     this.stderr.destroy(error)
-    this.emit("error", error)
+    if (this.listenerCount("error") > 0) {
+      this.emit("error", error)
+    }
   }
 
   private errorFromUnknown(cause: unknown) {

@@ -244,7 +244,7 @@ function sendOperation(
     }
     const url = yield* requestUrl(principal, operation, request)
     const response = yield* Effect.tryPromise({
-      try: () => transport(url, requestInit(input)),
+      try: (signal) => transport(url, { ...requestInit(input), signal }),
       catch: (cause) =>
         new PluginGatewayApiError({
           operationId: operation.operationId,

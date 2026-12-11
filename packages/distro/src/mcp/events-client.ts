@@ -160,7 +160,10 @@ function mcpParamHeaders(input: {
       )
         continue
       const annotated = childSchema["x-mcp-header"]
-      if (typeof annotated === "string") {
+      if (
+        typeof annotated === "string" &&
+        /^[a-z0-9_-]{1,64}$/iu.test(annotated)
+      ) {
         const encoded = scalarHeader(present)
         if (encoded !== undefined) headers[`mcp-param-${annotated}`] = encoded
         continue
@@ -530,7 +533,10 @@ export function streamMcpEvents(input: {
           .execute(request)
           .pipe(Effect.mapError(unreached))
         if (response.status < 200 || response.status >= 300) {
-          const text = yield* response.text.pipe(Effect.orElseSucceed(() => ""))
+          const text = yield* response.text.pipe(
+            Effect.map((body) => body.slice(0, 65_536)),
+            Effect.orElseSucceed(() => ""),
+          )
           const rpc = Option.flatMap(decodeRpcResponse(text), (message) =>
             Option.fromNullishOr(message.error),
           )
@@ -543,25 +549,40 @@ export function streamMcpEvents(input: {
                 }),
           )
         }
+        const MAX_SSE_EVENT_CHARS = 4 * 1024 * 1024
+        let bufferedSinceEvent = 0
         const parsed: Array<string> = []
         const parser = Sse.makeParser((event) => {
+          bufferedSinceEvent = 0
           if (event._tag === "Event" && event.data !== "")
             parsed.push(event.data)
         })
         return response.stream.pipe(
           Stream.mapError(unreached),
           Stream.decodeText(),
-          Stream.map((chunk) => {
-            parser.feed(chunk)
-            return parsed
-              .splice(0)
-              .flatMap((data) => Option.toArray(decodeRpcResponse(data)))
-              .flatMap((message) =>
-                message.id === id && message.result !== undefined
-                  ? []
-                  : frameOf(message),
-              )
-          }),
+          Stream.mapEffect((chunk) =>
+            Effect.gen(function* () {
+              bufferedSinceEvent += chunk.length
+              if (bufferedSinceEvent > MAX_SSE_EVENT_CHARS) {
+                return yield* Effect.fail(
+                  new McpEventsProblem({
+                    kind: "unavailable",
+                    message:
+                      "The remote MCP server sent an SSE event larger than the buffer limit.",
+                  }),
+                )
+              }
+              parser.feed(chunk)
+              return parsed
+                .splice(0)
+                .flatMap((data) => Option.toArray(decodeRpcResponse(data)))
+                .flatMap((message) =>
+                  message.id === id && message.result !== undefined
+                    ? []
+                    : frameOf(message),
+                )
+            }),
+          ),
           Stream.flattenIterable,
         )
       }),

@@ -23,7 +23,11 @@ import { gatewayListenerPorts } from "#outer/egress/gateway-own-api-route"
 import { GatewayListeners } from "@outer/gate/http"
 import { resolveTaskResultsTo } from "#outer/task/composition/task-results-to"
 import { requestLocation } from "#outer/task/composition/request-location"
-import { draftConfig } from "#outer/task/composition/draft-config"
+import {
+  draftConfig,
+  draftSpacePlaces,
+} from "#outer/task/composition/draft-config"
+import { TaskPlaceAuthority } from "#outer/execution-host/task-place"
 import {
   ConfigDraftSubmit,
   type ConfigDraftSubmitApi,
@@ -7080,6 +7084,7 @@ export const taskVerbRegistrationLayer = Layer.effectDiscard(
       TaskEmissionKernelAdmissionService,
     )
     const places = yield* Effect.serviceOption(TaskPlaces)
+    const placeAuthority = yield* Effect.serviceOption(TaskPlaceAuthority)
     const handles = yield* Effect.serviceOption(HandleService)
     const placesLink = yield* Effect.serviceOption(PlacesPeerLink)
     const taskSelection = yield* Effect.serviceOption(TaskSelection)
@@ -7850,6 +7855,10 @@ export const taskVerbRegistrationLayer = Layer.effectDiscard(
                     Effect.mapError(errorFromUnknown),
                   ),
               }),
+              spacePlaces: Option.map(
+                placeAuthority,
+                (authority) => (input) => draftSpacePlaces(authority, input),
+              ),
             }
           : undefined,
       defaultRoot: Option.isSome(rulesStore)

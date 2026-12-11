@@ -171,7 +171,7 @@ export function makeAppSpace(input: {
           }),
       )
       spaceId = saved.id
-      yield* forgetSpaceNameToMake((yield* SqliteGatewayDatabase).db, {
+      yield* forgetSpaceNameToMake(yield* SqliteGatewayDatabase, {
         personId: input.context.actingPrincipal.contextIdentityId,
         name: spaceSlug,
         madeByConnectionId: input.actor.appConnectionId,

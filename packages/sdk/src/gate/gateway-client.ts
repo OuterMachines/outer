@@ -63,10 +63,18 @@ export function createOuterGatewayFetch(input: {
         return await fetchImpl(req, init)
       }
 
-      const request = withRequestInit(req, init)
-      const headers = new Headers(request.headers)
+      const request = withRequestInit(req, {
+        ...init,
+        redirect: init?.redirect ?? "error",
+        headers: undefined,
+      })
+      const headers = new Headers(
+        init?.headers ?? (req instanceof Request ? req.headers : undefined),
+      )
       headers.set("authorization", `Bearer ${resolvedAuthToken}`)
-      return await fetchImpl(new Request(request, { headers }))
+      return await fetchImpl(
+        new Request(request, { headers, redirect: init?.redirect ?? "error" }),
+      )
     },
     { preconnect: fetchImpl.preconnect },
   )

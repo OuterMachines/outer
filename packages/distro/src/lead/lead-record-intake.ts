@@ -2162,10 +2162,45 @@ export const runLeadRecordIntake = (owner: LeadOwner) =>
             for (const chunk of chunksOf(arrived, TAKE_AT_ONCE)) {
               const result = yield* taking.withPermits(1)(
                 Effect.gen(function* () {
+                  const existingRows = yield* database.db
+                    .select({
+                      recordId: outerRecords.recordId,
+                      revision: outerRecords.revision,
+                      state: outerRecords.state,
+                    })
+                    .from(outerRecords)
+                    .where(
+                      inArray(
+                        outerRecords.recordId,
+                        chunk.map((one) => one.record.id),
+                      ),
+                    )
+                    .all()
+                  const existingById = new Map(
+                    existingRows.map((row) => [row.recordId, row]),
+                  )
+                  const pending = chunk.filter((one) => {
+                    const existing = existingById.get(one.record.id)
+                    if (existing === undefined) return true
+                    const alreadyApplied =
+                      existing.revision === one.revision &&
+                      (one.setAside === null
+                        ? existing.state === "confirmed"
+                        : existing.state === "set_aside")
+                    if (!alreadyApplied) return true
+                    untakenWhy.delete(one.record.id)
+                    backoff.delete(one.record.id)
+                    return false
+                  })
+                  if (pending.length === 0)
+                    return {
+                      skipped: new Set<string>(),
+                      deferred: new Set<string>(),
+                    }
                   if (options?.respectUntaken === true)
-                    yield* blockEarlierUntaken(chunk, blocked)
+                    yield* blockEarlierUntaken(pending, blocked)
                   return yield* takeChunk(
-                    chunk,
+                    pending,
                     lazyAttachments,
                     blocked,
                     deferredRefolds,

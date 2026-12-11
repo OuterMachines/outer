@@ -10,22 +10,82 @@ type TableWrites = {
 
 export const NO_DUE_TIME = Number.POSITIVE_INFINITY
 
+type TableWriteDispatcher = {
+  readonly anyListeners: Set<() => void>
+  readonly byTable: Map<string, Set<() => void>>
+  readonly allListeners: Set<() => void>
+}
+
+const dispatchers = new WeakMap<
+  SqliteGatewayDatabaseService,
+  TableWriteDispatcher
+>()
+
+function dispatcherOf(
+  database: SqliteGatewayDatabaseService,
+): TableWriteDispatcher {
+  const existing = dispatchers.get(database)
+  if (existing !== undefined) return existing
+  const dispatcher: TableWriteDispatcher = {
+    anyListeners: new Set(),
+    byTable: new Map(),
+    allListeners: new Set(),
+  }
+  database.onCommittedWrites((written) => {
+    if (written.has(SQLITE_ANY_TABLE)) {
+      for (const wake of dispatcher.allListeners) wake()
+      return
+    }
+    for (const wake of dispatcher.anyListeners) wake()
+    for (const table of written) {
+      const listeners = dispatcher.byTable.get(table)
+      if (listeners === undefined) continue
+      for (const wake of listeners) wake()
+    }
+  })
+  dispatchers.set(database, dispatcher)
+  return dispatcher
+}
+
 export function watchTableWrites(
   database: SqliteGatewayDatabaseService,
   tables: ReadonlyArray<string> | "any",
 ): Effect.Effect<TableWrites, never, Scope.Scope> {
   return Effect.gen(function* () {
     const signal = yield* Queue.sliding<void>(1)
-    const watched = tables === "any" ? null : new Set(tables)
-    const stop = database.onCommittedWrites((written) => {
-      if (
-        watched === null ||
-        written.has(SQLITE_ANY_TABLE) ||
-        [...written].some((table) => watched.has(table))
-      )
-        Queue.offerUnsafe(signal, undefined)
-    })
-    yield* Effect.addFinalizer(() => Effect.sync(stop))
+    const wake = () => {
+      Queue.offerUnsafe(signal, undefined)
+    }
+    const dispatcher = dispatcherOf(database)
+    const watched = tables === "any" ? null : [...new Set(tables)]
+    dispatcher.allListeners.add(wake)
+    if (watched === null) {
+      dispatcher.anyListeners.add(wake)
+    } else {
+      for (const table of watched) {
+        let listeners = dispatcher.byTable.get(table)
+        if (listeners === undefined) {
+          listeners = new Set()
+          dispatcher.byTable.set(table, listeners)
+        }
+        listeners.add(wake)
+      }
+    }
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        dispatcher.allListeners.delete(wake)
+        if (watched === null) {
+          dispatcher.anyListeners.delete(wake)
+        } else {
+          for (const table of watched) {
+            const listeners = dispatcher.byTable.get(table)
+            if (listeners === undefined) continue
+            listeners.delete(wake)
+            if (listeners.size === 0) dispatcher.byTable.delete(table)
+          }
+        }
+      }),
+    )
     return {
       wait: (millis) =>
         Number.isFinite(millis)

@@ -1,3 +1,4 @@
+import { OUTER_IDENTITY_PALETTE } from "#internal/identity-palette"
 import { ComputerIdSchema } from "@outer/gate/contracts/computer-identity"
 import {
   type FolderFileEntry,
@@ -10,7 +11,10 @@ import {
   type CreationCatalog,
   type CreationResult,
 } from "#creation-data"
-import { CLIENT_FIXTURE_SPACES } from "#internal/client-fixture-spaces"
+import {
+  CLIENT_FIXTURE_SPACES,
+  FIXTURE_SPACE_COLORS,
+} from "#internal/client-fixture-spaces"
 import {
   addUploadedFilesToExplorer,
   countFolderItems,
@@ -24,6 +28,7 @@ import {
 } from "#internal/folder-explorer-store"
 
 export const makeCreationFixtureLayer = (
+  spaceCount: number | undefined,
   onCreatedSpace?: (space: CreationCatalog["spaces"][number]) => void,
 ) =>
   Layer.unwrap(
@@ -34,7 +39,44 @@ export const makeCreationFixtureLayer = (
           slug: space.id,
           displayName: space.label,
           description: space.description,
+          spaceColor: FIXTURE_SPACE_COLORS.get(space.id),
         }))
+      const projects = [
+        "Atlas",
+        "Birch",
+        "Cedar",
+        "Delta",
+        "Echo",
+        "Fjord",
+        "Grove",
+        "Harbor",
+      ]
+      const groups = [
+        "Studio",
+        "Lab",
+        "Design",
+        "Research",
+        "Ops",
+        "Team",
+        "Works",
+        "Notes",
+      ]
+      for (let index = 0; spaces.length < (spaceCount ?? 0); index += 1) {
+        const project = projects[index % projects.length]
+        const group =
+          groups[Math.floor(index / projects.length) % groups.length]
+        const number = spaces.length + 1
+        const slug = `project-${number}`
+        const space = {
+          id: `space:${slug}`,
+          slug,
+          displayName: `${project} ${number} ${group}`,
+          spaceColor:
+            OUTER_IDENTITY_PALETTE[index % OUTER_IDENTITY_PALETTE.length]?.id,
+        }
+        spaces.push(space)
+        onCreatedSpace?.(space)
+      }
       const folders = new Map<
         string,
         {

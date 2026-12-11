@@ -5,7 +5,7 @@ import {
 } from "@outer/client/desktop-shell-contract"
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem"
 import * as NodePath from "@effect/platform-node/NodePath"
-import { Effect, FiberSet, Layer, Schema } from "effect"
+import { Cause, Effect, FiberSet, Layer, Schema } from "effect"
 import { FileSystem } from "effect/FileSystem"
 import { Path } from "effect/Path"
 import {
@@ -77,7 +77,9 @@ export const registerClientMediaMenu = (input: {
       void run(
         effect.pipe(
           Effect.provide(Layer.mergeAll(NodeFileSystem.layer, NodePath.layer)),
-          Effect.catchCause(() => Effect.void),
+          Effect.catchCause((cause) =>
+            Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.void,
+          ),
         ),
       )
     yield* Effect.acquireRelease(

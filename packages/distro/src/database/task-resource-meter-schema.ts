@@ -1,4 +1,10 @@
-import { integer, primaryKey, sqliteTable, text } from "drizzle-orm/sqlite-core"
+import {
+  index,
+  integer,
+  primaryKey,
+  sqliteTable,
+  text,
+} from "drizzle-orm/sqlite-core"
 
 export const outerTaskResourceLedger = sqliteTable(
   "outer_task_resource_ledger",
@@ -19,6 +25,16 @@ export const outerTaskResourceLedger = sqliteTable(
     recordJson: text("record_json").notNull(),
     createdAt: text("created_at").notNull(),
   },
+  (table) => [
+    index("outer_task_resource_ledger_task_created_idx").on(
+      table.taskId,
+      table.createdAt,
+      table.entryId,
+    ),
+    index("outer_task_resource_ledger_reservation_idx").on(
+      table.reservationRef,
+    ),
+  ],
 )
 
 export const outerTaskResourceTotals = sqliteTable(

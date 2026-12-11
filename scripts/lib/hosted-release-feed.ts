@@ -126,9 +126,29 @@ export const localReleaseSigningKey = (releaseRoot: string) =>
     const fs = yield* FileSystem.FileSystem
     const path = yield* Path.Path
     const file = yield* signingKeyFile
-    const servedRoot = path.resolve(releaseRoot)
-    const relative = path.relative(servedRoot, file)
-    if (!relative.startsWith("..") && !path.isAbsolute(relative))
+    const canonicalOrNearest = (target: string) =>
+      Effect.gen(function* () {
+        let existing = path.resolve(target)
+        const trailing: Array<string> = []
+        while (!(yield* fs.exists(existing))) {
+          const parent = path.dirname(existing)
+          if (parent === existing) break
+          trailing.unshift(path.basename(existing))
+          existing = parent
+        }
+        const realExisting = yield* fs
+          .realPath(existing)
+          .pipe(Effect.orElseSucceed(() => existing))
+        return path.join(realExisting, ...trailing)
+      })
+    const servedRoot = yield* canonicalOrNearest(releaseRoot)
+    const canonicalFile = yield* canonicalOrNearest(file)
+    const relative = path.relative(servedRoot, canonicalFile)
+    const outside =
+      relative === ".." ||
+      relative.startsWith(`..${path.sep}`) ||
+      path.isAbsolute(relative)
+    if (!outside)
       return yield* Effect.fail(
         new Error(
           `The release-signing key ${file} is inside the release root ${servedRoot}, which the release server serves; keep it elsewhere.`,
@@ -139,15 +159,24 @@ export const localReleaseSigningKey = (releaseRoot: string) =>
     yield* fs.chmod(folder, 0o700)
     if (!(yield* fs.exists(file))) {
       const { privateKey } = generateKeyPairSync("ed25519")
-      const staged = path.join(folder, `.${path.basename(file)}.partial`)
-      yield* fs.remove(staged, { force: true })
-      yield* fs.writeFileString(
-        staged,
-        privateKey.export({ type: "pkcs8", format: "pem" }).toString(),
-        { flag: "wx", mode: 0o600 },
-      )
-      yield* fs.rename(staged, file)
-      yield* Effect.log(`Created the local release-signing key at ${file}.`)
+      const created = yield* fs
+        .writeFileString(
+          file,
+          privateKey.export({ type: "pkcs8", format: "pem" }).toString(),
+          { flag: "wx", mode: 0o600 },
+        )
+        .pipe(
+          Effect.as(true),
+          Effect.catchIf(
+            (error) =>
+              error._tag === "PlatformError" &&
+              error.reason._tag === "AlreadyExists",
+            () => Effect.succeed(false),
+          ),
+        )
+      if (created) {
+        yield* Effect.log(`Created the local release-signing key at ${file}.`)
+      }
     }
     yield* fs.chmod(file, 0o600)
     const pem = yield* fs.readFileString(file)

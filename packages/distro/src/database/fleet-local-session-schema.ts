@@ -96,9 +96,21 @@ export const outerFleetLocalSessions = sqliteTable(
       table.appConnectionId,
       table.status,
     ),
+    index("outer_fleet_local_sessions_slot_status_idx").on(
+      table.slotKey,
+      table.status,
+    ),
+    index("outer_fleet_local_sessions_slot_source_generation_idx").on(
+      table.slotKey,
+      table.sourceGeneration,
+    ),
     index("outer_fleet_local_sessions_expiry_idx").on(
       table.status,
       table.expiresAt,
+    ),
+    index("outer_fleet_local_sessions_disposed_idx").on(
+      table.status,
+      table.disposedAt,
     ),
     check(
       "outer_fleet_local_sessions_schema_check",

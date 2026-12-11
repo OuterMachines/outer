@@ -130,14 +130,18 @@ export function NetworkAddressMark({
 }
 
 function CopyAddress({ url }: { readonly url: string }) {
-  const [copied, setCopied] = useState(false)
+  const [copiedUrl, setCopiedUrl] = useState<string>()
+  const copied = copiedUrl === url
   return (
     <Button
       size="settings"
       variant="native"
       label={`Copy ${url}`}
       onPress={() => {
-        void navigator.clipboard?.writeText(url).then(() => setCopied(true))
+        void navigator.clipboard
+          ?.writeText(url)
+          .then(() => setCopiedUrl(url))
+          .catch(() => undefined)
       }}
     >
       {copied ? "Copied" : "Copy"}

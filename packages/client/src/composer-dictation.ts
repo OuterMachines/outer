@@ -1,6 +1,6 @@
 import { useAction, useResource } from "@outer/constellation/react-dom"
-import { Effect } from "effect"
-import { useRef, useState } from "react"
+import { Effect, Fiber } from "effect"
+import { useCallback, useRef, useState } from "react"
 import {
   browserComposerRecording,
   browserPcmWav24k,
@@ -39,14 +39,37 @@ export function useComposerDictation(input: {
   const [preparing, setPreparing] = useState(false)
   const [error, setError] = useState<string>()
   const latest = transcribe.state.latest
-  const latestExecution = latest._tag === "none" ? null : latest.executionId
-  const [sentAfter, setSentAfter] = useState<typeof latestExecution>()
+  const [pendingRequestId, setPendingRequestId] = useState<string>()
   const [sendWhenTranscribed, setSendWhenTranscribed] = useState<{
     readonly send: SendDictatedDraft
   }>()
   const delivered = useRef<number | null>(null)
-  if (sentAfter !== undefined && latestExecution !== sentAfter) {
-    setSentAfter(undefined)
+  const encodingFiber = useRef<Fiber.Fiber<unknown, unknown> | undefined>(
+    undefined,
+  )
+  const mounted = useRef(true)
+  const activeSpace = useRef(input.space)
+  const interruptEncoding = useCallback(() => {
+    const fiber = encodingFiber.current
+    encodingFiber.current = undefined
+    if (fiber !== undefined) {
+      Effect.runFork(Fiber.interrupt(fiber))
+    }
+  }, [])
+  if (activeSpace.current !== input.space) {
+    activeSpace.current = input.space
+    interruptEncoding()
+    if (pendingRequestId !== undefined) setPendingRequestId(undefined)
+    if (sendWhenTranscribed !== undefined) setSendWhenTranscribed(undefined)
+  }
+  const latestMatchesPending =
+    pendingRequestId !== undefined &&
+    ((latest._tag === "succeeded" &&
+      latest.value.requestId === pendingRequestId) ||
+      (latest._tag === "expected-failure" &&
+        latest.presentation.requestId === pendingRequestId))
+  if (latestMatchesPending) {
+    setPendingRequestId(undefined)
     setSendWhenTranscribed(undefined)
     const sendDraft = sendWhenTranscribed?.send
     if (latest._tag === "expected-failure") setError(latest.presentation.label)
@@ -60,7 +83,7 @@ export function useComposerDictation(input: {
         Effect.yieldNow.pipe(
           Effect.andThen(
             Effect.sync(() => {
-              if (delivered.current === executionId) return
+              if (!mounted.current || delivered.current === executionId) return
               delivered.current = executionId
               deliver(value.text, sendDraft)
             }),
@@ -84,17 +107,28 @@ export function useComposerDictation(input: {
       setError(NO_DICTATION_SERVICE)
       return
     }
+    const previousFiber = encodingFiber.current
+    if (previousFiber !== undefined) {
+      encodingFiber.current = undefined
+      Effect.runFork(Fiber.interrupt(previousFiber))
+    }
+    const requestId =
+      typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+        ? crypto.randomUUID()
+        : `dict-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
     setPreparing(true)
-    Effect.runFork(
+    const fiber = Effect.runFork(
       (service.recordingFormat === "pcm_wav_24khz"
         ? browserPcmWav24k(audio)
         : Effect.succeed(audio)
       ).pipe(
         Effect.tap((prepared) =>
           Effect.sync(() => {
-            setSentAfter(latestExecution)
+            if (!mounted.current || encodingFiber.current !== fiber) return
+            setPendingRequestId(requestId)
             transcribe.execute({
               version: 1,
+              requestId,
               transcription: {
                 dictationServiceId: service.dictationServiceId,
                 spaceSlug: input.space,
@@ -104,13 +138,38 @@ export function useComposerDictation(input: {
             })
           }),
         ),
-        Effect.catch((failure) => Effect.sync(() => setError(failure.message))),
-        Effect.ensuring(Effect.sync(() => setPreparing(false))),
+        Effect.catch((failure) =>
+          Effect.sync(() => {
+            if (mounted.current && encodingFiber.current === fiber) {
+              setError(failure.message)
+            }
+          }),
+        ),
+        Effect.ensuring(
+          Effect.sync(() => {
+            if (encodingFiber.current === fiber) {
+              encodingFiber.current = undefined
+            }
+            if (mounted.current) {
+              setPreparing(false)
+            }
+          }),
+        ),
       ),
     )
+    encodingFiber.current = fiber
   }
   const recording = useComposerRecording(browserComposerRecording, send)
-  const transcribing = preparing || sentAfter !== undefined
+  const mount = useCallback(() => {
+    mounted.current = true
+    const unmountRecording = recording.mount()
+    return () => {
+      mounted.current = false
+      interruptEncoding()
+      unmountRecording()
+    }
+  }, [interruptEncoding, recording.mount])
+  const transcribing = preparing || pendingRequestId !== undefined
   return {
     phase:
       recording.phase === "idle" && transcribing ? "stopping" : recording.phase,
@@ -128,6 +187,8 @@ export function useComposerDictation(input: {
     },
     stop: recording.stop,
     cancel: () => {
+      interruptEncoding()
+      setPendingRequestId(undefined)
       setSendWhenTranscribed(undefined)
       recording.cancel()
     },
@@ -135,6 +196,6 @@ export function useComposerDictation(input: {
       setSendWhenTranscribed({ send })
       recording.stop()
     },
-    mount: recording.mount,
+    mount,
   }
 }

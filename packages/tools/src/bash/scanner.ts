@@ -130,10 +130,15 @@ function collectScan(
       continue
     }
 
-    const commandName = tokens[0]?.text
-    if (!commandName) {
+    const rawCommandName = tokens[0]?.text
+    if (!rawCommandName) {
       continue
     }
+    const normalizedCommandName =
+      rawCommandName
+        .replace(/^['"]|['"]$/gu, "")
+        .split("/")
+        .pop() || rawCommandName
 
     const source = getCommandSource(commandNode)
     if (!source) {
@@ -141,17 +146,17 @@ function collectScan(
     }
 
     patterns.push({
-      commandName,
+      commandName: normalizedCommandName,
       source,
       tokens: tokens.map((token) => token.text),
     })
 
-    const fallbackKind = PATH_COMMANDS.get(commandName)
-    if (!fallbackKind) {
-      continue
-    }
+    const fallbackKind = PATH_COMMANDS.get(normalizedCommandName) ?? "file"
+    const argTokens = PATH_COMMANDS.has(normalizedCommandName)
+      ? getPathArgumentTokens(normalizedCommandName, tokens)
+      : tokens.slice(1)
 
-    for (const token of getPathArgumentTokens(commandName, tokens)) {
+    for (const token of argTokens) {
       const segment = extractPathCandidateSegment(token)
       if (!segment) {
         continue
@@ -159,7 +164,7 @@ function collectScan(
 
       matches.push({
         candidate: segment.candidate,
-        commandName,
+        commandName: normalizedCommandName,
         pathKind: guessPathKind(segment.candidate, fallbackKind),
         source,
         start: segment.start,
@@ -170,31 +175,45 @@ function collectScan(
 
   for (const redirectNode of rootNode.descendantsOfType("file_redirect")) {
     if (arithmetic(redirectNode) !== null) continue
-    const targetNode = redirectNode.namedChild(redirectNode.namedChildCount - 1)
-    const commandNode = redirectNode.parent
-      ?.descendantsOfType("command")
-      .filter((candidate) => candidate.endIndex <= redirectNode.startIndex)
-      .sort((left, right) => right.endIndex - left.endIndex)[0]
-    const commandName = commandNode
+    const destinationNodes = redirectNode.namedChildren.filter(
+      (child): child is Node =>
+        child !== null && child.type !== "file_descriptor",
+    )
+    const commandNode =
+      redirectNode.parent?.childForFieldName("body")?.type === "command"
+        ? redirectNode.parent.childForFieldName("body")
+        : redirectNode.parent
+            ?.descendantsOfType("command")
+            .filter(
+              (candidate) => candidate.endIndex <= redirectNode.startIndex,
+            )
+            .sort((left, right) => right.endIndex - left.endIndex)[0]
+    const rawCmd = commandNode
       ? getCommandTokens(commandNode)[0]?.text
       : undefined
-    if (!targetNode || !commandName) continue
+    const commandName =
+      rawCmd
+        ?.replace(/^['"]|['"]$/gu, "")
+        .split("/")
+        .pop() || "redirect"
 
-    const segment = extractPathCandidateSegment({
-      text: targetNode.text,
-      start: targetNode.startIndex,
-      end: targetNode.endIndex,
-    })
-    if (!segment) continue
+    for (const targetNode of destinationNodes) {
+      const segment = extractPathCandidateSegment({
+        text: targetNode.text,
+        start: targetNode.startIndex,
+        end: targetNode.endIndex,
+      })
+      if (!segment) continue
 
-    matches.push({
-      candidate: segment.candidate,
-      commandName,
-      pathKind: "file",
-      source: redirectNode.parent?.text.trim() || redirectNode.text.trim(),
-      start: segment.start,
-      end: segment.end,
-    })
+      matches.push({
+        candidate: segment.candidate,
+        commandName,
+        pathKind: "file",
+        source: redirectNode.parent?.text.trim() || redirectNode.text.trim(),
+        start: segment.start,
+        end: segment.end,
+      })
+    }
   }
 
   return {
@@ -562,8 +581,11 @@ function commandPartsOf(
       !outputOperators.has(redirectOperator(redirect))
     )
       continue
-    const target = redirect.namedChild(redirect.namedChildCount - 1)
-    if (target === null || target.type === "file_descriptor") continue
+    const target = redirect.namedChildren.find(
+      (child): child is Node =>
+        child !== null && child.type !== "file_descriptor",
+    )
+    if (target === undefined) continue
     const word = literalShellWord(target)
     if (word === null) writesUnknown = true
     else written.push(word)
@@ -593,6 +615,37 @@ function redirectOperator(redirect: Node) {
   return ""
 }
 
+const redirectNodeTypes = new Set([
+  "file_redirect",
+  "herestring_redirect",
+  "heredoc_redirect",
+])
+
+function isAdjacentRedirectFd(node: Node, child: Node): boolean {
+  if (child.type !== "number") return false
+  const nextSibling = child.nextSibling
+  if (
+    nextSibling !== null &&
+    redirectNodeTypes.has(nextSibling.type) &&
+    child.endIndex === nextSibling.startIndex
+  ) {
+    return true
+  }
+  const parent = node.parent
+  if (parent?.type === "redirected_statement") {
+    for (const sibling of parent.namedChildren) {
+      if (
+        sibling !== null &&
+        redirectNodeTypes.has(sibling.type) &&
+        child.endIndex === sibling.startIndex
+      ) {
+        return true
+      }
+    }
+  }
+  return false
+}
+
 function commandPart(node: Node): ShellCommandPart | null {
   const words: Array<string | null> = []
   if (node.type !== "command") {
@@ -602,12 +655,29 @@ function commandPart(node: Node): ShellCommandPart | null {
   }
   for (const child of node.namedChildren) {
     if (child === null || skippedPartChildren.has(child.type)) continue
+    if (isAdjacentRedirectFd(node, child)) continue
     if (child.type === "command_name") {
       const name = child.namedChild(0)
       words.push(name === null ? null : literalShellWord(name))
       continue
     }
     words.push(literalShellWord(child))
+  }
+  if (
+    node.type === "command" &&
+    node.parent?.type === "redirected_statement" &&
+    node.parent.childForFieldName("body")?.id === node.id
+  ) {
+    for (const sibling of node.parent.namedChildren) {
+      if (sibling === null || sibling.type !== "file_redirect") continue
+      const destinations = sibling.namedChildren.filter(
+        (child): child is Node =>
+          child !== null && child.type !== "file_descriptor",
+      )
+      for (const extra of destinations.slice(1)) {
+        words.push(literalShellWord(extra))
+      }
+    }
   }
   return words.length === 0
     ? null
@@ -785,7 +855,10 @@ function quotedWord(node: Node): string | null {
 
 async function getParser(): Promise<Parser> {
   if (!parserPromise) {
-    parserPromise = parserLoader()
+    parserPromise = parserLoader().catch((error) => {
+      parserPromise = undefined
+      throw error
+    })
   }
 
   return await parserPromise

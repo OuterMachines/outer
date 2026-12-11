@@ -334,21 +334,22 @@ function abortedBecause(signal: AbortSignal): Error {
 
 export function makeRunnerCorrelatedOperationBudget(limit: () => number) {
   let inFlight = 0
-  let waiting: Array<() => void> = []
+  const waiting = new Set<() => void>()
 
   const wake = () => {
-    const resumed = waiting
-    waiting = []
+    const resumed = Array.from(waiting)
+    waiting.clear()
     for (const resume of resumed) resume()
   }
 
   const freed = (signal: AbortSignal) =>
     new Promise<void>((resume) => {
       const done = () => {
+        waiting.delete(done)
         signal.removeEventListener("abort", done)
         resume()
       }
-      waiting.push(done)
+      waiting.add(done)
       signal.addEventListener("abort", done, { once: true })
     })
 

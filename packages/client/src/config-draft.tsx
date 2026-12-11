@@ -756,6 +756,9 @@ const placeOptions = (
     const shared = places.some(
       (other) => other !== place && other.displayName === place.displayName,
     )
+    const uniquePlaceId = !places.some(
+      (other) => other !== place && other.placeId === place.placeId,
+    )
     return {
       value: configDraftPlaceValue(place),
       label: shared
@@ -763,7 +766,9 @@ const placeOptions = (
         : place.displayName,
       description: place.computer.name,
       ...(shared || computers.size < 2 ? {} : { detail: place.computer.name }),
-      ids: configDraftEnvironmentNames(place),
+      ids: uniquePlaceId
+        ? [...configDraftEnvironmentNames(place), place.placeId]
+        : configDraftEnvironmentNames(place),
     }
   })
 
@@ -814,16 +819,34 @@ function SpacePlacesDraft(
     onlyOnAskedComputer === undefined
       ? undefined
       : configDraftPlaceValue(onlyOnAskedComputer)
-  const attachable = placeOptions(
-    places.filter((place) => place.attachable && !place.attached),
-  ).map((option) =>
+  const isDetach = props.config.draft.action === "detach"
+  const attachablePlaces = places.filter(
+    (place) => place.attachable && !place.attached,
+  )
+  const attachedPlaces = places.filter((place) => place.attached)
+  const attachable = placeOptions(attachablePlaces).map((option) =>
     option.value === onlyValue && wanted !== undefined
       ? { ...option, ids: [...(option.ids ?? []), wanted] }
       : option,
   )
+  const attached = placeOptions(attachedPlaces)
+  const activePlaces = isDetach ? attachedPlaces : attachablePlaces
+  const activeOptions = isDetach ? attached : attachable
   const offered =
     wanted === undefined ||
-    configDraftOptionNamed(attachable, wanted) !== undefined
+    configDraftOptionNamed(activeOptions, wanted) !== undefined
+  const sameWanted = (text: string) =>
+    wanted !== undefined &&
+    text.trim().toLocaleLowerCase() === wanted.trim().toLocaleLowerCase()
+  const matchingByPlace = offered
+    ? []
+    : activePlaces.filter(
+        (place) => sameWanted(place.placeId) || sameWanted(place.displayName),
+      )
+  const alreadyAttached =
+    offered || isDetach || wanted === undefined
+      ? undefined
+      : configDraftOptionNamed(attached, wanted)
   const named = (names: ReadonlyArray<string | undefined>) =>
     names.some((name) => {
       const known = name?.toLocaleLowerCase()
@@ -834,25 +857,28 @@ function SpacePlacesDraft(
         (known.includes(asked) || asked.includes(known))
       )
     })
-  const pending = offered
-    ? undefined
-    : (setup?.pendingPlaces ?? []).find((candidate) =>
-        named([candidate.pluginId, candidate.displayName]),
-      )
-  const installed = new Set(plugins?.installed ?? [])
-  const accountless = offered
-    ? undefined
-    : (plugins?.sections ?? [])
-        .flatMap((section) => section.plugins)
-        .find(
-          (plugin) =>
-            installed.has(plugin.id) &&
-            plugin.setup?.account !== undefined &&
-            (plugin.accounts?.accounts.length ?? 0) === 0 &&
-            named([plugin.name, plugin.pluginId]),
+  const pending =
+    offered || isDetach
+      ? undefined
+      : (setup?.pendingPlaces ?? []).find((candidate) =>
+          named([candidate.pluginId, candidate.displayName]),
         )
+  const installed = new Set(plugins?.installed ?? [])
+  const accountless =
+    offered || isDetach
+      ? undefined
+      : (plugins?.sections ?? [])
+          .flatMap((section) => section.plugins)
+          .find(
+            (plugin) =>
+              installed.has(plugin.id) &&
+              plugin.setup?.account !== undefined &&
+              (plugin.accounts?.accounts.length ?? 0) === 0 &&
+              named([plugin.name, plugin.pluginId]),
+          )
   const computerNotOfferingYet =
     !offered &&
+    !isDetach &&
     askedComputer !== undefined &&
     askedComputer.removable &&
     !onAskedComputer.some(
@@ -860,6 +886,7 @@ function SpacePlacesDraft(
     )
   const severalOnAskedComputer =
     !offered &&
+    !isDetach &&
     askedComputer !== undefined &&
     askedPlaceId === undefined &&
     addableOnAskedComputer.length > 1
@@ -869,6 +896,15 @@ function SpacePlacesDraft(
       ? `Waiting for ${pending.displayName}${pending.reason === undefined ? "" : `: ${pending.reason}`}. This card goes on once it is ready.`
       : accountless !== undefined
         ? `Waiting for your ${accountless.name} account. Add it first, and this card goes on once ${accountless.name} offers its place.`
+        : undefined
+  const unmatchedPlace = severalOnAskedComputer
+    ? `${askedComputer.name} offers ${String(addableOnAskedComputer.length)} places; choose one of them.`
+    : matchingByPlace.length > 1
+      ? isDetach
+        ? `${matchingByPlace[0]!.displayName} is attached on ${String(matchingByPlace.length)} computers; choose one of them.`
+        : `${matchingByPlace[0]!.displayName} is offered on ${String(matchingByPlace.length)} computers; choose one of them.`
+      : alreadyAttached !== undefined
+        ? `${alreadyAttached.label} is already attached to this Space.`
         : undefined
   return (
     <ConfigDraftEditor
@@ -882,17 +918,12 @@ function SpacePlacesDraft(
         lists: {
           spaces: props.spaces,
           places: attachable,
-          attached_places: placeOptions(
-            places.filter((place) => place.attached),
-          ),
+          attached_places: attached,
         },
         current: { target: props.target, default: "no" },
         waiting,
-        unmatched: severalOnAskedComputer
-          ? {
-              place: `${askedComputer.name} offers ${String(addableOnAskedComputer.length)} places; choose one of them.`,
-            }
-          : undefined,
+        unmatched:
+          unmatchedPlace === undefined ? undefined : { place: unmatchedPlace },
         loading:
           resourceState(settings) === undefined && !failedState(settings),
         error: failedState(settings)

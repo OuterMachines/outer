@@ -4,6 +4,7 @@ import {
   ModelGraphSnapshotSchema,
 } from "@outer/services/model-graph"
 import {
+  Cause,
   Data,
   Deferred,
   Effect,
@@ -138,6 +139,15 @@ function decodeSnapshotResult(input: {
         message: error.message,
       }),
     ),
+    Effect.filterOrFail(
+      (snapshot) => snapshot.providerId === input.providerId,
+      (snapshot) =>
+        modelGraphRefreshError({
+          source: input.source,
+          providerId: input.providerId,
+          message: `Model graph provider "${input.providerId}" returned snapshot for mismatched provider "${snapshot.providerId}".`,
+        }),
+    ),
   )
 }
 
@@ -211,10 +221,13 @@ export function makeEnsureModelGraphProviderCurrent<R>(input: {
   readonly refreshProvider: EnsureProviderCurrent<R>
 }): Effect.Effect<EnsureProviderCurrent<R | Crypto.Crypto>> {
   return Effect.gen(function* () {
+    type LeaderOutcome =
+      | { readonly _tag: "result"; readonly revision: ModelGraphRevisionRecord }
+      | { readonly _tag: "retry" }
     const inFlight = yield* Ref.make<
       ReadonlyMap<
         string,
-        Deferred.Deferred<ModelGraphRevisionRecord, ModelGraphRefreshFailure>
+        Deferred.Deferred<LeaderOutcome, ModelGraphRefreshFailure>
       >
     >(new Map())
 
@@ -223,80 +236,91 @@ export function makeEnsureModelGraphProviderCurrent<R>(input: {
         const configurationFingerprint =
           yield* modelGraphSourceConfigurationFingerprint(ensureInput.source)
         const key = ensureProviderKey(ensureInput, configurationFingerprint)
-        return yield* Effect.uninterruptibleMask((restore) =>
-          Effect.gen(function* () {
-            const deferred = yield* Deferred.make<
-              ModelGraphRevisionRecord,
-              ModelGraphRefreshFailure
-            >()
-            const action = yield* Ref.modify(
-              inFlight,
-              (
-                current,
-              ): readonly [
+        for (;;) {
+          const outcome = yield* Effect.uninterruptibleMask((restore) =>
+            Effect.gen(function* () {
+              const deferred = yield* Deferred.make<
+                LeaderOutcome,
+                ModelGraphRefreshFailure
+              >()
+              const action = yield* Ref.modify(
+                inFlight,
                 (
-                  | {
-                      readonly _tag: "wait"
-                      readonly deferred: typeof deferred
-                    }
-                  | { readonly _tag: "ensure" }
-                ),
-                ReadonlyMap<
-                  string,
-                  Deferred.Deferred<
-                    ModelGraphRevisionRecord,
-                    ModelGraphRefreshFailure
-                  >
-                >,
-              ] => {
-                const active = current.get(key)
-                if (active) {
-                  return [{ _tag: "wait", deferred: active }, current]
-                }
-                const next = new Map(current)
-                next.set(key, deferred)
-                return [{ _tag: "ensure" }, next]
-              },
-            )
-            if (action._tag === "wait") {
-              return yield* restore(Deferred.await(action.deferred))
-            }
+                  current,
+                ): readonly [
+                  (
+                    | {
+                        readonly _tag: "wait"
+                        readonly deferred: typeof deferred
+                      }
+                    | { readonly _tag: "ensure" }
+                  ),
+                  ReadonlyMap<
+                    string,
+                    Deferred.Deferred<LeaderOutcome, ModelGraphRefreshFailure>
+                  >,
+                ] => {
+                  const active = current.get(key)
+                  if (active) {
+                    return [{ _tag: "wait", deferred: active }, current]
+                  }
+                  const next = new Map(current)
+                  next.set(key, deferred)
+                  return [{ _tag: "ensure" }, next]
+                },
+              )
+              if (action._tag === "wait") {
+                return yield* restore(Deferred.await(action.deferred))
+              }
 
-            const exit = yield* Effect.exit(
-              restore(
-                Effect.gen(function* () {
-                  const revisions = yield* input.repository
-                    .listActiveRevisions()
-                    .pipe(
-                      Effect.mapError((error) =>
-                        modelGraphRefreshError({
-                          source: ensureInput.source,
-                          providerId: ensureInput.providerId,
-                          message: error.message,
-                        }),
-                      ),
-                    )
-                  const current = yield* currentRevisionForSource({
-                    revisions,
-                    source: ensureInput.source,
-                    providerId: ensureInput.providerId,
-                  })
-                  if (current) return current
-                  return yield* input.refreshProvider(ensureInput)
-                }),
-              ),
-            )
-            yield* Ref.update(inFlight, (current) => {
-              if (current.get(key) !== deferred) return current
-              const next = new Map(current)
-              next.delete(key)
-              return next
-            })
-            yield* Deferred.done(deferred, exit)
-            if (Exit.isSuccess(exit)) return exit.value
-            return yield* Effect.failCause(exit.cause)
-          }),
-        )
+              const exit = yield* Effect.exit(
+                restore(
+                  Effect.gen(function* () {
+                    const revisions = yield* input.repository
+                      .listActiveRevisions()
+                      .pipe(
+                        Effect.mapError((error) =>
+                          modelGraphRefreshError({
+                            source: ensureInput.source,
+                            providerId: ensureInput.providerId,
+                            message: error.message,
+                          }),
+                        ),
+                      )
+                    const current = yield* currentRevisionForSource({
+                      revisions,
+                      source: ensureInput.source,
+                      providerId: ensureInput.providerId,
+                    })
+                    if (current) return current
+                    return yield* input.refreshProvider(ensureInput)
+                  }),
+                ),
+              )
+              yield* Ref.update(inFlight, (current) => {
+                if (current.get(key) !== deferred) return current
+                const next = new Map(current)
+                next.delete(key)
+                return next
+              })
+              if (Exit.isSuccess(exit)) {
+                const resolved: LeaderOutcome = {
+                  _tag: "result",
+                  revision: exit.value,
+                }
+                yield* Deferred.succeed(deferred, resolved)
+                return resolved
+              }
+              if (Cause.hasInterruptsOnly(exit.cause)) {
+                yield* Deferred.succeed(deferred, { _tag: "retry" })
+                return yield* Effect.interrupt
+              }
+              yield* Deferred.failCause(deferred, exit.cause)
+              return yield* Effect.failCause(exit.cause)
+            }),
+          )
+          if (outcome._tag === "result") return outcome.revision
+        }
       })
   })
 }

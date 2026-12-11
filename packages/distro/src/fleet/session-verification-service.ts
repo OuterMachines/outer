@@ -657,6 +657,22 @@ export const fleetSessionVerificationServiceLayer = Layer.effect(
     const managedCredentialFence = yield* makePermitsInTurn(1)
     const startupAt = new Date().toISOString()
     yield* sessions.disposeOtherBoots({ bootId, disposedAt: startupAt })
+    yield* sessions
+      .pruneExpired({ now: startupAt, currentBootId: bootId })
+      .pipe(Effect.ignore)
+    yield* Effect.sleep("5 minutes").pipe(
+      Effect.andThen(
+        Effect.suspend(() =>
+          sessions.pruneExpired({
+            now: new Date().toISOString(),
+            currentBootId: bootId,
+          }),
+        ),
+      ),
+      Effect.ignore,
+      Effect.forever,
+      Effect.forkScoped,
+    )
     yield* secrets.listRefs({ prefix: "fleet-managed-workload/" }).pipe(
       Effect.flatMap((entries) =>
         Effect.forEach(

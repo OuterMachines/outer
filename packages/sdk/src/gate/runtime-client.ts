@@ -926,6 +926,14 @@ export class OuterRuntimeSocketClient {
       webSocketFactory: this.#webSocketFactory,
     })
       .then((socket) => {
+        if (this.#disposed || this.#attempt !== attempt) {
+          try {
+            socket.close(1000, "disposed")
+          } catch {
+            // noop
+          }
+          throw new Error("Runtime client has been disposed.")
+        }
         connectedSocket = socket
         this.#socket = socket
         this.#setSnapshot({
@@ -951,7 +959,9 @@ export class OuterRuntimeSocketClient {
         throw cause
       })
       .finally(() => {
-        this.#connectPromise = null
+        if (this.#attempt === attempt) {
+          this.#connectPromise = null
+        }
       })
 
     return await this.#connectPromise

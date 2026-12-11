@@ -28,6 +28,7 @@ import {
   OUTER_MIRROR_SOURCE,
   promotePublicMirror,
   publicMirrorDestination,
+  trialMirrorDestination,
   updatePublicMirror,
 } from "#outer-public-mirror"
 import { releaseSourceLine } from "#outer-release-publication"
@@ -654,22 +655,19 @@ const signingChecks = (repoRoot: string) =>
     )
     const notarization: Notarization | undefined = succeeded(history)
       ? { kind: "profile", profile }
-      : appleId
-        ? { kind: "appleId" }
-        : undefined
+      : undefined
     checks.push(
       notarization === undefined
         ? {
             name: "Notarization credentials",
-            detail: `no notarytool keychain profile ${profile}`,
+            detail: appleId
+              ? `no notarytool keychain profile ${profile} (APPLE_APP_SPECIFIC_PASSWORD on argv is not permitted)`
+              : `no notarytool keychain profile ${profile}`,
             issue: `Run xcrun notarytool store-credentials ${profile} --apple-id <id> --team-id <team> (or set APPLE_KEYCHAIN_PROFILE to an existing profile).`,
           }
         : {
             name: "Notarization credentials",
-            detail:
-              notarization.kind === "profile"
-                ? `notarytool keychain profile ${profile}`
-                : "APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD and APPLE_TEAM_ID",
+            detail: `notarytool keychain profile ${profile}`,
           },
     )
     const update = yield* keychainKey(
@@ -1279,17 +1277,65 @@ const realFolder = (folder: string) =>
     return path.join(yield* fs.realPath(existing), ...missing)
   })
 
-const notarytoolCredentials = (notarization: Notarization) =>
-  notarization.kind === "profile"
-    ? ["--keychain-profile", notarization.profile]
-    : [
-        "--apple-id",
-        process.env.APPLE_ID ?? "",
-        "--password",
-        process.env.APPLE_APP_SPECIFIC_PASSWORD ?? "",
-        "--team-id",
-        process.env.APPLE_TEAM_ID ?? "",
-      ]
+const validateExplicitWorkFolder = (folder: string, repoRoot: string) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const path = yield* Path.Path
+    const resolved = path.resolve(folder)
+    const home = path.resolve(os.homedir())
+    const realRepo = yield* fs.realPath(repoRoot)
+    const isUnsafeAncestor = (candidate: string) => {
+      if (candidate === path.parse(candidate).root) return true
+      if (candidate === home || candidate === realRepo) return true
+      const relToRepo = path.relative(candidate, realRepo)
+      return (
+        relToRepo === "" ||
+        (!relToRepo.startsWith("..") && !path.isAbsolute(relToRepo))
+      )
+    }
+    if (isUnsafeAncestor(resolved)) {
+      return yield* Effect.fail(
+        new Error(`Refusing unsafe --work directory: ${resolved}`),
+      )
+    }
+    const linkTarget = yield* fs.readLink(resolved).pipe(Effect.option)
+    if (Option.isSome(linkTarget)) {
+      return yield* Effect.fail(
+        new Error(`Refusing symlink --work directory: ${resolved}`),
+      )
+    }
+    if (yield* fs.exists(resolved)) {
+      const stat = yield* fs.stat(resolved)
+      if (stat.type !== "Directory") {
+        return yield* Effect.fail(
+          new Error(`--work ${resolved} exists and is not a directory.`),
+        )
+      }
+      if ((yield* fs.readDirectory(resolved)).length > 0) {
+        return yield* Effect.fail(
+          new Error(
+            `--work ${resolved} is not empty; pass an empty or new directory.`,
+          ),
+        )
+      }
+    }
+    const real = yield* realFolder(resolved)
+    if (isUnsafeAncestor(real)) {
+      return yield* Effect.fail(
+        new Error(`Refusing unsafe resolved --work directory: ${real}`),
+      )
+    }
+    return real
+  })
+
+const notarytoolCredentials = (notarization: Notarization) => {
+  if (notarization.kind !== "profile") {
+    throw new Error(
+      "Notarization requires a notarytool keychain profile; passing passwords via argv is not allowed.",
+    )
+  }
+  return ["--keychain-profile", notarization.profile]
+}
 
 const notarizeDiskImage = (input: {
   readonly repoRoot: string
@@ -1917,8 +1963,14 @@ const program = Effect.gen(function* () {
     options.pluginCatalog ??
     pluginCatalogAddress(readPluginRepository(repoRoot), options.channel)
   const mirrorDestination =
-    options.mirror ??
-    (to === undefined ? publicMirrorDestination(repository) : undefined)
+    options.mirror !== undefined
+      ? yield* trialMirrorDestination({
+          repoRoot,
+          destination: options.mirror,
+        })
+      : to === undefined
+        ? publicMirrorDestination(repository)
+        : undefined
   const releasePage = (tag: string) =>
     `${releaseRepositoryAddress(repository)}/releases/tag/${tag}`
   const releasePlace: ReleasePlace =
@@ -2022,9 +2074,14 @@ const program = Effect.gen(function* () {
       const { release, releaseKeys, notesText } = ready
       const { version, tag } = release
       const channel = options.channel === "beta" ? "beta" : "latest"
-      const work = yield* realFolder(
-        options.work ?? path.join(os.tmpdir(), `outer-release-${tag}`),
-      )
+      const work =
+        options.work !== undefined
+          ? yield* validateExplicitWorkFolder(options.work, repoRoot)
+          : yield* fs.realPath(
+              yield* fs.makeTempDirectoryScoped({
+                prefix: `outer-release-${tag}-`,
+              }),
+            )
       yield* Effect.log(
         `${testBuild ? "Unsigned test build of" : "Releasing"} Outer ${version} (${tag}, ${channel}) for ${releaseRepositoryAddress(repository)}${to === undefined ? "" : ` into ${to}`}`,
       )
@@ -2048,7 +2105,6 @@ const program = Effect.gen(function* () {
       const keyFiles = yield* writeKeyFiles(keysRoot, releaseKeys)
 
       const built = Effect.gen(function* () {
-        yield* fs.remove(work, { recursive: true, force: true })
         yield* fs.makeDirectory(distribution, { recursive: true })
         yield* timed(
           "source",
@@ -2174,6 +2230,11 @@ const program = Effect.gen(function* () {
             ),
           )
         if (to !== undefined) {
+          if (mirrorDestination !== undefined && !promotes && !options.yes) {
+            yield* confirm(
+              `Push the source snapshot for ${tag} to trial mirror ${mirrorDestination} and write the release into ${to}?`,
+            )
+          }
           const mirrored =
             mirrorDestination === undefined || promotes
               ? undefined
@@ -2291,4 +2352,6 @@ const program = Effect.gen(function* () {
   )
 })
 
-BunRuntime.runMain(program.pipe(Effect.provide(BunServices.layer)))
+BunRuntime.runMain(
+  Effect.scoped(program).pipe(Effect.provide(BunServices.layer)),
+)

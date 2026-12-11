@@ -124,6 +124,8 @@ export const makeEndpointTaskPlace = (input: EndpointTaskPlaceInput) =>
     })
     const exchange = (frame: ExecServerFrame) =>
       endpoint.exchange(frame).pipe(Effect.mapError(placeErrorFromVisor))
+    const exchangeWorkspaceBatch = (frames: ReadonlyArray<ExecServerFrame>) =>
+      endpoint.exchangeBatch(frames).pipe(Effect.mapError(placeErrorFromVisor))
     const egressScope = yield* Scope.make()
     const endEgress = Scope.close(egressScope, Exit.void)
     let portCommands = 0
@@ -191,6 +193,7 @@ export const makeEndpointTaskPlace = (input: EndpointTaskPlaceInput) =>
       workspaceBase: target.workspaceBase,
       maxFrameBytes: target.maxFrameBytes,
       exchange,
+      exchangeWorkspaceBatch,
       dial: endpoint.dial,
       guestPlatform: target.guestPlatform,
       spare: { runtime: runtimeHandOff },

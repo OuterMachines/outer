@@ -9,6 +9,7 @@ import * as Base64 from "effect/encoding/Base64"
 import {
   dialExecServerSocket,
   exchangeExecServer,
+  exchangeExecServerBatch,
   execServerUnreached,
   type ExecServerAnswerWithin,
   type ExecServerDial,
@@ -19,6 +20,7 @@ import {
 const REMOTE_OPEN_TIMEOUT_MS = 30_000
 
 const decodeJson = Schema.decodeUnknownEffect(Schema.Json)
+const decodeJsonList = Schema.decodeUnknownEffect(Schema.Array(Schema.Json))
 
 export type ExecEndpointAddress = {
   readonly path: string
@@ -34,6 +36,9 @@ export type ExecEndpoint<E = never> = {
   readonly exchange: (
     frame: ExecServerFrame,
   ) => Effect.Effect<Schema.Json, VisorError | E>
+  readonly exchangeBatch: (
+    frames: ReadonlyArray<ExecServerFrame>,
+  ) => Effect.Effect<ReadonlyArray<Schema.Json>, VisorError | E>
   readonly dial: ExecServerDial<E>
   readonly current: Effect.Effect<ExecServerSocketTarget<E>>
 }
@@ -118,6 +123,23 @@ export const makeExecEndpoint = <E extends VisorFailure = never>(input: {
           exchangeExecServer(fresh, frame).pipe(
             Effect.flatMap((answer) =>
               decodeJson(answer).pipe(
+                Effect.mapError((cause) =>
+                  visorError({
+                    code: "transport_failed",
+                    message:
+                      "The exec server answered with JSON the host cannot read.",
+                    cause,
+                  }),
+                ),
+              ),
+            ),
+          ),
+        ),
+      exchangeBatch: (frames) =>
+        once((fresh) =>
+          exchangeExecServerBatch(fresh, frames).pipe(
+            Effect.flatMap((answers) =>
+              decodeJsonList(answers).pipe(
                 Effect.mapError((cause) =>
                   visorError({
                     code: "transport_failed",

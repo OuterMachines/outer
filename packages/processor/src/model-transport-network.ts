@@ -308,7 +308,17 @@ export function createAuthorizedModelTransportFetch(
           settled = true
           releaseResponseDemand?.()
           releaseResponseDemand = undefined
-          if (!responseBodyLocallyClosed) responseController?.close()
+          if (!responseOpened) {
+            const error = new Error(
+              event.reason
+                ? `Model transport closed before response opened: ${event.reason}`
+                : "Model transport closed before response opened",
+            )
+            rejectOpened(error)
+            rejectAllocated(error)
+          } else if (!responseBodyLocallyClosed) {
+            responseController?.close()
+          }
           return
         case "failed": {
           settled = true
@@ -377,10 +387,40 @@ export function createAuthorizedModelTransportFetch(
         } else {
           const reader = request.body?.getReader()
           if (reader) {
-            while (true) {
-              const chunk = await reader.read()
-              if (chunk.done) break
-              await sendFrame(chunk.value)
+            let readerFinished = false
+            try {
+              while (true) {
+                const chunk = await reader.read()
+                if (chunk.done) {
+                  readerFinished = true
+                  break
+                }
+                const value = chunk.value
+                if (value.byteLength <= STREAMED_REQUEST_FRAME_BYTES) {
+                  await sendFrame(value)
+                } else {
+                  for (
+                    let offset = 0;
+                    offset < value.byteLength;
+                    offset += STREAMED_REQUEST_FRAME_BYTES
+                  ) {
+                    await sendFrame(
+                      value.subarray(
+                        offset,
+                        Math.min(
+                          value.byteLength,
+                          offset + STREAMED_REQUEST_FRAME_BYTES,
+                        ),
+                      ),
+                    )
+                  }
+                }
+              }
+            } finally {
+              if (!readerFinished) {
+                await reader.cancel().catch(() => undefined)
+              }
+              reader.releaseLock()
             }
           }
         }
@@ -439,6 +479,11 @@ type WebSocketConstructorOptions = {
   readonly protocols?: string | ReadonlyArray<string>
 }
 
+type PendingWebSocketClose = {
+  code?: number
+  reason?: string
+}
+
 function websocketOptions(
   value?: string | string[] | WebSocketConstructorOptions,
 ) {
@@ -487,6 +532,7 @@ function authorizedModelTransportWebSocketClass(
     onclose: ((ev: CloseEvent) => ProcessorPlainValue) | null = null
     private streamId: string | undefined
     private failureEmitted = false
+    private pendingClose: PendingWebSocketClose | null = null
 
     constructor(
       url: string | URL,
@@ -549,15 +595,39 @@ function authorizedModelTransportWebSocketClass(
     }
 
     private handleTransportEvent(event: ProcessorModelTransportEvent): void {
+      const firstStreamEvent = this.streamId === undefined
       this.streamId = event.streamId
+      if (
+        firstStreamEvent &&
+        this.pendingClose !== null &&
+        event.type !== "closed" &&
+        event.type !== "failed"
+      ) {
+        const pending = this.pendingClose
+        this.pendingClose = null
+        void transport
+          .close({
+            streamId: event.streamId,
+            ...Object.assign(
+              {},
+              pending.code === undefined ? {} : { code: pending.code },
+              pending.reason === undefined ? {} : { reason: pending.reason },
+            ),
+          })
+          .catch((cause) => this.fail(messageFromUnknown(cause)))
+        return
+      }
+      if (this.readyState === this.CLOSED) return
       switch (event.type) {
         case "opened":
+          if (this.readyState === this.CLOSING) return
           this.protocol = event.protocol ?? ""
           this.extensions = event.extensions ?? ""
           this.readyState = this.OPEN
           this.emitOpen(new Event("open"))
           return
         case "frame": {
+          if (this.readyState !== this.OPEN) return
           const bytes = bytesFromBase64(event.data.data)
           const data = event.binary
             ? this.binaryType === "arraybuffer"
@@ -571,6 +641,7 @@ function authorizedModelTransportWebSocketClass(
           return
         }
         case "closed": {
+          this.pendingClose = null
           this.readyState = this.CLOSED
           this.emitClose(
             Object.assign(new Event("close"), {
@@ -582,6 +653,7 @@ function authorizedModelTransportWebSocketClass(
           return
         }
         case "failed":
+          this.pendingClose = null
           this.fail(event.error.message)
       }
     }
@@ -614,9 +686,16 @@ function authorizedModelTransportWebSocketClass(
     }
 
     close(code?: number, reason?: string): void {
-      if (this.readyState === this.CLOSED) return
+      if (this.readyState === this.CLOSED || this.readyState === this.CLOSING)
+        return
       this.readyState = this.CLOSING
-      if (!this.streamId) return
+      if (!this.streamId) {
+        const pending: PendingWebSocketClose = {}
+        if (code !== undefined) pending.code = code
+        if (reason !== undefined) pending.reason = reason
+        this.pendingClose = pending
+        return
+      }
       void transport
         .close({
           streamId: this.streamId,

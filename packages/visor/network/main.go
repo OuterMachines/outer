@@ -85,6 +85,15 @@ func run() error {
 		}
 		return err
 	}
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		select {
+		case <-ctx.Done():
+			_ = conn.Close()
+		case <-done:
+		}
+	}()
 	if err := network.sw.Accept(ctx, conn, types.VfkitProtocol); err != nil && ctx.Err() == nil {
 		log.Infof("the VM's network device disconnected: %v", err)
 	}

@@ -318,17 +318,15 @@ type SnapshotWorkerRequest =
 
 function inSnapshotWorker(request: SnapshotWorkerRequest) {
   return Effect.acquireUseRelease(
-    Effect.sync(
-      () =>
-        new Worker(
-          URL.createObjectURL(
-            new Blob([snapshotWorkerSource], {
-              type: "application/javascript",
-            }),
-          ),
-        ),
-    ),
-    (worker) =>
+    Effect.sync(() => {
+      const url = URL.createObjectURL(
+        new Blob([snapshotWorkerSource], {
+          type: "application/javascript",
+        }),
+      )
+      return { url, worker: new Worker(url) }
+    }),
+    ({ worker }) =>
       Effect.callback<string, SubstrateBackupError>((resume) => {
         worker.addEventListener("message", (event: MessageEvent) => {
           const answer = decodeSnapshotWorkerAnswer(event.data)
@@ -355,7 +353,11 @@ function inSnapshotWorker(request: SnapshotWorkerRequest) {
           busyTimeoutMs: SNAPSHOT_SOURCE_BUSY_TIMEOUT_MS,
         })
       }),
-    (worker) => Effect.sync(() => worker.terminate()),
+    ({ worker, url }) =>
+      Effect.sync(() => {
+        worker.terminate()
+        URL.revokeObjectURL(url)
+      }),
   )
 }
 
@@ -1159,12 +1161,6 @@ export function restoreSubstrateSnapshot(input: {
         ),
       )
     }
-    yield* fileSystem.writeFile(
-      sqlitePath,
-      yield* fileSystem.readFile(
-        path.join(snapshotDir, SUBSTRATE_SNAPSHOT_SQLITE_FILENAME),
-      ),
-    )
     for (const directory of manifest.runtimeTree.directories) {
       yield* assertSafeSnapshotRelativePath(directory)
       yield* fileSystem.makeDirectory(
@@ -1199,6 +1195,20 @@ export function restoreSubstrateSnapshot(input: {
         ),
         { mode: 0o600 },
       )
+    const stagedSqlitePath = `${sqlitePath}.${crypto.randomUUID()}.tmp`
+    yield* Effect.gen(function* () {
+      yield* fileSystem.copyFile(
+        path.join(snapshotDir, SUBSTRATE_SNAPSHOT_SQLITE_FILENAME),
+        stagedSqlitePath,
+      )
+      yield* fileSystem.rename(stagedSqlitePath, sqlitePath)
+    }).pipe(
+      Effect.onError(() =>
+        fileSystem
+          .remove(stagedSqlitePath, { force: true })
+          .pipe(Effect.ignore),
+      ),
+    )
     const verification = yield* verifySubstrateSnapshot({
       snapshotDir,
       restoredRoot: targetRoot,

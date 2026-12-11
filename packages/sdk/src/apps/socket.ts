@@ -192,6 +192,7 @@ export class OuterAppSocket {
   #receiver: OuterSocketChannelReceiver | null = null
   readonly #registeringProviders = new Set<string>()
   readonly #options: OuterSocketOptions
+  readonly #cleanupListeners: Set<() => void> = new Set()
   #closed = false
   #goaway: OuterSocketClosed["goaway"] = null
   #connection: OuterAppSocketConnection
@@ -299,13 +300,16 @@ export class OuterAppSocket {
       options,
     })
     const opened = appSocket
-    options.signal?.addEventListener(
-      "abort",
-      () => opened.close(1000, "aborted"),
-      {
-        once: true,
-      },
-    )
+    const onAbort = () => opened.close(1000, "aborted")
+    if (options.signal) {
+      options.signal.addEventListener("abort", onAbort, { once: true })
+      opened.#cleanupListeners.add(() =>
+        options.signal?.removeEventListener("abort", onAbort),
+      )
+      if (options.signal.aborted) {
+        opened.close(1000, "aborted")
+      }
+    }
     return appSocket
   }
 
@@ -381,19 +385,34 @@ export class OuterAppSocket {
       }
     },
     outbound: (): AsyncIterable<OuterSocketOutboundMessage> => {
+      const MAX_OUTBOUND_QUEUE = 1_024
       const queue: OuterSocketOutboundMessage[] = []
       const waiters: Array<
         (value: IteratorResult<OuterSocketOutboundMessage>) => void
       > = []
-      let done = false
+      let done = this.#closed
+      const finish = () => {
+        if (done) return
+        done = true
+        unsubscribe()
+        this.#cleanupListeners.delete(finish)
+        for (const waiter of waiters.splice(0)) {
+          waiter({ done: true, value: undefined })
+        }
+      }
       const unsubscribe = this.channels.onOutbound((message) => {
+        if (done) return
         const waiter = waiters.shift()
         if (waiter) {
           waiter({ done: false, value: message })
           return
         }
+        if (queue.length >= MAX_OUTBOUND_QUEUE) {
+          queue.shift()
+        }
         queue.push(message)
       })
+      this.#cleanupListeners.add(finish)
 
       return {
         [Symbol.asyncIterator]() {
@@ -407,11 +426,7 @@ export class OuterAppSocket {
               >((resolve) => waiters.push(resolve))
             },
             async return() {
-              done = true
-              unsubscribe()
-              for (const waiter of waiters.splice(0)) {
-                waiter({ done: true, value: undefined })
-              }
+              finish()
               return { done: true, value: undefined }
             },
           }
@@ -626,6 +641,10 @@ export class OuterAppSocket {
   close(code?: number, reason?: string): void {
     if (this.#closed) return
     this.#closed = true
+    for (const cleanup of Array.from(this.#cleanupListeners)) {
+      cleanup()
+    }
+    this.#cleanupListeners.clear()
     for (const window of this.#receiveWindows.values()) window.abort()
     this.#receiveWindows.clear()
     this.#toolHandlers.clear()
@@ -704,6 +723,16 @@ export class OuterAppSocket {
     >["params"],
   ): void {
     const listeners = this.#rootViewListeners.get(change.rootId)
+    if (change.tree === undefined && change.patch === undefined) {
+      if (this.#rootViews.delete(change.rootId) && listeners?.size) {
+        void this.#call("task.follow", { rootId: change.rootId }).catch(
+          (error) => {
+            this.#options.onError?.(error)
+          },
+        )
+      }
+      return
+    }
     const held =
       change.tree !== undefined
         ? decodeTreeJson(JSON.stringify(change.tree))
@@ -747,25 +776,29 @@ export class OuterAppSocket {
       return true
     }
     const watch = setInterval(stillHere, RECEIVE_AWAKE_CHECK_MS)
-    const received: OuterSocketChannelReceiveEnd =
-      receiver === null
-        ? {
-            outcome: "failed",
-            received: 0,
-            message: `This app does not receive on channel ${params.channelId} when asked.`,
-          }
-        : await receiver({
-            ...params,
-            signal: controller.signal,
-            stillHere,
-          }).catch(
-            (error): OuterSocketChannelReceiveEnd => ({
+    let received: OuterSocketChannelReceiveEnd
+    try {
+      received =
+        receiver === null
+          ? {
               outcome: "failed",
               received: 0,
-              message: error instanceof Error ? error.message : String(error),
-            }),
-          )
-    clearInterval(watch)
+              message: `This app does not receive on channel ${params.channelId} when asked.`,
+            }
+          : await receiver({
+              ...params,
+              signal: controller.signal,
+              stillHere,
+            }).catch(
+              (error): OuterSocketChannelReceiveEnd => ({
+                outcome: "failed",
+                received: 0,
+                message: error instanceof Error ? error.message : String(error),
+              }),
+            )
+    } finally {
+      clearInterval(watch)
+    }
     const ended: OuterSocketChannelReceiveEnd = awake
       ? received
       : {

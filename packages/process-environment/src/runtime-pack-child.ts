@@ -82,6 +82,11 @@ const reservedExactNames: ReadonlySet<string> = new Set([
   "GIT_PROXY_COMMAND",
   "GIT_TEMPLATE_DIR",
   "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+  "GIT_EXTERNAL_DIFF",
+  "GIT_EDITOR",
+  "GIT_PAGER",
+  "GIT_DIR",
+  "GIT_WORK_TREE",
   "SSH_ASKPASS",
   "SSH_AUTH_SOCK",
   "JJ_CONFIG",
@@ -90,20 +95,38 @@ const reservedExactNames: ReadonlySet<string> = new Set([
   "HTTPS_PROXY",
   "ALL_PROXY",
   "NO_PROXY",
-  "http_proxy",
-  "https_proxy",
-  "all_proxy",
-  "no_proxy",
   "NODE_EXTRA_CA_CERTS",
   "SSL_CERT_FILE",
   "SSL_CERT_DIR",
   "CURL_CA_BUNDLE",
   "REQUESTS_CA_BUNDLE",
   "SSLKEYLOGFILE",
+  "OPENSSL_CONF",
+  "OPENSSL_ENGINES",
+  "OPENSSL_MODULES",
+  "PYTHONSTARTUP",
+  "PYTHONPATH",
+  "PYTHONHOME",
+  "RUBYOPT",
+  "RUBYLIB",
+  "PERL5OPT",
+  "PERL5LIB",
+  "JAVA_TOOL_OPTIONS",
+  "_JAVA_OPTIONS",
+  "JDK_JAVA_OPTIONS",
+  "CLASSPATH",
+  "DOTNET_STARTUP_HOOKS",
+  "PHPRC",
+  "PHP_INI_SCAN_DIR",
+  "BASHOPTS",
+  "SHELLOPTS",
+  "PROMPT_COMMAND",
+  "PS4",
   "GCONV_PATH",
   "LOCPATH",
   "NLSPATH",
   "HOSTALIASES",
+  "LOCALDOMAIN",
   "RES_OPTIONS",
   "IFS",
   "CDPATH",
@@ -113,15 +136,16 @@ const reservedExactNames: ReadonlySet<string> = new Set([
   "FPATH",
 ])
 const reservedNamePatterns = [
-  /^GIT_CONFIG_(?:KEY|VALUE)_\d+$/u,
-  /^(?:LD_|DYLD_|LDR_|GLIBC_)/u,
-  /^(?:NODE_|BUN_|JSC_)/u,
-  /^AWS_/u,
-  /^OUTER_(?!PROCESS_TITLE$)/u,
+  /^GIT_CONFIG_(?:KEY|VALUE)_\d+$/iu,
+  /^(?:LD_|DYLD_|LDR_|GLIBC_)/iu,
+  /^(?:NODE_|BUN_|JSC_)/iu,
+  /^(?:OPENSSL_|PYTHON|RUBY|PERL|JAVA_|_JAVA_|JDK_|DOTNET_|PHP|BASH_|ZSH_|NPM_CONFIG_|CARGO_|BUNDLE_|GEM_|CURL_|GNUTLS_|NSS_)/iu,
+  /^AWS_/iu,
+  /^OUTER_(?!PROCESS_TITLE$)/iu,
 ] as const
 const credentialWordNamePattern =
-  /(?:^|_)(?:API_?KEY|APIKEY|ACCESS_KEY|SESSION_KEY|PRIVATE_KEY|PASSWD|PASSPHRASE|CREDENTIALS)(?:_|$)/u
-const urlCarryingNamePattern = /_URL(?:_OVERRIDE)?$/u
+  /(?:^|_)(?:API_?KEY|APIKEY|ACCESS_KEY|SESSION_KEY|PRIVATE_KEY|PASSWD|PASSPHRASE|CREDENTIALS)(?:_|$)/iu
+const urlCarryingNamePattern = /_URL(?:_OVERRIDE)?$/iu
 const environmentNameSyntax = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/u
 const loopbackHostnames: ReadonlySet<string> = new Set(["localhost", "[::1]"])
 
@@ -129,6 +153,15 @@ function credentialWordEnvironmentName(name: string) {
   return (
     FORBIDDEN_ENVIRONMENT_NAME.test(name) ||
     credentialWordNamePattern.test(name)
+  )
+}
+
+export function runtimePackNonCredentialReservedName(name: string) {
+  const upper = name.toUpperCase()
+  return (
+    reservedExactNames.has(upper) ||
+    FORBIDDEN_RUNTIME_ENVIRONMENT_NAMES.has(upper) ||
+    reservedNamePatterns.some((pattern) => pattern.test(upper))
   )
 }
 
@@ -156,9 +189,7 @@ export function runtimePackLoopbackUrlValue(value: string) {
 
 export function runtimePackReservedEnvironmentName(name: string) {
   return (
-    reservedExactNames.has(name) ||
-    FORBIDDEN_RUNTIME_ENVIRONMENT_NAMES.has(name) ||
-    reservedNamePatterns.some((pattern) => pattern.test(name)) ||
+    runtimePackNonCredentialReservedName(name) ||
     (credentialWordEnvironmentName(name) &&
       !runtimePackUrlEnvironmentName(name))
   )
@@ -256,7 +287,7 @@ export const RuntimePackChildEnvironmentDeclarationSchema = Schema.Struct({
         Schema.isPattern(/^[A-Z_][A-Z0-9_]*$/u),
         Schema.makeFilter((name) =>
           /(?:KEY|TOKEN|SECRET|CREDENTIAL|AUTH)/u.test(name) &&
-          !/^(?:LD_|DYLD_|LDR_|GLIBC_|NODE_|BUN_|JSC_)/u.test(name)
+          !runtimePackNonCredentialReservedName(name)
             ? undefined
             : "Credential placeholders require a credential environment name.",
         ),
@@ -418,8 +449,7 @@ export function admitRuntimePackChildEnvironment(input: {
     for (const name of [...custodyNames, ...generatedNames]) {
       if (
         !environmentNameSyntax.test(name) ||
-        FORBIDDEN_RUNTIME_ENVIRONMENT_NAMES.has(name) ||
-        /^(?:LD_|DYLD_|LDR_|GLIBC_|NODE_|BUN_|JSC_)/u.test(name) ||
+        runtimePackNonCredentialReservedName(name) ||
         name === "PATH" ||
         hostNamesInUse.has(name)
       ) {

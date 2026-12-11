@@ -33,6 +33,7 @@ export function materializeProcessorRunnerAuthProfile(input: {
   readonly users: ProcessorAuthUsers
   readonly personId: string
   readonly providerIds: ReadonlySet<string>
+  readonly spaceId?: string
   readonly sharedAuthDir?: string
   readonly runnerInput?: Pick<
     SandboxRunInput,
@@ -91,6 +92,7 @@ export function materializeProcessorRunnerAuthProfile(input: {
     const bridgedProfiles = remoteRoomBridgedProfilesForPerson(
       input.personId,
       input.providerIds,
+      input.spaceId,
     ).filter((profile) => !connectedLocal.has(profile.providerId))
     const profiles = [...localProfiles, ...bridgedProfiles]
     const providers = Object.fromEntries(

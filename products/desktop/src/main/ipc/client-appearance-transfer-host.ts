@@ -12,6 +12,10 @@ const strictDecodeOptions = { onExcessProperty: "error" as const }
 
 interface ClientAppearanceTransferHostIpcDependencies {
   readonly ipcMain: Pick<IpcMain, "handle" | "removeHandler">
+  readonly isAppFrame?: (event: {
+    readonly sender: { readonly id: number; readonly mainFrame: unknown }
+    readonly senderFrame: { readonly url: string } | null
+  }) => boolean
 }
 
 const combineCauses = (causes: ReadonlyArray<Cause.Cause<never>>) => {
@@ -98,7 +102,17 @@ export const registerClientAppearanceTransferHostIpc = (
             yield* Effect.sync(() =>
               dependencies.ipcMain.handle(
                 ClientAppearanceTransferHostIpc.importThemeProfile,
-                () => {
+                (event) => {
+                  if (
+                    dependencies.isAppFrame &&
+                    !dependencies.isAppFrame(event)
+                  ) {
+                    return Promise.reject(
+                      new Error(
+                        "Desktop appearance-transfer IPC is unavailable.",
+                      ),
+                    )
+                  }
                   if (!accepting) {
                     return Promise.reject(
                       new Error("Desktop appearance-transfer IPC is closed."),
@@ -112,8 +126,18 @@ export const registerClientAppearanceTransferHostIpc = (
             yield* Effect.sync(() =>
               dependencies.ipcMain.handle(
                 ClientAppearanceTransferHostIpc.exportThemeProfile,
-                (_event, input: OuterClientAppearanceExportInput) =>
-                  accepting
+                (event, input: OuterClientAppearanceExportInput) => {
+                  if (
+                    dependencies.isAppFrame &&
+                    !dependencies.isAppFrame(event)
+                  ) {
+                    return Promise.reject(
+                      new Error(
+                        "Desktop appearance-transfer IPC is unavailable.",
+                      ),
+                    )
+                  }
+                  return accepting
                     ? runRequest(
                         response(
                           Effect.sync(() =>
@@ -126,7 +150,8 @@ export const registerClientAppearanceTransferHostIpc = (
                       )
                     : Promise.reject(
                         new Error("Desktop appearance-transfer IPC is closed."),
-                      ),
+                      )
+                },
               ),
             )
             registered.push(ClientAppearanceTransferHostIpc.exportThemeProfile)

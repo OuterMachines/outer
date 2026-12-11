@@ -141,6 +141,28 @@ export type InfrastructureHostOpReceipt = Schema.Schema.Type<
 
 const NetworkAddressOrigin = Schema.String.check(
   Schema.isPattern(/^https?:\/\/[A-Za-z0-9.[\]:-]{1,260}$/u),
+  Schema.makeFilter((value) => {
+    if (!URL.canParse(value)) return "Expected a valid HTTP(S) origin."
+    const parsed = new URL(value)
+    return (parsed.protocol === "http:" || parsed.protocol === "https:") &&
+      parsed.origin === value &&
+      parsed.username === "" &&
+      parsed.password === ""
+      ? undefined
+      : "Expected a canonical HTTP(S) origin without credentials or path."
+  }),
+)
+
+const HttpSignInUrl = NonEmptyString.check(
+  Schema.makeFilter((value) => {
+    if (!URL.canParse(value)) return "Expected a valid HTTP(S) URL."
+    const parsed = new URL(value)
+    return (parsed.protocol === "https:" || parsed.protocol === "http:") &&
+      parsed.username === "" &&
+      parsed.password === ""
+      ? undefined
+      : "Expected an HTTP(S) URL without embedded credentials."
+  }),
 )
 
 export const ComputerNetworkAnswerSchema = Schema.Union([
@@ -154,7 +176,7 @@ export const ComputerNetworkAnswerSchema = Schema.Union([
   }),
   Schema.Struct({
     state: Schema.Literal("needs_you"),
-    url: NonEmptyString,
+    url: HttpSignInUrl,
     message: NonEmptyString,
   }),
   Schema.Struct({
@@ -213,16 +235,34 @@ export type InfrastructureHostGatewayFile = Schema.Schema.Type<
 >
 
 export const InfrastructureHostGatewayTarget = Schema.Struct({
-  releaseVersion: NonEmptyString,
+  releaseVersion: Schema.String.check(
+    Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u),
+  ),
   target: Schema.String.check(Schema.isPattern(/^bun-linux-[a-z0-9-]+$/u)),
   executableSha256: Sha256,
   root: NonEmptyString,
   files: Schema.Array(InfrastructureHostGatewayFile).check(
     Schema.isMinLength(1),
+    Schema.makeFilter((files) =>
+      new Set(files.map((file) => file.path)).size === files.length
+        ? undefined
+        : "Gateway target file paths must be unique.",
+    ),
   ),
   archive: Schema.optional(
     Schema.Struct({
-      url: Schema.String.check(Schema.isPattern(/^https:\/\/[^\s]+$/u)),
+      url: Schema.String.check(
+        Schema.isPattern(/^https:\/\/[A-Za-z0-9._~:/%+@=-]+$/u),
+        Schema.makeFilter((value) => {
+          if (!URL.canParse(value)) return "Expected a valid HTTPS archive URL."
+          const parsed = new URL(value)
+          return parsed.protocol === "https:" &&
+            parsed.username === "" &&
+            parsed.password === ""
+            ? undefined
+            : "Expected an HTTPS archive URL without embedded credentials."
+        }),
+      ),
       sha256: Sha256,
     }),
   ),

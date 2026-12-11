@@ -1,4 +1,4 @@
-import { Clock, Effect, FileSystem, Path, Schema } from "effect"
+import { Cause, Clock, Effect, FileSystem, Path, Schema } from "effect"
 import {
   TASK_INSPECTION_MAX_BYTES,
   TaskInspectionEntrySchema,
@@ -56,6 +56,28 @@ export function portableSnapshot(snapshot: TaskInspection): TaskInspection {
   return portable
 }
 
+function canonicalExclusionPath(
+  file: string,
+): Effect.Effect<string, never, FileSystem.FileSystem | Path.Path> {
+  return Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const path = yield* Path.Path
+    const resolved = yield* fs
+      .realPath(file)
+      .pipe(Effect.orElseSucceed(() => undefined))
+    if (resolved !== undefined) return resolved
+    const parent = path.dirname(file)
+    if (parent === file) return file
+    return path.join(yield* canonicalExclusionPath(parent), path.basename(file))
+  })
+}
+
+function normalizeForComparison(value: string) {
+  return process.platform === "darwin" || process.platform === "win32"
+    ? value.toLowerCase()
+    : value
+}
+
 export function openInspectionOutput(
   destination: string,
   exclusions: ReadonlyArray<string>,
@@ -71,15 +93,18 @@ export function openInspectionOutput(
     const absolute = path.resolve(destination)
     const parent = yield* fs.realPath(path.dirname(absolute))
     const target = path.join(parent, path.basename(absolute))
+    const normalizedTarget = normalizeForComparison(target)
     for (const excluded of exclusions) {
       const lexical = path.resolve(excluded)
-      const canonical = yield* fs
-        .realPath(lexical)
-        .pipe(Effect.catch(() => Effect.succeed(lexical)))
+      const canonical = yield* canonicalExclusionPath(lexical)
       if (
-        [canonical, lexical].some(
-          (root) => target === root || target.startsWith(`${root}${path.sep}`),
-        )
+        [canonical, lexical].some((root) => {
+          const normalizedRoot = normalizeForComparison(root)
+          return (
+            normalizedTarget === normalizedRoot ||
+            normalizedTarget.startsWith(`${normalizedRoot}${path.sep}`)
+          )
+        })
       )
         return yield* apiClientError(
           "invalid_configuration",
@@ -125,10 +150,12 @@ export function makeInspectionRecorder(input: {
     yield* Effect.addFinalizer(() =>
       footer("closed").pipe(
         Effect.catchCause((cause) =>
-          Effect.logWarning(
-            "The inspection capture could not write its closing footer.",
-            { cause },
-          ),
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.interrupt
+            : Effect.logWarning(
+                "The inspection capture could not write its closing footer.",
+                { cause },
+              ),
         ),
       ),
     )

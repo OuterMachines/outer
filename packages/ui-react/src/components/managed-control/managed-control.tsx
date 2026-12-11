@@ -24,6 +24,16 @@ export function LockedControl({
   )
 }
 
+function isSafeSupportUrl(url: string): boolean {
+  if (!URL.canParse(url)) return false
+  const parsed = new URL(url)
+  return (
+    (parsed.protocol === "https:" || parsed.protocol === "http:") &&
+    parsed.username === "" &&
+    parsed.password === ""
+  )
+}
+
 export function ManagedByNotice({
   organizations,
   supportUrl,
@@ -34,13 +44,13 @@ export function ManagedByNotice({
   return (
     <p {...stylex.props(s.notice)}>
       Managed by {organizations.join(" and ")}
-      {supportUrl === undefined ? null : (
+      {supportUrl === undefined || !isSafeSupportUrl(supportUrl) ? null : (
         <>
           {" · "}
           <a
             href={supportUrl}
             target="_blank"
-            rel="noreferrer"
+            rel="noopener noreferrer"
             {...stylex.props(s.help)}
           >
             Get help

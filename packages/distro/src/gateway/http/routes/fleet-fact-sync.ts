@@ -106,21 +106,32 @@ function readFleetFactSyncRequest(context: FleetFactSyncRouteContext) {
     }
     const decoded = yield* request.stream.pipe(
       Stream.runFoldEffect(
-        () => new Uint8Array(0),
-        (prior, chunk) => {
-          if (
-            prior.byteLength + chunk.byteLength >
-            FLEET_FACT_SYNC_REQUEST_MAX_BYTES
-          )
+        () => {
+          const chunks: Array<Uint8Array> = []
+          return { chunks, totalBytes: 0 }
+        },
+        (state, chunk) => {
+          const totalBytes = state.totalBytes + chunk.byteLength
+          if (totalBytes > FLEET_FACT_SYNC_REQUEST_MAX_BYTES)
             return Effect.fail(
               "Fact synchronization request exceeds its route wire limit.",
             )
-          const bytes = new Uint8Array(prior.byteLength + chunk.byteLength)
-          bytes.set(prior)
-          bytes.set(chunk, prior.byteLength)
-          return Effect.succeed(bytes)
+          state.chunks.push(chunk)
+          state.totalBytes = totalBytes
+          return Effect.succeed(state)
         },
       ),
+      Effect.map(({ chunks, totalBytes }) => {
+        if (chunks.length === 0) return new Uint8Array(0)
+        if (chunks.length === 1) return chunks[0]!
+        const bytes = new Uint8Array(totalBytes)
+        let offset = 0
+        for (const chunk of chunks) {
+          bytes.set(chunk, offset)
+          offset += chunk.byteLength
+        }
+        return bytes
+      }),
       Effect.flatMap((bytes) =>
         decodePeerBody({
           bytes,

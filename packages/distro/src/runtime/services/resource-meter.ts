@@ -33,6 +33,7 @@ import { decodeUnknownEffectWithVersionGuard } from "@outer/utils/schema-version
 import { and, asc, eq, gte, lt, sql } from "drizzle-orm"
 import type { SQL } from "drizzle-orm/sql/sql"
 import {
+  Cause,
   Clock,
   Deferred,
   Effect,
@@ -431,10 +432,12 @@ export const outerResourceMeterLayer = Layer.effect(
         )
       }).pipe(
         Effect.catchCause((cause) =>
-          Effect.logWarning(
-            "A usage debit could not be recorded for the person's other computers.",
-            { debitId: debit.debitId, cause },
-          ),
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.interrupt
+            : Effect.logWarning(
+                "A usage debit could not be recorded for the person's other computers.",
+                { debitId: debit.debitId, cause },
+              ),
         ),
       )
     const startedAt = new Date(yield* Clock.currentTimeMillis).toISOString()

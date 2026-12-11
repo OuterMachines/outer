@@ -11,6 +11,7 @@ import {
   makeRuntimeExecutableEnvironmentProjection,
 } from "@outer/process-environment"
 import {
+  Cause,
   Effect,
   Exit,
   Layer,
@@ -133,6 +134,8 @@ interface LocalExecSession {
   stderr: string
   stdoutOffset: number
   stderrOffset: number
+  stdoutTruncated?: boolean
+  stderrTruncated?: boolean
   exitCode: number | null
   settled: Promise<void>
   timeout?: ReturnType<typeof setTimeout>
@@ -156,12 +159,34 @@ export interface OwnerLoginShellEnvironmentOptions {
 const localExecSessions = new Map<number, LocalExecSession>()
 let nextLocalExecSessionId = 1
 
+const MAX_SETTIMEOUT_MS = 2_147_483_647
+const MAX_SESSION_STREAM_CHARS = 2 * 1024 * 1024
+
+function appendBoundedStream(
+  current: string,
+  chunk: string,
+  truncated: boolean,
+) {
+  if (truncated || chunk.length === 0) return { text: current, truncated }
+  const remaining = MAX_SESSION_STREAM_CHARS - current.length
+  if (remaining <= 0) {
+    return { text: `${current}\n[output truncated]`, truncated: true }
+  }
+  if (chunk.length <= remaining) {
+    return { text: current + chunk, truncated: false }
+  }
+  return {
+    text: `${current}${chunk.slice(0, remaining)}\n[output truncated]`,
+    truncated: true,
+  }
+}
+
 function defaultYieldTimeMs(value: unknown): number {
   const decoded = Option.getOrUndefined(
     Schema.decodeUnknownOption(Schema.Number)(value),
   )
   return decoded !== undefined && Number.isFinite(decoded) && decoded >= 0
-    ? decoded
+    ? Math.min(decoded, MAX_SETTIMEOUT_MS)
     : 1_000
 }
 
@@ -183,10 +208,14 @@ function takeSessionOutput(
   session: LocalExecSession,
   maxOutputTokens?: number,
 ): Pick<CoreToolPlaceExecResult, "stdout" | "stderr"> {
-  const stdout = session.stdout.slice(session.stdoutOffset)
-  const stderr = session.stderr.slice(session.stderrOffset)
-  session.stdoutOffset = session.stdout.length
-  session.stderrOffset = session.stderr.length
+  const stdout = session.stdout
+  const stderr = session.stderr
+  session.stdout = ""
+  session.stderr = ""
+  session.stdoutOffset = 0
+  session.stderrOffset = 0
+  session.stdoutTruncated = false
+  session.stderrTruncated = false
   return {
     stdout: truncateOutput(stdout, maxOutputTokens),
     stderr: truncateOutput(stderr, maxOutputTokens),
@@ -199,15 +228,24 @@ async function waitForSession(
   maxOutputTokens?: number,
 ): Promise<CoreToolPlaceExecResult> {
   let yielded = false
-  await Promise.race([
-    session.settled,
-    new Promise<void>((resolve) =>
-      setTimeout(() => {
-        yielded = true
-        resolve()
-      }, yieldTimeMs),
-    ),
-  ])
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    await Promise.race([
+      session.settled,
+      new Promise<void>((resolve) => {
+        timer = setTimeout(
+          () => {
+            yielded = true
+            resolve()
+          },
+          Math.min(Math.max(0, yieldTimeMs), MAX_SETTIMEOUT_MS),
+        )
+        timer.unref?.()
+      }),
+    ])
+  } finally {
+    if (timer !== undefined) clearTimeout(timer)
+  }
 
   const output = takeSessionOutput(session, maxOutputTokens)
   if (!yielded || session.exitCode !== null) {
@@ -357,13 +395,18 @@ function registerLocalExecSession(input: {
     })
 
   const timeoutMs = input.exec.timeoutMs
-  if (typeof timeoutMs === "number" && timeoutMs > 0) {
+  if (
+    typeof timeoutMs === "number" &&
+    Number.isFinite(timeoutMs) &&
+    timeoutMs > 0
+  ) {
+    const boundedTimeoutMs = Math.min(timeoutMs, MAX_SETTIMEOUT_MS)
     session.timeout = setTimeout(() => {
       if (session.exitCode === null) {
-        session.stderr += `Command timed out after ${timeoutMs}ms.\n`
+        session.stderr += `Command timed out after ${boundedTimeoutMs}ms.\n`
         terminateLocalExecSessionProcessTree(session)
       }
-    }, timeoutMs)
+    }, boundedTimeoutMs)
   }
 
   localExecSessions.set(input.id, session)
@@ -404,14 +447,26 @@ function startPipedExecSession(
                 stdout: Stream.decodeText(proc.stdout).pipe(
                   Stream.runForEach((chunk) =>
                     Effect.sync(() => {
-                      session.stdout += chunk
+                      const next = appendBoundedStream(
+                        session.stdout,
+                        chunk,
+                        session.stdoutTruncated === true,
+                      )
+                      session.stdout = next.text
+                      session.stdoutTruncated = next.truncated
                     }),
                   ),
                 ),
                 stderr: Stream.decodeText(proc.stderr).pipe(
                   Stream.runForEach((chunk) =>
                     Effect.sync(() => {
-                      session.stderr += chunk
+                      const next = appendBoundedStream(
+                        session.stderr,
+                        chunk,
+                        session.stderrTruncated === true,
+                      )
+                      session.stderr = next.text
+                      session.stderrTruncated = next.truncated
                     }),
                   ),
                 ),
@@ -443,8 +498,15 @@ async function startTerminalExecSession(
       cols: TERMINAL_COLUMNS,
       rows: TERMINAL_ROWS,
       data: (_terminal, data) => {
-        if (receiving)
-          receiving.stdout += decoder.decode(data, { stream: true })
+        if (receiving) {
+          const next = appendBoundedStream(
+            receiving.stdout,
+            decoder.decode(data, { stream: true }),
+            receiving.stdoutTruncated === true,
+          )
+          receiving.stdout = next.text
+          receiving.stdoutTruncated = next.truncated
+        }
       },
     },
   })
@@ -741,10 +803,12 @@ function withLocalExecSessionCancellation(input: {
               )
             }).pipe(
               Effect.catchCause((cause) =>
-                Effect.logWarning(
-                  "A failed exec session's process was not stopped cleanly.",
-                  { cause },
-                ),
+                Cause.hasInterruptsOnly(cause)
+                  ? Effect.interrupt
+                  : Effect.logWarning(
+                      "A failed exec session's process was not stopped cleanly.",
+                      { cause },
+                    ),
               ),
             )
           : Effect.void,

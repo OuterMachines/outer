@@ -424,12 +424,18 @@ export const contentObjectsLayer = Layer.effect(
       Effect.scoped(
         Effect.gen(function* () {
           const held = yield* heldFile(ref)
-          if (ref.offset > held.byteLength)
+          if (
+            !Number.isSafeInteger(ref.offset) ||
+            ref.offset < 0 ||
+            ref.offset > held.byteLength ||
+            !Number.isFinite(ref.maxBytes) ||
+            ref.maxBytes < 0
+          )
             return yield* new ContentObjectError({
               code: "changed",
               contentAddress: ref.contentAddress,
               message:
-                "The requested range starts past the content object's end.",
+                "The requested range is invalid or starts past the content object's end.",
             })
           const length = Math.min(
             Math.max(ref.maxBytes, 0),
@@ -515,20 +521,6 @@ export const contentObjectsLayer = Layer.effect(
           input.contentAddress,
         )
         const target = yield* objectPath(input.contentAddress)
-        const existing = yield* stat(input.contentAddress)
-        if (
-          Option.isSome(existing) &&
-          existing.value.byteLength === input.byteLength
-        ) {
-          yield* fileSystem
-            .remove(input.path, { force: true })
-            .pipe(Effect.mapError(failure))
-          return {
-            contentAddress: input.contentAddress,
-            mediaType: input.mediaType,
-            byteLength: input.byteLength,
-          }
-        }
         yield* fileSystem
           .makeDirectory(path.dirname(target), { recursive: true })
           .pipe(Effect.mapError(failure))

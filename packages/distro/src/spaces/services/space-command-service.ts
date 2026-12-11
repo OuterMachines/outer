@@ -74,7 +74,7 @@ import {
 } from "#outer/execution-host/space-place-attachments"
 import { setSpaceOwnPlace } from "#outer/execution-host/space-own-places"
 import { SpaceCommandService } from "@outer/gate/contracts/spaces"
-import { Context, Data, Effect, Layer, Option, Schema } from "effect"
+import { Cause, Context, Data, Effect, Layer, Option, Schema } from "effect"
 import { GatewayEventBus } from "@outer/gate/contracts/event-bus"
 import { RUNTIME_EVENT_SPACE_CHANGED } from "@outer/gate/contracts/runtime-rpc"
 import { JournalReader } from "#outer/journal/read"
@@ -129,10 +129,12 @@ const makeSpaceCommands = Effect.gen(function* () {
               }),
           }).pipe(
             Effect.catchCause((cause) =>
-              Effect.logWarning(
-                `Space ${space.spaceSlug} settings were saved but their live update was not published.`,
-                cause,
-              ),
+              Cause.hasInterruptsOnly(cause)
+                ? Effect.interrupt
+                : Effect.logWarning(
+                    `Space ${space.spaceSlug} settings were saved but their live update was not published.`,
+                    cause,
+                  ),
             ),
           ),
           database,
@@ -346,7 +348,7 @@ const makeSpaceCommands = Effect.gen(function* () {
                 space,
                 folder: made.folder,
               })
-              yield* forgetSpaceNameToMake(database.db, {
+              yield* forgetSpaceNameToMake(database, {
                 personId,
                 name: slug,
                 madeByConnectionId: context.madeByAppConnectionId,

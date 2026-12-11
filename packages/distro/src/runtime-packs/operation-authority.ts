@@ -469,11 +469,51 @@ export function prepareRuntimePackComposition(
   })
 }
 
+function sameElementRefs<T>(
+  left: ReadonlyArray<T>,
+  right: ReadonlyArray<T>,
+): boolean {
+  if (left === right) return true
+  if (left.length !== right.length) return false
+  for (let i = 0; i < left.length; i += 1)
+    if (left[i] !== right[i]) return false
+  return true
+}
+
+type AdmittedProvisionSource = Effect.Success<
+  ReturnType<typeof canonicalRuntimePackProvisionSources>
+>[number]
+
+const composedByDistribution = new WeakMap<
+  ProductDistribution,
+  {
+    readonly productSources: ReadonlyArray<RuntimePackProvisionSource>
+    readonly plugins: ReadonlyArray<RuntimePackOfferingPlugin>
+    readonly machineLocal: ReadonlyArray<RuntimePackProvisionSource>
+    readonly result: {
+      readonly sources: ReadonlyArray<AdmittedProvisionSource>
+      readonly compositionFingerprint: `sha256:${string}`
+      readonly withdrawn: ReadonlyArray<{
+        readonly source: AdmittedProvisionSource
+        readonly missingPackIds: ReadonlyArray<string>
+      }>
+    }
+  }
+>()
+
 function composeRuntimePacks(input: RuntimePackCompositionInput) {
   return Effect.gen(function* () {
     const productSources = yield* runtimePackProvisionSourcesFromProduct(
       input.distribution,
     )
+    const cached = composedByDistribution.get(input.distribution)
+    if (
+      cached !== undefined &&
+      sameElementRefs(cached.productSources, productSources) &&
+      sameElementRefs(cached.plugins, input.plugins) &&
+      sameElementRefs(cached.machineLocal, input.machineLocal)
+    )
+      return cached.result
     const declared = new Set(
       input.plugins.flatMap((plugin) =>
         plugin.declaredPackIds.map((packId) => `${plugin.pluginId}\0${packId}`),
@@ -520,7 +560,14 @@ function composeRuntimePacks(input: RuntimePackCompositionInput) {
       ),
       sources,
     })
-    return { sources, compositionFingerprint, withdrawn } as const
+    const result = { sources, compositionFingerprint, withdrawn } as const
+    composedByDistribution.set(input.distribution, {
+      productSources,
+      plugins: input.plugins,
+      machineLocal: input.machineLocal,
+      result,
+    })
+    return result
   })
 }
 

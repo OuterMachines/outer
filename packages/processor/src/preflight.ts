@@ -111,29 +111,61 @@ function resolveMountedPathMatch(input: {
     }
   | undefined {
   const normalizedCandidatePath = normalizeAbsolutePath(input.candidatePath)
+  let bestMatch:
+    | {
+        mountedPath: MountedPathEntry
+        relativePath: string
+        matchedPrefixLength: number
+      }
+    | undefined
 
   for (const mountedPath of resolveMountedPaths(input.context)) {
     if (isWithinRoot(normalizedCandidatePath, mountedPath.hostPath)) {
-      return {
-        mountedPath,
-        relativePath: path.relative(
-          mountedPath.hostPath,
-          normalizedCandidatePath,
-        ),
+      const matchedPrefixLength = mountedPath.hostPath.length
+      if (
+        bestMatch === undefined ||
+        matchedPrefixLength > bestMatch.matchedPrefixLength ||
+        (matchedPrefixLength === bestMatch.matchedPrefixLength &&
+          mountedPath.readonly &&
+          !bestMatch.mountedPath.readonly)
+      ) {
+        bestMatch = {
+          mountedPath,
+          relativePath: path.relative(
+            mountedPath.hostPath,
+            normalizedCandidatePath,
+          ),
+          matchedPrefixLength,
+        }
       }
     }
     if (isWithinRoot(normalizedCandidatePath, mountedPath.targetPath)) {
-      return {
-        mountedPath,
-        relativePath: path.relative(
-          mountedPath.targetPath,
-          normalizedCandidatePath,
-        ),
+      const matchedPrefixLength = mountedPath.targetPath.length
+      if (
+        bestMatch === undefined ||
+        matchedPrefixLength > bestMatch.matchedPrefixLength ||
+        (matchedPrefixLength === bestMatch.matchedPrefixLength &&
+          mountedPath.readonly &&
+          !bestMatch.mountedPath.readonly)
+      ) {
+        bestMatch = {
+          mountedPath,
+          relativePath: path.relative(
+            mountedPath.targetPath,
+            normalizedCandidatePath,
+          ),
+          matchedPrefixLength,
+        }
       }
     }
   }
 
-  return undefined
+  return bestMatch
+    ? {
+        mountedPath: bestMatch.mountedPath,
+        relativePath: bestMatch.relativePath,
+      }
+    : undefined
 }
 
 export function resolveExternalPathTarget(
@@ -185,11 +217,21 @@ export function resolveExternalPathTarget(
     return resolveHomeRelativeTarget(requestedPath.slice("${HOME}/".length))
   }
 
+  let resolvedCandidate = requestedPath
   if (!path.isAbsolute(requestedPath)) {
-    return undefined
+    const normalizedRelative = path.posix.normalize(
+      requestedPath.replace(/\\/g, "/"),
+    )
+    if (normalizedRelative !== ".." && !normalizedRelative.startsWith("../")) {
+      return undefined
+    }
+    resolvedCandidate = path.posix.resolve(
+      "/workspace/group",
+      normalizedRelative,
+    )
   }
 
-  const normalizedAbsolutePath = normalizeAbsolutePath(requestedPath)
+  const normalizedAbsolutePath = normalizeAbsolutePath(resolvedCandidate)
   const mountedPathMatch = resolveMountedPathMatch({
     candidatePath: normalizedAbsolutePath,
     context,
@@ -234,16 +276,20 @@ export function resolveExternalPathTarget(
 
 export function resolveInternalPathDenialMessage(
   targetPath: string,
+  mode?: "read" | "write" | "readonly" | "readwrite",
 ): string | undefined {
   if (isWithinRoot(targetPath, INTERNAL_IPC_ROOT)) {
     return INTERNAL_IPC_PATH_MESSAGE
   }
 
-  if (
-    isWithinRoot(targetPath, INTERNAL_PROCESSOR_ROOT) &&
-    !isWithinRoot(targetPath, INTERNAL_PROCESSOR_SKILLS_ROOT)
-  ) {
-    return INTERNAL_PROCESSOR_STATE_PATH_MESSAGE
+  if (isWithinRoot(targetPath, INTERNAL_PROCESSOR_ROOT)) {
+    const isReadOnly = mode === "read" || mode === "readonly"
+    if (
+      !isWithinRoot(targetPath, INTERNAL_PROCESSOR_SKILLS_ROOT) ||
+      (mode !== undefined && !isReadOnly)
+    ) {
+      return INTERNAL_PROCESSOR_STATE_PATH_MESSAGE
+    }
   }
 
   return undefined
@@ -411,14 +457,6 @@ function resolveFilesystemAccessTargets(input: {
   return targets
 }
 
-function resolveFilesystemAccessMode(
-  hintedTargets: Array<{ mode: "read" | "write" }>,
-): "readonly" | "readwrite" {
-  return hintedTargets.some((target) => target.mode === "write")
-    ? "readwrite"
-    : "readonly"
-}
-
 export function createExternalDirectoryPermissionRequest(input: {
   toolName: string
   context: ProcessorToolPreflightContext
@@ -480,46 +518,46 @@ export function synthesizePreflightFromAccessHints(input: {
     return continueToolPreflight(normalizedArgs)
   }
 
-  const candidate =
-    hintedTargets.find((target) => {
-      const mounted = resolveMountedExternalAccess({
-        hostTargetPath: target.hostTargetPath,
-        sandboxTargetPath: target.sandboxTargetPath,
-        context: input.context,
-      })
-      return !mounted.mounted || (target.mode === "write" && mounted.readonly)
-    }) || hintedTargets[0]
-  if (!candidate) {
-    return continueToolPreflight(normalizedArgs)
-  }
-
-  const internalPathDenialMessage = resolveInternalPathDenialMessage(
-    candidate.sandboxTargetPath,
-  )
-  if (internalPathDenialMessage) {
-    return {
-      action: "deny",
-      message: internalPathDenialMessage,
+  for (const target of hintedTargets) {
+    const internalPathDenialMessage = resolveInternalPathDenialMessage(
+      target.sandboxTargetPath,
+      target.mode,
+    )
+    if (internalPathDenialMessage) {
+      return {
+        action: "deny",
+        message: internalPathDenialMessage,
+      }
     }
   }
 
-  const accessMode = resolveFilesystemAccessMode(hintedTargets)
-  const mounted = resolveMountedExternalAccess({
-    hostTargetPath: candidate.hostTargetPath,
-    sandboxTargetPath: candidate.sandboxTargetPath,
-    context: input.context,
-  })
-
-  if (mounted.mounted && (accessMode === "readonly" || !mounted.readonly)) {
-    return continueToolPreflight(normalizedArgs)
-  }
-
-  return continueToolPreflight(normalizedArgs, [
-    createExternalDirectoryPermissionRequest({
+  const permissionRequests: ProcessorToolPermissionRequest[] = []
+  const seenKeys = new Set<string>()
+  for (const target of hintedTargets) {
+    const targetAccessMode: "readonly" | "readwrite" =
+      target.mode === "write" ? "readwrite" : "readonly"
+    const mounted = resolveMountedExternalAccess({
+      hostTargetPath: target.hostTargetPath,
+      sandboxTargetPath: target.sandboxTargetPath,
+      context: input.context,
+    })
+    if (
+      mounted.mounted &&
+      (targetAccessMode === "readonly" || !mounted.readonly)
+    ) {
+      continue
+    }
+    const request = createExternalDirectoryPermissionRequest({
       toolName: input.toolName,
       context: input.context,
-      candidate,
-      accessMode,
-    }),
-  ])
+      candidate: target,
+      accessMode: targetAccessMode,
+    })
+    const key = `${request.patterns.join("\u0000")}\u0000${targetAccessMode}`
+    if (seenKeys.has(key)) continue
+    seenKeys.add(key)
+    permissionRequests.push(request)
+  }
+
+  return continueToolPreflight(normalizedArgs, permissionRequests)
 }

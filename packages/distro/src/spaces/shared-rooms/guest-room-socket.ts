@@ -340,6 +340,26 @@ function runManagedRoomSocketLoop(input: {
               return
             }
             if (frame.type === "room.egress.open") {
+              const previous = inFlightEgress.get(frame.callId)
+              if (previous !== undefined) {
+                sendClientFrame({
+                  type: "room.egress.error",
+                  callId: frame.callId,
+                  message: "Duplicate model egress call id.",
+                  status: 409,
+                })
+                return
+              }
+              if (inFlightEgress.size >= 64) {
+                sendClientFrame({
+                  type: "room.egress.error",
+                  callId: frame.callId,
+                  message:
+                    "Too many concurrent model egress calls on this room connection.",
+                  status: 429,
+                })
+                return
+              }
               const controller = new AbortController()
               inFlightEgress.set(frame.callId, controller)
               runWithServices(
@@ -352,7 +372,9 @@ function runManagedRoomSocketLoop(input: {
                 }).pipe(
                   Effect.ensuring(
                     Effect.sync(() => {
-                      inFlightEgress.delete(frame.callId)
+                      if (inFlightEgress.get(frame.callId) === controller) {
+                        inFlightEgress.delete(frame.callId)
+                      }
                     }),
                   ),
                 ),
@@ -412,6 +434,7 @@ export function ensureRemoteRoomConnection(input: {
     const key = connectionKey(input.personId, input.spaceId)
     if (activeConnections.has(key)) return
     const state = { open: false }
+    let connectionEntry: ManagedRoomConnection | undefined
     const loop = runManagedRoomSocketLoop({
       personId: input.personId,
       spaceId: input.spaceId,
@@ -419,8 +442,10 @@ export function ensureRemoteRoomConnection(input: {
     }).pipe(
       Effect.ensuring(
         Effect.sync(() => {
-          const current = activeConnections.get(key)
-          if (current !== undefined && current.open === state.open) {
+          if (
+            connectionEntry !== undefined &&
+            activeConnections.get(key) === connectionEntry
+          ) {
             activeConnections.delete(key)
           }
         }),
@@ -428,7 +453,7 @@ export function ensureRemoteRoomConnection(input: {
       Effect.ignore,
     )
     const fiber = yield* Effect.forkDetach(loop)
-    activeConnections.set(key, {
+    connectionEntry = {
       key,
       personId: input.personId,
       spaceId: input.spaceId,
@@ -439,7 +464,8 @@ export function ensureRemoteRoomConnection(input: {
       set open(value: boolean) {
         state.open = value
       },
-    })
+    }
+    activeConnections.set(key, connectionEntry)
   })
 }
 

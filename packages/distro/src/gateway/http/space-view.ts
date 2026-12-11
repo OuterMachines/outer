@@ -80,6 +80,7 @@ import {
   callRemoteRoom,
   findJoinedRemoteSpaceRow,
 } from "#outer/spaces/shared-rooms/guest-room-proxy"
+import { asReadOnlySqliteWork } from "#outer/database/sqlite-transaction"
 import { watchRemoteRoomSocket } from "#outer/spaces/shared-rooms/guest-room-socket"
 
 export class SpaceViewRefused extends Data.TaggedError("SpaceViewRefused")<{
@@ -827,19 +828,24 @@ export function makeSpaceViewWatch(input: {
             follow.tasks.has(taskId) ||
             follow.contents.has(taskId)
           if (!inView) continue
-          const content = spaceViewContentDigest(view.value.content)
           const child =
             view.value.lineage?.some((edge) => edge.relation === "parent") ===
             true
+          const wantsContent =
+            follow.contents.has(taskId) ||
+            (child && !follow.records.has(taskId))
+          const content = wantsContent
+            ? spaceViewContentDigest(view.value.content)
+            : undefined
           const withContent =
-            (follow.contents.has(taskId) ||
-              (child && !follow.records.has(taskId))) &&
+            content !== undefined &&
             follow.contentDigests.get(taskId) !== content
           const record = spaceViewTaskOf(view.value)
           const digest = spaceViewRecordDigest(record)
           if (!withContent && follow.records.get(taskId) === digest) continue
           follow.records.set(taskId, digest)
-          if (withContent) follow.contentDigests.set(taskId, content)
+          if (withContent && content !== undefined)
+            follow.contentDigests.set(taskId, content)
           for (const referenced of [
             ...record.dependsOn.map((dependency) => dependency.taskId),
             ...(record.waitingOn ?? []),
@@ -1056,7 +1062,7 @@ export function makeSpaceViewWatch(input: {
         yield* drained
         yield* Queue.clear(changed)
         const batch = takePending()
-        if (!(yield* closing)) yield* flush(batch)
+        if (!(yield* closing)) yield* asReadOnlySqliteWork(flush(batch))
       }),
     ).pipe(Effect.forkScoped)
 

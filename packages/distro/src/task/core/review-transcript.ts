@@ -66,24 +66,46 @@ function entryOf(
   )
 }
 
+function isAuthorTurn(item: ConversationItem, authorId: string): boolean {
+  return (
+    item.kind === "turn" &&
+    personWroteEntry(item.entry, authorId) &&
+    item.turn !== null
+  )
+}
+
 export function reviewTranscript(input: {
   readonly items: ReadonlyArray<ConversationItem>
   readonly authorId: string
 }) {
-  const entries = input.items.flatMap((item) => {
-    const entry = entryOf(item, input.authorId)
-    return entry === undefined ? [] : [entry]
+  const eligible = input.items.filter(
+    (item) => item.kind !== "reaction" && item.kind !== "delivered",
+  )
+  const materialized: Array<ReviewEntry | undefined> = Array.from({
+    length: eligible.length,
   })
-  const included = entries.map((entry) => entry.role === "author")
-  let messageTokens = entries
-    .filter((entry) => entry.role === "author")
-    .reduce((total, entry) => total + entry.tokens, 0)
+  const included: Array<boolean> = Array.from(
+    { length: eligible.length },
+    () => false,
+  )
+  let messageTokens = 0
+  for (let index = 0; index < eligible.length; index += 1) {
+    const item = eligible[index]!
+    if (!isAuthorTurn(item, input.authorId)) continue
+    const entry = entryOf(item, input.authorId)
+    if (entry === undefined) continue
+    materialized[index] = entry
+    included[index] = true
+    messageTokens += entry.tokens
+  }
   let toolTokens = 0
   let kept = 0
-  for (let index = entries.length - 1; index >= 0; index -= 1) {
-    const entry = entries[index]
-    if (entry === undefined || entry.role === "author") continue
+  for (let index = eligible.length - 1; index >= 0; index -= 1) {
+    if (included[index]) continue
     if (kept >= RECENT_ENTRIES) break
+    const item = eligible[index]!
+    const entry = entryOf(item, input.authorId)
+    if (entry === undefined) continue
     if (entry.role === "tool") {
       if (toolTokens + entry.tokens > TOOL_TRANSCRIPT_TOKENS) continue
       toolTokens += entry.tokens
@@ -91,15 +113,26 @@ export function reviewTranscript(input: {
       if (messageTokens + entry.tokens > MESSAGE_TRANSCRIPT_TOKENS) continue
       messageTokens += entry.tokens
     }
+    materialized[index] = entry
     included[index] = true
     kept += 1
   }
+  const transcript: Array<{
+    readonly entry: number
+    readonly role: ReviewEntryRole
+    readonly text: string
+  }> = []
+  let omittedAny = false
+  for (let index = 0; index < eligible.length; index += 1) {
+    const entry = materialized[index]
+    if (included[index] && entry !== undefined) {
+      transcript.push({ entry: index + 1, role: entry.role, text: entry.text })
+    } else {
+      omittedAny = true
+    }
+  }
   return {
-    transcript: entries.flatMap((entry, index) =>
-      included[index] === true
-        ? [{ entry: index + 1, role: entry.role, text: entry.text }]
-        : [],
-    ),
-    ...(included.every((each) => each) ? {} : { omitted: OMISSION_NOTICE }),
+    transcript,
+    ...(omittedAny ? { omitted: OMISSION_NOTICE } : {}),
   }
 }

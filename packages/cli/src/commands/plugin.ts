@@ -1,3 +1,6 @@
+import { verifyApiGateway } from "@outer/api-client"
+import { canonicalGatewayOrigin } from "@outer/api-client/configuration"
+import { API_CLIENT_MAX_RESPONSE_BYTES } from "@outer/api-client/contracts"
 import {
   PLUGIN_COMMAND_STREAM_PATH,
   PLUGIN_COMMANDS_PATH,
@@ -5,12 +8,97 @@ import {
   type PluginCommandOpenSchema,
   PluginCommandSocketControlSchema,
 } from "@outer/gate/contracts/place-server"
-import { Effect, Option, Schema } from "effect"
-import { HttpClient, HttpClientRequest } from "effect/http"
-import { loadSession, type SessionOptions } from "#cli/session"
-import { cliError, gatewayUnreachable } from "#cli/output"
+import * as Crypto from "@outer/utils/crypto"
+import { Clock, Effect, Option, Schema, Stream } from "effect"
+import {
+  FetchHttpClient,
+  HttpClient,
+  HttpClientRequest,
+  type HttpClientResponse,
+} from "effect/http"
+import { loadSession, type Session, type SessionOptions } from "#cli/session"
+import { asCliError, cliError, gatewayUnreachable } from "#cli/output"
 
 const DETACH = 0x1d
+const PLUGIN_HTTP_TIMEOUT_MS = 20_000
+const PLUGIN_PROBE_TIMEOUT_MS = 10_000
+const PLUGIN_SOCKET_OPEN_TIMEOUT_MS = 15_000
+
+type ByteChunks = {
+  size: number
+  readonly chunks: Array<Uint8Array>
+}
+
+function emptyChunks(): ByteChunks {
+  return { size: 0, chunks: [] }
+}
+
+function readBoundedJson(response: HttpClientResponse.HttpClientResponse) {
+  return response.stream.pipe(
+    Stream.runFoldEffect(emptyChunks, (state, chunk) => {
+      const nextSize = state.size + chunk.byteLength
+      if (nextSize > API_CLIENT_MAX_RESPONSE_BYTES)
+        return Effect.fail(new Error("response_too_large"))
+      state.chunks.push(chunk)
+      state.size = nextSize
+      return Effect.succeed(state)
+    }),
+    Effect.flatMap((state) => {
+      const bytes = new Uint8Array(state.size)
+      let offset = 0
+      for (const chunk of state.chunks) {
+        bytes.set(chunk, offset)
+        offset += chunk.byteLength
+      }
+      return Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown))(
+        new TextDecoder().decode(bytes),
+      )
+    }),
+    Effect.orElseSucceed(() => null),
+  )
+}
+
+function verifyPluginSession(session: Session) {
+  return Effect.gen(function* () {
+    const { connection, credential } = session
+    if (connection.broker)
+      return yield* cliError(
+        "refused",
+        "Plugin commands cannot run over an Attempt broker route.",
+      )
+    const audience = yield* canonicalGatewayOrigin(credential.gatewayUrl).pipe(
+      Effect.mapError((error) => asCliError(error, connection.gatewayUrl)),
+    )
+    if (
+      audience.origin !== connection.gatewayUrl ||
+      credential.gatewayContext.contextIdentityId !==
+        connection.gatewayContext.contextIdentityId ||
+      credential.entryComputer.computerId !==
+        connection.entryComputer.computerId
+    )
+      return yield* cliError(
+        "no_gateway",
+        "The saved credential belongs to another Gateway.",
+      )
+    const now = yield* Clock.currentTimeMillis
+    if (
+      (credential.kind === "computer_local_owner_session" &&
+        credential.expiresAt !== null &&
+        Date.parse(credential.expiresAt) <= now) ||
+      (credential.kind === "fleet_device" &&
+        Date.parse(credential.session.payload.expiresAt) <= now)
+    )
+      return yield* cliError(
+        "not_signed_in",
+        "Your session has expired. Run outer login again.",
+      )
+    const correlationId = `outer-plugin:${yield* (yield* Crypto.Crypto).randomUUIDv4}`
+    yield* verifyApiGateway(connection, correlationId).pipe(
+      Effect.mapError((error) => asCliError(error, connection.gatewayUrl)),
+    )
+    return undefined
+  })
+}
 
 type HeaderedSocketInit = { readonly headers: Readonly<Record<string, string>> }
 
@@ -64,41 +152,56 @@ function pluginCommandsOf(input: {
   readonly token: string | undefined
   readonly space: string | undefined
 }) {
-  return Effect.gen(function* () {
-    const client = yield* HttpClient.HttpClient
-    const url = new URL(PLUGIN_COMMANDS_PATH, input.gatewayUrl)
-    if (input.space !== undefined) url.searchParams.set("space", input.space)
-    const asked = HttpClientRequest.get(url)
-    const response = yield* client
-      .execute(
-        input.token === undefined
-          ? asked
-          : HttpClientRequest.bearerToken(asked, input.token),
+  return Effect.scoped(
+    Effect.gen(function* () {
+      const client = yield* HttpClient.HttpClient
+      const url = new URL(PLUGIN_COMMANDS_PATH, input.gatewayUrl)
+      if (input.space !== undefined) url.searchParams.set("space", input.space)
+      const asked = HttpClientRequest.get(url)
+      const response = yield* client
+        .execute(
+          input.token === undefined
+            ? asked
+            : HttpClientRequest.bearerToken(asked, input.token),
+        )
+        .pipe(
+          Effect.provideService(FetchHttpClient.RequestInit, {
+            redirect: "error",
+            credentials: "omit",
+          }),
+          Effect.mapError(() =>
+            cliError("no_gateway", gatewayUnreachable(input.gatewayUrl)),
+          ),
+        )
+      const body: unknown = yield* readBoundedJson(response)
+      if (response.status === 200)
+        return yield* Schema.decodeUnknownEffect(ListedSchema)(body).pipe(
+          Effect.map((listed) => listed.data.commands),
+          Effect.mapError(() =>
+            cliError("failed", "The Gateway answered in an unexpected shape."),
+          ),
+        )
+      return yield* cliError(
+        response.status === 401 ? "not_signed_in" : "refused",
+        Option.match(Schema.decodeUnknownOption(RefusedSchema)(body), {
+          onNone: () =>
+            `The Gateway did not list the plugin commands of this Space (status ${response.status}).`,
+          onSome: (refused) => refused.data.message,
+        }),
       )
-      .pipe(
-        Effect.mapError(() =>
-          cliError("no_gateway", gatewayUnreachable(input.gatewayUrl)),
-        ),
-      )
-    const body: unknown = yield* response.json.pipe(
-      Effect.orElseSucceed(() => null),
-    )
-    if (response.status === 200)
-      return yield* Schema.decodeUnknownEffect(ListedSchema)(body).pipe(
-        Effect.map((listed) => listed.data.commands),
-        Effect.mapError(() =>
-          cliError("failed", "The Gateway answered in an unexpected shape."),
-        ),
-      )
-    return yield* cliError(
-      response.status === 401 ? "not_signed_in" : "refused",
-      Option.match(Schema.decodeUnknownOption(RefusedSchema)(body), {
+    }),
+  ).pipe(
+    Effect.timeoutOption(PLUGIN_HTTP_TIMEOUT_MS),
+    Effect.flatMap(
+      Option.match({
         onNone: () =>
-          `The Gateway did not list the plugin commands of this Space (status ${response.status}).`,
-        onSome: (refused) => refused.data.message,
+          Effect.fail(
+            cliError("no_gateway", gatewayUnreachable(input.gatewayUrl)),
+          ),
+        onSome: Effect.succeed,
       }),
-    )
-  })
+    ),
+  )
 }
 
 type StreamEnded =
@@ -129,18 +232,9 @@ function streamOver(input: {
     let answered = false
     let failure: string | undefined
     let ended = false
-    socket.addEventListener("open", () => {
-      opened = true
-      socket.send(JSON.stringify(input.open))
-    })
     let streaming = false
     let exitCode = 1
     const stdin = process.stdin
-    const restore = () => {
-      if (streaming && input.interactive) stdin.setRawMode(false)
-      stdin.pause()
-      process.off("SIGWINCH", resize)
-    }
     const resize = () => {
       if (socket.readyState === WebSocket.OPEN)
         socket.send(
@@ -163,6 +257,36 @@ function streamOver(input: {
       }
       socket.send(new Uint8Array(chunk))
     }
+    const restore = () => {
+      if (streaming && input.interactive) stdin.setRawMode(false)
+      stdin.off("data", typed)
+      stdin.pause()
+      process.off("SIGWINCH", resize)
+    }
+    let openTimer: ReturnType<typeof setTimeout> | undefined = setTimeout(
+      () => {
+        if (opened || ended) return
+        failure = "Timed out connecting to the Gateway."
+        if (
+          socket.readyState === WebSocket.CONNECTING ||
+          socket.readyState === WebSocket.OPEN
+        )
+          socket.close()
+        end({ code: 0, reason: "" })
+      },
+      PLUGIN_SOCKET_OPEN_TIMEOUT_MS,
+    )
+    const clearOpenTimer = () => {
+      if (openTimer !== undefined) {
+        clearTimeout(openTimer)
+        openTimer = undefined
+      }
+    }
+    socket.addEventListener("open", () => {
+      clearOpenTimer()
+      opened = true
+      socket.send(JSON.stringify(input.open))
+    })
     socket.addEventListener("message", (event) => {
       if (event.data instanceof ArrayBuffer) {
         process.stdout.write(new Uint8Array(event.data))
@@ -196,6 +320,7 @@ function streamOver(input: {
     }) => {
       if (ended) return
       ended = true
+      clearOpenTimer()
       restore()
       resume(
         Effect.succeed(
@@ -220,6 +345,16 @@ function streamOver(input: {
           ? event.message
           : undefined
       end({ code: 0, reason: "" })
+    })
+    return Effect.sync(() => {
+      ended = true
+      clearOpenTimer()
+      restore()
+      if (
+        socket.readyState === WebSocket.CONNECTING ||
+        socket.readyState === WebSocket.OPEN
+      )
+        socket.close()
     })
   })
 }
@@ -246,19 +381,30 @@ function whyUnanswered(input: {
       )
     const client = yield* HttpClient.HttpClient
     const asked = HttpClientRequest.get(input.streamUrl)
-    const probe = yield* client
-      .execute(
-        input.token === undefined
-          ? asked
-          : HttpClientRequest.bearerToken(asked, input.token),
-      )
-      .pipe(Effect.option)
-    if (Option.isNone(probe))
-      return cliError("no_gateway", gatewayUnreachable(input.gatewayUrl))
-    const status = probe.value.status
-    const body: unknown = yield* probe.value.json.pipe(
-      Effect.orElseSucceed(() => null),
+    const probed = yield* Effect.scoped(
+      Effect.gen(function* () {
+        const response = yield* client
+          .execute(
+            input.token === undefined
+              ? asked
+              : HttpClientRequest.bearerToken(asked, input.token),
+          )
+          .pipe(
+            Effect.provideService(FetchHttpClient.RequestInit, {
+              redirect: "error",
+              credentials: "omit",
+            }),
+          )
+        const body: unknown = yield* readBoundedJson(response)
+        return { status: response.status, body }
+      }),
+    ).pipe(
+      Effect.timeoutOption(PLUGIN_PROBE_TIMEOUT_MS),
+      Effect.orElseSucceed(() => Option.none()),
     )
+    if (Option.isNone(probed))
+      return cliError("no_gateway", gatewayUnreachable(input.gatewayUrl))
+    const { status, body } = probed.value
     const message = Option.match(
       Schema.decodeUnknownOption(RefusedSchema)(body),
       {
@@ -288,6 +434,7 @@ export function runPluginCommand(
       report: undefined,
     }
     const session = yield* loadSession({ options, environment })
+    yield* verifyPluginSession(session)
     const declared = yield* pluginCommandsOf({
       gatewayUrl: session.connection.gatewayUrl,
       token: session.token,

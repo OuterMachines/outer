@@ -3,7 +3,8 @@ import { COMPUTER_REMOVED } from "#outer/computers/removed-computer-starts"
 import { UsersAuthService } from "@outer/gate"
 import { TurnSchema } from "@outer/gate/contracts/turn-intake"
 import { TaskBusyRefusalCode } from "@outer/gate/contracts/task-intake"
-import { Effect } from "effect"
+import { Effect, Option } from "effect"
+import { TaskQueryService } from "#outer/task/queries/service"
 import { decodeRequest } from "#outer/gateway/http/request-decode"
 import { sentByPerson } from "#outer/conversation/typed-by-person"
 import {
@@ -88,13 +89,20 @@ export const turnsOperations = {
     return Effect.gen(function* () {
       const turn = yield* decodeTurn((yield* readJsonBody(request)) ?? {})
       const personId = yield* currentPersonId(input)
-      const remoteSpaceId =
-        turn.to.kind === "space"
-          ? ((yield* findJoinedRemoteSpaceRow(personId, turn.to.spaceId))
-              ?.spaceId ?? null)
-          : turn.to.kind === "task"
-            ? lookupRememberedRemoteTaskSpace(personId, turn.to.taskId)
-            : null
+      let remoteSpaceId: string | null = null
+      if (turn.to.kind === "space") {
+        remoteSpaceId =
+          (yield* findJoinedRemoteSpaceRow(personId, turn.to.spaceId))
+            ?.spaceId ?? null
+      } else if (turn.to.kind === "task") {
+        const targetTaskId = turn.to.taskId
+        const localTask = yield* (yield* TaskQueryService)
+          .getTask(targetTaskId)
+          .pipe(Effect.orElseSucceed(() => Option.none()))
+        remoteSpaceId = Option.isSome(localTask)
+          ? null
+          : lookupRememberedRemoteTaskSpace(personId, targetTaskId)
+      }
       if (remoteSpaceId !== null) {
         return yield* callRemoteRoom({
           personId,

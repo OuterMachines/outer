@@ -111,6 +111,7 @@ function watchTaskInspection<R>(input: {
   readonly personId: string
   readonly taskId: string
   readonly attemptId?: string
+  readonly principal?: "owner" | "workload"
   readonly authorize: Effect.Effect<void, InspectionRefused, R>
 }) {
   return Effect.gen(function* () {
@@ -222,6 +223,7 @@ function inspectTaskRequest(
       taskId: query.taskId,
       personId: auth.personId,
       attemptId: query.attemptId,
+      principal: auth.principal,
     }
     if (query.action === "watch") {
       const authorize = authorizeRequest.pipe(

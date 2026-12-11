@@ -104,11 +104,32 @@ type UiDocumentPresentationInteractionStateEncoded = Schema.Codec.Encoded<
   typeof UiDocumentPresentationInteractionStateSchema
 >
 
+const SafeRasterDataImagePattern =
+  /^data:image\/(?:png|jpeg|webp|gif|avif);base64,[A-Za-z0-9+/]+={0,2}$/u
+const SafeRendererAssetPattern =
+  /^outer-renderer-asset:[A-Za-z0-9][A-Za-z0-9._/-]{0,255}$/u
+
+function isRendererSafeImageSource(source: string): boolean {
+  if (source.startsWith("blob:")) {
+    if (!URL.canParse(source)) return false
+    return new URL(source).protocol === "blob:"
+  }
+  if (source.startsWith("data:image/")) {
+    return SafeRasterDataImagePattern.test(source)
+  }
+  if (source.startsWith("outer-renderer-asset:")) {
+    return (
+      SafeRendererAssetPattern.test(source) &&
+      !source.includes("..") &&
+      !source.includes("//")
+    )
+  }
+  return false
+}
+
 const RendererSafeImageSourceSchema = Schema.String.check(
   Schema.makeFilter((source) =>
-    source.startsWith("blob:") ||
-    source.startsWith("data:image/") ||
-    source.startsWith("outer-renderer-asset:")
+    isRendererSafeImageSource(source)
       ? undefined
       : "UI-document image presentations require a renderer-safe source.",
   ),

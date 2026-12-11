@@ -466,6 +466,7 @@ export const serveLeadConnection = (input: {
       yield* (yield* LeadChannels).listen(
         hello.owner,
         auth.computerId,
+        agreed >= 6 ? hello.direct : undefined,
         (invite) =>
           sendNow(
             JSON.stringify({
@@ -785,7 +786,25 @@ export const serveLeadConnection = (input: {
                           )
                         : verb === "open"
                           ? decodeOpen(payload).pipe(
-                              Option.map((asked) => lead.open(session, asked)),
+                              Option.filter(
+                                (asked) =>
+                                  (agreed >= 6 &&
+                                    hello.direct?.version === 1) ||
+                                  (!asked.relay &&
+                                    !asked.reverse &&
+                                    asked.direct !== "only"),
+                              ),
+                              Option.map((asked) =>
+                                lead.open(
+                                  session,
+                                  agreed >= 6 && hello.direct?.version === 1
+                                    ? asked
+                                    : {
+                                        address: asked.address,
+                                        use: asked.use,
+                                      },
+                                ),
+                              ),
                             )
                           : decodeRead(payload).pipe(
                               Option.map((asked) => lead.read(session, asked)),

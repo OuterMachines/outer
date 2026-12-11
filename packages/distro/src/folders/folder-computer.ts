@@ -1,28 +1,7 @@
 import { Effect } from "effect"
 import { LocalComputerIdentity } from "#outer/computers/local-computer-identity"
 import type { SpaceFolderRepositoryApi } from "#outer/folders/repository"
-import type {
-  FolderAuthority,
-  SpaceFolderId,
-} from "@outer/gate/contracts/space-folders"
-
-export const folderAuthorityOf = (input: {
-  readonly folders: Pick<SpaceFolderRepositoryApi, "folderRecords">
-  readonly folderId: SpaceFolderId
-}) =>
-  Effect.gen(function* () {
-    const [entry] = yield* input.folders.folderRecords(
-      undefined,
-      input.folderId,
-    )
-    if (entry === undefined)
-      return { kind: "lead" as const } satisfies FolderAuthority
-    if (entry.folder.authority !== undefined) return entry.folder.authority
-    return {
-      kind: "computer" as const,
-      computerId: entry.computerId,
-    } satisfies FolderAuthority
-  })
+import type { SpaceFolderId } from "@outer/gate/contracts/space-folders"
 
 export const folderComputerOf = (input: {
   readonly folders: Pick<SpaceFolderRepositoryApi, "folderRecords">

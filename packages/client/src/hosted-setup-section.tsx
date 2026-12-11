@@ -30,7 +30,10 @@ import { networkOptionField } from "#network-options-section"
 const STOCK_IMAGE = "stock"
 
 const openLink = (url: string) => {
-  window.open(url, "_blank", "noopener,noreferrer")
+  if (!URL.canParse(url)) return
+  const parsed = new URL(url)
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return
+  window.open(parsed.toString(), "_blank", "noopener,noreferrer")
 }
 
 const stepState = (

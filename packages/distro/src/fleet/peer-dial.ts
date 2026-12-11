@@ -225,6 +225,9 @@ export type PeerDialApi = {
     optionId: string,
     dial: NetworkOptionDial | null,
   ) => Effect.Effect<void>
+  readonly directTargets: (
+    document: SignedComputerAddresses,
+  ) => ReadonlyArray<PeerTarget>
   readonly optionDials: Effect.Effect<ReadonlyMap<string, NetworkOptionDial>>
   readonly setRecover: (recover: PeerRecover | null) => Effect.Effect<void>
   readonly setStandingHooks: (
@@ -1003,6 +1006,7 @@ function makePeerDialIgnoringProbation(): Omit<PeerDialApi, "attemptToLead"> {
       })
     })
   return {
+    directTargets: documentTargets,
     known: (pair) => ordered(pair, 0).length > 0,
     lastWorked: (pairId) => worked.get(pairId)?.origin ?? null,
     execute: (http, pair, request, limits) =>

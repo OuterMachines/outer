@@ -30,10 +30,30 @@ const decodeRecordOption = Schema.decodeUnknownOption(
   Schema.Record(Schema.String, Schema.Unknown),
 )
 
-const runtimeSourcesByPlace = new WeakMap<
-  LoadedPlugin,
-  Map<LoadedPlugin["places"][number] | null, GatewayPluginArtifactRuntimeSource>
+type CachedRuntimeSource = {
+  readonly pluginKey: string
+  readonly root: string
+  readonly fingerprint: string
+  readonly product: boolean
+  readonly places: LoadedPlugin["places"]
+  readonly source: GatewayPluginArtifactRuntimeSource
+}
+
+const runtimeSourcesByArtifact = new WeakMap<
+  LoadedPlugin["artifact"],
+  Map<LoadedPlugin["places"][number] | null, CachedRuntimeSource>
 >()
+
+function samePlaces(
+  left: LoadedPlugin["places"],
+  right: LoadedPlugin["places"],
+): boolean {
+  if (left === right) return true
+  if (left.length !== right.length) return false
+  for (let i = 0; i < left.length; i += 1)
+    if (left[i] !== right[i]) return false
+  return true
+}
 
 export function sourceFromLoadedPlugin(
   plugin: LoadedPlugin,
@@ -43,8 +63,16 @@ export function sourceFromLoadedPlugin(
   } = { person: null, scope: null },
 ): GatewayPluginArtifactRuntimeSource {
   const place = applicablePlace(plugin.places, input)
-  const known = runtimeSourcesByPlace.get(plugin)?.get(place)
-  if (known !== undefined) return known
+  const known = runtimeSourcesByArtifact.get(plugin.artifact)?.get(place)
+  if (
+    known !== undefined &&
+    known.pluginKey === plugin.pluginKey &&
+    known.root === plugin.root &&
+    known.fingerprint === plugin.fingerprint &&
+    known.product === plugin.product &&
+    samePlaces(known.places, plugin.places)
+  )
+    return known.source
   const manifest = Option.getOrElse(
     decodeRecordOption(plugin.artifact.manifest),
     (): GatewayRecord => ({}),
@@ -88,10 +116,19 @@ export function sourceFromLoadedPlugin(
   const hostPlaces = plugin.artifact.contributions.contributes.hostPlaces
   if (hostPlaces !== undefined) source.hostPlaces = hostPlaces
   const decoded = decodeRuntimeSource(source)
-  runtimeSourcesByPlace.set(
-    plugin,
-    (runtimeSourcesByPlace.get(plugin) ?? new Map()).set(place, decoded),
-  )
+  let byPlace = runtimeSourcesByArtifact.get(plugin.artifact)
+  if (byPlace === undefined) {
+    byPlace = new Map()
+    runtimeSourcesByArtifact.set(plugin.artifact, byPlace)
+  }
+  byPlace.set(place, {
+    pluginKey: plugin.pluginKey,
+    root: plugin.root,
+    fingerprint: plugin.fingerprint,
+    product: plugin.product,
+    places: plugin.places,
+    source: decoded,
+  })
   return decoded
 }
 

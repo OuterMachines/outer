@@ -286,73 +286,83 @@ function approvedSpacesNow(
 }
 
 export function recordSpaceMadeByApp(
-  db: AppsDatabase,
+  database: SqliteGatewayDatabaseService,
   input: {
     readonly connectionId: string
     readonly name: string
     readonly spaceId: string
   },
 ) {
-  return Effect.gen(function* () {
-    const row = yield* db
-      .select({
-        spaceIdsJson: outerAppConnections.spaceIdsJson,
-        spacesToMakeJson: outerAppConnections.spacesToMakeJson,
-      })
-      .from(outerAppConnections)
-      .where(eq(outerAppConnections.id, input.connectionId))
-      .get()
-    if (row === undefined) return
-    const toMake = yield* parseJsonStringArray(row.spacesToMakeJson)
-    if (!toMake.includes(input.name)) return
-    const spaceIds = yield* parseJsonStringArray(row.spaceIdsJson)
-    yield* db
-      .update(outerAppConnections)
-      .set({
-        spaceIdsJson: JSON.stringify([
-          ...new Set([...spaceIds, input.spaceId]),
-        ]),
-        spacesToMakeJson: JSON.stringify(
-          toMake.filter((name) => name !== input.name),
-        ),
-      })
-      .where(eq(outerAppConnections.id, input.connectionId))
-      .run()
-  })
+  return withSqliteTransaction(
+    Effect.gen(function* () {
+      const db = database.db
+      const row = yield* db
+        .select({
+          spaceIdsJson: outerAppConnections.spaceIdsJson,
+          spacesToMakeJson: outerAppConnections.spacesToMakeJson,
+        })
+        .from(outerAppConnections)
+        .where(eq(outerAppConnections.id, input.connectionId))
+        .get()
+      if (row === undefined) return
+      const toMake = yield* parseJsonStringArray(row.spacesToMakeJson)
+      if (!toMake.includes(input.name)) return
+      const spaceIds = yield* parseJsonStringArray(row.spaceIdsJson)
+      yield* db
+        .update(outerAppConnections)
+        .set({
+          spaceIdsJson: JSON.stringify([
+            ...new Set([...spaceIds, input.spaceId]),
+          ]),
+          spacesToMakeJson: JSON.stringify(
+            toMake.filter((name) => name !== input.name),
+          ),
+          credentialAuthorityGeneration: sql`${outerAppConnections.credentialAuthorityGeneration} + 1`,
+        })
+        .where(eq(outerAppConnections.id, input.connectionId))
+        .run()
+    }),
+    database,
+  )
 }
 
 export function forgetSpaceNameToMake(
-  db: AppsDatabase,
+  database: SqliteGatewayDatabaseService,
   input: {
     readonly personId: string
     readonly name: string
     readonly madeByConnectionId?: string | undefined
   },
 ) {
-  return Effect.gen(function* () {
-    const rows = yield* db
-      .select({
-        id: outerAppConnections.id,
-        spacesToMakeJson: outerAppConnections.spacesToMakeJson,
-      })
-      .from(outerAppConnections)
-      .where(eq(outerAppConnections.personId, input.personId))
-      .all()
-    for (const row of rows) {
-      if (row.id === input.madeByConnectionId) continue
-      const toMake = yield* parseJsonStringArray(row.spacesToMakeJson)
-      if (!toMake.includes(input.name)) continue
-      yield* db
-        .update(outerAppConnections)
-        .set({
-          spacesToMakeJson: JSON.stringify(
-            toMake.filter((name) => name !== input.name),
-          ),
+  return withSqliteTransaction(
+    Effect.gen(function* () {
+      const db = database.db
+      const rows = yield* db
+        .select({
+          id: outerAppConnections.id,
+          spacesToMakeJson: outerAppConnections.spacesToMakeJson,
         })
-        .where(eq(outerAppConnections.id, row.id))
-        .run()
-    }
-  })
+        .from(outerAppConnections)
+        .where(eq(outerAppConnections.personId, input.personId))
+        .all()
+      for (const row of rows) {
+        if (row.id === input.madeByConnectionId) continue
+        const toMake = yield* parseJsonStringArray(row.spacesToMakeJson)
+        if (!toMake.includes(input.name)) continue
+        yield* db
+          .update(outerAppConnections)
+          .set({
+            spacesToMakeJson: JSON.stringify(
+              toMake.filter((name) => name !== input.name),
+            ),
+            credentialAuthorityGeneration: sql`${outerAppConnections.credentialAuthorityGeneration} + 1`,
+          })
+          .where(eq(outerAppConnections.id, row.id))
+          .run()
+      }
+    }),
+    database,
+  )
 }
 
 function toPairRequest(
@@ -1055,10 +1065,11 @@ export const outerAppsRepositoryLayer = Layer.effect(
             ...eventType,
             personId: eventType.personId,
           })
+          const storageId = `${decoded.personId}\u0000${decoded.id}`
           yield* db
             .insert(outerAppEventTypes)
             .values({
-              id: decoded.id,
+              id: storageId,
               eventTypeJson: JSON.stringify(decoded),
               createdAt: decoded.createdAt,
             })

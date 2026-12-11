@@ -1,6 +1,7 @@
 import * as stylex from "@stylexjs/stylex"
 import { themeVars as t } from "#theme-vars.stylex"
 
+const RAIL_WIDTH = 68
 const NARROW = "@media (max-width: 720px)"
 
 export const styles = stylex.create({
@@ -21,15 +22,19 @@ export const styles = stylex.create({
     backdropFilter: t.surfaceRaisedBackdropFilter,
     WebkitBackdropFilter: t.surfaceRaisedBackdropFilter,
   },
-  withNavigationRail: { "--outer-sidebar-titlebar-inset": "44px" },
+  withNavigationRail: {
+    "--outer-sidebar-titlebar-inset": `${92 - RAIL_WIDTH}px`,
+    "--outer-navigation-rail-width": `${RAIL_WIDTH}px`,
+  },
   nativeTitlebar: { "--outer-navigation-rail-top-inset": "64px" },
   navigationRail: {
     position: "relative",
     zIndex: 3,
-    width: 48,
+    width: RAIL_WIDTH,
     flexShrink: 0,
     minHeight: 0,
   },
+  expandedRail: { width: "auto" },
   sidebarArea: {
     position: "relative",
     display: "flex",
@@ -61,7 +66,8 @@ export const styles = stylex.create({
     },
     "--outer-stacked-page-sidebar-width": {
       default: null,
-      [NARROW]: "min(280px, calc(100vw - 104px))",
+      [NARROW]:
+        "min(280px, calc(100vw - 56px - var(--outer-navigation-rail-width, 0px)))",
     },
     "--outer-workspace-sidebar-background": {
       default: null,
@@ -148,7 +154,7 @@ export const styles = stylex.create({
     marginTop: 34,
     "--outer-sidebar-titlebar-header-height": "30px",
   },
-  railSidebarPeek: { left: 48 },
+  railSidebarPeek: { left: "100%" },
   railContent: { borderRadius: 16 },
   spaceNavigation: {
     position: "absolute",

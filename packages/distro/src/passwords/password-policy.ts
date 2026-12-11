@@ -6,7 +6,7 @@ import type { Journal } from "#outer/journal/journal"
 import { readJournalEntries } from "#outer/journal/record-reads"
 import { defineJournalKind } from "#outer/journal/registry"
 
-export const PASSWORD_POLICY = "password.policy"
+const PASSWORD_POLICY = "password.policy"
 
 export const PasswordPolicySchema = Schema.Struct({
   credentialId: Schema.NonEmptyString,

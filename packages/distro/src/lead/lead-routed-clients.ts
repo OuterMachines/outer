@@ -21,6 +21,7 @@ import {
   LeadGetAnswerSchema,
   LeadPutAnswerSchema,
   type LeadGetAnswer,
+  type LeadOpen,
   type LeadOpenAnswer,
   type LeadPutAnswer,
   type LeadRead,
@@ -233,12 +234,19 @@ export const routedLeadClientsLayer = Layer.effect(
       decode: (value: GatewayUnknownValue) => Option.Option<A>,
       away: (message: string) => A,
       revisionOf: (answer: A) => number,
+      legacy?: {
+        readonly address: LeadOpen["address"]
+        readonly use: LeadOpen["use"]
+      } | null,
     ) =>
       Effect.gen(function* () {
         const link = yield* connections.linkOf(owner)
         if (Option.isNone(link)) return away(AWAY)
+        const older = link.value.welcome.protocol < 6
+        if (older && legacy === null)
+          return away("This channel needs a protocol 6 lead.")
         const answered = yield* link.value
-          .request(verb, payload)
+          .request(verb, older && legacy ? legacy : payload)
           .pipe(Effect.result)
         if (answered._tag === "Failure") {
           const failure = answered.failure
@@ -522,6 +530,9 @@ export const routedLeadClientsLayer = Layer.effect(
                   message,
                 }),
                 () => 0,
+                request.relay || request.reverse || request.direct === "only"
+                  ? null
+                  : { address: request.address, use: request.use },
               ).pipe(
                 Effect.catchTag(
                   "LeadOutcomeUnknown",

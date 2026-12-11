@@ -416,7 +416,10 @@ export const startRequestTaskLifecycle = Effect.gen(function* () {
         const judgement = Option.isSome(closed)
           ? { kind: "failed" as const, message: closed.value }
           : review.settlement?.terminalOutcome?.kind === "succeeded"
-            ? judgeReviewVerdict(attemptResultText({ task: review, attempt }))
+            ? judgeReviewVerdict(
+                attemptResultText({ task: review, attempt }),
+                held.external?.reviewer?.answers,
+              )
             : {
                 kind: "failed" as const,
                 message:
@@ -791,7 +794,7 @@ export const startRequestTaskLifecycle = Effect.gen(function* () {
     })
   const raisePorts: RaiseRoutingPorts<Error, never> = {
     taskOf: (taskId) => taskOf(taskId).pipe(Effect.mapError(lifecycleError)),
-    catchersOf: (spaceId) =>
+    catchersOf: (spaceId, personId) =>
       openDeclaredRoots(spaceId).pipe(
         Effect.provideService(SqliteGatewayDatabase, database),
         Effect.map((roots) =>
@@ -811,7 +814,11 @@ export const startRequestTaskLifecycle = Effect.gen(function* () {
           Effect.forEach(roots, (root) => taskOf(root.taskId)),
         ),
         Effect.map((found) =>
-          found.filter((task): task is TaskView => task !== undefined),
+          found.filter(
+            (task): task is TaskView =>
+              task !== undefined &&
+              (personId === undefined || task.identity.personId === personId),
+          ),
         ),
         Effect.mapError(lifecycleError),
       ),

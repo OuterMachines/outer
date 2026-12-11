@@ -346,9 +346,18 @@ export function importProcessorAccounts(input: {
         message: "Accounts can only be imported on the computer that has them.",
       })
     const candidates = yield* listCandidates(input.personId)
+    const productSources = new Set(
+      candidates.flatMap((item) =>
+        item.source === "product" && item.setup?.accountImport !== undefined
+          ? [item.setup.accountImport.source]
+          : [],
+      ),
+    )
     const candidate = candidates.find(
       (item) =>
-        item.installed && item.setup?.accountImport?.source === input.source,
+        item.installed &&
+        item.setup?.accountImport?.source === input.source &&
+        (item.source === "product" || !productSources.has(input.source)),
     )
     if (!candidate)
       return yield* new ProcessorSetupImportError({

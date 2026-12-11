@@ -777,9 +777,6 @@ export function TaskChip({
         ? null
         : hoverCard.renderHoverCard(preview, {
             xstyle: [m0.popover, menu.surface, s0.previewPopover],
-            className: inOutgoingBubble
-              ? stylex.props(bubble.layer).className
-              : undefined,
           })}
     </>
   )
@@ -915,9 +912,6 @@ export function ReferenceChip({
               s0.previewPopover,
               s0.referencePopover,
             ],
-            className: inOutgoingBubble
-              ? stylex.props(bubble.layer).className
-              : undefined,
           })}
     </>
   )

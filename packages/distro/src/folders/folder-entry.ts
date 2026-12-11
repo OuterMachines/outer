@@ -114,22 +114,15 @@ export const FolderAuthoritySetSchema = Schema.Struct({
   source: Schema.optional(Schema.NullOr(FolderCaptureSourceSchema)),
   remotes: Schema.optional(Schema.Array(FolderRemoteRefSchema)),
 })
-export type FolderAuthoritySet = Schema.Schema.Type<
-  typeof FolderAuthoritySetSchema
->
 
 export const FolderRemotesSetSchema = Schema.Struct({
   remotes: Schema.Array(FolderRemoteRefSchema),
 })
-export type FolderRemotesSet = Schema.Schema.Type<typeof FolderRemotesSetSchema>
 
 export const FolderVersionBundledSchema = Schema.Struct({
   versionId: SpaceFolderVersionIdSchema,
   leadBundle: FolderLeadBundleRefSchema,
 })
-export type FolderVersionBundled = Schema.Schema.Type<
-  typeof FolderVersionBundledSchema
->
 
 export const FolderSyncedSchema = Schema.Struct({
   folderId: Schema.String.check(Schema.isMinLength(1)),

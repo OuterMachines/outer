@@ -415,51 +415,54 @@ export const makeProjection = <Value extends ContextFreeCodec>(input: {
     const publishDecoded = (value: Value["Type"]): Effect.Effect<void> =>
       commitValue(() => value)
 
-    const retire = publicationPermit.withPermit(
-      Effect.gen(function* () {
-        if (retired || retiring) {
-          const completion = yield* Deferred.await(retirement)
+    const retire = Effect.uninterruptible(
+      publicationPermit.withPermit(
+        Effect.gen(function* () {
+          if (retired || retiring) {
+            const completion = yield* Deferred.await(retirement)
+            return yield* Exit.isSuccess(completion)
+              ? Effect.void
+              : Effect.failCause(completion.cause)
+          }
+          retiring = true
+          registrations.clear()
+          const releasedExit =
+            input.diagnostics === undefined ||
+            diagnosticCapability === undefined
+              ? Exit.void
+              : yield* Effect.exit(
+                  input.diagnostics
+                    .emitReleased(diagnosticCapability, counters)
+                    .pipe(Effect.asVoid),
+                )
+          const scopeExit =
+            diagnosticScope === undefined
+              ? Exit.void
+              : yield* Effect.exit(Scope.close(diagnosticScope, Exit.void))
+          projectionInstrumentation.delete(projection)
+          retired = true
+          retiring = false
+          const causes = [
+            retainedMeasurementCause,
+            Exit.isFailure(releasedExit) ? releasedExit.cause : undefined,
+            Exit.isFailure(scopeExit) ? scopeExit.cause : undefined,
+          ].filter((cause): cause is Cause.Cause<never> => cause !== undefined)
+          const [first, ...rest] = causes
+          const completion =
+            first === undefined
+              ? Exit.void
+              : Exit.failCause(
+                  rest.reduce(
+                    (combined, cause) => Cause.combine(combined, cause),
+                    first,
+                  ),
+                )
+          yield* Deferred.succeed(retirement, completion)
           return yield* Exit.isSuccess(completion)
             ? Effect.void
             : Effect.failCause(completion.cause)
-        }
-        retiring = true
-        registrations.clear()
-        const releasedExit =
-          input.diagnostics === undefined || diagnosticCapability === undefined
-            ? Exit.void
-            : yield* Effect.exit(
-                input.diagnostics
-                  .emitReleased(diagnosticCapability, counters)
-                  .pipe(Effect.asVoid),
-              )
-        const scopeExit =
-          diagnosticScope === undefined
-            ? Exit.void
-            : yield* Effect.exit(Scope.close(diagnosticScope, Exit.void))
-        projectionInstrumentation.delete(projection)
-        retired = true
-        retiring = false
-        const causes = [
-          retainedMeasurementCause,
-          Exit.isFailure(releasedExit) ? releasedExit.cause : undefined,
-          Exit.isFailure(scopeExit) ? scopeExit.cause : undefined,
-        ].filter((cause): cause is Cause.Cause<never> => cause !== undefined)
-        const [first, ...rest] = causes
-        const completion =
-          first === undefined
-            ? Exit.void
-            : Exit.failCause(
-                rest.reduce(
-                  (combined, cause) => Cause.combine(combined, cause),
-                  first,
-                ),
-              )
-        yield* Deferred.succeed(retirement, completion)
-        return yield* Exit.isSuccess(completion)
-          ? Effect.void
-          : Effect.failCause(completion.cause)
-      }),
+        }),
+      ),
     )
 
     return Object.freeze({

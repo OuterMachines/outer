@@ -104,7 +104,7 @@ const htmlText = (text: string) =>
     .replaceAll('"', "&quot;")
 
 const inlineScript = (source: string) =>
-  source.replaceAll("</script", "<\\/script").replaceAll("<!--", "<\\!--")
+  source.replace(/<\/script/giu, "<\\/script").replaceAll("<!--", "<\\!--")
 
 const bytesToBase64 = (bytes: Uint8Array) =>
   Buffer.from(bytes).toString("base64")
@@ -171,8 +171,13 @@ function gather<E, R>(files: ArtifactFiles<E, R>) {
         )
       gathered.scripts.set(relative, text)
       const scanned = yield* Effect.try({
-        try: () =>
-          new Bun.Transpiler({ loader: SCRIPT_LOADERS[extension] }).scan(text),
+        try: () => {
+          const options: Bun.TranspilerOptions = {
+            loader: SCRIPT_LOADERS[extension],
+          }
+          Reflect.set(options, "macro", false)
+          return new Bun.Transpiler(options).scan(text)
+        },
         catch: (cause) =>
           new ArtifactInvalid({
             message: `${where(files.slug, relative)} does not parse: ${cause instanceof Error ? cause.message : String(cause)}`,
@@ -225,12 +230,14 @@ function resolvedWithoutExtension<E, R>(
 function bundle(slug: string, gathered: Gathered) {
   return Effect.tryPromise({
     try: () =>
+      // SAFETY: Bun.build supports `macros: false` at runtime to disable compile-time import macros.
       Bun.build({
         entrypoints: [ENTRY],
         files: { [ENTRY]: "" },
         target: "browser",
         format: "iife",
         minify: true,
+        macros: false,
         jsx: {
           runtime: "classic",
           factory: "React.createElement",
@@ -300,7 +307,7 @@ function bundle(slug: string, gathered: Gathered) {
             },
           },
         ],
-      }),
+      } as Bun.BuildConfig),
     catch: (cause) =>
       new ArtifactInvalid({
         message: `${where(slug, "")} did not build: ${cause instanceof Error ? cause.message : String(cause)}`,

@@ -664,7 +664,9 @@ function inspectIntegrity<E>(db: CurrentSchemaQuerier<E>) {
     Effect.map(
       (rows) => rows.length === 1 && rows[0]?.[0]?.toLowerCase() === "ok",
     ),
-    Effect.catchCause(() => Effect.succeed(false)),
+    Effect.catchCause((cause) =>
+      Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.succeed(false),
+    ),
   )
 }
 
@@ -985,21 +987,28 @@ export function upgradeCurrentSchema(input: {
     // drizzle-kit table rebuild drops and renames a table that others
     // reference; each generation's own foreign_key_check keeps it whole.
     yield* db.run(sql`PRAGMA foreign_keys = OFF`)
-    yield* Effect.forEach(
-      steps,
-      (generation) =>
-        applyGeneration({
-          db,
-          schemaId: bundle.schemaId,
-          generation,
-          dataStep: input.dataSteps.get(generation.name),
-        }),
-      { discard: true },
-    ).pipe(
-      Effect.ensuring(
-        db.run(sql`PRAGMA foreign_keys = ON`).pipe(Effect.ignore),
+    const upgradeExit = yield* Effect.exit(
+      Effect.forEach(
+        steps,
+        (generation) =>
+          applyGeneration({
+            db,
+            schemaId: bundle.schemaId,
+            generation,
+            dataStep: input.dataSteps.get(generation.name),
+          }),
+        { discard: true },
       ),
     )
+    const restoreForeignKeysExit = yield* Effect.exit(
+      db.run(sql`PRAGMA foreign_keys = ON`),
+    )
+    if (upgradeExit._tag === "Failure") {
+      return yield* Effect.failCause(upgradeExit.cause)
+    }
+    if (restoreForeignKeysExit._tag === "Failure") {
+      return yield* Effect.failCause(restoreForeignKeysExit.cause)
+    }
     yield* validateExisting(db, bundle, yield* readCatalog(db))
     return {
       fromGeneration: identity.generation,
@@ -1051,9 +1060,18 @@ export function installOrValidateCurrentSchemaWith<
     return yield* db
       .transaction((tx) =>
         Effect.gen(function* () {
+          const currentActual = yield* readCatalog(tx)
+          const currentExactBootstrap =
+            currentActual.length > 0 &&
+            currentActual.length === bootstrapCatalog.length &&
+            catalogFingerprint(currentActual) ===
+              catalogFingerprint(bootstrapCatalog)
+          if (currentActual.length > 0 && !currentExactBootstrap) {
+            return yield* validateExisting(tx, bundle, currentActual)
+          }
           for (const statement of bundle.statements) {
             if (
-              isExactBootstrap &&
+              currentExactBootstrap &&
               bundle.bootstrapObjects.includes(statement.object.name)
             ) {
               continue

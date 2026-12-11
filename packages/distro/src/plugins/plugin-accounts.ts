@@ -588,6 +588,7 @@ function openPluginAccountSecret<A, E, R>(input: {
   readonly row: PluginAccountRow
   readonly reader: PluginAccountReader
   readonly plugin?: LoadedPlugin
+  readonly now?: true
   readonly use: (secret: Redacted.Redacted) => Effect.Effect<A, E, R>
 }) {
   return Effect.gen(function* () {
@@ -606,7 +607,13 @@ function openPluginAccountSecret<A, E, R>(input: {
     const secret = yield* refreshLock(input.row.accountId).withPermit(
       heldSecret(input.row).pipe(
         Effect.flatMap((held) =>
-          refreshedSecret({ row: input.row, plugin, kind, secret: held }),
+          refreshedSecret({
+            row: input.row,
+            plugin,
+            kind,
+            secret: held,
+            ...(input.now === true ? { now: true as const } : {}),
+          }),
         ),
       ),
     )
@@ -2202,6 +2209,29 @@ export function spacePluginAccountBearer(input: {
             kind: "withheld" as const,
             message: `The ${input.name} account for this Space could not be read.`,
           }),
+    ),
+  )
+}
+
+export function refreshSpacePluginAccountBearer(input: {
+  readonly spaceId: string
+  readonly pluginId: string
+  readonly name: string
+}) {
+  return Effect.gen(function* () {
+    const resolved = yield* spacePluginAccount(input)
+    if (resolved.account === null || resolved.reason !== null) return
+    const plugin = yield* ownerCopy(resolved.account.pluginId)
+    yield* openPluginAccountSecret({
+      row: resolved.account,
+      reader: { kind: "proxy", name: "the remote MCP proxy" },
+      now: true,
+      ...(plugin === undefined ? {} : { plugin }),
+      use: () => Effect.void,
+    })
+  }).pipe(
+    Effect.catchCause((cause) =>
+      Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.void,
     ),
   )
 }

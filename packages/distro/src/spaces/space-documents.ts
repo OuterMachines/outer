@@ -17,7 +17,7 @@ import {
 import type { OwnerPrincipalRef } from "@outer/gate/contracts/owner-principal"
 import { SqliteGatewayDatabase } from "@outer/gate-adapters/sqlite"
 import { canonicalJson } from "@outer/utils/canonical-json"
-import { Data, Effect, Layer, Option, Schema, Stream } from "effect"
+import { Cause, Data, Effect, Layer, Option, Schema, Stream } from "effect"
 import { JournalReader } from "#outer/journal/read"
 import {
   loadedPluginCopies,
@@ -546,10 +546,12 @@ export const spaceDocumentsAnnouncerLayer = Layer.effectDiscard(
           Effect.provideService(SpaceFolderRepository, repository),
           Effect.provideService(SpaceFolderRuntimeService, runtime),
           Effect.catchCause((cause) =>
-            Effect.logWarning(
-              "A change to a Space's documents was not announced; it shows on the next read.",
-              { spaceId: change.spaceId, cause },
-            ),
+            Cause.hasInterruptsOnly(cause)
+              ? Effect.interrupt
+              : Effect.logWarning(
+                  "A change to a Space's documents was not announced; it shows on the next read.",
+                  { spaceId: change.spaceId, cause },
+                ),
           ),
         ),
       ),

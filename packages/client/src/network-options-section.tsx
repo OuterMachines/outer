@@ -21,7 +21,10 @@ const changeOf = (change: NetworkOptionsGroupChange): NetworkOptionChange =>
       : { action: change.action }
 
 export const openNetworkOptionLink = (url: string) => {
-  window.open(url, "_blank", "noopener,noreferrer")
+  if (!URL.canParse(url)) return
+  const parsed = new URL(url)
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return
+  window.open(parsed.toString(), "_blank", "noopener,noreferrer")
 }
 
 const NETWORK_OPTION_FIELD = "network-option-"

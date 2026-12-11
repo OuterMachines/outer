@@ -249,6 +249,25 @@ export type MessageSendDependencies = {
       readonly computerId: string
     }) => Effect.Effect<NetworkOptionsView, Error>
   }>
+  readonly spacePlaces?: Option.Option<
+    (input: {
+      readonly spaceId: string
+      readonly personId: string
+    }) => Effect.Effect<
+      ReadonlyArray<{
+        readonly placeId: string
+        readonly name: string
+        readonly displayName: string
+        readonly computer: {
+          readonly computerId: string
+          readonly name: string
+        }
+        readonly attached: boolean
+        readonly attachable: boolean
+      }>,
+      Error
+    >
+  >
 }
 
 const FILE_FETCH_WAIT_MS = 120_000

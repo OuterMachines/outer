@@ -1,6 +1,9 @@
 import { Effect, Schema } from "effect"
 
-import { PortableThemeProfileJsonError } from "#contracts/portable-theme-profile"
+import {
+  MAX_PORTABLE_THEME_PROFILE_JSON_BYTES,
+  PortableThemeProfileJsonError,
+} from "#contracts/portable-theme-profile"
 import {
   ProfileIdConflict,
   type ThemeLibrary,
@@ -57,8 +60,13 @@ function canonicalProfile(profile: ThemeProfile) {
 }
 
 export function decodePortableThemeProfileJson(bytes: Uint8Array) {
-  const ownedBytes = bytes.slice()
   return Effect.gen(function* () {
+    if (bytes.byteLength > MAX_PORTABLE_THEME_PROFILE_JSON_BYTES) {
+      return yield* new PortableThemeProfileJsonError({
+        reason: "input-too-large",
+      })
+    }
+    const ownedBytes = bytes.slice()
     const unknownProfile = yield* parsePortableJson(ownedBytes)
     const profile = yield* decodeProfile(unknownProfile)
     const canonical = yield* canonicalProfile(profile)
@@ -71,14 +79,13 @@ export function importThemeProfileJson(input: {
   readonly library: ThemeLibrary
   readonly profileId: UserThemeProfileId
 }) {
-  const ownedBytes = input.bytes.slice()
   return Effect.gen(function* () {
     const library = yield* decodeLibrary(input.library)
     const profileId = yield* decodeUserProfileId(input.profileId)
     if (library.profiles.some((entry) => entry.id === profileId)) {
       return yield* new ProfileIdConflict({ profileId })
     }
-    const profile = yield* decodePortableThemeProfileJson(ownedBytes)
+    const profile = yield* decodePortableThemeProfileJson(input.bytes)
     const importedProfile: UserThemeProfile = {
       id: profileId,
       origin: { kind: "import" },

@@ -211,4 +211,11 @@ export const CONTRACT_REVISIONS: ReadonlyArray<{
       "sha256:c75b038357a90eb74d4fe4663a886d612605c9d922458c6709f60ddad255a317",
     sealed: true,
   },
+  {
+    revision: 12,
+    rules: ["task-view-reload-unbounded-patch"],
+    contract:
+      "sha256:07249301563cd13f648a570d7fe4b964845bf90e3992629a3b471623ff1e983c",
+    sealed: true,
+  },
 ]

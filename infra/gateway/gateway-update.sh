@@ -70,7 +70,13 @@ copy_store() {
   rm -rf "$updates/store" "$updates/store.partial"
   mkdir -p "$updates/store.partial"
   for suffix in "" -wal -shm; do
-    if [ -e "$store$suffix" ]; then cp -p "$store$suffix" "$updates/store.partial/store$suffix"; fi
+    if as_outer sh -c 'test ! -L "$1" && test -f "$1"' sh "$store$suffix"; then
+      as_outer sh -c 'test ! -L "$1" && test -f "$1" && cat "$1"' sh "$store$suffix" >"$updates/store.partial/store$suffix"
+      if [ "$(id -u)" = 0 ]; then
+        chown outer:outer "$updates/store.partial/store$suffix"
+      fi
+      chmod 0600 "$updates/store.partial/store$suffix"
+    fi
   done
   sync
   mv "$updates/store.partial" "$updates/store"
@@ -219,6 +225,39 @@ root_held() {
   done
 }
 
+receive_staged() {
+  staged="$updates/staging/$1"
+  [ -d "$staged" ] || refuse "No update of $1 was begun."
+  while IFS=' ' read -r digest mode size path; do
+    case "/$path/" in
+      //* | *//* | */./* | */../*) refuse "The file path $path is not allowed." ;;
+    esac
+    case "$path" in
+      *[!A-Za-z0-9._@+/-]*) refuse "The file path $path is not allowed." ;;
+    esac
+    case "$mode" in
+      [0-7][0-7][0-7]) ;;
+      *) refuse "The file mode $mode is not allowed." ;;
+    esac
+    case "$size" in
+      '' | *[!0-9]*) refuse "The size of $path is not a number of bytes." ;;
+    esac
+    case "$digest" in
+      *[!0-9a-f]*) refuse "The digest of $path is not a SHA-256 digest." ;;
+    esac
+    [ "${#digest}" -eq 64 ] || refuse "The digest of $path is not a SHA-256 digest."
+    mkdir -p "$(dirname "$staged/$path")"
+    head -c "$size" >"$staged/$path.partial"
+    if [ "$(wc -c <"$staged/$path.partial")" -ne "$size" ] ||
+      ! printf '%s  %s\n' "$digest" "$staged/$path.partial" | sha256sum --check --strict --status; then
+      rm -rf "$staged"
+      refuse "The bytes of $path do not match the digest this computer's paired computer named; nothing was changed."
+    fi
+    chmod "$mode" "$staged/$path.partial"
+    mv -f "$staged/$path.partial" "$staged/$path"
+  done
+}
+
 case "$step" in
   begin)
     name=${3:?a name is required}
@@ -258,6 +297,8 @@ case "$step" in
     case "$count" in
       '' | *[!0-9]*) refuse "The part count $count is not a number." ;;
     esac
+    [ "$count" -ge 1 ] || refuse "The part count $count must be at least 1."
+    locked
     parts="$updates/staging/$name.parts"
     [ ! -e "$updates/staging/$name.assembled" ] || exit 0
     index=0
@@ -265,11 +306,22 @@ case "$step" in
       [ -f "$parts/$index" ] || refuse "Part $index of $name has not arrived."
       index=$((index + 1))
     done
-    index=0
-    while [ "$index" -lt "$count" ]; do
-      cat "$parts/$index"
-      index=$((index + 1))
-    done | "$0" receive "$install" "$name"
+    assemble_err="$updates/staging/$name.assemble.err"
+    rm -f "$assemble_err"
+    (
+      index=0
+      while [ "$index" -lt "$count" ]; do
+        if ! cat "$parts/$index"; then
+          : >"$assemble_err"
+          exit 1
+        fi
+        index=$((index + 1))
+      done
+    ) | receive_staged "$name"
+    if [ -e "$assemble_err" ]; then
+      rm -f "$assemble_err"
+      refuse "A part of $name could not be read while assembling; nothing was changed."
+    fi
     : >"$updates/staging/$name.assembled"
     rm -rf "$parts"
     ;;
@@ -351,36 +403,7 @@ case "$step" in
     name=${3:?a name is required}
     valid_name "$name"
     locked
-    staged="$updates/staging/$name"
-    [ -d "$staged" ] || refuse "No update of $name was begun."
-    while IFS=' ' read -r digest mode size path; do
-      case "/$path/" in
-        //* | *//* | */./* | */../*) refuse "The file path $path is not allowed." ;;
-      esac
-      case "$path" in
-        *[!A-Za-z0-9._@+/-]*) refuse "The file path $path is not allowed." ;;
-      esac
-      case "$mode" in
-        [0-7][0-7][0-7]) ;;
-        *) refuse "The file mode $mode is not allowed." ;;
-      esac
-      case "$size" in
-        '' | *[!0-9]*) refuse "The size of $path is not a number of bytes." ;;
-      esac
-      case "$digest" in
-        *[!0-9a-f]*) refuse "The digest of $path is not a SHA-256 digest." ;;
-      esac
-      [ "${#digest}" -eq 64 ] || refuse "The digest of $path is not a SHA-256 digest."
-      mkdir -p "$(dirname "$staged/$path")"
-      head -c "$size" >"$staged/$path.partial"
-      if [ "$(wc -c <"$staged/$path.partial")" -ne "$size" ] ||
-        ! printf '%s  %s\n' "$digest" "$staged/$path.partial" | sha256sum --check --strict --status; then
-        rm -rf "$staged"
-        refuse "The bytes of $path do not match the digest this computer's paired computer named; nothing was changed."
-      fi
-      chmod "$mode" "$staged/$path.partial"
-      mv -f "$staged/$path.partial" "$staged/$path"
-    done
+    receive_staged "$name"
     ;;
   install)
     configuration=${3:?the configuration folder is required}
@@ -422,8 +445,19 @@ case "$step" in
     mkdir -p "$incoming"
     chmod 0700 "$incoming"
     for file in release.json release.json.sig gateway.tar.gz; do
-      [ -f "$spool/$file" ] || refuse "The update spool holds no $file; nothing was changed."
-      as_outer cat "$spool/$file" >"$incoming/$file" || refuse "The update spool's $file could not be read; nothing was changed."
+      case "$file" in
+        gateway.tar.gz) max_bytes=1073741824 ;;
+        *) max_bytes=262144 ;;
+      esac
+      limit=$((max_bytes + 1))
+      as_outer sh -c 'test ! -L "$1" && test -f "$1"' sh "$spool/$file" ||
+        refuse "The update spool holds no regular $file; nothing was changed."
+      as_outer sh -c 'test ! -L "$1" && test -f "$1" && head -c "$2" "$1"' sh "$spool/$file" "$limit" >"$incoming/$file" ||
+        refuse "The update spool's $file could not be read; nothing was changed."
+      copied_bytes=$(wc -c <"$incoming/$file" 2>/dev/null || echo "$limit")
+      if [ "$copied_bytes" -gt "$max_bytes" ] 2>/dev/null; then
+        refuse "The update spool's $file exceeds its size bound; nothing was changed."
+      fi
     done
     if [ "$(id -u)" = 0 ]; then
       chgrp "$(id -g nobody)" "$incoming"

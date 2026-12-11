@@ -19,8 +19,21 @@ const PromptSectionsAnswerSchema = Schema.Struct({
   contributions: Schema.Array(PromptContributionSchema),
 })
 
-const staticSectionsOf = (plugin: LoadedPlugin) =>
-  plugin.artifact.contributions.contributes.staticPromptSections
+const allowedPluginSections = (
+  pluginId: string,
+  sections: ReadonlyArray<PromptContribution>,
+) =>
+  sections.filter((section) =>
+    section.contributionId.startsWith(`${pluginId}.`),
+  )
+
+const staticSectionsOf = (plugin: LoadedPlugin) => {
+  const sections =
+    plugin.artifact.contributions.contributes.staticPromptSections
+  return sections === undefined
+    ? undefined
+    : allowedPluginSections(plugin.pluginId, sections)
+}
 
 const askedPromptSections = (input: {
   readonly spaceId: string
@@ -83,7 +96,10 @@ const askedPromptSections = (input: {
         )
         continue
       }
-      answers.set(plugin.fingerprint, answer.success.contributions)
+      answers.set(
+        plugin.fingerprint,
+        allowedPluginSections(plugin.pluginId, answer.success.contributions),
+      )
     }
     return answers
   })

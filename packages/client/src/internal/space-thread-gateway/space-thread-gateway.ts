@@ -1,5 +1,38 @@
 import { SpacePlaceRunningSchema } from "@outer/gate/contracts/computer-setup"
+import { registerSpaceThreadCacheReset } from "#internal/space-thread"
 import { joinedPlacesPath, placeTokensPath } from "#internal/joined-places"
+
+const MAX_STREAMED_MESSAGE_FILE_URLS = 64
+const streamedMessageFileUrls = new Set<string>()
+
+const rememberStreamedMessageFileUrl = (url: string): string => {
+  if (url.startsWith("blob:")) {
+    streamedMessageFileUrls.add(url)
+    for (const stale of streamedMessageFileUrls) {
+      if (streamedMessageFileUrls.size <= MAX_STREAMED_MESSAGE_FILE_URLS) break
+      streamedMessageFileUrls.delete(stale)
+      if (
+        typeof URL !== "undefined" &&
+        typeof URL.revokeObjectURL === "function"
+      ) {
+        URL.revokeObjectURL(stale)
+      }
+    }
+  }
+  return url
+}
+
+registerSpaceThreadCacheReset(() => {
+  for (const url of streamedMessageFileUrls) {
+    if (
+      typeof URL !== "undefined" &&
+      typeof URL.revokeObjectURL === "function"
+    ) {
+      URL.revokeObjectURL(url)
+    }
+  }
+  streamedMessageFileUrls.clear()
+})
 import {
   JoinedPlaceListSchema,
   JoinedPlaceViewSchema,
@@ -5065,11 +5098,14 @@ export const makeSpaceThreadGatewayCommand = (input: {
         return yield* Effect.fail(
           streamed.status === 404 ? missing : unavailable,
         )
+      const src = rememberStreamedMessageFileUrl(
+        URL.createObjectURL(streamed.body),
+      )
       return {
         kind: "message_file" as const,
         file: {
           mediaType: streamed.body.type || "application/octet-stream",
-          src: URL.createObjectURL(streamed.body),
+          src,
         },
       }
     })

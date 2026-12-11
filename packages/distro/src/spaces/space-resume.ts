@@ -23,10 +23,12 @@ export function deliverSpaceResumes() {
               .converge(spaceId)
               .pipe(
                 Effect.catchCause((cause) =>
-                  Effect.logWarning(
-                    "A Space mounted again did not converge; its next convergence tries again.",
-                    { spaceId, cause: Cause.pretty(cause) },
-                  ),
+                  Cause.hasInterruptsOnly(cause)
+                    ? Effect.interrupt
+                    : Effect.logWarning(
+                        "A Space mounted again did not converge; its next convergence tries again.",
+                        { spaceId, cause: Cause.pretty(cause) },
+                      ),
                 ),
               )
           const open = yield* database.db
@@ -47,9 +49,11 @@ export function deliverSpaceResumes() {
           ) =>
             run.pipe(
               Effect.catchCause((cause) =>
-                Effect.logWarning(
-                  `Task ${taskId} did not ${what} when its Space was mounted again: ${Cause.pretty(cause)}`,
-                ),
+                Cause.hasInterruptsOnly(cause)
+                  ? Effect.interrupt
+                  : Effect.logWarning(
+                      `Task ${taskId} did not ${what} when its Space was mounted again: ${Cause.pretty(cause)}`,
+                    ),
               ),
             )
           yield* Effect.forEach(

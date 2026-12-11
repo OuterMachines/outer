@@ -1674,7 +1674,7 @@ function buildWorkbookFixture(): Uint8Array {
   ])
 }
 
-export type OfficeFixtureDocument = {
+type OfficeFixtureDocument = {
   readonly id: string
   readonly name: string
   readonly description: string

@@ -105,12 +105,39 @@ function rememberRemoteTaskSpace(
   spaceId: string,
 ) {
   if (taskId.length === 0 || spaceId.length === 0) return
+  const key = taskKey(personId, taskId)
+  const existing = remoteTaskIndex.get(key)
+  if (existing !== undefined && existing !== spaceId) return
   if (remoteTaskIndex.size > 10_000) {
     const first = remoteTaskIndex.keys().next().value
     if (first !== undefined) remoteTaskIndex.delete(first)
   }
-  remoteTaskIndex.set(taskKey(personId, taskId), spaceId)
+  remoteTaskIndex.set(key, spaceId)
 }
+
+function forgetRemoteTasksForSpace(personId: string, spaceId: string) {
+  const prefix = `${personId}::`
+  for (const [key, mappedSpaceId] of remoteTaskIndex) {
+    if (mappedSpaceId === spaceId && key.startsWith(prefix)) {
+      remoteTaskIndex.delete(key)
+    }
+  }
+}
+
+const REMOTE_TASK_CONTAINER_KEYS = new Set([
+  "data",
+  "outcome",
+  "task",
+  "tasks",
+  "root",
+  "rootRef",
+  "taskRef",
+  "groupConversation",
+  "thread",
+  "threads",
+  "items",
+  "entries",
+])
 
 function rememberRemoteTasksFromPayload(
   personId: string,
@@ -118,7 +145,7 @@ function rememberRemoteTasksFromPayload(
   value: GatewayJsonValue,
   depth = 0,
 ) {
-  if (depth > 6 || value === null) return
+  if (depth > 3 || value === null) return
   if (Array.isArray(value)) {
     for (const item of value) {
       rememberRemoteTasksFromPayload(personId, spaceId, item, depth + 1)
@@ -134,6 +161,7 @@ function rememberRemoteTasksFromPayload(
     ) {
       rememberRemoteTaskSpace(personId, nested, spaceId)
     } else if (
+      REMOTE_TASK_CONTAINER_KEYS.has(key) &&
       nested !== null &&
       (Array.isArray(nested) || Predicate.isObject(nested))
     ) {
@@ -938,6 +966,10 @@ export function callRemoteRoom(input: {
           roomTokenCache.delete(key)
           return yield* attempt(false)
         }
+        if (result.status === 403) {
+          roomTokenCache.delete(key)
+          forgetRemoteTasksForSpace(row.personId, row.spaceId)
+        }
         if (result.status >= 200 && result.status < 300) {
           rememberRemoteTasksFromPayload(row.personId, row.spaceId, result.body)
         }
@@ -971,6 +1003,7 @@ export function leaveJoinedSharedSpace(input: {
     }).pipe(Effect.ignore)
 
     roomTokenCache.delete(cacheKey(row.personId, row.spaceId))
+    forgetRemoteTasksForSpace(row.personId, row.spaceId)
     const database = yield* SqliteGatewayDatabase
     yield* database.db
       .delete(outerJoinedRemoteSpaces)

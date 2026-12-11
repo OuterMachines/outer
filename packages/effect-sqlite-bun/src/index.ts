@@ -86,10 +86,12 @@ const SqliteQueryBindingsSchema = Schema.Array(SqliteQueryBindingSchema)
 type SqliteStatement = BunStatement<SqliteRow>
 type SqliteResultValue = string | bigint | number | boolean | null | Uint8Array
 type SqliteRow = Record<string, SqliteResultValue>
-type SqliteValueRows = Array<Array<SqliteResultValue>>
 
-const STATEMENTS_KEPT = 256
-const LONGEST_KEPT_STATEMENT = 4096
+const STATEMENTS_KEPT = 1024
+const LONGEST_KEPT_STATEMENT = 16384
+const WRITER_CACHE_SIZE_KIB = 65536
+const READER_CACHE_SIZE_KIB = 16384
+const MMAP_SIZE_BYTES = 268_435_456
 
 const SqliteDriverErrorDetailsSchema = Schema.Struct({
   errno: Schema.optional(Schema.Number),
@@ -468,11 +470,11 @@ function workLabel(span: Tracer.AnySpan | undefined) {
 }
 
 function noteStatementStarted(
-  sql: string,
+  statementLabel: number,
   database: number,
   span: Tracer.AnySpan | undefined,
 ) {
-  trailWords[STATEMENT_TRAIL_WORDS.statement] = trailLabel(sql)
+  trailWords[STATEMENT_TRAIL_WORDS.statement] = statementLabel
   trailWords[STATEMENT_TRAIL_WORDS.work] = workLabel(span)
   trailWords[STATEMENT_TRAIL_WORDS.database] = database
   trailWords[STATEMENT_TRAIL_WORDS.rows] = -1
@@ -626,6 +628,7 @@ function makeConnectionLock(): ConnectionLock {
 function takeConnectionNamingHolder(
   lock: ConnectionLock,
   holder: ConnectionHolder,
+  restore: Restore,
 ) {
   const reportSlowWait = Effect.gen(function* () {
     const waiter = spanTrail(yield* Effect.option(Effect.currentSpan))
@@ -661,20 +664,31 @@ function takeConnectionNamingHolder(
       )
     }
   })
+  const slowWaitMs = Duration.toMillis(SLOW_CONNECTION_WAIT)
   return Effect.flatMap(lock.takeIfAvailable, (taken) =>
     taken
       ? Effect.void
-      : Effect.scoped(
-          Effect.andThen(
-            Effect.forkScoped(
-              Effect.andThen(
-                Effect.sleep(SLOW_CONNECTION_WAIT),
-                reportSlowWait,
-              ),
+      : Effect.withFiber<void>((fiber) => {
+          let reportFiber: Fiber.Fiber<void> | undefined
+          let acquired = false
+          const timer = setTimeout(() => {
+            reportFiber = Effect.runForkWith(fiber.context)(reportSlowWait)
+          }, slowWaitMs)
+          timer.unref()
+          return Effect.tap(restore(lock.take), () =>
+            Effect.sync(() => {
+              acquired = true
+            }),
+          ).pipe(
+            Effect.onInterrupt(() => (acquired ? lock.release : Effect.void)),
+            Effect.ensuring(
+              Effect.sync(() => {
+                clearTimeout(timer)
+                reportFiber?.interruptUnsafe()
+              }),
             ),
-            lock.take,
-          ),
-        ),
+          )
+        }),
   )
 }
 
@@ -710,32 +724,6 @@ function sqlError(cause: unknown, options: SqliteErrorContext) {
   return new SqlError({
     reason: classifyBunSqliteError(cause, options),
   })
-}
-
-function normalizeRows(
-  rows: Array<SqliteRow>,
-  safeIntegers: boolean,
-): Array<SqliteRow> {
-  if (safeIntegers) return rows
-  for (const row of rows)
-    for (const column of Object.keys(row)) {
-      const value = row[column]
-      if (Predicate.isBigInt(value)) row[column] = Number(value)
-    }
-  return rows
-}
-
-function normalizeValues(
-  rows: SqliteValueRows,
-  safeIntegers: boolean,
-): SqliteValueRows {
-  if (safeIntegers) return rows
-  for (const row of rows)
-    for (let column = 0; column < row.length; column += 1) {
-      const value = row[column]
-      if (Predicate.isBigInt(value)) row[column] = Number(value)
-    }
-  return rows
 }
 
 function isScalarSqliteBinding(value: unknown): value is SqliteQueryBinding {
@@ -790,19 +778,22 @@ function makeReaderPool(
   return Effect.sync((): ReaderPool => {
     const idle: Array<PooledReader> = []
     let opened = 0
-    let capacity = size
     return {
       tryTake: Effect.suspend(() => {
         const reader = idle.pop()
         if (reader !== undefined) return Effect.succeedSome(reader)
-        if (opened >= capacity) return Effect.succeedNone
+        if (opened >= size) return Effect.succeedNone
         opened += 1
         return open.pipe(
           Effect.map((connection) => Option.some({ connection })),
+          Effect.onInterrupt(() =>
+            Effect.sync(() => {
+              opened -= 1
+            }),
+          ),
           Effect.catch(() =>
             Effect.sync(() => {
               opened -= 1
-              capacity = opened
               return Option.none<PooledReader>()
             }),
           ),
@@ -844,11 +835,20 @@ let shm = null
 let logSync
 const header = new Uint8Array(100)
 const words = new Uint32Array(header.buffer)
+const closeShm = () => {
+  if (shm === null) return
+  const fd = shm
+  shm = null
+  try {
+    closeSync(fd)
+  } catch {}
+}
 const readHeader = () => {
   try {
     shm ??= openSync(settings.filename + "-shm", "r")
     return readSync(shm, header, 0, 100, 0) === 100
   } catch {
+    closeShm()
     return false
   }
 }
@@ -1010,12 +1010,14 @@ self.onmessage = (event) => {
     } catch {}
     try {
       database?.close()
+    } catch {}
+    try {
       pinner?.close()
-    } finally {
-      database = null
-      pinner = null
-      postMessage({ kind: "closed" })
-    }
+    } catch {}
+    closeShm()
+    database = null
+    pinner = null
+    postMessage({ kind: "closed" })
   }
 }
 `
@@ -1057,29 +1059,42 @@ const makeWalCheckpointer = (
     let stopping = false
     let finishRestart: (() => void) | null = null
     let restarting: Fiber.Fiber<void> | undefined
+    let workerUrl: string | null = null
+    const revokeWorkerUrl = () => {
+      if (workerUrl === null) return
+      const url = workerUrl
+      workerUrl = null
+      try {
+        URL.revokeObjectURL(url)
+      } catch {}
+    }
     const worker = yield* Effect.acquireRelease(
       Effect.try(() => {
-        const started = new Worker(
-          URL.createObjectURL(
-            new Blob([walCheckpointWorkerSource], {
-              type: "application/javascript",
-            }),
-          ),
+        workerUrl = URL.createObjectURL(
+          new Blob([walCheckpointWorkerSource], {
+            type: "application/javascript",
+          }),
         )
-        started.postMessage({
-          kind: "start",
-          filename,
-          delayMs: WAL_SYNC_DELAY_MS,
-          holdMs: WAL_RESTART_HOLD_MS,
-          frames: WAL_BACKFILL_FRAMES,
-          restartFrames: WAL_RESTART_FRAMES,
-          quietMs: WAL_BACKFILL_QUIET_MS,
-          platform: process.platform,
-          systemLibrary: DARWIN_SYSTEM_LIBRARY,
-          barrierFsync: DARWIN_BARRIER_FSYNC,
-          busyTimeoutMs,
-        })
-        return started
+        try {
+          const started = new Worker(workerUrl)
+          started.postMessage({
+            kind: "start",
+            filename,
+            delayMs: WAL_SYNC_DELAY_MS,
+            holdMs: WAL_RESTART_HOLD_MS,
+            frames: WAL_BACKFILL_FRAMES,
+            restartFrames: WAL_RESTART_FRAMES,
+            quietMs: WAL_BACKFILL_QUIET_MS,
+            platform: process.platform,
+            systemLibrary: DARWIN_SYSTEM_LIBRARY,
+            barrierFsync: DARWIN_BARRIER_FSYNC,
+            busyTimeoutMs,
+          })
+          return started
+        } catch (cause) {
+          revokeWorkerUrl()
+          throw cause
+        }
       }),
       (started) =>
         Effect.suspend(() => {
@@ -1089,25 +1104,31 @@ const makeWalCheckpointer = (
             restarting === undefined
               ? Effect.void
               : Fiber.interrupt(restarting),
-            closeWalCheckpointWorker(started),
+            closeWalCheckpointWorker(started).pipe(
+              Effect.ensuring(Effect.sync(revokeWorkerUrl)),
+            ),
           )
         }),
     )
     let armed = false
+    let commitsWhileArmed = 0
     let restartDue = false
     let restartQuiet = false
+    let notifiedRestart = false
     let failure: string | null = null
     let deadline: ReturnType<typeof setTimeout> | null = null
     let restartDeadline: ReturnType<typeof setTimeout> | null = null
     let fallBack: ((reason: string) => void) | undefined
     const settle = () => {
       armed = false
+      commitsWhileArmed = 0
       if (deadline !== null) clearTimeout(deadline)
       deadline = null
     }
     const settleRestart = () => {
       restartDue = false
       restartQuiet = false
+      notifiedRestart = false
       if (restartDeadline !== null) clearTimeout(restartDeadline)
       restartDeadline = null
       const finish = finishRestart
@@ -1171,9 +1192,24 @@ const makeWalCheckpointer = (
     return {
       committed: () => {
         if (failure !== null) return
-        worker.postMessage({ kind: "committed" })
-        if (armed || restartQuiet) return
+        if (restartQuiet) {
+          if (!notifiedRestart) {
+            notifiedRestart = true
+            worker.postMessage({ kind: "committed" })
+          }
+          return
+        }
+        if (armed) {
+          commitsWhileArmed += 1
+          if (commitsWhileArmed >= 256) {
+            commitsWhileArmed = 0
+            worker.postMessage({ kind: "committed" })
+          }
+          return
+        }
         armed = true
+        commitsWhileArmed = 0
+        worker.postMessage({ kind: "committed" })
         deadline = setTimeout(
           () =>
             fail(
@@ -1211,62 +1247,93 @@ export const make = (
     let written: Set<string> | null = null
     let writtenAt: Map<string, number> | null = null
     let writeSequence = 0
+    const connectionInTransaction = new WeakMap<Connection, () => boolean>()
     const makeConnection = Effect.fnUntraced(function* (
       role: ConnectionRole,
       checkpointer?: WalCheckpointer,
     ) {
+      const openHandle = (safeIntegers: boolean) =>
+        role === "reader"
+          ? new Database(options.filename, {
+              readwrite: true,
+              create: false,
+              safeIntegers,
+              strict: true,
+            })
+          : new Database(options.filename, {
+              readonly: options.readonly,
+              create: options.create,
+              readwrite: options.readwrite,
+              safeIntegers,
+              strict: true,
+            })
+      const isFileBacked =
+        options.filename !== ":memory:" && options.filename !== ""
+      const configureHandle = (handle: Database) => {
+        const timeout = busyTimeout(options.timeout)
+        if (timeout !== undefined)
+          handle.exec(`PRAGMA busy_timeout = ${timeout};`)
+        if (role === "reader") handle.exec("PRAGMA query_only = ON;")
+        else if (options.disableWAL !== true && options.readonly !== true)
+          handle.exec("PRAGMA journal_mode = WAL;")
+        handle.exec("PRAGMA temp_store = MEMORY;")
+        if (isFileBacked) {
+          handle.exec(
+            `PRAGMA cache_size = -${role === "reader" ? READER_CACHE_SIZE_KIB : WRITER_CACHE_SIZE_KIB};`,
+          )
+          handle.exec(`PRAGMA mmap_size = ${MMAP_SIZE_BYTES};`)
+        }
+        if (checkpointer !== undefined)
+          handle.exec("PRAGMA wal_autocheckpoint = 0;")
+      }
       const db = yield* Effect.try({
-        try: () =>
-          role === "reader"
-            ? new Database(options.filename, {
-                readwrite: true,
-                create: false,
-                safeIntegers: true,
-                strict: true,
-              })
-            : new Database(options.filename, {
-                readonly: options.readonly,
-                create: options.create,
-                readwrite: options.readwrite,
-                safeIntegers: true,
-                strict: true,
-              }),
+        try: () => openHandle(false),
         catch: (cause) =>
           sqlError(cause, {
             message: "Failed to open SQLite database",
             operation: "open",
           }),
       })
+      yield* Effect.try({
+        try: () => configureHandle(db),
+        catch: (cause) => {
+          try {
+            db.close()
+          } catch {}
+          return sqlError(cause, {
+            message: "Failed to configure SQLite database",
+            operation: "configure",
+          })
+        },
+      })
+      let safeIntegersDb: Database | null = null
       const databaseLabel = trailLabel(`${options.filename} ${role}`)
-      const statements = new Map<string, SqliteStatement>()
+      const statements = new Map<
+        string,
+        { readonly statement: SqliteStatement; readonly label: number }
+      >()
       let closed = false
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {
           closed = true
-          for (const statement of statements.values()) statement.finalize()
+          for (const entry of statements.values()) {
+            try {
+              entry.statement.finalize()
+            } catch {}
+          }
           statements.clear()
-          db.close()
+          if (safeIntegersDb !== null) {
+            const handle = safeIntegersDb
+            safeIntegersDb = null
+            try {
+              handle.close()
+            } catch {}
+          }
+          try {
+            db.close()
+          } catch {}
         }),
       )
-
-      yield* Effect.try({
-        try: () => {
-          if (role === "reader") db.exec("PRAGMA query_only = ON;")
-          else if (options.disableWAL !== true && options.readonly !== true)
-            db.exec("PRAGMA journal_mode = WAL;")
-          db.exec("PRAGMA temp_store = MEMORY;")
-          if (checkpointer !== undefined)
-            db.exec("PRAGMA wal_autocheckpoint = 0;")
-          const timeout = busyTimeout(options.timeout)
-          if (timeout !== undefined)
-            db.exec(`PRAGMA busy_timeout = ${timeout};`)
-        },
-        catch: (cause) =>
-          sqlError(cause, {
-            message: "Failed to configure SQLite database",
-            operation: "configure",
-          }),
-      })
       checkpointer?.onFailure((reason) => {
         if (closed) return
         Effect.runForkWith(services)(
@@ -1300,35 +1367,72 @@ export const make = (
           statements.set(sql, kept)
           return kept
         }
-        const statement = db.prepare<SqliteRow, SqliteQueryBinding[]>(sql)
-        statements.set(sql, statement)
+        const entry = {
+          statement: db.prepare<SqliteRow, SqliteQueryBinding[]>(sql),
+          label: trailLabel(sql),
+        }
+        statements.set(sql, entry)
         if (statements.size > STATEMENTS_KEPT) {
           const oldest = statements.entries().next()
           if (oldest.done !== true) {
             statements.delete(oldest.value[0])
-            oldest.value[1].finalize()
+            oldest.value[1].statement.finalize()
           }
         }
-        return statement
+        return entry
       }
 
       const withStatement = <A>(
         sql: string,
         operation: SqliteClientBeforeExecuteInput["operation"],
-        read: (statement: SqliteStatement, safeIntegers: boolean) => A,
+        read: (statement: SqliteStatement) => A,
       ) =>
         Effect.withFiber<A, SqlError>((fiber) => {
           const reading = Context.get(fiber.context, TablesRead)
           if (reading !== null)
             for (const table of tablesNamed(sql)) reading.add(table)
-          const kept = sql.length <= LONGEST_KEPT_STATEMENT
-          noteStatementStarted(sql, databaseLabel, fiberSpan(fiber))
+          const safeIntegers = Context.get(fiber.context, Client.SafeIntegers)
+          const kept = !safeIntegers && sql.length <= LONGEST_KEPT_STATEMENT
           let statement: SqliteStatement
+          let statementLabel: number
           try {
-            statement = kept
-              ? keptStatement(sql)
-              : db.prepare<SqliteRow, SqliteQueryBinding[]>(sql)
+            if (kept) {
+              const entry = keptStatement(sql)
+              statement = entry.statement
+              statementLabel = entry.label
+            } else if (safeIntegers && isFileBacked) {
+              if (db.inTransaction) {
+                throw new Error(
+                  "SafeIntegers cannot switch to a separate SQLite handle inside an active transaction",
+                )
+              }
+              if (safeIntegersDb === null) {
+                const handle = openHandle(true)
+                try {
+                  configureHandle(handle)
+                } catch (configureCause) {
+                  try {
+                    handle.close()
+                  } catch {}
+                  throw configureCause
+                }
+                safeIntegersDb = handle
+              }
+              statement = safeIntegersDb.prepare<
+                SqliteRow,
+                SqliteQueryBinding[]
+              >(sql)
+              statementLabel = trailLabel(sql)
+            } else {
+              statement = db.prepare<SqliteRow, SqliteQueryBinding[]>(sql)
+              statementLabel = trailLabel(sql)
+            }
           } catch (cause) {
+            noteStatementStarted(
+              trailLabel(sql),
+              databaseLabel,
+              fiberSpan(fiber),
+            )
             noteStatementEnded(-1)
             return Effect.fail(
               sqlError(cause, {
@@ -1337,12 +1441,10 @@ export const make = (
               }),
             )
           }
+          noteStatementStarted(statementLabel, databaseLabel, fiberSpan(fiber))
           let rows = -1
           try {
-            const result = read(
-              statement,
-              Context.get(fiber.context, Client.SafeIntegers),
-            )
+            const result = read(statement)
             if (Array.isArray(result)) rows = result.length
             return Effect.succeed(result)
           } catch (cause) {
@@ -1361,9 +1463,7 @@ export const make = (
       const checkpointed = () => {
         checkpointer?.committed()
       }
-      const noteWrite = (sql: string) => {
-        if (role !== "writer") return
-        const effect = writeEffect(sql)
+      const noteWriteEffect = (effect: WriteEffect) => {
         switch (effect.kind) {
           case "none":
             return
@@ -1402,23 +1502,25 @@ export const make = (
             }
         }
       }
-      const writeAhead = (sql: string) => {
-        if (role !== "writer") return
-        const effect = writeEffect(sql)
+      const writeAheadEffect = (effect: WriteEffect) => {
         if (effect.kind === "commit") {
           if (written !== null && written.size > 0) announceAhead(written)
         } else if (effect.kind === "tables" && written === null)
           announceAhead(effect.tables)
       }
-      const noted = <A>(sql: string, statement: Effect.Effect<A, SqlError>) =>
-        Effect.suspend(() => {
-          writeAhead(sql)
+      const noted = <A>(sql: string, statement: Effect.Effect<A, SqlError>) => {
+        if (role !== "writer") return statement
+        const effect = writeEffect(sql)
+        if (effect.kind === "none") return statement
+        return Effect.suspend(() => {
+          writeAheadEffect(effect)
           return Effect.tap(statement, () =>
             Effect.sync(() => {
-              noteWrite(sql)
+              noteWriteEffect(effect)
             }),
           )
         })
+      }
 
       const run = (sql: string, params: SqliteConnectionParameters = []) =>
         Effect.flatMap(decodeSqliteQueryBindings(params), (bindings) =>
@@ -1426,8 +1528,8 @@ export const make = (
             beforeExecute(sql, bindings, "execute"),
             noted(
               sql,
-              withStatement(sql, "execute", (statement, safeIntegers) =>
-                normalizeRows(statement.all(...bindings), safeIntegers),
+              withStatement(sql, "execute", (statement) =>
+                statement.all(...bindings),
               ),
             ),
           ),
@@ -1442,14 +1544,14 @@ export const make = (
             beforeExecute(sql, bindings, "executeValues"),
             noted(
               sql,
-              withStatement(sql, "executeValues", (statement, safeIntegers) =>
-                normalizeValues(statement.values(...bindings), safeIntegers),
+              withStatement(sql, "executeValues", (statement) =>
+                statement.values(...bindings),
               ),
             ),
           ),
         )
 
-      return identity<SqliteConnection>({
+      const built = identity<SqliteConnection>({
         execute(sql, params, transformRows) {
           return transformRows
             ? Effect.map(run(sql, params), transformRows)
@@ -1480,15 +1582,18 @@ export const make = (
               }),
           }),
       })
+      connectionInTransaction.set(built, () => !closed && db.inTransaction)
+      return built
     })
 
     const lock = makeConnectionLock()
     const holder: ConnectionHolder = { transaction: null }
-    const takeConnection = takeConnectionNamingHolder(lock, holder)
     const takenOrYielded = (restore: Restore): Effect.Effect<void> =>
       Effect.flatMap(
         Effect.flatMap(lock.takeIfAvailable, (taken) =>
-          taken ? Effect.void : restore(takeConnection),
+          taken
+            ? Effect.void
+            : takeConnectionNamingHolder(lock, holder, restore),
         ),
         () =>
           threadSliceSpent()
@@ -1573,28 +1678,49 @@ export const make = (
     }
     const acquirer = Effect.succeed(router)
     const held: HeldReservation = { reservation: null }
+    const reservationEndedError = (operation: string) =>
+      sqlError(new Error("SQLite transaction reservation has ended"), {
+        message: "SQLite transaction has already ended",
+        operation,
+      })
     const reserve = (): SqliteConnection => {
-      const whileHeld = <A>(statement: Effect.Effect<A, SqlError>) =>
+      const whileHeld = <A>(
+        operation: string,
+        statement: Effect.Effect<A, SqlError>,
+      ) =>
         Effect.suspend(() =>
           held.reservation === reservation
             ? statement
-            : withConnection(statement),
+            : Effect.fail(reservationEndedError(operation)),
         )
       const reservation: SqliteConnection = {
         execute: (sql, params, transformRows) =>
-          whileHeld(connection.execute(sql, params, transformRows)),
+          whileHeld("execute", connection.execute(sql, params, transformRows)),
         executeRaw: (sql, params) =>
-          whileHeld(connection.executeRaw(sql, params)),
+          whileHeld("executeRaw", connection.executeRaw(sql, params)),
         executeValues: (sql, params) =>
-          whileHeld(connection.executeValues(sql, params)),
+          whileHeld("executeValues", connection.executeValues(sql, params)),
         executeValuesUnprepared: (sql, params) =>
-          whileHeld(connection.executeValuesUnprepared(sql, params)),
+          whileHeld(
+            "executeValuesUnprepared",
+            connection.executeValuesUnprepared(sql, params),
+          ),
         executeUnprepared: (sql, params, transformRows) =>
-          whileHeld(connection.executeUnprepared(sql, params, transformRows)),
+          whileHeld(
+            "executeUnprepared",
+            connection.executeUnprepared(sql, params, transformRows),
+          ),
         executeStream: (sql, params, transformRows) =>
           connection.executeStream(sql, params, transformRows),
-        loadExtension: (path) => whileHeld(connection.loadExtension(path)),
+        loadExtension: (path) =>
+          whileHeld("loadExtension", connection.loadExtension(path)),
       }
+      connectionInTransaction.set(
+        reservation,
+        () =>
+          held.reservation === reservation &&
+          (connectionInTransaction.get(connection)?.() ?? false),
+      )
       return reservation
     }
     const writerTransactionAcquirer = Effect.uninterruptibleMask((restore) => {
@@ -1648,9 +1774,50 @@ export const make = (
           Fiber.getCurrent()!.context,
           Scope.Scope,
         )
+        const target = reader.value.connection
+        let active = true
+        const whileActive = <A>(
+          operation: string,
+          statement: Effect.Effect<A, SqlError>,
+        ) =>
+          Effect.suspend(() =>
+            active ? statement : Effect.fail(reservationEndedError(operation)),
+          )
+        const reservation: SqliteConnection = {
+          execute: (sql, params, transformRows) =>
+            whileActive("execute", target.execute(sql, params, transformRows)),
+          executeRaw: (sql, params) =>
+            whileActive("executeRaw", target.executeRaw(sql, params)),
+          executeValues: (sql, params) =>
+            whileActive("executeValues", target.executeValues(sql, params)),
+          executeValuesUnprepared: (sql, params) =>
+            whileActive(
+              "executeValuesUnprepared",
+              target.executeValuesUnprepared(sql, params),
+            ),
+          executeUnprepared: (sql, params, transformRows) =>
+            whileActive(
+              "executeUnprepared",
+              target.executeUnprepared(sql, params, transformRows),
+            ),
+          executeStream: (sql, params, transformRows) =>
+            target.executeStream(sql, params, transformRows),
+          loadExtension: (path) =>
+            whileActive("loadExtension", target.loadExtension(path)),
+        }
+        connectionInTransaction.set(
+          reservation,
+          () => active && (connectionInTransaction.get(target)?.() ?? false),
+        )
         return Effect.as(
-          Scope.addFinalizer(scope, readers.give(reader.value)),
-          reader.value.connection,
+          Scope.addFinalizer(
+            scope,
+            Effect.suspend(() => {
+              active = false
+              return readers.give(reader.value)
+            }),
+          ),
+          reservation,
         )
       }),
     )
@@ -1662,11 +1829,20 @@ export const make = (
           : writerTransactionAcquirer,
     )
 
+    const isConnectionInTransaction = (conn: Connection) =>
+      connectionInTransaction.get(conn)?.() ?? false
+
     const client = yield* Client.make({
       acquirer,
       compiler,
       driver: "outer-sqlite-bun",
       transactionAcquirer,
+      isTransaction: isConnectionInTransaction,
+      onCommitFailure: (conn) =>
+        isConnectionInTransaction(conn)
+          ? conn.executeRaw("ROLLBACK", []).pipe(Effect.asVoid)
+          : Effect.void,
+      releaseSavepoint: (name) => `RELEASE SAVEPOINT ${name}`,
       spanAttributes: [
         ...(options.spanAttributes
           ? Object.entries(options.spanAttributes)

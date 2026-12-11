@@ -2025,6 +2025,7 @@ const pluginArtifactHostLayerBaseInternal = Layer.effect(
             importPluginModule(source).pipe(
               Effect.provide(layerContext),
               Effect.catchCause((cause) => {
+                if (Cause.hasInterruptsOnly(cause)) return Effect.interrupt
                 const failure = Cause.squash(cause)
                 return Effect.fail(
                   failure instanceof PluginLoadRefused
@@ -2039,12 +2040,15 @@ const pluginArtifactHostLayerBaseInternal = Layer.effect(
               }),
             ),
           )
+          const interrupted =
+            Exit.isFailure(loaded) && Cause.hasInterruptsOnly(loaded.cause)
           if (
-            Exit.isFailure(loaded) &&
-            Option.exists(
-              Exit.findErrorOption(loaded),
-              (refusal) => refusal.reason === "files_missing",
-            )
+            interrupted ||
+            (Exit.isFailure(loaded) &&
+              Option.exists(
+                Exit.findErrorOption(loaded),
+                (refusal) => refusal.reason === "files_missing",
+              ))
           )
             yield* Ref.update(modules, (current) => {
               if (current.get(key) !== deferred) return current

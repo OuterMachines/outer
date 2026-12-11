@@ -35,6 +35,7 @@ function heldHarnessRoute(input: {
       credentials: credentials.value,
       modelRouteId: input.modelRouteId,
       agentId: input.agentId,
+      spaceId: input.task.identity.spaceId,
     })
     return selected.routeRef.routeId
   }).pipe(Effect.orElseSucceed(() => undefined))

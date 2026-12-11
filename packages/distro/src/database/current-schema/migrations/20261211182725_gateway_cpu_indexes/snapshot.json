@@ -1,9 +1,9 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "6973186a-f608-48bb-a08b-ca11b35bcc9f",
+  "id": "8b9d3d96-1a8b-4b37-9a24-a419438bb9fc",
   "prevIds": [
-    "5c408c49-a59a-4e32-a8a7-1aa2dd0fc6e6"
+    "6973186a-f608-48bb-a08b-ca11b35bcc9f"
   ],
   "ddl": [
     {
@@ -24887,6 +24887,24 @@
     {
       "columns": [
         {
+          "value": "kind",
+          "isExpression": false
+        },
+        {
+          "value": "target",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "name": "outer_command_outbox_kind_target_idx",
+      "entityType": "indexes",
+      "table": "outer_command_outbox"
+    },
+    {
+      "columns": [
+        {
           "value": "source_task_id",
           "isExpression": false
         },
@@ -25105,6 +25123,34 @@
       "name": "idx_outer_plugin_account_removals_person",
       "entityType": "indexes",
       "table": "outer_plugin_account_removals"
+    },
+    {
+      "columns": [
+        {
+          "value": "token",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "name": "outer_app_connections_token_idx",
+      "entityType": "indexes",
+      "table": "outer_app_connections"
+    },
+    {
+      "columns": [
+        {
+          "value": "person_id",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "name": "outer_app_connections_person_idx",
+      "entityType": "indexes",
+      "table": "outer_app_connections"
     },
     {
       "columns": [
@@ -26609,6 +26655,42 @@
     {
       "columns": [
         {
+          "value": "slot_key",
+          "isExpression": false
+        },
+        {
+          "value": "status",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "name": "outer_fleet_local_sessions_slot_status_idx",
+      "entityType": "indexes",
+      "table": "outer_fleet_local_sessions"
+    },
+    {
+      "columns": [
+        {
+          "value": "slot_key",
+          "isExpression": false
+        },
+        {
+          "value": "source_generation",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "name": "outer_fleet_local_sessions_slot_source_generation_idx",
+      "entityType": "indexes",
+      "table": "outer_fleet_local_sessions"
+    },
+    {
+      "columns": [
+        {
           "value": "status",
           "isExpression": false
         },
@@ -26621,6 +26703,24 @@
       "where": null,
       "origin": "manual",
       "name": "outer_fleet_local_sessions_expiry_idx",
+      "entityType": "indexes",
+      "table": "outer_fleet_local_sessions"
+    },
+    {
+      "columns": [
+        {
+          "value": "status",
+          "isExpression": false
+        },
+        {
+          "value": "disposed_at",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "name": "outer_fleet_local_sessions_disposed_idx",
       "entityType": "indexes",
       "table": "outer_fleet_local_sessions"
     },
@@ -27601,6 +27701,20 @@
       "where": null,
       "origin": "manual",
       "name": "outer_space_mounts_viewer_parent_order_idx",
+      "entityType": "indexes",
+      "table": "outer_space_mounts"
+    },
+    {
+      "columns": [
+        {
+          "value": "space_id",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "name": "outer_space_mounts_space_idx",
       "entityType": "indexes",
       "table": "outer_space_mounts"
     },
@@ -29087,6 +29201,24 @@
           "isExpression": false
         },
         {
+          "value": "sequence",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "name": "outer_runtime_events_person_sequence_idx",
+      "entityType": "indexes",
+      "table": "outer_runtime_events"
+    },
+    {
+      "columns": [
+        {
+          "value": "person_id",
+          "isExpression": false
+        },
+        {
           "value": "recorded_at",
           "isExpression": false
         }
@@ -29227,6 +29359,42 @@
       "name": "outer_request_task_projection_space_held_updated_idx",
       "entityType": "indexes",
       "table": "outer_request_task_projection"
+    },
+    {
+      "columns": [
+        {
+          "value": "task_id",
+          "isExpression": false
+        },
+        {
+          "value": "created_at",
+          "isExpression": false
+        },
+        {
+          "value": "entry_id",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "name": "outer_task_resource_ledger_task_created_idx",
+      "entityType": "indexes",
+      "table": "outer_task_resource_ledger"
+    },
+    {
+      "columns": [
+        {
+          "value": "reservation_ref",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "name": "outer_task_resource_ledger_reservation_idx",
+      "entityType": "indexes",
+      "table": "outer_task_resource_ledger"
     },
     {
       "columns": [
@@ -29879,6 +30047,46 @@
       "name": "outer_model_graph_revisions_provider_uidx",
       "entityType": "indexes",
       "table": "outer_model_graph_revisions"
+    },
+    {
+      "columns": [
+        {
+          "value": "person_id",
+          "isExpression": false
+        },
+        {
+          "value": "status",
+          "isExpression": false
+        },
+        {
+          "value": "space_id",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "name": "outer_workspace_access_grants_person_status_space_idx",
+      "entityType": "indexes",
+      "table": "outer_workspace_access_grants"
+    },
+    {
+      "columns": [
+        {
+          "value": "status",
+          "isExpression": false
+        },
+        {
+          "value": "space_id",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "name": "outer_workspace_access_grants_status_space_idx",
+      "entityType": "indexes",
+      "table": "outer_workspace_access_grants"
     },
     {
       "columns": [

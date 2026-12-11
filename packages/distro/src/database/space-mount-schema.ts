@@ -55,6 +55,7 @@ export const outerSpaceMounts = sqliteTable(
       table.position,
       table.mountId,
     ),
+    index("outer_space_mounts_space_idx").on(table.spaceId),
     check(
       "outer_space_mounts_schema_version_check",
       sql`${table.schemaVersion} = ${sql.raw(`'${SPACE_REFS_SCHEMA_VERSION}'`)}`,

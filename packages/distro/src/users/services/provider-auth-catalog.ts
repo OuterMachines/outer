@@ -105,7 +105,7 @@ const ProviderModelSchema = Schema.Struct({
     Schema.mutable(Schema.Array(Schema.String)),
   ),
   variants: Schema.optional(Schema.mutable(Schema.Array(Schema.String))),
-  input: Schema.mutable(Schema.Array(Schema.Literals(["text", "image"]))),
+  input: Schema.mutable(Schema.Array(Schema.NonEmptyString)),
   cost: observableProviderObject(
     Schema.Struct({
       input: Schema.Number,
@@ -312,11 +312,7 @@ function graphModelCost(
 function graphModelInput(
   model: ModelIdentity,
 ): PluginProviderModelDefinition["input"] {
-  const inputModalities = model.capabilities?.inputModalities ?? []
-  const input: PluginProviderModelDefinition["input"] = []
-  if (inputModalities.includes("text")) input.push("text")
-  if (inputModalities.includes("image")) input.push("image")
-  return input.length > 0 ? input : ["text"]
+  return [...(model.capabilities?.inputModalities ?? ["text"])]
 }
 
 function providerModelFromGraph(input: {

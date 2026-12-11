@@ -150,7 +150,6 @@ import {
   noImagesShown,
   type ShownImages,
   shownToolResult,
-  type ToolFileStore,
 } from "@outer/invocation-runtime/host/tool-files"
 import { missingMcpProgramLines } from "#runner-host/place-mcp-servers"
 import { reportListedMcpTools } from "@outer/invocation-runtime/tools/mcp-proxy"
@@ -539,18 +538,30 @@ function modelRouteOf(state: HostSessionState) {
     : { accessProviderId, routeId }
 }
 
-async function attachedImagesShown<
+function takesMedia(current: OpenSession, mediaType: string) {
+  return (
+    Executor.acceptsMediaType(current.state?.model?.input ?? [], mediaType) &&
+    Executor.acceptsMediaType(
+      current.executor.messageMediaTypes ?? Executor.imageMediaTypes,
+      mediaType,
+    )
+  )
+}
+
+async function attachedMedia<
   File extends {
     readonly path: string
     readonly mediaType: string
     readonly sourcePath?: string
   },
 >(
-  store: ToolFileStore | undefined,
-  files: ReadonlyArray<File> | undefined,
+  current: OpenSession,
+  supplied: ReadonlyArray<File> | undefined,
   relativeTo: string,
 ) {
+  const files = supplied?.filter((file) => takesMedia(current, file.mediaType))
   if (files === undefined) return { files, sentences: [] }
+  const store = current.state?.toolFiles
   const told = (file: File) => file.sourcePath ?? file.path
   const images = files.filter((file) => isPromptImageMediaType(file.mediaType))
   const plan = attachedImagesPlan(images.length)
@@ -569,7 +580,10 @@ async function attachedImagesShown<
             glance,
           })
         : undefined
-    if (prepared === undefined) {
+    if (
+      prepared === undefined ||
+      !takesMedia(current, prepared.file.mimeType)
+    ) {
       shown.push(file)
       continue
     }
@@ -1112,7 +1126,14 @@ export function makeExecutorSessionHost(deps: {
     current: OpenSession,
     configuration: Pick<ExecutorConfiguration, "executorClass" | "route">,
   ): ExecutorHostConfiguration => {
+    const selected = current.input.threadPrompt?.model
+    const metadata = current.input.modelProviderMetadata?.find(
+      (entry) =>
+        entry.providerID === selected?.providerID &&
+        entry.modelID === selected.modelID,
+    )
     const base = {
+      model: metadata?.input && { id: metadata.modelID, input: metadata.input },
       executorClass: configuration.executorClass,
       offersTools: current.input.processorToolBoundary !== "none",
     }
@@ -2144,8 +2165,8 @@ export function makeExecutorSessionHost(deps: {
           ? prompt
           : undefined
       const interrupted = deps.channel.cancellationSignal()
-      const attached = await attachedImagesShown(
-        state.toolFiles,
+      const attached = await attachedMedia(
+        current,
         await messageFilesOnDisk(
           input,
           input.messageFiles,
@@ -2156,8 +2177,8 @@ export function makeExecutorSessionHost(deps: {
       const attachedFresh =
         input.messageFiles === asked.messageFiles
           ? attached
-          : await attachedImagesShown(
-              state.toolFiles,
+          : await attachedMedia(
+              current,
               await messageFilesOnDisk(
                 asked,
                 asked.messageFiles,
@@ -2282,7 +2303,11 @@ export function makeExecutorSessionHost(deps: {
                 said ?? "",
                 opening === undefined ? [] : [opening.handedOver],
               ),
-              parts: input.promptParts,
+              parts: input.promptParts?.filter((part) =>
+                part.type === "input_image" || part.type === "file"
+                  ? takesMedia(current, part.mime)
+                  : true,
+              ),
               files: (opening?.resumed === false ? attachedFresh : attached)
                 .files,
               program: turn.input.program && {
@@ -2875,8 +2900,8 @@ export function makeExecutorSessionHost(deps: {
         current.live?.attemptId !== steer.attemptId
       )
         return "refused"
-      const attached = await attachedImagesShown(
-        current.state?.toolFiles,
+      const attached = await attachedMedia(
+        current,
         current.live?.input === undefined
           ? steer.files
           : await messageFilesOnDisk(

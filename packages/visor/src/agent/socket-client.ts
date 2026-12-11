@@ -1,4 +1,3 @@
-import { BunSocket } from "@effect/platform-bun"
 import {
   VisorError,
   visorError,
@@ -21,12 +20,10 @@ import {
   Queue,
   Result,
   Schema,
-  Scope,
   Semaphore,
   type Types,
 } from "effect"
 import * as Net from "node:net"
-import * as Socket from "effect/socket/Socket"
 import type { ExecEgressRequest } from "#visor/agent/egress"
 import type { ExecPortRequest } from "#visor/agent/ports"
 import type { ExecScriptRequest } from "#visor/agent/script"
@@ -50,7 +47,6 @@ import {
   retryAtExecCapacity,
   type ExecFenceMetadata,
 } from "#visor/agent/protocol"
-import { runSocket } from "#visor/shared/socket"
 import type { ExecRunRequest } from "#visor/agent/exec"
 
 export type ExecServerFrame =
@@ -77,6 +73,8 @@ const STREAM_CLOSE_STDIN = 2
 const STREAM_ACKNOWLEDGE = 3
 const STREAM_END = 4
 
+const utf8Decoder = new TextDecoder()
+
 const decodeJson = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Unknown),
 )
@@ -97,7 +95,7 @@ const failure = (message: string, cause?: unknown) =>
 
 const decodeAnswer = (action: string, payload: Uint8Array) =>
   Effect.gen(function* () {
-    const answer = yield* decodeJson(new TextDecoder().decode(payload))
+    const answer = yield* decodeJson(utf8Decoder.decode(payload))
     const refusal = execServerRefusal(answer)
     if (Option.isSome(refusal))
       return yield* execRefusalAtCapacity(refusal.value)
@@ -187,28 +185,34 @@ const socketTarget = <E>(
 ): ExecServerSocketTarget<E> =>
   typeof target === "string" ? { path: target } : target
 
-const dialedDuplex = <E>(dial: Effect.Effect<Net.Socket, E>) =>
-  Effect.acquireRelease(
-    dial.pipe(
-      Effect.mapError(
-        (cause) =>
-          new Socket.SocketError({
-            reason: new Socket.SocketOpenError({ kind: "Unknown", cause }),
-          }),
-      ),
-    ),
-    (socket) => Effect.sync(() => socket.destroy()),
-  )
-
-const connect = <E>(target: ExecServerSocketTarget<E>) =>
-  target.dial === undefined
-    ? BunSocket.makeNet({
-        path: target.path,
-        openTimeout: target.openTimeoutMs ?? LOCAL_OPEN_TIMEOUT_MS,
-      })
-    : BunSocket.fromDuplex(dialedDuplex(target.dial), {
-        openTimeout: target.openTimeoutMs ?? LOCAL_OPEN_TIMEOUT_MS,
-      })
+const writeSocketChunk = (socket: Net.Socket, chunk: Uint8Array) =>
+  Effect.callback<void, VisorError>((resume) => {
+    if (socket.destroyed) {
+      resume(Effect.fail(failure(EXEC_SERVER_UNANSWERED)))
+      return Effect.void
+    }
+    if (socket.write(chunk)) {
+      resume(Effect.void)
+      return Effect.void
+    }
+    const onDrain = () => {
+      cleanup()
+      resume(Effect.void)
+    }
+    const onClose = () => {
+      cleanup()
+      resume(Effect.fail(failure(EXEC_SERVER_UNANSWERED)))
+    }
+    const cleanup = () => {
+      socket.off("drain", onDrain)
+      socket.off("close", onClose)
+      socket.off("error", onClose)
+    }
+    socket.once("drain", onDrain)
+    socket.once("close", onClose)
+    socket.once("error", onClose)
+    return Effect.sync(cleanup)
+  })
 
 const stopOfUnansweredSpawn = (
   frame: ExecServerFrame,
@@ -310,62 +314,70 @@ const exchangeExecServerOnce = <E>(
   preceding: ReadonlyArray<ExecServerFrame>,
 ) =>
   Effect.gen(function* () {
-    const connection = yield* Scope.make()
     const lateStop = stopOfUnansweredSpawn(frame)
     let held = false
+    let socket: Net.Socket | undefined
+    const destroySocket = () => {
+      if (socket !== undefined && !socket.destroyed) socket.destroy()
+    }
     const exchanged = Effect.gen(function* () {
-      const socket = yield* connect(target)
-      const { write } = yield* socket.writer
-      const connected = yield* Deferred.make<void>()
-      let sent = false
-      const answer = yield* Deferred.make<Uint8Array, VisorError>()
-      const stopAnswered = yield* Deferred.make<boolean>()
-      yield* runSocket(
-        socket,
-        frameReader({
-          onAnswer: (payload) => {
-            Deferred.doneUnsafe(answer, Effect.succeed(payload))
-          },
-          onFrame: () => undefined,
-          onUnreadable: (unreadable) => {
-            Deferred.doneUnsafe(
-              answer,
-              Effect.fail(
-                failure(
-                  "The exec server answered with a frame the host cannot read.",
-                  unreadable,
-                ),
-              ),
-            )
-          },
-          onLaterAnswer:
-            lateStop === undefined
-              ? undefined
-              : () => {
-                  Deferred.doneUnsafe(stopAnswered, Effect.succeed(true))
-                },
-        }),
-        { onOpen: Deferred.succeed(connected, undefined).pipe(Effect.asVoid) },
-      ).pipe(
-        Effect.ignore,
-        Effect.andThen(
-          Effect.suspend(() =>
-            Deferred.fail(
-              answer,
-              failure(sent ? EXEC_SERVER_UNANSWERED : EXEC_SERVER_NOT_REACHED),
-            ),
+      const opened = yield* connectExecServerSocket(target).pipe(
+        Effect.mapError((cause) =>
+          withDelivery(
+            asExecServerError(EXEC_SERVER_NOT_REACHED)(cause),
+            "not_sent",
           ),
         ),
-        Effect.andThen(Deferred.succeed(stopAnswered, false)),
-        Effect.forkScoped,
       )
-      const opening = target.opening
+      socket = opened
+      let sent = false
+      const answer = Deferred.makeUnsafe<Uint8Array, VisorError>()
+      const stopAnswered = Deferred.makeUnsafe<boolean>()
+      const read = frameReader({
+        onAnswer: (payload) => {
+          Deferred.doneUnsafe(answer, Exit.succeed(payload))
+        },
+        onFrame: () => undefined,
+        onUnreadable: (unreadable) => {
+          Deferred.doneUnsafe(
+            answer,
+            Exit.fail(
+              failure(
+                "The exec server answered with a frame the host cannot read.",
+                unreadable,
+              ),
+            ),
+          )
+        },
+        onLaterAnswer:
+          lateStop === undefined
+            ? undefined
+            : () => {
+                Deferred.doneUnsafe(stopAnswered, Exit.succeed(true))
+              },
+      })
+      const onClosed = () => {
+        Deferred.doneUnsafe(
+          answer,
+          Exit.fail(
+            failure(sent ? EXEC_SERVER_UNANSWERED : EXEC_SERVER_NOT_REACHED),
+          ),
+        )
+        Deferred.doneUnsafe(stopAnswered, Exit.succeed(false))
+      }
+      opened.on("data", read)
+      opened.once("close", onClosed)
+      opened.once("end", onClosed)
+      opened.resume()
+      if (opened.destroyed) onClosed()
+
       const sending = Effect.suspend(() => {
         sent = true
-        const frames = [...preceding, frame].map(execServerJsonFrame)
+        if (preceding.length === 0)
+          return writeSocketChunk(opened, execServerJsonFrame(frame))
         return Effect.forEach(
-          opening === undefined ? frames : [opening, ...frames],
-          write,
+          [...preceding, frame],
+          (item) => writeSocketChunk(opened, execServerJsonFrame(item)),
           { discard: true },
         )
       })
@@ -386,7 +398,9 @@ const exchangeExecServerOnce = <E>(
             (yield* Clock.currentTimeMillis) + EXEC_SERVER_QUIET_HOLD_MS
           const onThisConnection = Effect.gen(function* () {
             if (yield* Deferred.isDone(stopAnswered)) return "closed" as const
-            yield* write(execServerJsonFrame(stop)).pipe(Effect.ignore)
+            yield* writeSocketChunk(opened, execServerJsonFrame(stop)).pipe(
+              Effect.ignore,
+            )
             yield* Effect.logInfo(
               "A process start went unanswered, so its exec server was asked to stop that process when it takes the start.",
               { processId: stop.processId },
@@ -400,7 +414,7 @@ const exchangeExecServerOnce = <E>(
               duration: EXEC_SERVER_QUIET_HOLD_MS,
               orElse: () => Effect.succeed("unanswered" as const),
             }),
-            Effect.ensuring(Scope.close(connection, Exit.void)),
+            Effect.ensuring(Effect.sync(destroySocket)),
             Effect.flatMap((outcome) =>
               outcome === "answered"
                 ? Effect.void
@@ -411,13 +425,8 @@ const exchangeExecServerOnce = <E>(
             Effect.forkDetach,
           )
         })
-      const payload = yield* Effect.raceFirst(
-        Deferred.await(connected).pipe(
-          Effect.andThen(sending),
-          Effect.andThen(answered),
-        ),
-        Deferred.await(answer),
-      ).pipe(
+      const payload = yield* sending.pipe(
+        Effect.andThen(answered),
         Effect.onExit((exit) =>
           lateStop === undefined || Exit.isSuccess(exit) || !sent
             ? Effect.void
@@ -434,12 +443,135 @@ const exchangeExecServerOnce = <E>(
       )
     })
     return yield* exchanged.pipe(
-      Scope.provide(connection),
-      Effect.onExit((exit) =>
-        held ? Effect.void : Scope.close(connection, exit),
-      ),
+      Effect.onExit(() => (held ? Effect.void : Effect.sync(destroySocket))),
     )
   }).pipe(Effect.mapError(asExecServerError(EXEC_SERVER_NOT_REACHED)))
+
+const EMPTY_ANSWERS: ReadonlyArray<Schema.Schema.Type<typeof Schema.Unknown>> =
+  []
+
+const exchangeExecServerBatchOnce = <E>(
+  target: ExecServerSocketTarget<E>,
+  frames: ReadonlyArray<ExecServerFrame>,
+  preceding: ReadonlyArray<ExecServerFrame>,
+) =>
+  frames.length === 0
+    ? Effect.succeed(EMPTY_ANSWERS)
+    : frames.length === 1
+      ? exchangeExecServerOnce(target, frames[0]!, preceding).pipe(
+          Effect.map((answer) => [answer]),
+        )
+      : Effect.gen(function* () {
+          let socket: Net.Socket | undefined
+          const destroySocket = () => {
+            if (socket !== undefined && !socket.destroyed) socket.destroy()
+          }
+          const exchanged = Effect.gen(function* () {
+            const opened = yield* connectExecServerSocket(target).pipe(
+              Effect.mapError((cause) =>
+                withDelivery(
+                  asExecServerError(EXEC_SERVER_NOT_REACHED)(cause),
+                  "not_sent",
+                ),
+              ),
+            )
+            socket = opened
+            let sent = false
+            const expected = frames.length
+            const payloads: Array<Uint8Array> = []
+            const done = Deferred.makeUnsafe<
+              ReadonlyArray<Uint8Array>,
+              VisorError
+            >()
+            const reader = makeFrameReader({
+              maxFrameBytes: EXEC_SERVER_FRAME_BYTES,
+              framesViewPushedChunks: true,
+            })
+            let unreadable = false
+            opened.on("data", (chunk: Uint8Array) => {
+              if (unreadable) return
+              Result.match(reader.push(chunk), {
+                onFailure: (err) => {
+                  unreadable = true
+                  Deferred.doneUnsafe(
+                    done,
+                    Exit.fail(
+                      failure(
+                        "The exec server answered with a frame the host cannot read.",
+                        err,
+                      ),
+                    ),
+                  )
+                },
+                onSuccess: (received) => {
+                  for (const item of received) {
+                    payloads.push(item.payload)
+                    if (payloads.length >= expected) {
+                      Deferred.doneUnsafe(done, Exit.succeed(payloads))
+                      break
+                    }
+                  }
+                },
+              })
+            })
+            const onClosed = () => {
+              Deferred.doneUnsafe(
+                done,
+                Exit.fail(
+                  failure(
+                    sent ? EXEC_SERVER_UNANSWERED : EXEC_SERVER_NOT_REACHED,
+                  ),
+                ),
+              )
+            }
+            opened.once("close", onClosed)
+            opened.once("end", onClosed)
+            opened.resume()
+            if (opened.destroyed) onClosed()
+
+            const sending = Effect.suspend(() => {
+              sent = true
+              const outbound =
+                preceding.length === 0 ? frames : [...preceding, ...frames]
+              return Effect.forEach(
+                outbound,
+                (item) => writeSocketChunk(opened, execServerJsonFrame(item)),
+                { discard: true },
+              )
+            })
+            const within = target.answerWithin
+            const awaited =
+              within === undefined
+                ? Deferred.await(done)
+                : Deferred.await(done).pipe(
+                    Effect.timeoutOrElse({
+                      duration: within.ms,
+                      orElse: () => Effect.fail(unansweredWithin(within)),
+                    }),
+                  )
+            const received = yield* sending.pipe(
+              Effect.andThen(awaited),
+              Effect.mapError(asExecServerError(EXEC_SERVER_UNANSWERED)),
+              Effect.mapError((cause) =>
+                withDelivery(cause, sent ? "unanswered" : "not_sent"),
+              ),
+            )
+            const answers: Array<Schema.Schema.Type<typeof Schema.Unknown>> = []
+            for (let index = 0; index < frames.length; index += 1) {
+              const item = frames[index]!
+              answers.push(
+                yield* decodeAnswer(
+                  "action" in item ? item.action : "fence",
+                  received[index]!,
+                ),
+              )
+            }
+            return answers
+          })
+          return yield* exchanged.pipe(
+            Effect.onExit(() => Effect.sync(destroySocket)),
+          )
+        }).pipe(Effect.mapError(asExecServerError(EXEC_SERVER_NOT_REACHED)))
 
 export const exchangeExecServer = <E = never>(
   target: string | ExecServerSocketTarget<E>,
@@ -448,6 +580,15 @@ export const exchangeExecServer = <E = never>(
 ) =>
   retryAtExecCapacity(
     exchangeExecServerOnce(socketTarget(target), frame, preceding),
+  )
+
+export const exchangeExecServerBatch = <E = never>(
+  target: string | ExecServerSocketTarget<E>,
+  frames: ReadonlyArray<ExecServerFrame>,
+  preceding: ReadonlyArray<ExecServerFrame> = [],
+) =>
+  retryAtExecCapacity(
+    exchangeExecServerBatchOnce(socketTarget(target), frames, preceding),
   )
 
 const STREAM_INPUT_WINDOW_BYTES = 262_144

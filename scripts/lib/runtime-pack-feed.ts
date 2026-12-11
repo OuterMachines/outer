@@ -673,7 +673,7 @@ const gzipInto = (from: string, to: string) =>
   Effect.gen(function* () {
     const result = spawnSync(
       "/bin/sh",
-      ["-c", 'gzip -n -6 -c "$1" > "$2"', "gzip", from, to],
+      ["-c", 'gzip -n -6 -c -- "$1" > "$2"', "gzip", from, to],
       {
         stdio: ["ignore", "ignore", "inherit"],
       },
@@ -721,6 +721,21 @@ const publishFileObjects = (input: {
     const lacking: Array<typeof PackFileSchema.Type> = []
     for (const file of files) if (!(yield* held(file))) lacking.push(file)
     if (lacking.length > 0) {
+      for (const file of lacking) {
+        if (
+          file.path === "" ||
+          file.path.startsWith("-") ||
+          file.path.startsWith("/") ||
+          file.path.includes("\\") ||
+          file.path
+            .split("/")
+            .some((seg) => seg === "" || seg === "." || seg === "..")
+        ) {
+          return yield* Effect.fail(
+            new Error(`Refusing unsafe archive member path: ${file.path}`),
+          )
+        }
+      }
       const unpacked = yield* fs.makeTempDirectoryScoped({
         directory: input.root,
         prefix: ".objects-",
@@ -730,14 +745,23 @@ const publishFileObjects = (input: {
         path.join(input.root, input.pack.file),
         "-C",
         unpacked,
+        "--",
         ...lacking.map((file) => file.path),
       ])
       for (const file of lacking) {
-        const staged = path.join(
-          objectsRoot,
-          `.${file.sha256.replace(/^sha256:/u, "")}.staged`,
-        )
-        yield* gzipInto(path.join(unpacked, file.path), staged)
+        const extractedPath = path.join(unpacked, file.path)
+        const extractedSize = Number((yield* fs.stat(extractedPath)).size)
+        const extractedSha = yield* sha256OfFile(extractedPath)
+        const expectedSha = file.sha256.replace(/^sha256:/u, "")
+        if (extractedSha !== expectedSha || extractedSize !== file.bytes) {
+          return yield* Effect.fail(
+            new Error(
+              `Extracted runtime-pack member ${file.path} did not match its manifest digest or byte length.`,
+            ),
+          )
+        }
+        const staged = path.join(objectsRoot, `.${expectedSha}.staged`)
+        yield* gzipInto(extractedPath, staged)
         const digest = yield* sha256OfFile(staged)
         const object = `${RUNTIME_PACK_OBJECTS_FOLDER}/${digest}.gz`
         yield* fs.rename(staged, path.join(input.root, object))
@@ -855,10 +879,12 @@ export const publishRuntimePacks = (input: {
       )}\n`,
     )
     yield* fs.rename(staged, path.join(root, RUNTIME_PACK_PROVISIONS_FILE))
+    const buildsStaged = path.join(root, `.${RUNTIME_PACK_BUILDS_FILE}.staged`)
     yield* fs.writeFileString(
-      buildsFile,
+      buildsStaged,
       `${JSON.stringify(builds, null, 2)}\n`,
     )
+    yield* fs.rename(buildsStaged, buildsFile)
     const kept = new Set(builds.flatMap((build) => build.files))
     const files = (yield* fs.readDirectory(root, { recursive: true })).filter(
       (name) =>

@@ -36,7 +36,7 @@ export const GITHUB_ASSET_REDIRECT_ORIGINS = [
 export const VM_IMAGES_NOTICE = "VM-IMAGES-NOTICE.md"
 
 const RELEASE_ASSET_MAXIMUM_BYTES = 2 * 1024 * 1024 * 1024 - 1
-const ASSET_NAME = /^[A-Za-z0-9._-]+$/u
+const ASSET_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/u
 
 const OpenRecord = Schema.Record(Schema.String, Schema.Unknown)
 
@@ -230,12 +230,37 @@ export const mapPluginPublication = (input: {
     const blobs = new Map<string, PublicationAsset>()
     const published = yield* previouslyPublished(input.previous)
     let reused = 0
+    const resolveContained = (base: string, rel: string) =>
+      Effect.gen(function* () {
+        const resolvedBase = path.resolve(base)
+        const resolved = path.resolve(resolvedBase, rel)
+        const within = path.relative(resolvedBase, resolved)
+        if (
+          within === "" ||
+          within === ".." ||
+          within.startsWith(`..${path.sep}`) ||
+          path.isAbsolute(within)
+        ) {
+          return yield* Effect.fail(
+            new Error(`${rel} escapes its staging folder ${resolvedBase}.`),
+          )
+        }
+        return resolved
+      })
     const publish = (name: string, source: string) =>
       Effect.gen(function* () {
         if (!ASSET_NAME.test(name))
           return yield* Effect.fail(
             new Error(`${name} is not a name a release file can have.`),
           )
+        const existing = blobs.get(name)
+        if (existing !== undefined && existing.source !== source) {
+          return yield* Effect.fail(
+            new Error(
+              `Flat release asset name collision for ${name}: ${existing.source} vs ${source}.`,
+            ),
+          )
+        }
         const bytes = Number((yield* fs.stat(source)).size)
         if (bytes > RELEASE_ASSET_MAXIMUM_BYTES)
           return yield* Effect.fail(
@@ -249,13 +274,14 @@ export const mapPluginPublication = (input: {
     const located = (feedPath: string) =>
       Effect.gen(function* () {
         if (isAbsolute(feedPath)) return feedPath
+        const source = yield* resolveContained(packsFolder, feedPath)
         const name = flatAssetName(feedPath)
         const earlier = published.get(name)
         if (earlier !== undefined) {
           reused += 1
           return earlier
         }
-        return yield* publish(name, path.join(packsFolder, feedPath))
+        return yield* publish(name, source)
       })
 
     const catalogText = yield* fs.readFileString(
@@ -377,11 +403,35 @@ export const mapPluginPublication = (input: {
         name: FIRECRACKER_FEED_MANIFEST,
         text: `${JSON.stringify({ ...document, architectures }, null, 2)}\n`,
       })
-    } else if (input.previous.firecracker !== undefined)
+    } else if (input.previous.firecracker !== undefined) {
+      const carried = yield* Schema.decodeUnknownEffect(FirecrackerDocument)(
+        input.previous.firecracker,
+      ).pipe(Effect.option)
+      if (Option.isSome(carried)) {
+        for (const [architecture, listed] of Object.entries(
+          carried.value.architectures,
+        )) {
+          for (const file of listed.files) {
+            if (file.name === "packages.txt")
+              packageLists.push(lastSegment(file.path))
+            if (file.name === FIRECRACKER_KERNEL_CONFIG_FILE)
+              kernelFiles.set(architecture, {
+                ...kernelFiles.get(architecture),
+                config: lastSegment(file.path),
+              })
+            if (file.name === FIRECRACKER_KERNEL_PINS_FILE)
+              kernelFiles.set(architecture, {
+                ...kernelFiles.get(architecture),
+                pins: lastSegment(file.path),
+              })
+          }
+        }
+      }
       documents.push({
         name: FIRECRACKER_FEED_MANIFEST,
         text: input.previous.firecracker,
       })
+    }
 
     if (
       documents.some(

@@ -402,7 +402,12 @@ const LearnedMcpEventsSchema = Schema.fromJsonString(
 const decodeLearnedEvents = Schema.decodeUnknownOption(LearnedMcpEventsSchema)
 
 function mcpEventsServerKey(config: McpServerConfig) {
-  return JSON.stringify([config.serverId, config.url?.trim() ?? ""])
+  return JSON.stringify([
+    config.personId,
+    config.custodySpaceId ?? "",
+    config.serverId,
+    config.url?.trim() ?? "",
+  ])
 }
 
 function spaceBindingOf(
@@ -676,6 +681,8 @@ function serializeConfig(config: McpServerConfig) {
       ),
     ),
     oauthRedirectBaseUrl: config.oauthRedirectBaseUrl ?? null,
+    custodySpaceId: config.custodySpaceId ?? null,
+    oauthClient: config.oauthClient ?? null,
     tools: config.tools ?? null,
     sourceVersion: config.sourceVersion ?? null,
     status: config.status,
@@ -990,7 +997,11 @@ function createPlaceClient(
       const learned =
         config.tools ??
         everyTargetTools(learnedTools.get(key)) ??
-        everyTargetTools(lastKnownTools(learnedTools, config.serverId, key))
+        (config.sourceVersion === undefined
+          ? undefined
+          : everyTargetTools(
+              lastKnownTools(learnedTools, config.serverId, key),
+            ))
       if (learned !== undefined) {
         yield* offer(
           learned,
@@ -1002,14 +1013,16 @@ function createPlaceClient(
       void onStatusChanged?.(status)
     }).pipe(
       Effect.catchCause((cause) =>
-        Effect.sync(() => {
-          status = {
-            ...closedStatus(config),
-            state: "error",
-            error: Cause.pretty(cause),
-          }
-          void onStatusChanged?.(status)
-        }),
+        Cause.hasInterruptsOnly(cause)
+          ? Effect.interrupt
+          : Effect.sync(() => {
+              status = {
+                ...closedStatus(config),
+                state: "error",
+                error: Cause.pretty(cause),
+              }
+              void onStatusChanged?.(status)
+            }),
       ),
       Semaphore.withPermit(lifecycle),
     )
@@ -1462,8 +1475,12 @@ function createManagedClient(
                           meta: params._meta,
                         })
                         .pipe(
-                          Effect.catchCause(() =>
-                            Effect.succeed({ decision: "cancel" as const }),
+                          Effect.catchCause((cause) =>
+                            Cause.hasInterruptsOnly(cause)
+                              ? Effect.interrupt
+                              : Effect.succeed({
+                                  decision: "cancel" as const,
+                                }),
                           ),
                           Effect.flatMap(mcpElicitationResult),
                         ),
@@ -1881,6 +1898,10 @@ function configureClientScope(input: {
               },
               input.onToolsChanged,
             )
+      for (const listener of input.listenersForServer?.(server.serverId) ??
+        []) {
+        client.subscribeNotifications(listener)
+      }
       input.scope.set(server.serverId, client)
       connecting.push(
         yield* Effect.gen(function* () {
@@ -1954,10 +1975,12 @@ function offerDeclaredTools(input: {
     yield* Effect.tryPromise(() => offer(snapshots))
   }).pipe(
     Effect.catchCause((cause) =>
-      Effect.logWarning(
-        "The declared tools of a scope's MCP servers could not be admitted together; each server admits its own as it connects.",
-        { cause: Cause.pretty(cause) },
-      ),
+      Cause.hasInterruptsOnly(cause)
+        ? Effect.interrupt
+        : Effect.logWarning(
+            "The declared tools of a scope's MCP servers could not be admitted together; each server admits its own as it connects.",
+            { cause: Cause.pretty(cause) },
+          ),
     ),
   )
 }
@@ -2195,43 +2218,47 @@ function createRuntimeApi(input: {
         ),
       ),
     )
+  const usersConfiguring = makeKeyedPermits()
   const configureUser: OuterMcpRuntimeApi["configureUser"] = (input) =>
-    Effect.gen(function* () {
-      const key = userKey(input.personId)
-      const state = yield* Ref.get(stateRef)
-      let scoped = state.users.get(key)
-      if (!scoped) {
-        scoped = new Map()
-        state.users.set(key, scoped)
-      }
-      const removedStatuses = yield* configureClientScope({
-        stateRef,
-        serviceScope,
-        crypto,
-        oauthSessions,
-        remoteFetch,
-        kind: "user",
-        scopeKey: key,
-        scope: scoped,
-        servers: input.servers,
-        listenersForServer: (serverId) =>
-          listenersForUserServer({
-            state,
-            personId: input.personId,
-            serverId,
-          }),
-        onStatusChanged: input.onStatusChanged,
-        onToolsChanged: input.onToolsChanged,
-        onToolsOffered: input.onToolsOffered,
-        learnEvents,
-      })
-      if (scoped.size === 0) state.users.delete(key)
-      yield* Ref.set(stateRef, state)
-      return [
-        ...removedStatuses,
-        ...Array.from(scoped.values()).map((client) => client.getStatus()),
-      ]
-    })
+    usersConfiguring.withPermit(
+      userKey(input.personId),
+      Effect.gen(function* () {
+        const key = userKey(input.personId)
+        const state = yield* Ref.get(stateRef)
+        let scoped = state.users.get(key)
+        if (!scoped) {
+          scoped = new Map()
+          state.users.set(key, scoped)
+        }
+        const removedStatuses = yield* configureClientScope({
+          stateRef,
+          serviceScope,
+          crypto,
+          oauthSessions,
+          remoteFetch,
+          kind: "user",
+          scopeKey: key,
+          scope: scoped,
+          servers: input.servers,
+          listenersForServer: (serverId) =>
+            listenersForUserServer({
+              state,
+              personId: input.personId,
+              serverId,
+            }),
+          onStatusChanged: input.onStatusChanged,
+          onToolsChanged: input.onToolsChanged,
+          onToolsOffered: input.onToolsOffered,
+          learnEvents,
+        })
+        if (scoped.size === 0) state.users.delete(key)
+        yield* Ref.set(stateRef, state)
+        return [
+          ...removedStatuses,
+          ...Array.from(scoped.values()).map((client) => client.getStatus()),
+        ]
+      }),
+    )
 
   const spacesConfiguring = makeKeyedPermits()
   const configureSpace: OuterMcpRuntimeApi["configureSpace"] = (input) =>

@@ -103,6 +103,7 @@ export const CompanionInteractionReplyInputSchema = Schema.Union([
     requestId: NonEmptyStringSchema,
     decision: Schema.Literals(["submit", "decline", "cancel"]),
     content: OptionalMetadataSchema,
+    message: Schema.optional(Schema.String),
     meta: Schema.optional(Schema.Unknown),
   }),
 ])

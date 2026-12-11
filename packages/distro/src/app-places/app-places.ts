@@ -1,4 +1,5 @@
 import { SqliteGatewayDatabase } from "@outer/gate-adapters/sqlite"
+import { outerServerSettings } from "#outer/database/identity-auth-schema"
 import { hostname } from "node:os"
 import {
   APP_PLACE_CALL_META,
@@ -121,6 +122,7 @@ const APP_PLACE_SWEEP_EVERY = Duration.seconds(15)
 const APP_PLACE_LIST_WITHIN = Duration.seconds(20)
 const APP_PLACE_REMOTE_DESCRIBE_WITHIN = Duration.seconds(5)
 const TASK_NAME_TITLE_LENGTH = 48
+const MAX_APP_PLACE_FILE_BYTES = 64 * 1024 * 1024
 
 export class AppPlaceFailure extends Data.TaggedError("AppPlaceFailure")<{
   readonly code: "unreachable" | "refused" | "interrupted" | "failed"
@@ -566,10 +568,26 @@ export const appPlacesLayer = Layer.effect(
     >()
     const computer = hostname()
     const servers = new Map<string, AppPlaceServer>()
-    const starting = new Map<string, Effect.Effect<AppPlaceServer, Error>>()
+    const starting = new Map<string, Deferred.Deferred<AppPlaceServer, Error>>()
     const sessions = new Map<string, AppPlaceSession>()
     const heldIntents = new Map<string, HeldAppPlaceIntent>()
     const hostedCalls = new Map<string, HostedAppPlaceCall>()
+
+    const isHostOwner = (personId: string) =>
+      Effect.gen(function* () {
+        const row = yield* (yield* SqliteGatewayDatabase).db
+          .select({ personId: outerServerSettings.hostOwnerPersonId })
+          .from(outerServerSettings)
+          .get()
+        return (
+          row?.personId !== undefined &&
+          row.personId !== null &&
+          row.personId === personId
+        )
+      }).pipe(
+        Effect.provide(ambient),
+        Effect.orElseSucceed(() => false),
+      )
 
     const sourcesOf = (personId: string) =>
       listActiveGatewayPluginRuntimeSourcesForUser(personId).pipe(
@@ -647,125 +665,128 @@ export const appPlacesLayer = Layer.effect(
           offer.source.pinnedIn?.find((place) => !place.account)?.spaceId ??
           "app-places"
         const scope = yield* Scope.make()
-        const programUse = yield* Scope.fork(scope)
-        const releaseProgram = Scope.close(programUse, Exit.void)
-        const declared = offer.declaration.program
-        const program =
-          declared === undefined
-            ? undefined
-            : yield* locate(
-                {
-                  pluginId: offer.source.pluginId,
-                  sources: [offer.source],
-                  spaceId,
-                  operationId: `app-place.${offer.source.pluginId}`,
-                },
-                declared,
-                programUse,
-              ).pipe(Effect.onError(() => Scope.close(scope, Exit.void)))
-        const path = yield* Path.pipe(Effect.provide(ambient))
-        const folder = path.join(
-          outerRuntimeRoots(path).dataRoot,
-          "app-places",
-          offer.source.pluginId,
-        )
-        const exec = yield* Effect.gen(function* () {
-          const execServers = yield* HostExecServers
-          const opened = yield* execServers.open
-          return yield* opened.spawn({
-            command: process.execPath,
-            args: [
-              entry.entryHostPath,
-              "--folder",
-              folder,
-              ...(program === undefined ? [] : ["--program", program.path]),
-              "--computer",
-              computer,
-              ...extensionIds.flatMap((id) => ["--extension-id", id.trim()]),
-            ],
-            cwd: server.packageRootHostPath,
-            env: {
-              PATH: process.env.PATH ?? "/usr/bin:/bin",
-              HOME: process.env.HOME ?? folder,
-              LANG: "C.UTF-8",
-              BUN_BE_BUN: "1",
-              ...(process.env.XDG_RUNTIME_DIR === undefined
-                ? {}
-                : { XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR }),
+        const started = yield* Effect.gen(function* () {
+          const programUse = yield* Scope.fork(scope)
+          const releaseProgram = Scope.close(programUse, Exit.void)
+          const declared = offer.declaration.program
+          const program =
+            declared === undefined
+              ? undefined
+              : yield* locate(
+                  {
+                    pluginId: offer.source.pluginId,
+                    sources: [offer.source],
+                    spaceId,
+                    operationId: `app-place.${offer.source.pluginId}`,
+                  },
+                  declared,
+                  programUse,
+                )
+          const path = yield* Path.pipe(Effect.provide(ambient))
+          const folder = path.join(
+            outerRuntimeRoots(path).dataRoot,
+            "app-places",
+            offer.source.pluginId,
+          )
+          const exec = yield* Effect.gen(function* () {
+            const execServers = yield* HostExecServers
+            const opened = yield* execServers.open
+            return yield* opened.spawn({
+              command: process.execPath,
+              args: [
+                entry.entryHostPath,
+                "--folder",
+                folder,
+                ...(program === undefined ? [] : ["--program", program.path]),
+                "--computer",
+                computer,
+                ...extensionIds.flatMap((id) => ["--extension-id", id.trim()]),
+              ],
+              cwd: server.packageRootHostPath,
+              env: {
+                PATH: process.env.PATH ?? "/usr/bin:/bin",
+                HOME: process.env.HOME ?? folder,
+                LANG: "C.UTF-8",
+                BUN_BE_BUN: "1",
+                ...(process.env.XDG_RUNTIME_DIR === undefined
+                  ? {}
+                  : { XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR }),
+              },
+              admission: new TextEncoder().encode(
+                JSON.stringify({ mcpServer: offer.serverId }),
+              ),
+            })
+          }).pipe(
+            Effect.provide(ambient),
+            Scope.provide(scope),
+            Effect.mapError(
+              (cause) =>
+                new Error(
+                  `${offer.source.pluginId}'s place server could not start on this computer: ${reasonOf(cause)}`,
+                ),
+            ),
+          )
+          const client = yield* openPlaceToolServer({
+            name: `${offer.source.pluginId}'s place server`,
+            process: {
+              write: (bytes) =>
+                exec
+                  .write(bytes)
+                  .pipe(Effect.mapError((cause) => new Error(cause.message))),
+              next: exec.output.pipe(
+                Effect.map((output) =>
+                  output.kind === "exit"
+                    ? {
+                        stdout: [],
+                        ended: `it exited (${String(output.exitCode)})`,
+                      }
+                    : output.kind === "stdout"
+                      ? { stdout: [output.payload], ended: null }
+                      : { stdout: [], ended: null },
+                ),
+                Effect.orElseSucceed(() => ({
+                  stdout: [],
+                  ended: "its output could not be read",
+                })),
+                Effect.tap((output) =>
+                  output.ended === null ? Effect.void : releaseProgram,
+                ),
+              ),
+              stop: exec.stop.pipe(Effect.ignore),
             },
-            admission: new TextEncoder().encode(
-              JSON.stringify({ mcpServer: offer.serverId }),
-            ),
           })
-        }).pipe(
-          Effect.provide(ambient),
-          Scope.provide(scope),
-          Effect.mapError(
-            (cause) =>
-              new Error(
-                `${offer.source.pluginId}'s place server could not start on this computer: ${reasonOf(cause)}`,
-              ),
-          ),
-          Effect.tapError(() => Scope.close(scope, Exit.void)),
-        )
-        const client = yield* openPlaceToolServer({
-          name: `${offer.source.pluginId}'s place server`,
-          process: {
-            write: (bytes) =>
-              exec
-                .write(bytes)
-                .pipe(Effect.mapError((cause) => new Error(cause.message))),
-            next: exec.output.pipe(
-              Effect.map((output) =>
-                output.kind === "exit"
-                  ? {
-                      stdout: [],
-                      ended: `it exited (${String(output.exitCode)})`,
-                    }
-                  : output.kind === "stdout"
-                    ? { stdout: [output.payload], ended: null }
-                    : { stdout: [], ended: null },
-              ),
-              Effect.orElseSucceed(() => ({
-                stdout: [],
-                ended: "its output could not be read",
-              })),
-              Effect.tap((output) =>
-                output.ended === null ? Effect.void : releaseProgram,
-              ),
-            ),
-            stop: exec.stop.pipe(Effect.ignore),
-          },
-        }).pipe(Effect.tapError(() => Scope.close(scope, Exit.void)))
-        const started: AppPlaceServer = {
-          key,
-          identity,
-          pluginId: offer.source.pluginId,
-          serverId: offer.serverId,
-          declaration: offer.declaration,
-          folder,
-          client,
-          scope,
-          turns: new Map(),
-          inFlight: 0,
-        }
+          return {
+            key,
+            identity,
+            pluginId: offer.source.pluginId,
+            serverId: offer.serverId,
+            declaration: offer.declaration,
+            folder,
+            client,
+            scope,
+            turns: new Map(),
+            inFlight: 0,
+          } satisfies AppPlaceServer
+        }).pipe(Effect.onError(() => Scope.close(scope, Exit.void)))
         servers.set(key, started)
         return started
       })
 
     const serverFor = (offer: AppPlaceOffer) =>
-      Effect.gen(function* () {
-        const key = keyOf(offer)
-        const pending = starting.get(key)
-        if (pending !== undefined) return yield* pending
-        const made = yield* Effect.cached(
-          startServer(offer).pipe(
-            Effect.ensuring(Effect.sync(() => starting.delete(key))),
-          ),
-        )
-        starting.set(key, made)
-        return yield* made
-      })
+      Effect.uninterruptibleMask((restore) =>
+        Effect.gen(function* () {
+          const key = keyOf(offer)
+          const pending = starting.get(key)
+          if (pending !== undefined)
+            return yield* restore(Deferred.await(pending))
+          const own = yield* Deferred.make<AppPlaceServer, Error>()
+          starting.set(key, own)
+          const exit = yield* restore(startServer(offer)).pipe(Effect.exit)
+          if (starting.get(key) === own) starting.delete(key)
+          yield* Deferred.done(own, exit)
+          return yield* exit
+        }),
+      )
 
     const failureOf = (cause: unknown) =>
       cause instanceof AppPlaceFailure
@@ -798,6 +819,17 @@ export const appPlacesLayer = Layer.effect(
             return yield* new AppPlaceFailure({
               code: "refused",
               message: `it is outside ${server.pluginId}'s own folder`,
+            })
+          const info = yield* files.stat(real)
+          if (info.type !== "File")
+            return yield* new AppPlaceFailure({
+              code: "refused",
+              message: `it is not a regular file in ${server.pluginId}'s own folder`,
+            })
+          if (Number(info.size) > MAX_APP_PLACE_FILE_BYTES)
+            return yield* new AppPlaceFailure({
+              code: "refused",
+              message: `it exceeds the ${Math.floor(MAX_APP_PLACE_FILE_BYTES / (1024 * 1024))} MiB file limit`,
             })
           return yield* files.readFile(real)
         }).pipe(Effect.provide(ambient), Effect.mapError(failureOf)),
@@ -849,7 +881,7 @@ export const appPlacesLayer = Layer.effect(
         })
       const readFrom = (
         path: string,
-        parts: ReadonlyArray<Uint8Array>,
+        parts: Array<Uint8Array>,
         offset: number,
       ): Effect.Effect<Uint8Array, AppPlaceFailure> =>
         send({
@@ -873,10 +905,18 @@ export const appPlacesLayer = Layer.effect(
                   message: `${place.computer} sent a file Outer could not read`,
                 }),
               )
-            const read = [...parts, decoded.success]
+            const nextOffset = offset + decoded.success.length
+            if (nextOffset > MAX_APP_PLACE_FILE_BYTES)
+              return Effect.fail(
+                new AppPlaceFailure({
+                  code: "refused",
+                  message: `it exceeds the ${Math.floor(MAX_APP_PLACE_FILE_BYTES / (1024 * 1024))} MiB file limit`,
+                }),
+              )
+            parts.push(decoded.success)
             return decoded.success.length < PLACE_PEER_CONTENT_BYTES
-              ? Effect.succeed(joined(read))
-              : readFrom(path, read, offset + decoded.success.length)
+              ? Effect.succeed(joined(parts))
+              : readFrom(path, parts, nextOffset)
           }),
         )
       const settled = (
@@ -1011,11 +1051,12 @@ export const appPlacesLayer = Layer.effect(
           }))
         })
         const computers = named.length === 0 ? [] : yield* computersNow
+        const ownsHost = yield* isHostOwner(personId)
         const placed = named.flatMap(({ offer, settings, entry }) => {
           const at = entryAt(entry, computers)
-          return at === undefined || at.placeId.length === 0
-            ? []
-            : [{ ...offer, ...at, settings }]
+          if (at === undefined || at.placeId.length === 0) return []
+          if (at.computerId === localComputer && !ownsHost) return []
+          return [{ ...offer, ...at, settings }]
         })
         const unique = placed.filter(
           (place, index) =>
@@ -1423,6 +1464,13 @@ export const appPlacesLayer = Layer.effect(
           return yield* refuse(
             `${input.placeId} is an app, so it runs only its own tools, not ${operation.kind}.`,
           )
+        if (
+          "serverId" in operation.server &&
+          attached.serverId !== operation.server.serverId
+        )
+          return yield* refuse(
+            `${input.placeId} does not belong to ${operation.server.serverId}, so nothing ran.`,
+          )
         const remote = attached.computerId !== localComputer
         const calledAs = attached.name
         const server = yield* handleFor(
@@ -1824,7 +1872,11 @@ export const appPlacesLayer = Layer.effect(
     })
     yield* sweep.pipe(
       Effect.catchCause((cause) =>
-        Effect.logWarning("App place sessions could not be swept.", { cause }),
+        Cause.hasInterruptsOnly(cause)
+          ? Effect.interrupt
+          : Effect.logWarning("App place sessions could not be swept.", {
+              cause,
+            }),
       ),
       Effect.repeat(Schedule.spaced(APP_PLACE_SWEEP_EVERY)),
       Effect.forkIn(ownerScope),
@@ -1848,6 +1900,7 @@ export const appPlacesLayer = Layer.effect(
 
     const list = (personId: string) =>
       Effect.gen(function* () {
+        if (!(yield* isHostOwner(personId))) return { offers: [], places: [] }
         const everyBuild = yield* offersFor(personId)
         const offers = oneBuildOfEach(everyBuild)
         const listed = yield* Effect.forEach(offers, (offer) =>
@@ -1903,6 +1956,12 @@ export const appPlacesLayer = Layer.effect(
       readonly pluginId: string
     }) =>
       Effect.gen(function* () {
+        if (!(yield* isHostOwner(input.personId)))
+          return yield* Effect.fail(
+            new Error(
+              "Only this computer's owner can pair an app place on this computer.",
+            ),
+          )
         const offer = oneBuildOfEach(yield* offersFor(input.personId)).find(
           (candidate) => candidate.source.pluginId === input.pluginId,
         )
@@ -1930,11 +1989,31 @@ export const appPlacesLayer = Layer.effect(
           const root = yield* files
             .realPath(server.folder)
             .pipe(Effect.orElseSucceed(() => server.folder))
+          if (
+            !Number.isSafeInteger(offset) ||
+            offset < 0 ||
+            offset > MAX_APP_PLACE_FILE_BYTES
+          )
+            return yield* new AppPlaceFailure({
+              code: "refused",
+              message: "file read offset is out of range",
+            })
           const real = yield* files.realPath(path)
           if (!real.startsWith(`${root}${paths.sep}`))
             return yield* new AppPlaceFailure({
               code: "refused",
               message: `it is outside ${server.pluginId}'s own folder`,
+            })
+          const info = yield* files.stat(real)
+          if (info.type !== "File")
+            return yield* new AppPlaceFailure({
+              code: "refused",
+              message: `it is not a regular file in ${server.pluginId}'s own folder`,
+            })
+          if (Number(info.size) > MAX_APP_PLACE_FILE_BYTES)
+            return yield* new AppPlaceFailure({
+              code: "refused",
+              message: `it exceeds the ${Math.floor(MAX_APP_PLACE_FILE_BYTES / (1024 * 1024))} MiB file limit`,
             })
           const file = yield* files.open(real, { flag: "r" })
           yield* file.seek(BigInt(offset), "start")
@@ -1973,9 +2052,7 @@ export const appPlacesLayer = Layer.effect(
           [APP_PLACE_CALL_META]: {
             place: place.placeId,
             rules: {
-              session:
-                given?.[APP_PLACE_CALL_META]?.rules?.session ??
-                sessionOf(taskId),
+              session: sessionOf(taskId),
               allowedSites: [...(place.settings.allowedSites ?? [])],
               readOnly: place.settings.readOnly === true,
               ...(given?.[APP_PLACE_CALL_META]?.rules?.label === undefined
@@ -2075,6 +2152,21 @@ export const appPlacesLayer = Layer.effect(
             ),
           } satisfies PlacePeerReply
         if (action.method === "tools/call") {
+          const toolName =
+            typeof action.params.name === "string" ? action.params.name : ""
+          if (toolName.length === 0)
+            return {
+              kind: "refused",
+              message: "App place tool call is missing a tool name.",
+            } satisfies PlacePeerReply
+          if (
+            place.settings.readOnly === true &&
+            !new Set(place.declaration.reads).has(toolName)
+          )
+            return {
+              kind: "refused",
+              message: `${input.placeId} is read-only for this Space, so ${toolName} did not run.`,
+            } satisfies PlacePeerReply
           yield* usedInTurn(server.key, input.taskId, read.turn)
           return yield* hostCall(
             input.taskId,
@@ -2084,12 +2176,13 @@ export const appPlacesLayer = Layer.effect(
             ),
           )
         }
+        const hostParams =
+          action.method === APP_PLACE_END_SESSION_METHOD
+            ? { ...action.params, session: sessionOf(input.taskId) }
+            : action.params
         return {
           kind: "app_place",
-          result: yield* localHandle(server).request(
-            action.method,
-            action.params,
-          ),
+          result: yield* localHandle(server).request(action.method, hostParams),
         } satisfies PlacePeerReply
       }).pipe(
         Effect.catch((failure) =>
@@ -2215,6 +2308,13 @@ export function callAppPlaceTool(input: {
         offered.pairs
           ? `No ${offered.kind} is attached to this Space, so nothing ran. Pair one under Settings, ${offered.name}, then add it to the Space there.`
           : `No ${offered.kind} is attached to this Space, so nothing ran. Attach one under Settings, ${offered.name}: its Spaces button adds it to this Space.`,
+      )
+    if (
+      typeof input.args.place === "string" &&
+      !attached.some((place) => place.name === named)
+    )
+      return failed(
+        `${named} is not a ${offered.kind} attached to this Space for ${offered.name}, so nothing ran.`,
       )
     const conversation = yield* ConversationJournal
     const toolCallId =

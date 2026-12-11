@@ -1,3 +1,8 @@
+import { clearSpaceThreadMemoryCaches } from "#internal/space-thread"
+import {
+  forgetSpaceThreadOutbox,
+  setSpaceThreadOutboxAccount,
+} from "#internal/space-thread-outbox"
 import type {
   ConstellationHost,
   PartitionIdentity,
@@ -386,6 +391,8 @@ export const makeClientRuntime = <PartitionError, Requirements>(
             options.host.releasePartition,
           )
           currentAccount = undefined
+          setSpaceThreadOutboxAccount(undefined)
+          clearSpaceThreadMemoryCaches()
           const publication = yield* Effect.exit(
             publishServerReadiness(decoded),
           )
@@ -426,6 +433,8 @@ export const makeClientRuntime = <PartitionError, Requirements>(
           options.host.releasePartition,
         )
         currentAccount = undefined
+        setSpaceThreadOutboxAccount(undefined)
+        clearSpaceThreadMemoryCaches()
         const publication = yield* Effect.exit(
           publishPhase("authentication-required"),
         )
@@ -459,6 +468,10 @@ export const makeClientRuntime = <PartitionError, Requirements>(
           const replacing = yield* Effect.exit(
             publishPhase("partition-replacing"),
           )
+          clearSpaceThreadMemoryCaches()
+          if (currentAccount !== undefined) {
+            forgetSpaceThreadOutbox()
+          }
           const teardown = yield* surfaceRouter.beginHostGenerationTeardown
           const replacement = yield* Effect.exit(
             options.host
@@ -470,6 +483,7 @@ export const makeClientRuntime = <PartitionError, Requirements>(
           )
           if (Exit.isFailure(replacement)) {
             currentAccount = undefined
+            setSpaceThreadOutboxAccount(undefined)
             const failed = yield* Effect.exit(
               publishFailure("partition-transition"),
             )
@@ -478,6 +492,9 @@ export const makeClientRuntime = <PartitionError, Requirements>(
             )
           }
 
+          setSpaceThreadOutboxAccount(
+            `${next.partitionIdentity.namespace}:${next.partitionIdentity.encodedKey}`,
+          )
           yield* (
             options.mountRootSurface?.(next.partitionIdentity) ?? Effect.void
           )

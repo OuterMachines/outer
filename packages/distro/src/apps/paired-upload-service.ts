@@ -938,7 +938,11 @@ export const pairedUploadServiceLayer = Layer.effect(
 
     const sweepExpired = Effect.gen(function* () {
       const expired = yield* repository.removeExpiredActive(yield* nowIso)
-      yield* Effect.forEach(expired, removeStaging, { discard: true })
+      yield* Effect.forEach(
+        expired,
+        (uploadId) => appends.withPermit(uploadId, removeStaging(uploadId)),
+        { discard: true },
+      )
     })
 
     const currentOwnedSpace = (
@@ -1455,22 +1459,25 @@ export const pairedUploadServiceLayer = Layer.effect(
           }),
         ),
       cancel: (authority, uploadId) =>
-        Effect.gen(function* () {
-          const upload = yield* repository.get(uploadId)
-          if (
-            upload &&
-            upload.personId === authority.personId &&
-            upload.connectionId === authority.connectionId
-          ) {
-            yield* repository.remove(uploadId)
-            yield* removeStaging(uploadId)
-          }
-          return {
-            schemaVersion: APP_UPLOAD_SCHEMA_VERSION,
-            cancelled: true,
-            uploadId,
-          }
-        }),
+        appends.withPermit(
+          uploadId,
+          Effect.gen(function* () {
+            const upload = yield* repository.get(uploadId)
+            if (
+              upload &&
+              upload.personId === authority.personId &&
+              upload.connectionId === authority.connectionId
+            ) {
+              yield* repository.remove(uploadId)
+              yield* removeStaging(uploadId)
+            }
+            return {
+              schemaVersion: APP_UPLOAD_SCHEMA_VERSION,
+              cancelled: true,
+              uploadId,
+            }
+          }),
+        ),
       validateReferences: (authority, references) =>
         Effect.gen(function* () {
           const computer = yield* custodian.pipe(
@@ -1615,7 +1622,13 @@ export const pairedUploadServiceLayer = Layer.effect(
             yield* custodian,
           )
         }),
-      release: (uploadId) => repository.remove(uploadId).pipe(Effect.asVoid),
+      release: (uploadId) =>
+        appends.withPermit(
+          uploadId,
+          repository
+            .remove(uploadId)
+            .pipe(Effect.andThen(removeStaging(uploadId))),
+        ),
       attachedFile: (input) =>
         Effect.gen(function* () {
           const upload = yield* repository.get(input.uploadId)
@@ -1651,7 +1664,11 @@ export const pairedUploadServiceLayer = Layer.effect(
           const removed = yield* repository.removeForConnection(connectionId)
           yield* Effect.forEach(
             removed,
-            (upload) => removeStaging(upload.uploadId),
+            (upload) =>
+              appends.withPermit(
+                upload.uploadId,
+                removeStaging(upload.uploadId),
+              ),
             { discard: true },
           )
         }),

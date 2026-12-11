@@ -105,7 +105,8 @@ RUN apt-get update \
   && chown -R outer:outer /var/lib/outer
 
 COPY --from=certificates /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
-COPY --from=build --chown=outer:outer /tmp/outer-gateway-release/ /opt/outer/release/
+COPY --from=build --chown=0:0 /tmp/outer-gateway-release/ /opt/outer/release/
+RUN chmod -R go-w /opt/outer/release
 COPY --chmod=0755 infra/gateway/gateway-entrypoint.sh /usr/local/bin/outer-gateway-entrypoint
 COPY --chmod=0755 infra/gateway/gateway-init.sh /usr/local/bin/outer-gateway-init
 COPY --chmod=0755 infra/gateway/gateway-ready.sh /usr/local/bin/outer-gateway-ready

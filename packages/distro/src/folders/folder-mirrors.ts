@@ -80,6 +80,7 @@ import {
 } from "@outer/process-environment/process"
 import { ChildProcessSpawner } from "effect/process"
 import { LocalComputerIdentity } from "#outer/computers/local-computer-identity"
+import { afterGatewayStarted } from "#outer/runtime/gateway-started"
 import { OuterComputerPairingRepository } from "#outer/computers/pairing-repository"
 import * as BunCrypto from "#outer/crypto/platform/bun-crypto"
 import {
@@ -344,7 +345,7 @@ function providerRefForCommit(
       }
 }
 
-export type FolderMirrorsApi = {
+type FolderMirrorsApi = {
   readonly list: (
     actor: OwnerPrincipalRef,
     input: FolderMirrorsListInput,
@@ -674,6 +675,33 @@ export const folderMirrorsLayer = Layer.effect(
       owner?: LeadOwner,
     ) =>
       Effect.gen(function* () {
+        const existing = yield* database.db
+          .select()
+          .from(outerFolderLocalMirrors)
+          .where(eq(outerFolderLocalMirrors.folderId, folderId))
+          .get()
+        if (existing !== undefined) {
+          const changed =
+            (patch.localPath !== undefined &&
+              existing.localPath !== patch.localPath) ||
+            (patch.syncPolicy !== undefined &&
+              existing.syncPolicy !== patch.syncPolicy) ||
+            (patch.syncState !== undefined &&
+              existing.syncState !== patch.syncState) ||
+            (patch.lastSyncedVersionId !== undefined &&
+              existing.lastSyncedVersionId !== patch.lastSyncedVersionId) ||
+            (patch.lastSyncedTreeDigest !== undefined &&
+              existing.lastSyncedTreeDigest !== patch.lastSyncedTreeDigest) ||
+            (patch.lastSyncedAt !== undefined &&
+              existing.lastSyncedAt !== patch.lastSyncedAt) ||
+            (patch.stateDetail !== undefined &&
+              existing.stateDetail !== patch.stateDetail) ||
+            (patch.conflictPathsJson !== undefined &&
+              existing.conflictPathsJson !== patch.conflictPathsJson) ||
+            (patch.missingSince !== undefined &&
+              existing.missingSince !== patch.missingSince)
+          if (!changed) return rowToMirror(existing)
+        }
         const now = new Date(yield* Clock.currentTimeMillis).toISOString()
         yield* database.db
           .update(outerFolderLocalMirrors)
@@ -972,6 +1000,22 @@ export const folderMirrorsLayer = Layer.effect(
             { discard: true },
           )
 
+    const plainFileStatCache = new WeakMap<
+      object,
+      Map<
+        string,
+        {
+          readonly mtimeMs: number
+          readonly ctimeMs: number
+          readonly size: number
+          readonly ino: number
+          readonly dev: number
+          readonly contentDigest: string
+          readonly byteLength: number
+        }
+      >
+    >()
+
     const scanPlainDirectory = (
       rootPath: string,
       store: LeadFolderStore,
@@ -983,9 +1027,15 @@ export const folderMirrorsLayer = Layer.effect(
       SpaceFolderError
     > =>
       Effect.gen(function* () {
+        let statCache = plainFileStatCache.get(store.content)
+        if (statCache === undefined) {
+          statCache = new Map()
+          plainFileStatCache.set(store.content, statCache)
+        }
         const realRoot = yield* fileSystem
           .realPath(rootPath)
           .pipe(Effect.orElseSucceed(() => rootPath))
+        const scanStartedAtMs = yield* Clock.currentTimeMillis
         const entries: Array<ManagedFileTreeEntry> = []
         let fileCount = 0
         const walk = (
@@ -1025,25 +1075,59 @@ export const folderMirrorsLayer = Layer.effect(
                 })
                 yield* walk(full, rel)
               } else if (lstat.isFile()) {
-                const imported = yield* store.content
-                  .importFile(full)
-                  .pipe(
-                    Effect.mapError((cause) =>
-                      mirrorError(
-                        "provider_unavailable",
-                        `Could not read local file ${rel}.`,
-                        undefined,
-                        cause,
+                const cached = statCache.get(full)
+                let contentDigest: string
+                let byteLength: number
+                if (
+                  cached !== undefined &&
+                  cached.mtimeMs === lstat.mtimeMs &&
+                  cached.ctimeMs === lstat.ctimeMs &&
+                  cached.size === lstat.size &&
+                  cached.ino === lstat.ino &&
+                  cached.dev === lstat.dev
+                ) {
+                  contentDigest = cached.contentDigest
+                  byteLength = cached.byteLength
+                } else {
+                  const imported = yield* store.content
+                    .importFile(full)
+                    .pipe(
+                      Effect.mapError((cause) =>
+                        mirrorError(
+                          "provider_unavailable",
+                          `Could not read local file ${rel}.`,
+                          undefined,
+                          cause,
+                        ),
                       ),
-                    ),
-                  )
+                    )
+                  contentDigest = imported.contentDigest
+                  byteLength = imported.byteLength
+                  const statSettled =
+                    lstat.mtimeMs <= scanStartedAtMs - 1_000 &&
+                    lstat.ctimeMs <= scanStartedAtMs - 1_000
+                  if (statSettled) {
+                    if (statCache.size >= 20_000) statCache.clear()
+                    statCache.set(full, {
+                      mtimeMs: lstat.mtimeMs,
+                      ctimeMs: lstat.ctimeMs,
+                      size: lstat.size,
+                      ino: lstat.ino,
+                      dev: lstat.dev,
+                      contentDigest,
+                      byteLength,
+                    })
+                  } else {
+                    statCache.delete(full)
+                  }
+                }
                 const executable = (lstat.mode & 0o111) !== 0
                 entries.push({
                   kind: "file",
                   path: rel,
                   mode: executable ? 0o755 : 0o644,
-                  blobAddress: imported.contentDigest,
-                  byteLength: imported.byteLength,
+                  blobAddress: contentDigest,
+                  byteLength,
                 })
                 fileCount += 1
               }
@@ -1922,6 +2006,15 @@ export const folderMirrorsLayer = Layer.effect(
 
         // Already identical
         if (localCommit === leadCommit) {
+          if (
+            input.row.syncState === "in_sync" &&
+            input.row.lastSyncedVersionId === head.ref.versionId &&
+            input.row.lastSyncedTreeDigest === leadCommit &&
+            input.row.stateDetail === null &&
+            input.row.conflictPathsJson === "[]" &&
+            input.row.missingSince === null
+          )
+            return rowToMirror(input.row)
           return yield* updateMirrorRow(
             input.folder.folderId,
             {
@@ -2706,7 +2799,8 @@ export const folderMirrorsLayer = Layer.effect(
             })
           }
           const owner = yield* ownerOfFolder(folder.value)
-          yield* updateMirrorRow(folderId, { syncState: "syncing" })
+          if (row.syncState !== "in_sync")
+            yield* updateMirrorRow(folderId, { syncState: "syncing" })
           const outcome =
             folder.value.kindId === NativeManagedFileTreeKindMetadata.kindId
               ? yield* syncPlainMirror({
@@ -3927,7 +4021,9 @@ export const folderMirrorsLayer = Layer.effect(
         }),
       ),
       Effect.repeat(Schedule.spaced(PERIODIC_RECONCILE_INTERVAL)),
-      Effect.catchCause(() => Effect.void),
+      Effect.catchCause((cause) =>
+        Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.void,
+      ),
       Effect.forkIn(scope),
     )
 
@@ -3939,9 +4035,17 @@ export const folderMirrorsLayer = Layer.effect(
       }),
     )
 
-    // Start watchers for any already-bound mirrors right on boot
+    // Start watchers for any already-bound mirrors right on boot; publish mirror
+    // status to the lead in the background once the Gateway has started so
+    // layer construction does not wait for lead connections before boot finishes.
     yield* refreshAllWatchers
-    yield* publishStatusForAllOwners
+    yield* publishStatusForAllOwners.pipe(
+      afterGatewayStarted,
+      Effect.catchCause((cause) =>
+        Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.void,
+      ),
+      Effect.forkIn(scope),
+    )
 
     return FolderMirrors.of({
       list,

@@ -34,9 +34,6 @@ const askedCopyText = (message: SpaceThreadMessage): string => {
     : trimmed
 }
 
-export const spaceThreadAskedCopyKey = (message: SpaceThreadMessage) =>
-  `${message.taskId ?? ""}\u0000${message.body}`
-
 const findMatchingAskForCopy = (
   asks: ReadonlyArray<SpaceThreadMessage>,
 ): ((message: SpaceThreadMessage) => SpaceThreadMessage | undefined) => {
@@ -81,9 +78,7 @@ const findMatchingAskForCopy = (
   }
 }
 
-export const spaceThreadAskedCopy = (
-  messages: ReadonlyArray<SpaceThreadMessage>,
-) => {
+const spaceThreadAskedCopy = (messages: ReadonlyArray<SpaceThreadMessage>) => {
   const match = findMatchingAskForCopy(
     messages.filter((message) => message.ask !== undefined),
   )

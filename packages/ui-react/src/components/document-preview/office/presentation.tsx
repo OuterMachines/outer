@@ -39,6 +39,9 @@ export default function PresentationPreview({
   const attachWorker = useCallback(
     (element: HTMLDivElement | null) => {
       if (!element) return undefined
+      setOpened(undefined)
+      setFailed({})
+      setPage(0)
       const controller = new AbortController()
       const worker = new Worker(
         new URL("./presentation.worker.ts", import.meta.url),

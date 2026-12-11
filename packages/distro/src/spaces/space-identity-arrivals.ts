@@ -4,7 +4,7 @@ import {
   SqliteGatewayDatabase,
   type SqliteGatewayDatabaseService,
 } from "@outer/gate-adapters/sqlite"
-import { Effect, PubSub, Stream } from "effect"
+import { Cause, Effect, PubSub, Stream } from "effect"
 import { afterSqliteTransactionCommit } from "#outer/database/sqlite-transaction"
 import { JournalReader } from "#outer/journal/read"
 import { createRuntimeEvent } from "#outer/runtime/events"
@@ -89,10 +89,12 @@ export const startArrivedSpaceIdentityAnnouncements = Effect.gen(function* () {
                 }),
               ),
               Effect.catchCause((cause) =>
-                Effect.logWarning(
-                  "A Space's new name or look from another computer was not announced; the app shows it on its next read.",
-                  { spaceId, cause },
-                ),
+                Cause.hasInterruptsOnly(cause)
+                  ? Effect.interrupt
+                  : Effect.logWarning(
+                      "A Space's new name or look from another computer was not announced; the app shows it on its next read.",
+                      { spaceId, cause },
+                    ),
               ),
             ),
           { discard: true },

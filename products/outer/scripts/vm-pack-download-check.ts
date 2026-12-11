@@ -24,7 +24,6 @@ import {
   HttpServerRequest,
   HttpServerResponse,
 } from "effect/http"
-import { ChildProcess } from "effect/process"
 import * as NetAddress from "effect/net/NetAddress"
 import * as BunServices from "@outer/utils/bun-services"
 
@@ -55,8 +54,16 @@ const ProvisionsSchema = Schema.Struct({
   provisions: Schema.Array(
     Schema.Struct({
       packId: Schema.String,
+      version: Schema.optional(Schema.String),
+      revoked: Schema.optional(Schema.Boolean),
       managedTargets: Schema.Array(
         Schema.Struct({
+          target: Schema.optional(
+            Schema.Struct({
+              platform: Schema.String,
+              architecture: Schema.String,
+            }),
+          ),
           source: Schema.Struct({
             url: Schema.optional(Schema.String),
             bytes: Schema.optional(Schema.Number),
@@ -127,31 +134,41 @@ const driver = (input: {
   readonly cwd: string
   readonly args: ReadonlyArray<string>
   readonly environment: Readonly<Record<string, string>>
+  readonly allowNonZero?: boolean
 }) =>
   Effect.gen(function* () {
     yield* Effect.log(
       `${input.label}: outer ${input.args.slice(0, 2).join(" ")}`,
     )
-    const child = yield* ChildProcess.make(
-      "bun",
-      [
-        "--conditions=development",
-        "products/outer/src/entrypoint.ts",
-        ...input.args,
-      ],
-      {
-        cwd: input.cwd,
-        env: input.environment,
-        extendEnv: true,
-        stdin: "ignore",
-        stdout: "pipe",
-        stderr: "inherit",
-      },
+    const child = yield* spawnProjectedCommand(
+      makeProjectedCommand(
+        "bun",
+        [
+          "--conditions=development",
+          "products/outer/src/entrypoint.ts",
+          ...input.args,
+        ],
+        {
+          environmentProjection: yield* makeHostProcessEnvironment({
+            purpose: "client_acceptance",
+            managedPlatform: process.env,
+            launchDeclaration: input.environment,
+          }),
+          cwd: input.cwd,
+          stdout: "pipe",
+          stderr: "inherit",
+        },
+      ),
     )
-    const [output] = yield* Effect.all(
+    const [output, exitCode] = yield* Effect.all(
       [Stream.mkString(Stream.decodeText(child.stdout)), child.exitCode],
       { concurrency: "unbounded" },
     )
+    if (input.allowNonZero !== true && exitCode !== 0) {
+      return yield* Effect.fail(
+        new Error(`${input.label} exited with code ${exitCode}.`),
+      )
+    }
     return output
   }).pipe(Effect.scoped)
 
@@ -164,27 +181,55 @@ const serveFeed = (root: string, cutPath: string) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
     const path = yield* Path.Path
+    const realRoot = yield* fs.realPath(root)
     const scope = yield* Scope.make()
+    yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void))
     const served = yield* Ref.make<ReadonlyArray<ServedArchive>>([])
-    const record = (entry: Omit<ServedArchive, "at">) =>
-      Ref.update(served, (list) => [
-        ...list,
-        { at: new Date().toISOString(), ...entry },
-      ])
     const archive = (file: string, range: string | undefined) =>
       Effect.gen(function* () {
         const size = Number((yield* fs.stat(file)).size)
-        const earlier = (yield* Ref.get(served)).length
         const from = rangeStart(range)
-        if (earlier === 0) {
-          const cutAt =
-            Math.floor((size * CUT_FRACTION) / MEGABYTE) * MEGABYTE + 100_000
-          yield* record({
-            range: range ?? null,
-            status: 200,
-            from: 0,
-            cutAt,
+        if (!Number.isSafeInteger(from) || from < 0 || from >= size) {
+          return HttpServerResponse.empty({
+            status: 416,
+            headers: {
+              "cache-control": "no-store",
+              "content-range": `bytes */${size}`,
+            },
           })
+        }
+        const rawCut =
+          Math.floor((size * CUT_FRACTION) / MEGABYTE) * MEGABYTE + 100_000
+        const cutAt = Math.min(Math.max(1, size - 1), Math.max(1, rawCut))
+        const earlier = yield* Ref.modify(served, (list) => {
+          const index = list.length
+          const entry: ServedArchive =
+            index === 0
+              ? {
+                  at: new Date().toISOString(),
+                  range: range ?? null,
+                  status: 200,
+                  from: 0,
+                  cutAt,
+                }
+              : index <= REFUSED_AFTER_CUT
+                ? {
+                    at: new Date().toISOString(),
+                    range: range ?? null,
+                    status: 503,
+                    from,
+                    cutAt: null,
+                  }
+                : {
+                    at: new Date().toISOString(),
+                    range: range ?? null,
+                    status: from > 0 ? 206 : 200,
+                    from,
+                    cutAt: null,
+                  }
+          return [index, [...list, entry]] as const
+        })
+        if (earlier === 0) {
           return HttpServerResponse.stream(
             fs
               .stream(file, { bytesToRead: cutAt })
@@ -208,20 +253,8 @@ const serveFeed = (root: string, cutPath: string) =>
           )
         }
         if (earlier <= REFUSED_AFTER_CUT) {
-          yield* record({
-            range: range ?? null,
-            status: 503,
-            from,
-            cutAt: null,
-          })
           return HttpServerResponse.empty({ status: 503 })
         }
-        yield* record({
-          range: range ?? null,
-          status: from > 0 ? 206 : 200,
-          from,
-          cutAt: null,
-        })
         return yield* HttpServerResponse.file(file, {
           offset: from,
           status: from > 0 ? 206 : 200,
@@ -237,15 +270,20 @@ const serveFeed = (root: string, cutPath: string) =>
       })
     const handler = Effect.gen(function* () {
       const request = yield* HttpServerRequest.HttpServerRequest
-      const pathname = decodeURIComponent(request.url.split("?", 1)[0] ?? "/")
-      const file = path.resolve(root, `.${pathname}`)
-      if (!file.startsWith(`${root}${path.sep}`))
+      const pathname = yield* Effect.try(() =>
+        decodeURIComponent(request.url.split("?", 1)[0] ?? "/"),
+      )
+      const file = path.resolve(realRoot, `.${pathname}`)
+      if (!file.startsWith(`${realRoot}${path.sep}`))
         return HttpServerResponse.empty({ status: 404 })
-      if ((yield* fs.stat(file)).type !== "File")
+      const realFile = yield* fs.realPath(file)
+      if (!realFile.startsWith(`${realRoot}${path.sep}`))
+        return HttpServerResponse.empty({ status: 404 })
+      if ((yield* fs.stat(realFile)).type !== "File")
         return HttpServerResponse.empty({ status: 404 })
       if (pathname === cutPath)
-        return yield* archive(file, request.headers["range"])
-      return yield* HttpServerResponse.file(file, {
+        return yield* archive(realFile, request.headers["range"])
+      return yield* HttpServerResponse.file(realFile, {
         headers: { "cache-control": "no-store" },
       })
     }).pipe(
@@ -334,15 +372,32 @@ const main = Effect.gen(function* () {
     ),
   )
   const linuxPack = provisions.provisions
-    .find((provision) => provision.packId.includes("linux"))
-    ?.managedTargets.at(0)?.source
+    .filter(
+      (provision) =>
+        provision.packId === "outer.apple-virtualization.linux" &&
+        provision.revoked !== true,
+    )
+    .flatMap((provision) =>
+      provision.managedTargets
+        .filter(
+          (entry) =>
+            (entry.target === undefined ||
+              (entry.target.platform === "darwin" &&
+                entry.target.architecture === "arm64")) &&
+            entry.source.url !== undefined &&
+            entry.source.bytes !== undefined,
+        )
+        .map((entry) => entry.source),
+    )
+    .at(0)
   if (linuxPack?.bytes === undefined || linuxPack.url === undefined)
     return yield* Effect.fail(
       new Error("The packs hold no Apple Linux VM pack with a size."),
     )
   const packBytes = linuxPack.bytes
-  const cutAt =
+  const rawCut =
     Math.floor((packBytes * CUT_FRACTION) / MEGABYTE) * MEGABYTE + 100_000
+  const cutAt = Math.min(Math.max(1, packBytes - 1), Math.max(1, rawCut))
   const dropped = `The connection dropped at ${Math.round(cutAt / MEGABYTE)} MB of ${Math.round(packBytes / MEGABYTE)} MB. Outer keeps trying and goes on from there when it is back.`
 
   const releaseRoot = Option.isSome(flag("--release-root"))
@@ -358,9 +413,13 @@ const main = Effect.gen(function* () {
         .split("\n")
         .at(-1) ?? "")
 
+  const normalizedRelative = path
+    .normalize(linuxPack.url.replace(/^\/+/u, ""))
+    .replaceAll("\\", "/")
+    .replace(/^\.\//u, "")
   const feed = yield* serveFeed(
     feedRoot,
-    `/runtime-packs/${linuxPack.url.replace(/^\/+/u, "")}`,
+    `/runtime-packs/${normalizedRelative}`,
   )
   const harness = yield* Schema.decodeUnknownEffect(
     Schema.fromJsonString(HarnessSchema),
@@ -372,11 +431,17 @@ const main = Effect.gen(function* () {
       ),
     ),
   )
-  const outer = (label: string, args: ReadonlyArray<string>, handle?: string) =>
+  const outer = (
+    label: string,
+    args: ReadonlyArray<string>,
+    handle?: string,
+    allowNonZero?: boolean,
+  ) =>
     driver({
       label,
       cwd: repositoryRoot,
       args,
+      allowNonZero,
       environment:
         handle === undefined
           ? { OUTER_GATEWAY_EXECUTABLE_RELEASE_ROOT: releaseRoot }
@@ -434,6 +499,7 @@ const main = Effect.gen(function* () {
       UNIT,
       ["scenario", "run", "--input", `@${document}`],
       handle,
+      true,
     )
     const result = output
       .trim()
@@ -474,7 +540,7 @@ const main = Effect.gen(function* () {
           }),
         ],
         handle,
-      ).pipe(Effect.andThen(feed.stop), Effect.ignore),
+      ).pipe(Effect.ignore, Effect.andThen(feed.stop.pipe(Effect.ignore))),
     ),
   )
   yield* Effect.log(`Evidence: ${evidenceRoot}`)

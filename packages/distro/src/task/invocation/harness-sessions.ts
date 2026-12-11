@@ -50,6 +50,7 @@ import {
   PlaceHostedToolsSchema,
   placeFolderViews,
 } from "@outer/gate/contracts/place"
+import { PlaceToolServerSpecSchema } from "@outer/services/place"
 import type { HarnessApproval } from "@outer/gate/contracts/space-place-permission"
 import type { ComputerIdentityRef } from "@outer/gate/contracts/computer-identity"
 import { placeCannot } from "@outer/gate/contracts/space-places"
@@ -508,6 +509,7 @@ export type PlaceRanOn = {
 }
 
 export type HarnessSession = {
+  readonly inputTypes: ReadonlyArray<string>
   readonly digest: string
   readonly place: PreparedTaskPlace
   readonly placeTarget: PlaceTarget | undefined
@@ -1500,6 +1502,11 @@ function openHeldHarnessSession(
         protocolCapabilities?.placeHosted,
       ),
     )
+    const placeToolServer = Option.getOrUndefined(
+      Schema.decodeUnknownOption(PlaceToolServerSpecSchema)(
+        protocolCapabilities?.placeToolServer,
+      ),
+    )
     const hostedAsked: HostedToolsAsked | undefined =
       placeHosted === undefined
         ? undefined
@@ -1508,6 +1515,9 @@ function openHeldHarnessSession(
             revision: String(
               commit.effectiveSkillManifest.runtimeInventoryRevision,
             ),
+            ...(placeToolServer === undefined
+              ? {}
+              : { toolServer: placeToolServer }),
           }
     if (Option.isSome(taskPlaces))
       yield* taskPlaces.value.noteHostedTools(task.taskId, hostedAsked)
@@ -2123,7 +2133,19 @@ function openHeldHarnessSession(
         commit.effectiveSkillManifest.runtimeInventoryRevision,
       )
     const createdAt = task.createdAt
+    const selectedRoute = selection?.execution.modelRouteRef
+    const selectedModel =
+      runtimeContext.internalModelCatalog.executionModels.find(
+        (model) =>
+          model.processorId === processorId &&
+          model.accessProviderId === selectedRoute?.accessProviderId &&
+          model.routeId === selectedRoute.routeId,
+      )
+    const inputTypes = selectedModel?.inputModalities ?? ["text", "image"]
     const compiled = yield* prepareSandboxRunInput({
+      modelProviderMetadata: threadPrompt.model
+        ? [{ ...threadPrompt.model, input: [...inputTypes] }]
+        : undefined,
       plan,
       run: {
         personId: runtimePersonId,
@@ -2230,6 +2252,7 @@ function openHeldHarnessSession(
           credentials,
           modelRouteId,
           agentId: selection?.execution.agentId,
+          spaceId: task.identity.spaceId,
         }).pipe(
           Effect.mapError((cause) =>
             runnerProtocolError({
@@ -2893,6 +2916,7 @@ function openHeldHarnessSession(
             .agent({
               personId: modelConnectionPersonId,
               agentId: selection?.execution.agentId,
+              spaceId: runtimeContext.space.space.id,
             })
             .pipe(Effect.orElseSucceed(() => undefined)))?.speakingVoice
     const folderHolderTaskId = task.place?.parentWorkspace ?? task.taskId
@@ -4122,6 +4146,7 @@ function openHeldHarnessSession(
     const placeComputer = place.defaultPlace?.computer ?? null
     if (placeComputer !== null) ranOn.placeHost = { computerId: placeComputer }
     const session: HarnessSession = {
+      inputTypes,
       digest: source.digest,
       place,
       ranOn,

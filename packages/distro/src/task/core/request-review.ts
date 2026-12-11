@@ -69,19 +69,32 @@ export type ReviewJudgement =
 
 const decodeVerdict = Schema.decodeUnknownOption(
   Schema.fromJsonString(RequestReviewVerdictSchema),
+  { onExcessProperty: "error" },
 )
 
-function verdictOf(text: string) {
-  const whole = decodeVerdict(text)
-  if (Option.isSome(whole)) return whole
-  const start = text.indexOf("{")
-  const end = text.lastIndexOf("}")
-  return start !== -1 && start < end
-    ? decodeVerdict(text.slice(start, end + 1))
-    : Option.none()
+function unwrapFencedJson(text: string): string | null {
+  const trimmed = text.trim()
+  const match = /^```(?:json)?\s*\r?\n([\s\S]*?)\r?\n```$/iu.exec(trimmed)
+  return match?.[1]?.trim() ?? null
 }
 
-export function judgeReviewVerdict(text: string): ReviewJudgement {
+function verdictOf(text: string) {
+  const trimmed = text.trim()
+  const whole = decodeVerdict(trimmed)
+  if (Option.isSome(whole)) return whole
+  const fenced = unwrapFencedJson(trimmed)
+  return fenced !== null ? decodeVerdict(fenced) : Option.none()
+}
+
+type ReviewAnswerPolicy = {
+  readonly risk: ReadonlyArray<RequestReviewRisk>
+  readonly clarity: ReadonlyArray<RequestReviewClarity>
+}
+
+export function judgeReviewVerdict(
+  text: string,
+  policy?: ReviewAnswerPolicy,
+): ReviewJudgement {
   const verdict = verdictOf(text)
   if (Option.isNone(verdict))
     return {
@@ -99,6 +112,29 @@ export function judgeReviewVerdict(text: string): ReviewJudgement {
           ? "The reviewer allowed this as low risk."
           : "The reviewer denied this without a reason."
         : rationale.trim(),
+  }
+  if (allowed) {
+    if (
+      assessment.risk === "critical" ||
+      (assessment.risk === "high" &&
+        (assessment.authorization === "unknown" ||
+          assessment.authorization === "low"))
+    )
+      return {
+        kind: "deny",
+        ...assessment,
+        rationale: `Policy denied automatic approval for ${assessment.risk} risk with ${assessment.authorization} authorization: ${assessment.rationale}`,
+      }
+    if (
+      policy !== undefined &&
+      (!policy.risk.includes(assessment.risk) ||
+        !policy.clarity.includes(assessment.authorization))
+    )
+      return {
+        kind: "deny",
+        ...assessment,
+        rationale: `Reviewer policy does not permit automatic approval for ${assessment.risk} risk with ${assessment.authorization} authorization: ${assessment.rationale}`,
+      }
   }
   return allowed
     ? { kind: "allow", ...assessment }

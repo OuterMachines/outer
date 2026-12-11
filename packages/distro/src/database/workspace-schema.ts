@@ -1,4 +1,4 @@
-import { integer, sqliteTable, text } from "drizzle-orm/sqlite-core"
+import { index, integer, sqliteTable, text } from "drizzle-orm/sqlite-core"
 
 export const outerWorkspaceAccessGrants = sqliteTable(
   "outer_workspace_access_grants",
@@ -28,4 +28,15 @@ export const outerWorkspaceAccessGrants = sqliteTable(
     revokedAt: text("revoked_at"),
     metadataJson: text("metadata_json"),
   },
+  (table) => [
+    index("outer_workspace_access_grants_person_status_space_idx").on(
+      table.personId,
+      table.status,
+      table.spaceId,
+    ),
+    index("outer_workspace_access_grants_status_space_idx").on(
+      table.status,
+      table.spaceId,
+    ),
+  ],
 )

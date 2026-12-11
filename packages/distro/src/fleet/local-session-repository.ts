@@ -9,7 +9,7 @@ import {
   SqliteGatewayDatabase,
   type SqliteGatewayDatabaseService,
 } from "@outer/gate-adapters/sqlite"
-import { and, desc, eq, inArray, isNull, lt, ne } from "drizzle-orm"
+import { and, desc, eq, inArray, isNull, lt, ne, or, sql } from "drizzle-orm"
 import { Data, Effect, Context as EffectContext, Layer } from "effect"
 import {
   outerFleetDeviceProofNonces,
@@ -121,7 +121,10 @@ type FleetLocalSessionRepositoryApi = {
     readonly bootId: string
     readonly disposedAt: string
   }) => Effect.Effect<number, FleetLocalSessionRepositoryError>
-  readonly pruneExpired: (input: { readonly now: string }) => Effect.Effect<
+  readonly pruneExpired: (input: {
+    readonly now: string
+    readonly currentBootId?: string
+  }) => Effect.Effect<
     {
       readonly sessions: number
       readonly nonces: number
@@ -556,6 +559,31 @@ function makeFleetLocalSessionRepository(
               )
               .returning({ sessionId: outerFleetLocalSessions.sessionId })
               .all()
+            const nowMs = Date.parse(input.now)
+            const disposedCutoff = Number.isFinite(nowMs)
+              ? new Date(nowMs - 5 * 60_000).toISOString()
+              : input.now
+            const pruneCondition =
+              input.currentBootId === undefined
+                ? or(
+                    lt(outerFleetLocalSessions.expiresAt, input.now),
+                    lt(outerFleetLocalSessions.disposedAt, disposedCutoff),
+                  )
+                : or(
+                    lt(outerFleetLocalSessions.expiresAt, input.now),
+                    lt(outerFleetLocalSessions.disposedAt, disposedCutoff),
+                    ne(outerFleetLocalSessions.bootId, input.currentBootId),
+                  )
+            yield* db
+              .delete(outerFleetLocalSessions)
+              .where(
+                and(
+                  eq(outerFleetLocalSessions.status, "disposed"),
+                  pruneCondition,
+                  sql`EXISTS (SELECT 1 FROM ${outerFleetLocalSessionSlots} WHERE ${outerFleetLocalSessionSlots.slotKey} = ${outerFleetLocalSessions.slotKey} AND ${outerFleetLocalSessionSlots.sourceGeneration} >= ${outerFleetLocalSessions.sourceGeneration})`,
+                ),
+              )
+              .run()
             const nonces = yield* db
               .delete(outerFleetDeviceProofNonces)
               .where(lt(outerFleetDeviceProofNonces.expiresAt, input.now))

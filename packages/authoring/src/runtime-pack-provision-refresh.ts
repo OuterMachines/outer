@@ -267,6 +267,17 @@ function inventoryTree(input: {
             ),
           )
         }
+        if (
+          files.length + 1 > input.maximumFiles ||
+          totalBytes + Number(stat.size) > input.maximumBytes
+        ) {
+          return yield* Effect.fail(
+            refreshError(
+              "unsafe_tree",
+              "Runtime-pack source tree exceeds its bounds.",
+            ),
+          )
+        }
         const bytes = yield* fileSystem.readFile(current)
         totalBytes += bytes.byteLength
         files.push({

@@ -153,5 +153,8 @@ export const makeWebGatewayFeatureLayer = (input: {
 }
 
 function openSetupPage(url: string) {
-  window.open(url, "_blank", "noopener,noreferrer")
+  if (!URL.canParse(url)) return
+  const parsed = new URL(url)
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return
+  window.open(parsed.toString(), "_blank", "noopener,noreferrer")
 }

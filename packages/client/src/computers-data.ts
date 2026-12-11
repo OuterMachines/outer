@@ -560,6 +560,35 @@ const isReachableHost = (hostname: string) =>
   !hostname.endsWith(".localhost") &&
   !hostname.startsWith("127.")
 
+const transferSize = (bytes: number) => {
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1048576) return `${(bytes / 1024).toFixed(1)} KiB`
+  return `${(bytes / 1048576).toFixed(1)} MiB`
+}
+
+const channelDetailOf = (
+  overview: typeof ComputerPairingOverviewSchema.Type,
+  peer: string,
+) => {
+  const paths = new Set<string>()
+  let sent = 0
+  let received = 0
+  for (const channel of overview.leadConnection?.channels ?? []) {
+    if (channel.peer !== peer) continue
+    sent += channel.sent
+    received += channel.received
+    if (channel.transport === "reconnecting") paths.add("Reconnecting")
+    else if (channel.transport === "relay")
+      paths.add(overview.lead?.acting === peer ? "Host connection" : "Via host")
+    else if (channel.route === "local") paths.add("Direct over LAN")
+    else if (channel.route === "tailnet" || channel.route === "tailscale")
+      paths.add("Direct over Tailscale")
+    else paths.add("Direct")
+  }
+  if (!paths.size) return undefined
+  return `${[...paths].join(", ")} · ${transferSize(sent)} sent · ${transferSize(received)} received`
+}
+
 const originOf = (text: string) => {
   if (!URL.canParse(text)) return undefined
   const url = new URL(text)
@@ -934,9 +963,11 @@ export const makeComputersGatewayCommand = (input: {
           ),
         ].map((computer) => {
           const outerName = overview.outerNames[computer.id]
-          return outerName === undefined || outerName === ""
-            ? computer
-            : { ...computer, outerName: `${outerName}.outer` }
+          const channelDetail = channelDetailOf(overview, computer.id)
+          const row: Types.Mutable<ComputerRecord> = { ...computer }
+          if (channelDetail) row.channelDetail = channelDetail
+          if (outerName) row.outerName = `${outerName}.outer`
+          return row
         }),
         clients: [
           ...connections

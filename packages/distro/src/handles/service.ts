@@ -1,4 +1,5 @@
 import { SqliteGatewayDatabase } from "@outer/gate-adapters/sqlite"
+import { withSqliteTransaction } from "#outer/database/sqlite-transaction"
 import {
   CLASSIFIER_MCP_METHOD,
   McpClassifyRequestSchema,
@@ -508,22 +509,26 @@ export const handlesLayer = Layer.effect(
     const starting = new Map<string, StartingGatewayHandleServer>()
     const retireGenerations = new Map<string, number>()
     const pendingTrailers = new Map<string, Map<string, PendingTrailer>>()
+    const activePluginDataCalls = new Map<
+      string,
+      {
+        readonly taskId: string
+        readonly spaceId: string
+        readonly personId: string
+      }
+    >()
     const hookedTasks = new Set<string>()
     let turnDelivery: HandleTurnDelivery | null = null
     let hostRequests: HandleHostRequests | null = null
 
-    const pluginRetireKey = (
-      personId: string,
-      spaceId: string,
-      pluginId: string,
-    ) => `${personId}\u0000${spaceId}\u0000${pluginId}`
+    const pluginRetireKey = (spaceId: string, pluginId: string) =>
+      `${spaceId}\u0000${pluginId}`
 
     const retireGenerationOf = (
-      personId: string,
+      _personId: string,
       spaceId: string,
       pluginId: string,
-    ) =>
-      retireGenerations.get(pluginRetireKey(personId, spaceId, pluginId)) ?? 0
+    ) => retireGenerations.get(pluginRetireKey(spaceId, pluginId)) ?? 0
 
     const handlesNeedAfterHook = (handles: ResolvedHandleDefaults) =>
       handles.observe.length > 0 || handles.notify.includes("trailer")
@@ -782,6 +787,29 @@ export const handlesLayer = Layer.effect(
             return yield* Effect.fail(
               new Error("Invalid handle notify clear ask."),
             )
+          if (Option.isNone(database))
+            return yield* Effect.fail(new Error("Handle store unavailable."))
+          const handle = yield* getHandle(database.value, {
+            serverId: input.serverId,
+            handleId: ask.handleId,
+          }).pipe(Effect.orElseSucceed(() => undefined))
+          if (handle === undefined || handle.spaceId !== input.spaceId)
+            return yield* Effect.fail(
+              new Error(
+                `Handle ${ask.handleId} does not belong to ${input.serverId} in this Space.`,
+              ),
+            )
+          const attached = yield* attachmentOfTask(database.value, {
+            serverId: input.serverId,
+            handleId: ask.handleId,
+            taskId: ask.taskId,
+          }).pipe(Effect.orElseSucceed(() => undefined))
+          if (attached === undefined || attached.detachedReason !== null)
+            return yield* Effect.fail(
+              new Error(
+                `Task ${ask.taskId} is not attached to handle ${ask.handleId}.`,
+              ),
+            )
           const cleared = clearTrailersFor({
             taskId: ask.taskId,
             serverId: input.serverId,
@@ -840,9 +868,22 @@ export const handlesLayer = Layer.effect(
             return yield* Effect.fail(
               new Error("Plugin data service is not ready yet."),
             )
+          const activeKey = `${serverKey(input.personId, input.spaceId, input.serverId)}\u0000${ask.callId}`
+          const active = activePluginDataCalls.get(activeKey)
+          if (
+            active === undefined ||
+            active.taskId !== ask.taskId ||
+            active.spaceId !== input.spaceId ||
+            active.personId !== input.personId
+          )
+            return yield* Effect.fail(
+              new Error(
+                "Plugin data request does not match an active handle tool call in this Space.",
+              ),
+            )
           return yield* hostRequests.pluginData({
             pluginId: input.pluginId,
-            taskId: ask.taskId,
+            taskId: active.taskId,
             callId: ask.callId,
             params: input.params,
           })
@@ -1140,15 +1181,17 @@ export const handlesLayer = Layer.effect(
           .pipe(
             Effect.timeout(LIFECYCLE_TIMEOUT),
             Effect.catchCause((cause) =>
-              Effect.logWarning(
-                "A gateway handle server did not answer outer/handle_attached.",
-                {
-                  serverId: input.server.serverId,
-                  handleId: input.handleId,
-                  taskId: input.task.taskId,
-                  cause: Cause.pretty(cause),
-                },
-              ),
+              Cause.hasInterruptsOnly(cause)
+                ? Effect.interrupt
+                : Effect.logWarning(
+                    "A gateway handle server did not answer outer/handle_attached.",
+                    {
+                      serverId: input.server.serverId,
+                      handleId: input.handleId,
+                      taskId: input.task.taskId,
+                      cause: Cause.pretty(cause),
+                    },
+                  ),
             ),
           )
       })
@@ -1247,63 +1290,73 @@ export const handlesLayer = Layer.effect(
         const action = input.meta.action ?? "create"
         const defaults = input.server.handles
         if (action === "create") {
-          const conflicting = yield* getHandle(db, {
-            serverId: input.server.serverId,
-            handleId: input.meta.id,
-          }).pipe(Effect.orElseSucceed(() => undefined))
-          if (
-            conflicting !== undefined &&
-            conflicting.spaceId !== input.task.spaceRef.spaceId &&
-            conflicting.goneAtMillis === null &&
-            conflicting.endedReason === null
-          ) {
-            yield* Effect.logWarning(
-              "Refused cross-Space handle create collision.",
-              {
+          const created = yield* withSqliteTransaction(
+            Effect.gen(function* () {
+              const conflicting = yield* getHandle(db, {
                 serverId: input.server.serverId,
                 handleId: input.meta.id,
-                existingSpaceId: conflicting.spaceId,
-                callingSpaceId: input.task.spaceRef.spaceId,
-              },
-            )
-            return
-          }
-          yield* upsertHandle(db, {
-            serverId: input.server.serverId,
-            handleId: input.meta.id,
-            pluginId: input.server.pluginId,
-            kind: defaults.kind,
-            spaceId: input.task.spaceRef.spaceId,
-            personId: input.task.identity.personId,
-            madeByTaskId: input.task.taskId,
-            restricted: restrictedTask(input.task),
-            locationKind: "gateway",
-            placeKey: null,
-            vm: null,
-            label: input.meta.label ?? null,
-            mode: input.meta.mode ?? null,
-            argument: defaults.argument,
-            listTool: defaults.list ?? null,
-            wakeTool: null,
-            sharing: input.meta.sharing ?? defaults.sharing,
-            destroyWhen: defaults.destroyWhen,
-            blocksSettle: defaults.blocksSettle,
-            metadataJson:
-              input.meta.metadata === undefined
-                ? null
-                : JSON.stringify(input.meta.metadata),
-            createdAtMillis: now,
-          })
-          yield* upsertHandleAttachment(db, {
-            serverId: input.server.serverId,
-            handleId: input.meta.id,
-            taskId: input.task.taskId,
-            role: "owner",
-            inherit: input.meta.inherit ?? defaults.inherit,
-            releaseOn: defaults.releaseOn,
-            attachedAtMillis: now,
-            usedAtMillis: now,
-          })
+              }).pipe(Effect.orElseSucceed(() => undefined))
+              if (
+                conflicting !== undefined &&
+                conflicting.goneAtMillis === null &&
+                conflicting.endedReason === null &&
+                (conflicting.spaceId !== input.task.spaceRef.spaceId ||
+                  conflicting.madeByTaskId !== input.task.taskId)
+              ) {
+                yield* Effect.logWarning(
+                  "Refused live handle create collision.",
+                  {
+                    serverId: input.server.serverId,
+                    handleId: input.meta.id,
+                    existingSpaceId: conflicting.spaceId,
+                    callingSpaceId: input.task.spaceRef.spaceId,
+                    existingTaskId: conflicting.madeByTaskId,
+                    callingTaskId: input.task.taskId,
+                  },
+                )
+                return false
+              }
+              yield* upsertHandle(db, {
+                serverId: input.server.serverId,
+                handleId: input.meta.id,
+                pluginId: input.server.pluginId,
+                kind: defaults.kind,
+                spaceId: input.task.spaceRef.spaceId,
+                personId: input.task.identity.personId,
+                madeByTaskId: input.task.taskId,
+                restricted: restrictedTask(input.task),
+                locationKind: "gateway",
+                placeKey: null,
+                vm: null,
+                label: input.meta.label ?? null,
+                mode: input.meta.mode ?? null,
+                argument: defaults.argument,
+                listTool: defaults.list ?? null,
+                wakeTool: null,
+                sharing: input.meta.sharing ?? defaults.sharing,
+                destroyWhen: defaults.destroyWhen,
+                blocksSettle: defaults.blocksSettle,
+                metadataJson:
+                  input.meta.metadata === undefined
+                    ? null
+                    : JSON.stringify(input.meta.metadata),
+                createdAtMillis: now,
+              })
+              yield* upsertHandleAttachment(db, {
+                serverId: input.server.serverId,
+                handleId: input.meta.id,
+                taskId: input.task.taskId,
+                role: "owner",
+                inherit: input.meta.inherit ?? defaults.inherit,
+                releaseOn: defaults.releaseOn,
+                attachedAtMillis: now,
+                usedAtMillis: now,
+              })
+              return true
+            }),
+            db,
+          )
+          if (!created) return
           yield* sendAttached({
             server: input.server,
             handleId: input.meta.id,
@@ -1389,14 +1442,16 @@ export const handlesLayer = Layer.effect(
         }
       }).pipe(
         Effect.catchCause((cause) =>
-          Effect.logWarning(
-            "A gateway handle metadata update could not be stored.",
-            {
-              serverId: input.server.serverId,
-              handleId: input.meta.id,
-              cause: Cause.pretty(cause),
-            },
-          ),
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.interrupt
+            : Effect.logWarning(
+                "A gateway handle metadata update could not be stored.",
+                {
+                  serverId: input.server.serverId,
+                  handleId: input.meta.id,
+                  cause: Cause.pretty(cause),
+                },
+              ),
         ),
       )
 
@@ -1816,24 +1871,35 @@ export const handlesLayer = Layer.effect(
           )
           const goalText = goalTextOf(task.value)
           const parentTask = parentTaskIdOf(task.value)
+          const activeCallId = input.toolCallId ?? crypto.randomUUID()
           const callMeta: GatewayHandleCallMeta = {
             "outer/task": input.taskId,
             "outer/space": input.spaceId,
+            "outer/call": activeCallId,
           }
-          if (input.toolCallId !== undefined)
-            callMeta["outer/call"] = input.toolCallId
           if (parentTask !== undefined)
             callMeta["outer/parent_task"] = parentTask
           if (task.value.title !== undefined)
             callMeta["outer/task_title"] = task.value.title
           if (goalText !== undefined) callMeta["outer/task_goal"] = goalText
+          const activeKey = `${server.key}\u0000${activeCallId}`
+          activePluginDataCalls.set(activeKey, {
+            taskId: input.taskId,
+            spaceId: input.spaceId,
+            personId: input.personId,
+          })
           const raw = yield* server.client
             .request("tools/call", {
               name: input.toolName,
               arguments: input.args,
               _meta: Schema.decodeUnknownSync(Schema.JsonObject)(callMeta),
             })
-            .pipe(Effect.timeout(CALL_TIMEOUT))
+            .pipe(
+              Effect.timeout(CALL_TIMEOUT),
+              Effect.ensuring(
+                Effect.sync(() => activePluginDataCalls.delete(activeKey)),
+              ),
+            )
           const parsed = Option.getOrUndefined(decodeToolCallResult(raw))
           if (parsed === undefined)
             return yield* Effect.fail(
@@ -2089,18 +2155,13 @@ export const handlesLayer = Layer.effect(
 
       retirePluginInSpace: (input) =>
         Effect.gen(function* () {
-          const genKey = pluginRetireKey(
-            input.personId,
-            input.spaceId,
-            input.pluginId,
-          )
+          const genKey = pluginRetireKey(input.spaceId, input.pluginId)
           retireGenerations.set(
             genKey,
             (retireGenerations.get(genKey) ?? 0) + 1,
           )
           const pendingStarts = [...starting.values()].filter(
             (entry) =>
-              entry.personId === input.personId &&
               entry.spaceId === input.spaceId &&
               entry.pluginId === input.pluginId,
           )
@@ -2110,12 +2171,8 @@ export const handlesLayer = Layer.effect(
           }
           const matching = [...servers.values()].filter(
             (server) =>
-              server.personId === input.personId &&
               server.spaceId === input.spaceId &&
               server.pluginId === input.pluginId,
-          )
-          const serverById = new Map(
-            matching.map((server) => [server.serverId, server]),
           )
           const now = yield* Clock.currentTimeMillis
           if (Option.isSome(database)) {
@@ -2130,14 +2187,15 @@ export const handlesLayer = Layer.effect(
             ).pipe(Effect.orElseSucceed(() => []))
             for (const closed of closedHandles) {
               clearTrailersForHandle(closed.serverId, closed.handleId)
-              const server = serverById.get(closed.serverId)
-              if (server !== undefined)
+              for (const server of matching) {
+                if (server.serverId !== closed.serverId) continue
                 yield* server.client
                   .request(HANDLE_CLOSED_MCP_METHOD, {
                     handleId: closed.handleId,
                     reason: input.reason,
                   })
                   .pipe(Effect.timeout(LIFECYCLE_TIMEOUT), Effect.ignore)
+              }
             }
           }
           for (const server of matching) {

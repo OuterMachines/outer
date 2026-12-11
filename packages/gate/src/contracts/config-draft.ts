@@ -1070,5 +1070,7 @@ export function configDraftPlaceNamed<Place extends ConfigDraftPlace>(
   const found = places.filter((place) =>
     configDraftEnvironmentNames(place).includes(named),
   )
-  return found.length === 1 ? found[0] : undefined
+  if (found.length === 1) return found[0]
+  const byPlaceId = places.filter((place) => place.placeId === named)
+  return byPlaceId.length === 1 ? byPlaceId[0] : undefined
 }

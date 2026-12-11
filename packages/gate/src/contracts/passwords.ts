@@ -160,12 +160,17 @@ export const passwordScopeOf = (value: {
   return scope
 }
 
+const hasUnsafePathSegment = (path: string) =>
+  path.includes("\\") ||
+  path.split("/").some((segment) => segment === "." || segment === "..")
+
 export const passwordPathMatches = (
   path: string,
   paths: ReadonlyArray<string> | undefined,
 ) =>
   paths === undefined ||
   (!ENCODED_SEGMENT_CHARACTER.test(path) &&
+    !hasUnsafePathSegment(path) &&
     paths.some((prefix) => {
       const base = prefix.replace(/\/+$/u, "")
       return path === base || path.startsWith(`${base}/`)

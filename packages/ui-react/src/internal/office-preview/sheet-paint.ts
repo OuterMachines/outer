@@ -26,7 +26,7 @@ const font = "11px ui-sans-serif, system-ui, sans-serif"
 
 export const headerHeight = 20
 
-export type Headers = { readonly width: number; readonly height: number }
+type Headers = { readonly width: number; readonly height: number }
 
 export function frozenSize(
   grid: GridMeta | undefined,

@@ -316,9 +316,11 @@ const storeDiscovery = (input: {
       })
   }).pipe(
     Effect.catchCause((cause) =>
-      Effect.logWarning(
-        `The models discovered for ${input.processorId} could not be kept for the next start: ${Cause.pretty(cause)}`,
-      ),
+      Cause.hasInterruptsOnly(cause)
+        ? Effect.interrupt
+        : Effect.logWarning(
+            `The models discovered for ${input.processorId} could not be kept for the next start: ${Cause.pretty(cause)}`,
+          ),
     ),
   )
 
@@ -747,29 +749,31 @@ export function discoverProcessorModels(input: {
             () => Effect.succeed([processorId, nothingDiscovered] as const),
           ),
           Effect.catchCause((cause) =>
-            runtimePacksInstalling(source?.runtimePacks ?? []).pipe(
-              Effect.flatMap((installing) =>
-                (installing
-                  ? Effect.void
-                  : Effect.logWarning(
-                      Option.exists(
-                        Cause.findErrorOption(cause),
-                        Cause.isTimeoutError,
-                      )
-                        ? `Processor model discovery for ${processorId} did not answer within ${DISCOVERY_WAIT}, so this read lists none of its models. The discovery keeps running, and a later read uses its answer.`
-                        : `Processor model discovery unavailable for ${processorId}: ${Cause.pretty(cause)}`,
-                    )
-                ).pipe(
-                  Effect.as([
-                    processorId,
-                    {
-                      kind: "unavailable",
-                      installing,
-                    } satisfies ProcessorModelDiscovery,
-                  ] as const),
+            Cause.hasInterruptsOnly(cause)
+              ? Effect.interrupt
+              : runtimePacksInstalling(source?.runtimePacks ?? []).pipe(
+                  Effect.flatMap((installing) =>
+                    (installing
+                      ? Effect.void
+                      : Effect.logWarning(
+                          Option.exists(
+                            Cause.findErrorOption(cause),
+                            Cause.isTimeoutError,
+                          )
+                            ? `Processor model discovery for ${processorId} did not answer within ${DISCOVERY_WAIT}, so this read lists none of its models. The discovery keeps running, and a later read uses its answer.`
+                            : `Processor model discovery unavailable for ${processorId}: ${Cause.pretty(cause)}`,
+                        )
+                    ).pipe(
+                      Effect.as([
+                        processorId,
+                        {
+                          kind: "unavailable",
+                          installing,
+                        } satisfies ProcessorModelDiscovery,
+                      ] as const),
+                    ),
+                  ),
                 ),
-              ),
-            ),
           ),
         )
       },

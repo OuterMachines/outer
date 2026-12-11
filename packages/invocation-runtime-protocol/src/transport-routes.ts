@@ -36,6 +36,7 @@ type RunnerTransportRouteFamily =
   | "host_rpc"
   | "workspace_file"
   | "tool_program_resolution"
+  | "steer"
 
 type RunnerTransportDispatchDecision = {
   readonly route: RunnerTransportRoute
@@ -365,6 +366,9 @@ function routeFamily(
     case "host.tool_program.resolve":
     case "runner.tool_program.resolution_ack":
       return "tool_program_resolution"
+    case "executor.steer":
+    case "executor.steered":
+      return "steer"
     default:
       return undefined
   }
@@ -439,6 +443,9 @@ function runnerTransportCorrelationId(
       return envelope.payload.command.resolutionId
     case "runner.tool_program.resolution_ack":
       return envelope.payload.resolutionId
+    case "executor.steer":
+    case "executor.steered":
+      return envelope.payload.steerId
     case "runner.event":
       return envelope.payload.type === "runner.tool_program.lifecycle"
         ? envelope.payload.frame.eventId
@@ -536,13 +543,30 @@ export function makeRunnerTransportDispatcher(input: {
     `${family}:${id}`
   const terminal = new Set<string>()
   const terminalOrder: string[] = []
+  const terminalResolutions = new Set<string>()
   const terminalCapacity = input.policy.maxInFlightCorrelatedOperations
   let closed = false
   let runnerTerminalSeen = false
   let lastRunnerEventSequence = 0
   const lifecycleSequences = new Map<string, number>()
+  const releasedLifecycleKeys = new Set<string>()
 
-  const rememberTerminal = (identity: string) => {
+  const isTerminalIdentity = (
+    family: RunnerTransportRouteFamily,
+    identity: string,
+  ) =>
+    family === "tool_program_resolution"
+      ? terminalResolutions.has(identity)
+      : terminal.has(identity)
+
+  const rememberTerminal = (
+    family: RunnerTransportRouteFamily,
+    identity: string,
+  ) => {
+    if (family === "tool_program_resolution") {
+      terminalResolutions.add(identity)
+      return
+    }
     if (terminal.has(identity)) return
     terminal.add(identity)
     terminalOrder.push(identity)
@@ -587,9 +611,16 @@ export function makeRunnerTransportDispatcher(input: {
           `Runner event sequence ${event.sequence} is out of order; expected a value greater than ${lastRunnerEventSequence}.`,
         )
       }
-      lastRunnerEventSequence = event.sequence
       if (event.type === "runner.tool_program.lifecycle") {
-        const sequenceKey = `${event.frame.owner.controllerToolCallId}:${event.frame.executionId}`
+        const sequenceKey = JSON.stringify([
+          event.frame.owner.controllerToolCallId,
+          event.frame.executionId,
+        ])
+        if (releasedLifecycleKeys.has(sequenceKey)) {
+          throw new RunnerTransportRouteError(
+            `Runner Tool Program lifecycle sequence replayed after lease_released for ${event.frame.executionId}.`,
+          )
+        }
         const expected = lifecycleSequences.get(sequenceKey) ?? 0
         if (
           !lifecycleSequences.has(sequenceKey) &&
@@ -607,10 +638,12 @@ export function makeRunnerTransportDispatcher(input: {
         }
         if (event.frame.kind === "lease_released") {
           lifecycleSequences.delete(sequenceKey)
+          releasedLifecycleKeys.add(sequenceKey)
         } else {
           lifecycleSequences.set(sequenceKey, expected + 1)
         }
       }
+      lastRunnerEventSequence = event.sequence
       return { route, disposition: "dispatch" }
     }
 
@@ -625,7 +658,7 @@ export function makeRunnerTransportDispatcher(input: {
     const colliding = findPendingByCorrelation(correlationId)
 
     if (route.settlement === "opens") {
-      if (active || terminal.has(identity)) {
+      if (active || isTerminalIdentity(family, identity)) {
         throw new RunnerTransportRouteError(
           `Runner route ${dispatchInput.envelope.kind} reused correlation id ${correlationId}.`,
         )
@@ -691,7 +724,7 @@ export function makeRunnerTransportDispatcher(input: {
 
     if (route.settlement === "settles") {
       pending.delete(identity)
-      rememberTerminal(identity)
+      rememberTerminal(family, identity)
     }
     return { route, disposition: "dispatch" }
   }
@@ -716,8 +749,10 @@ export function makeRunnerTransportDispatcher(input: {
     const correlationId = runnerTransportCorrelationId(envelope)
     if (!family || !correlationId) return
     const identity = pendingIdentity(family, correlationId)
-    if (pending.delete(identity)) {
-      rememberTerminal(identity)
+    const entry = pending.get(identity)
+    if (entry !== undefined) {
+      pending.delete(identity)
+      rememberTerminal(entry.family, identity)
     }
   }
 

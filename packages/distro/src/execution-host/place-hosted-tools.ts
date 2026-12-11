@@ -2,6 +2,7 @@ import type {
   PlaceDeclaration,
   PlaceHostedTools,
 } from "@outer/gate/contracts/place"
+import type { PlaceToolServerSpec } from "@outer/services/place"
 import { placeHostRefusal } from "@outer/gate/contracts/space-places"
 import type {
   PlaceDescription,
@@ -12,6 +13,7 @@ import { Effect } from "effect"
 export type HostedToolsAsked = {
   readonly tools: PlaceHostedTools
   readonly revision: string
+  readonly toolServer?: PlaceToolServerSpec
 }
 
 type CounterpartFailure = {

@@ -85,7 +85,9 @@ export function publishPreparedProductDocument<E, R>(input: {
               )
             return {
               path: relative(root),
-              checksum: `sha256:${integrity.artifactFingerprint}`,
+              checksum: integrity.artifactFingerprint.startsWith("sha256:")
+                ? integrity.artifactFingerprint
+                : `sha256:${integrity.artifactFingerprint}`,
             }
           }),
       )

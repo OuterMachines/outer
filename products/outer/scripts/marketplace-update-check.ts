@@ -23,7 +23,6 @@ import {
   HttpServerRequest,
   HttpServerResponse,
 } from "effect/http"
-import { ChildProcess } from "effect/process"
 import * as NetAddress from "effect/net/NetAddress"
 import * as BunServices from "@outer/utils/bun-services"
 
@@ -98,31 +97,41 @@ const driver = (input: {
   readonly cwd: string
   readonly args: ReadonlyArray<string>
   readonly environment: Readonly<Record<string, string>>
+  readonly allowNonZero?: boolean
 }) =>
   Effect.gen(function* () {
     yield* Effect.log(
       `${input.label}: outer ${input.args.slice(0, 2).join(" ")}`,
     )
-    const child = yield* ChildProcess.make(
-      "bun",
-      [
-        "--conditions=development",
-        "products/outer/src/entrypoint.ts",
-        ...input.args,
-      ],
-      {
-        cwd: input.cwd,
-        env: input.environment,
-        extendEnv: true,
-        stdin: "ignore",
-        stdout: "pipe",
-        stderr: "inherit",
-      },
+    const child = yield* spawnProjectedCommand(
+      makeProjectedCommand(
+        "bun",
+        [
+          "--conditions=development",
+          "products/outer/src/entrypoint.ts",
+          ...input.args,
+        ],
+        {
+          environmentProjection: yield* makeHostProcessEnvironment({
+            purpose: "client_acceptance",
+            managedPlatform: process.env,
+            launchDeclaration: input.environment,
+          }),
+          cwd: input.cwd,
+          stdout: "pipe",
+          stderr: "inherit",
+        },
+      ),
     )
-    const [output] = yield* Effect.all(
+    const [output, exitCode] = yield* Effect.all(
       [Stream.mkString(Stream.decodeText(child.stdout)), child.exitCode],
       { concurrency: "unbounded" },
     )
+    if (input.allowNonZero !== true && exitCode !== 0) {
+      return yield* Effect.fail(
+        new Error(`${input.label} exited with code ${exitCode}.`),
+      )
+    }
     return output
   }).pipe(Effect.scoped)
 
@@ -130,16 +139,23 @@ const serveFolder = (root: string) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
     const path = yield* Path.Path
+    const realRoot = yield* fs.realPath(root)
     const scope = yield* Scope.make()
+    yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void))
     const handler = Effect.gen(function* () {
       const request = yield* HttpServerRequest.HttpServerRequest
-      const pathname = decodeURIComponent(request.url.split("?", 1)[0] ?? "/")
-      const file = path.resolve(root, `.${pathname}`)
-      if (!file.startsWith(`${root}${path.sep}`))
+      const pathname = yield* Effect.try(() =>
+        decodeURIComponent(request.url.split("?", 1)[0] ?? "/"),
+      )
+      const file = path.resolve(realRoot, `.${pathname}`)
+      if (!file.startsWith(`${realRoot}${path.sep}`))
         return HttpServerResponse.empty({ status: 404 })
-      if ((yield* fs.stat(file)).type !== "File")
+      const realFile = yield* fs.realPath(file)
+      if (!realFile.startsWith(`${realRoot}${path.sep}`))
         return HttpServerResponse.empty({ status: 404 })
-      return yield* HttpServerResponse.file(file, {
+      if ((yield* fs.stat(realFile)).type !== "File")
+        return HttpServerResponse.empty({ status: 404 })
+      return yield* HttpServerResponse.file(realFile, {
         headers: { "cache-control": "no-store" },
       })
     }).pipe(
@@ -219,6 +235,12 @@ const main = Effect.gen(function* () {
       .split("\n")
       .at(-1) ?? ""
   const archive = path.join(checkRoot, "newer.tar")
+  yield* Effect.addFinalizer(() =>
+    fs.remove(archive, { force: true }).pipe(Effect.ignore),
+  )
+  yield* Effect.addFinalizer(() =>
+    fs.remove(newerRoot, { recursive: true, force: true }).pipe(Effect.ignore),
+  )
   yield* run({
     label: "newer source",
     command: "git",
@@ -267,11 +289,17 @@ const main = Effect.gen(function* () {
       ),
     ),
   )
-  const outer = (label: string, args: ReadonlyArray<string>, handle?: string) =>
+  const outer = (
+    label: string,
+    args: ReadonlyArray<string>,
+    handle?: string,
+    allowNonZero?: boolean,
+  ) =>
     driver({
       label,
       cwd: repositoryRoot,
       args,
+      allowNonZero,
       environment:
         handle === undefined
           ? { OUTER_GATEWAY_EXECUTABLE_RELEASE_ROOT: releaseRoot }
@@ -350,6 +378,7 @@ const main = Effect.gen(function* () {
         unit,
         ["scenario", "run", "--input", `@${document}`],
         handle,
+        true,
       )
       const result = output
         .trim()

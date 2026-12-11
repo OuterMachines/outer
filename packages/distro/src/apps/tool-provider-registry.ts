@@ -795,6 +795,7 @@ export const outerAppToolProviderRegistryLayer = Layer.effect(
             providers,
             personId: input.personId,
             spaceSlug: input.spaceSlug,
+            ...(input.spaceId === undefined ? {} : { spaceId: input.spaceId }),
           })
           const callables: PublishedCallable[] = []
           for (const status of statuses) {
@@ -856,21 +857,24 @@ export const outerAppToolProviderRegistryLayer = Layer.effect(
             serverId: input.serverId,
             deferred,
           })
-          const sent = yield* provider.sendToolCall({
-            callId,
-            providerId: provider.providerId,
-            toolName: input.toolName,
-            arguments: input.args,
-            runId: input.runId,
-            threadId: input.threadId,
-            chatJid: input.chatJid,
-            spaceSlug: input.spaceSlug,
-          })
-          if (!sent) {
-            pendingCalls.delete(callId)
-            return yield* Effect.fail(new Error("Failed to send app tool call"))
-          }
-          return yield* Deferred.await(deferred).pipe(
+          return yield* Effect.gen(function* () {
+            const sent = yield* provider.sendToolCall({
+              callId,
+              providerId: provider.providerId,
+              toolName: input.toolName,
+              arguments: input.args,
+              runId: input.runId,
+              threadId: input.threadId,
+              chatJid: input.chatJid,
+              spaceSlug: input.spaceSlug,
+            })
+            if (!sent) {
+              return yield* Effect.fail(
+                new Error("Failed to send app tool call"),
+              )
+            }
+            return yield* Deferred.await(deferred)
+          }).pipe(
             Effect.ensuring(
               Effect.sync(() => {
                 pendingCalls.delete(callId)

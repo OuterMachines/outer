@@ -2837,10 +2837,12 @@ export function outerRuntimeServices(
                 )
               yield* moveSpacesOffReplacedComputer.pipe(
                 Effect.catchCause((cause) =>
-                  Effect.logError(
-                    "The Spaces' places could not be moved off the computer this one replaced",
-                    { cause: Cause.pretty(cause) },
-                  ),
+                  Cause.hasInterruptsOnly(cause)
+                    ? Effect.interrupt
+                    : Effect.logError(
+                        "The Spaces' places could not be moved off the computer this one replaced",
+                        { cause: Cause.pretty(cause) },
+                      ),
                 ),
                 afterGatewayStarted,
                 Effect.forkScoped,
@@ -2867,13 +2869,15 @@ export function outerRuntimeServices(
                             : Effect.void,
                         ),
                         Effect.catchCause((cause) =>
-                          Effect.logError(
-                            "A removed hosted computer could not be destroyed; it keeps running until it is destroyed on its provider.",
-                            {
-                              computerId: computer.computerId,
-                              cause: Cause.pretty(cause),
-                            },
-                          ),
+                          Cause.hasInterruptsOnly(cause)
+                            ? Effect.interrupt
+                            : Effect.logError(
+                                "A removed hosted computer could not be destroyed; it keeps running until it is destroyed on its provider.",
+                                {
+                                  computerId: computer.computerId,
+                                  cause: Cause.pretty(cause),
+                                },
+                              ),
                         ),
                       )
                 yield* Effect.forever(
@@ -2883,13 +2887,15 @@ export function outerRuntimeServices(
                         [
                           dropRemovedComputerFromSpaces(computer).pipe(
                             Effect.catchCause((cause) =>
-                              Effect.logError(
-                                "A removed computer's places could not be taken out of its person's Spaces",
-                                {
-                                  computerId: computer.computerId,
-                                  cause: Cause.pretty(cause),
-                                },
-                              ),
+                              Cause.hasInterruptsOnly(cause)
+                                ? Effect.interrupt
+                                : Effect.logError(
+                                    "A removed computer's places could not be taken out of its person's Spaces",
+                                    {
+                                      computerId: computer.computerId,
+                                      cause: Cause.pretty(cause),
+                                    },
+                                  ),
                             ),
                           ),
                           destroyHostOf(computer),
@@ -2921,10 +2927,12 @@ export function outerRuntimeServices(
                 .recoverPrepared()
                 .pipe(
                   Effect.catchCause((cause) =>
-                    Effect.logError(
-                      "The Spaces' callable lists could not be brought up to date at startup; the next plugin change does.",
-                      { cause: Cause.pretty(cause) },
-                    ),
+                    Cause.hasInterruptsOnly(cause)
+                      ? Effect.interrupt
+                      : Effect.logError(
+                          "The Spaces' callable lists could not be brought up to date at startup; the next plugin change does.",
+                          { cause: Cause.pretty(cause) },
+                        ),
                   ),
                   afterGatewayStarted,
                   Effect.forkScoped,
