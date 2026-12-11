@@ -573,7 +573,8 @@ const heldClient = (folder: string, instanceShim: string | undefined) =>
     const copy = path.join(clients, packed.value.generation)
     const command = path.join(copy, packed.value.within)
     if (!(yield* fs.exists(copy))) {
-      const staged = `${copy}.${String(process.pid)}`
+      privateWriteNonce += 1
+      const staged = `${copy}.${String(process.pid)}.${String(privateWriteNonce)}`
       yield* fs.remove(staged, { recursive: true, force: true })
       yield* fs.copy(
         path.join(
@@ -583,7 +584,21 @@ const heldClient = (folder: string, instanceShim: string | undefined) =>
         ),
         staged,
       )
-      yield* fs.rename(staged, copy)
+      yield* fs
+        .rename(staged, copy)
+        .pipe(
+          Effect.catch((error) =>
+            fs
+              .exists(copy)
+              .pipe(
+                Effect.flatMap((exists) =>
+                  exists
+                    ? fs.remove(staged, { recursive: true, force: true })
+                    : Effect.fail(error),
+                ),
+              ),
+          ),
+        )
       yield* warmApiClient(command)
     }
     yield* fs.makeDirectory(path.join(folder, HELD_EGRESS_CLIENT_FOLDER), {

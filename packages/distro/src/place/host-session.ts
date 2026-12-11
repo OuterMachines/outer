@@ -1340,8 +1340,23 @@ export function makeHostSessions(input: {
             message:
               "This place instance already serves a Task's session, so it cannot also serve the Task as a place.",
           })
-        const runtimePacks = yield* packPaths
-        const client = yield* placeApiClient
+        opened = true
+        const { runtimePacks, client } = yield* Effect.gen(function* () {
+          const runtimePacks = yield* packPaths
+          const client = yield* placeApiClient
+          return { runtimePacks, client }
+        }).pipe(
+          Effect.tapError(() =>
+            Effect.sync(() => {
+              opened = false
+            }),
+          ),
+          Effect.onInterrupt(() =>
+            Effect.sync(() => {
+              opened = false
+            }),
+          ),
+        )
         const placePacks =
           client === undefined
             ? runtimePacks
@@ -1352,7 +1367,6 @@ export function makeHostSessions(input: {
                   ...client.executablePaths,
                 ],
               }
-        opened = true
         yield* Effect.addFinalizer(() =>
           Ref.set(current, null).pipe(
             Effect.andThen(input.invalidate),

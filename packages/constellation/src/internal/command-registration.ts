@@ -401,22 +401,24 @@ export class CommandRegistrationRegistry {
       Effect.uninterruptible(
         Effect.gen({ self: this }, function* () {
           const contribution = receipt.contribution
-          if (
-            this.#phase !== "open" ||
-            contribution.phase !== "live" ||
-            contribution.receipt !== receipt
-          ) {
+          if (contribution.receipt !== receipt) {
             yield* Effect.die(
               "Only a live nominal Command Registration receipt may update its contribution.",
             )
           }
           const residence = yield* contribution.owner.residence
           if (residence.status !== "resident") {
-            // A released owner's React tree can still commit one last render
-            // before its root unmounts (an appearance publication landing
-            // during application disposal, say). Its receipt is moot, so the
-            // update is dropped rather than treated as a misconfiguration.
+            // A released owner's React tree or command-registration worker can
+            // still flush an in-flight update while its bindingScope is closing
+            // (including after LIFO receipt finalizers have already released
+            // the contribution ahead of React unmount). Its receipt is moot, so
+            // the update is dropped rather than treated as a misconfiguration.
             return
+          }
+          if (this.#phase !== "open" || contribution.phase !== "live") {
+            yield* Effect.die(
+              "Only a live nominal Command Registration receipt may update its contribution.",
+            )
           }
           const inspection = Option.getOrThrow(
             inspectCommandDefinition(contribution.definition),

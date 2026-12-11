@@ -672,7 +672,9 @@ export const leadLayer = Layer.effect(
       return known === undefined
         ? storedObject(owner, key).pipe(
             Effect.tap((found) =>
-              Effect.sync(() => {
+              Effect.gen(function* () {
+                if (!(yield* insideWriterTransaction)) return
+                yield* forgottenOnRollback(owner)
                 stateOf(owner).objects.set(key, found)
               }),
             ),
@@ -736,6 +738,7 @@ export const leadLayer = Layer.effect(
     ) =>
       Effect.gen(function* () {
         yield* rejectAfterStandDown
+        yield* forgottenOnRollback(owner)
         const revision = place.revision + 1
         const term = { term: place.term.term, lead: place.term.lead }
         const at = yield* nowIso
@@ -807,6 +810,7 @@ export const leadLayer = Layer.effect(
           !handedOff &&
           !freshTerms.has(owner)
         ) {
+          yield* forgottenOnRollback(owner)
           if (!termStartedAt.has(owner)) termStartedAt.set(owner, startedAt)
           const found: Position = {
             revision: top.revision,
@@ -816,6 +820,18 @@ export const leadLayer = Layer.effect(
           stateOf(owner).position = { ...found }
           return found
         }
+        const hadFreshTerm = freshTerms.has(owner)
+        const priorTermStartedAt = termStartedAt.get(owner)
+        yield* forgottenOnRollback(owner)
+        yield* afterSqliteTransactionRollback(
+          Effect.sync(() => {
+            if (hadFreshTerm) freshTerms.add(owner)
+            if (priorTermStartedAt === undefined) termStartedAt.delete(owner)
+            else termStartedAt.set(owner, priorTermStartedAt)
+          }),
+          database,
+          `lead-term-state:${owner}`,
+        )
         const started: LeadTerm = {
           term: Option.isSome(term) ? term.value.term + 1 : 1,
           lead: self,
@@ -883,7 +899,10 @@ export const leadLayer = Layer.effect(
         if (first === undefined || first.author === null)
           return Option.none<TaskBirth>()
         const birth = { author: first.author, claim: first.claim }
-        births.set(task, birth)
+        if (yield* insideWriterTransaction) {
+          yield* forgottenOnRollback(owner)
+          births.set(task, birth)
+        }
         return Option.some(birth)
       })
     const uncontestedPriorClaim = (input: {
@@ -1268,16 +1287,6 @@ export const leadLayer = Layer.effect(
           ))
         )
           return refuse("unknown_author", notLiveMessage(body.author))
-        if (
-          Option.isNone(aside) &&
-          body.kind === LEAD_ADMISSION_KIND &&
-          body.task !== null &&
-          !stateOf(owner).births.has(body.task)
-        )
-          stateOf(owner).births.set(body.task, {
-            author: body.author,
-            claim: body.claim,
-          })
         const entry = yield* appendEntry(
           owner,
           place,
@@ -1296,6 +1305,16 @@ export const leadLayer = Layer.effect(
             objectKey: null,
           },
         )
+        if (
+          Option.isNone(aside) &&
+          body.kind === LEAD_ADMISSION_KIND &&
+          body.task !== null &&
+          !stateOf(owner).births.has(body.task)
+        )
+          stateOf(owner).births.set(body.task, {
+            author: body.author,
+            claim: body.claim,
+          })
         stateOf(owner).logs.set(body.author, {
           sequence: body.log.sequence,
           record: id,
@@ -2890,7 +2909,10 @@ export const leadLayer = Layer.effect(
         const owner = leadOwnerId(ownerRef)
         freshTerms.add(owner)
         const state = states.get(owner)
-        if (state !== undefined) state.position = undefined
+        if (state !== undefined) {
+          state.position = undefined
+          state.moving = undefined
+        }
       })
     const stepAside = (ownerRef: LeadOwner, to: string) =>
       withSqliteTransaction(

@@ -88,6 +88,10 @@ const VolatileInstructionTailItemSchema = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("place_rule"),
   }),
+  Schema.Struct({
+    kind: Schema.Literal("standing_task"),
+    hasTriggers: Schema.Boolean,
+  }),
 ])
 type VolatileInstructionTailItem = Schema.Schema.Type<
   typeof VolatileInstructionTailItemSchema
@@ -236,6 +240,15 @@ function renderTailItem(item: VolatileInstructionTailItem): TailSegment {
       (): TailSegment => ({
         text: "When the person or this Space's orchestration rule (.outer/rules/orchestration.md) names a place for this work, make it the one in use with places use.",
         source: template("tail.place_rule"),
+      }),
+    ),
+    Match.discriminator("kind")(
+      "standing_task",
+      (item): TailSegment => ({
+        text: item.hasTriggers
+          ? "This is a standing Task that runs each time its triggers fire. End each run with your last message and do not call update_task settle when a run finishes: calling update_task settle permanently ends this Task and stops its triggers. Call update_task settle only if you mean to permanently end it."
+          : "This is a standing Task that stays open across runs. End each turn with your last message and do not call update_task settle when a turn finishes: calling update_task settle permanently ends this Task. Call update_task settle only if you mean to permanently end it.",
+        source: template("tail.standing_task"),
       }),
     ),
     Match.discriminator("kind")(

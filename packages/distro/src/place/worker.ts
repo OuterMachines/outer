@@ -164,6 +164,8 @@ export function openExecutorWorker(input: { readonly channel: RunnerChannel }) {
       Deferred.Deferred<RunnerExecutorCompaction, Error>
     >()
     const lifecycles = makeKeyedPermits()
+    const hostPermits = makeKeyedPermits()
+    const sparePermits = makeKeyedPermits()
     const sessions = new Map<string, WorkerSession>()
     const keyed = new Map<string, WorkerSession>()
     const hosts = new Map<string, HostPacks>()
@@ -305,7 +307,11 @@ export function openExecutorWorker(input: { readonly channel: RunnerChannel }) {
           }
           const ended = sessions.get(sessionId)
           if (envelope.kind === "executor.closed" && ended !== undefined) {
+            const endedTurn = sessionTurns.get(sessionId)
+            if (endedTurn !== undefined) endTurn(endedTurn)
             yield* forget(ended)
+            if (endedTurn !== undefined)
+              yield* Deferred.succeed(endedTurn.settled, undefined)
             yield* ended.ended.pipe(Effect.forkIn(scope))
           }
           const spareEnded = spares.get(sessionId)
@@ -446,18 +452,24 @@ export function openExecutorWorker(input: { readonly channel: RunnerChannel }) {
           const { sessionId, host, ...call } = envelope.payload
           const answered = Effect.gen(function* () {
             if (call.operation === "release") {
-              if (host !== undefined) yield* hostClosed(host)
+              if (host !== undefined)
+                yield* hostPermits.withPermit(host, hostClosed(host))
               return undefined
             }
             const packs =
               host === undefined
                 ? sessions.get(sessionId)?.packs
-                : (
-                    hosts.get(host) ??
-                    (yield* hostPacks(host, sessionId).pipe(
-                      Effect.orElseSucceed(() => undefined),
-                    ))
-                  )?.packs
+                : (yield* hostPermits.withPermit(
+                    host,
+                    Effect.suspend(() => {
+                      const existing = hosts.get(host)
+                      return existing !== undefined
+                        ? Effect.succeed(existing)
+                        : hostPacks(host, sessionId).pipe(
+                            Effect.orElseSucceed(() => undefined),
+                          )
+                    }),
+                  ))?.packs
             if (packs === undefined)
               return yield* Effect.fail(
                 new Error("This session has no runtime packs."),
@@ -635,8 +647,13 @@ export function openExecutorWorker(input: { readonly channel: RunnerChannel }) {
               request.configuration,
             )
             yield* idle(previous)
+            const stillOpen =
+              previous !== undefined &&
+              sessions.get(previous.sessionId) === previous &&
+              keyed.get(key) === previous
             if (
-              previous?.phase === "open" &&
+              stillOpen &&
+              previous.phase === "open" &&
               previous.digest === request.digest &&
               previous.sessionEnvironment === sessionEnvironment
             ) {
@@ -651,7 +668,7 @@ export function openExecutorWorker(input: { readonly channel: RunnerChannel }) {
               keyed.set(key, adopted)
               return adopted
             }
-            if (previous !== undefined) yield* closeOpen(previous)
+            if (stillOpen) yield* closeOpen(previous)
             const opening: WorkerSession = {
               phase: "opening",
               holds: undefined,
@@ -731,7 +748,7 @@ export function openExecutorWorker(input: { readonly channel: RunnerChannel }) {
                 return
               }
               const ref = envelope.payload
-              attached = {
+              const current: LiveTurn = {
                 sessionId: ref.sessionId,
                 attemptId: ref.attemptId,
                 grantId: ref.grantId,
@@ -740,11 +757,21 @@ export function openExecutorWorker(input: { readonly channel: RunnerChannel }) {
                 running: yield* Effect.cached(running),
                 attached: true,
               }
-              turns.set(ref.attemptId, attached)
-              sessionTurns.set(ref.sessionId, attached)
+              attached = current
+              turns.set(ref.attemptId, current)
+              sessionTurns.set(ref.sessionId, current)
               if (Deferred.isDoneUnsafe(failed)) cutOff.add(ref.attemptId)
               yield* deliver(envelope).pipe(
                 Effect.tapError(fail),
+                Effect.onInterrupt(() =>
+                  Effect.sync(() => {
+                    endTurn(current)
+                  }).pipe(
+                    Effect.andThen(
+                      Deferred.succeed(current.settled, undefined),
+                    ),
+                  ),
+                ),
                 Effect.withSpan("task.invocation.executor.turn", {
                   attributes: { attemptId: ref.attemptId },
                 }),
@@ -782,37 +809,43 @@ export function openExecutorWorker(input: { readonly channel: RunnerChannel }) {
       readonly localHttpPorts: ReadonlyArray<number> | undefined
       readonly ended: Effect.Effect<void>
     }) =>
-      Effect.sync(() => spares.set(request.spareId, request.ended)).pipe(
-        Effect.andThen(
-          lifecycleFrame({
-            kind: "executor.spare",
-            payload: {
-              sessionId: request.spareId,
-              from: request.from,
-              processorDir: request.processorDir,
-              ...(request.localHttpPorts === undefined
-                ? {}
-                : { localHttpPorts: request.localHttpPorts }),
-            },
-          }),
-        ),
-        Effect.as(true),
-        Effect.catch(() =>
-          Effect.sync(() => {
-            spares.delete(request.spareId)
-            return false
-          }),
+      sparePermits.withPermit(
+        request.spareId,
+        Effect.sync(() => spares.set(request.spareId, request.ended)).pipe(
+          Effect.andThen(
+            lifecycleFrame({
+              kind: "executor.spare",
+              payload: {
+                sessionId: request.spareId,
+                from: request.from,
+                processorDir: request.processorDir,
+                ...(request.localHttpPorts === undefined
+                  ? {}
+                  : { localHttpPorts: request.localHttpPorts }),
+              },
+            }),
+          ),
+          Effect.as(true),
+          Effect.catch(() =>
+            Effect.sync(() => {
+              spares.delete(request.spareId)
+              return false
+            }),
+          ),
         ),
       )
     const unspare = (spareId: string) =>
-      Effect.sync(() => spares.delete(spareId)).pipe(
-        Effect.andThen(
-          lifecycleFrame({
-            kind: "executor.close",
-            payload: { sessionId: spareId },
-          }),
+      sparePermits.withPermit(
+        spareId,
+        Effect.sync(() => spares.delete(spareId)).pipe(
+          Effect.andThen(
+            lifecycleFrame({
+              kind: "executor.close",
+              payload: { sessionId: spareId },
+            }),
+          ),
+          Effect.ignore,
         ),
-        Effect.ignore,
       )
     const endPlugin = (pluginId: string) =>
       Effect.forEach(
@@ -821,7 +854,9 @@ export function openExecutorWorker(input: { readonly channel: RunnerChannel }) {
           send({
             kind: "executor.unhost",
             payload: { sessionId: entry.sessionId, host },
-          }).pipe(Effect.catch(() => hostClosed(host))),
+          }).pipe(
+            Effect.catch(() => hostPermits.withPermit(host, hostClosed(host))),
+          ),
         { discard: true },
       )
     return {

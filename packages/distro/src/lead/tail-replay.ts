@@ -655,6 +655,7 @@ export const replayTail = (input: {
           return false
         }
         const authorsHeldBack = new Set<string>()
+        const retryItems: Array<Pending> = []
         let heldBack = 0
         let needsContent = false
         for (const [at, result] of answer.value.results.entries()) {
@@ -690,6 +691,8 @@ export const replayTail = (input: {
                 previouslySetAside.delete(outcome.id)
               ) {
                 needsContent = true
+                retryItems.push(item)
+                if (author !== undefined) authorsHeldBack.add(author)
                 continue
               }
               replayed.refused += 1
@@ -701,12 +704,19 @@ export const replayTail = (input: {
                 !unheld.has(outcome.id)
               ) {
                 heldBack += 1
+                retryItems.push(item)
                 if (author !== undefined) authorsHeldBack.add(author)
               }
             } else {
-              replayed.skipped += 1
-              if (author !== undefined && authorsHeldBack.has(author))
-                heldBack += 1
+              if (author !== undefined && authorsHeldBack.has(author)) {
+                retryItems.push(item)
+                if (!needsContent) {
+                  replayed.skipped += 1
+                  heldBack += 1
+                }
+              } else {
+                replayed.skipped += 1
+              }
             }
             continue
           }
@@ -723,6 +733,7 @@ export const replayTail = (input: {
             )
           ) {
             heldBack += 1
+            retryItems.push(item)
             refusals.push(
               `write ${item.write.body.key}: ${result.answer.reason}, to be passed on again`,
             )
@@ -730,7 +741,14 @@ export const replayTail = (input: {
           }
           yield* refuseWrite(item.write, result.answer.reason)
         }
-        if (needsContent) return "needs_content" as const
+        if (needsContent)
+          return {
+            kind: "needs_content" as const,
+            remaining: [
+              ...retryItems,
+              ...sending.slice(answer.value.results.length),
+            ],
+          }
         if (heldBack > 0) {
           refusals.push(
             `${heldBack} entries were refused for a reason that can pass; the tail is passed on again`,
@@ -750,11 +768,14 @@ export const replayTail = (input: {
     let batchBytes = 0
     const passing = { going: true }
     const flush = Effect.gen(function* () {
-      const sending = batch
+      let sending: ReadonlyArray<Pending> = batch
       batch = []
       batchBytes = 0
       let result = yield* sendBatch(sending)
-      while (result === "needs_content") result = yield* sendBatch(sending)
+      while (typeof result === "object" && result.kind === "needs_content") {
+        sending = result.remaining
+        result = yield* sendBatch(sending)
+      }
       previouslySetAside.clear()
       if (!result) passing.going = false
     })

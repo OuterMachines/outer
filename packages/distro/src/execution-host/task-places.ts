@@ -6839,6 +6839,9 @@ export const taskPlacesLayer = Layer.effect(
     const sessionBusy = (session: PlaceSession) =>
       sessionBusyBy(session).pipe(Effect.map((busy) => busy !== null))
 
+    const hostedSessionKept = (session: PlaceSession) =>
+      session.guests.size > 0 ? Effect.succeed(true) : sessionBusy(session)
+
     const vmChoice = (
       taskId: string,
       place: PlaceRef,
@@ -17942,15 +17945,15 @@ export const taskPlacesLayer = Layer.effect(
                   (held) => held.key === copy.key,
                 ),
               ) &&
-              [...existing.processes.values()].some(
-                (placed) => placed.exit === null && placed.lost === null,
-              )
-            )
+              (yield* hostedSessionKept(existing))
+            ) {
+              existing.lastCallAt = yield* Clock.currentTimeMillis
               return {
                 kind: "opened" as const,
                 folder: existing.folder,
                 roots: hostedRootsOf(existing.copied),
               }
+            }
             if (
               existing !== undefined &&
               (yield* joinedHere(existing, place, {
@@ -18231,20 +18234,10 @@ export const taskPlacesLayer = Layer.effect(
             if (
               session !== undefined &&
               !action.settled &&
-              (serverJobsOf(session).length > 0 ||
-                (yield* serversOf).some(
-                  (server) => server.owner === session && serverHolds(server),
-                ) ||
-                (yield* jobsStillRunning(session)).length > 0)
+              (yield* hostedSessionKept(session))
             )
               return { kind: "kept" as const }
-            if (
-              session !== undefined &&
-              (action.settled ||
-                ![...session.processes.values()].some(
-                  (placed) => placed.exit === null && placed.lost === null,
-                ))
-            ) {
+            if (session !== undefined) {
               if (action.settled)
                 yield* endTaskInServers(
                   session,
@@ -19389,6 +19382,12 @@ export const taskPlacesLayer = Layer.effect(
     })
     const sweepRemotes = Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis
+      const heldForGuests = new Set<string>()
+      for (const session of remotes.values()) {
+        const holderTaskId = yield* holderTaskIdOf(session.taskId)
+        if (holderTaskId !== session.taskId)
+          heldForGuests.add(taskPlaceSlot(holderTaskId, session.place.key))
+      }
       for (const session of remotes.values()) {
         yield* dropReadsNotAskedFor(
           session,
@@ -19411,6 +19410,7 @@ export const taskPlacesLayer = Layer.effect(
           continue
         }
         if (
+          !heldForGuests.has(session.slot) &&
           session.inFlight === 0 &&
           session.running.size === 0 &&
           !transferHoldsOpen(session, now) &&

@@ -69,6 +69,8 @@ type Side = {
   readonly computer: string
   ticket: string | null
   token: string | null
+  previousToken: string | null
+  tokenConfirmed: boolean
   leg: LeadChannelLeg | null
   legId: symbol | null
   attachedAt: number
@@ -230,6 +232,7 @@ export const leadChannelsLayer = Layer.effect(
         for (const side of channel.sides) {
           if (side.ticket !== null) byTicket.delete(side.ticket)
           if (side.token !== null) byToken.delete(side.token)
+          if (side.previousToken !== null) byToken.delete(side.previousToken)
         }
       })
     const end = (
@@ -421,6 +424,8 @@ export const leadChannelsLayer = Layer.effect(
           computer,
           ticket,
           token: null,
+          previousToken: null,
+          tokenConfirmed: false,
           leg: null,
           legId: null,
           attachedAt: 0,
@@ -472,12 +477,16 @@ export const leadChannelsLayer = Layer.effect(
         for (const side of channel.sides) {
           if (side.ticket !== null) byTicket.delete(side.ticket)
           side.ticket = null
-          if (side.token !== null) byToken.delete(side.token)
-          side.token = yield* randomText(LEAD_CHANNEL_TOKEN_BYTES)
-          byToken.set(side.token, {
-            channel: channel.id,
-            side: channel.sides.indexOf(side) === 0 ? 0 : 1,
-          })
+          if (side.token === null || side.tokenConfirmed) {
+            if (side.previousToken !== null) byToken.delete(side.previousToken)
+            side.previousToken = side.token
+            side.token = yield* randomText(LEAD_CHANNEL_TOKEN_BYTES)
+            side.tokenConfirmed = false
+            byToken.set(side.token, {
+              channel: channel.id,
+              side: channel.sides.indexOf(side) === 0 ? 0 : 1,
+            })
+          }
         }
         channel.joined = true
         channel.joinedAt = yield* Clock.currentTimeMillis
@@ -571,6 +580,8 @@ export const leadChannelsLayer = Layer.effect(
         } else if (kind === LEAD_CHANNEL_RESUME && channel.joined)
           yield* drop(channel)
         const legId = Symbol(channel.id)
+        if (kind === LEAD_CHANNEL_RESUME && text === side.token)
+          side.tokenConfirmed = true
         side.leg = input.leg
         side.legId = legId
         side.attachedAt = yield* Clock.currentTimeMillis

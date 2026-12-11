@@ -85,6 +85,7 @@ import {
   Predicate,
   Schedule,
   Schema,
+  Semaphore,
   type Types,
 } from "effect"
 import type { HostCredentialAuthorityApi } from "#outer/credentials/host-credential-authority"
@@ -177,7 +178,7 @@ type TransportState = {
   readonly resolveTerminal: () => void
   readonly rejectTerminal: (cause: unknown) => void
   requestBodyController?: ReadableStreamDefaultController<Uint8Array>
-  requestBodyDrained?: () => void
+  readonly requestBodyDrainWaiters: Array<() => void>
   websocket?: WebSocket
   deadlineTimer?: ReturnType<typeof setTimeout>
   stopFenceWatch?: () => void
@@ -660,7 +661,13 @@ function replaceCredentialPlaceholders(
       encodeURIComponent(OUTER_MODEL_TRANSPORT_CREDENTIAL_PLACEHOLDER),
       encodeURIComponent(secret),
     )
-  if (result.includes(OUTER_MODEL_TRANSPORT_ACCOUNT_PLACEHOLDER)) {
+  const encodedAccountPlaceholder = encodeURIComponent(
+    OUTER_MODEL_TRANSPORT_ACCOUNT_PLACEHOLDER,
+  )
+  if (
+    result.includes(OUTER_MODEL_TRANSPORT_ACCOUNT_PLACEHOLDER) ||
+    result.includes(encodedAccountPlaceholder)
+  ) {
     if (!accountId?.trim()) {
       throw transportError({
         code: "model_egress_account_missing",
@@ -669,10 +676,7 @@ function replaceCredentialPlaceholders(
     }
     result = result
       .replaceAll(OUTER_MODEL_TRANSPORT_ACCOUNT_PLACEHOLDER, accountId)
-      .replaceAll(
-        encodeURIComponent(OUTER_MODEL_TRANSPORT_ACCOUNT_PLACEHOLDER),
-        encodeURIComponent(accountId),
-      )
+      .replaceAll(encodedAccountPlaceholder, encodeURIComponent(accountId))
   }
   return result
 }
@@ -684,15 +688,44 @@ function redactCredential(
   const secret = credentialSecret(route.credential)
   const accountId =
     route.credential.type === "oauth" ? route.credential.accountId : undefined
-  return value
+  let result = value
     .replaceAll(secret, "[credential]")
     .replaceAll(encodeURIComponent(secret), "[credential]")
-    .replaceAll(accountId ?? "\u0000", "[account]")
+  if (accountId !== undefined && accountId.length > 0) {
+    result = result
+      .replaceAll(accountId, "[account]")
+      .replaceAll(encodeURIComponent(accountId), "[account]")
+  }
+  return result
 }
 
 function normalizedBasePath(pathname: string) {
   if (!pathname || pathname === "/") return "/"
   return pathname.endsWith("/") ? pathname.slice(0, -1) : pathname
+}
+
+function classifyIpv4Host(ipv4: string): ModelEgressDestinationClass {
+  if (ipv4.startsWith("127.") || ipv4 === "0.0.0.0") return "loopback"
+  if (
+    ipv4.startsWith("10.") ||
+    ipv4.startsWith("192.168.") ||
+    ipv4.startsWith("169.254.") ||
+    /^172\.(?:1[6-9]|2\d|3[01])\./u.test(ipv4) ||
+    /^100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./u.test(ipv4)
+  ) {
+    return "private_network"
+  }
+  return "remote"
+}
+
+function ipv4FromMappedIpv6(hostname: string): string | undefined {
+  const dotted = /^::ffff:(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/u.exec(hostname)
+  if (dotted?.[1]) return dotted[1]
+  const hex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/u.exec(hostname)
+  if (!hex?.[1] || !hex[2]) return undefined
+  const high = Number.parseInt(hex[1], 16)
+  const low = Number.parseInt(hex[2], 16)
+  return `${(high >> 8) & 255}.${high & 255}.${(low >> 8) & 255}.${low & 255}`
 }
 
 function destinationClass(
@@ -707,18 +740,19 @@ function destinationClass(
   if (
     hostname === "localhost" ||
     hostname === "::1" ||
-    hostname === "0:0:0:0:0:0:0:1"
+    hostname === "0:0:0:0:0:0:0:1" ||
+    hostname === "::" ||
+    hostname === "0:0:0:0:0:0:0:0" ||
+    hostname === "0.0.0.0"
   ) {
     return "loopback"
   }
-  if (hostname.startsWith("127.")) return "loopback"
-  if (
-    hostname.startsWith("10.") ||
-    hostname.startsWith("192.168.") ||
-    hostname.startsWith("169.254.") ||
-    /^172\.(?:1[6-9]|2\d|3[01])\./u.test(hostname) ||
-    /^(?:fc|fd|fe8|fe9|fea|feb)/u.test(hostname)
-  ) {
+  const mappedIpv4 = ipv4FromMappedIpv6(hostname)
+  if (mappedIpv4 !== undefined) return classifyIpv4Host(mappedIpv4)
+  if (/^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$/u.test(hostname)) {
+    return classifyIpv4Host(hostname)
+  }
+  if (/^(?:fc|fd|fe8|fe9|fea|feb)/u.test(hostname)) {
     return "private_network"
   }
   return "remote"
@@ -908,7 +942,33 @@ function authorizedUrl(input: {
     }
     resolved.protocol = resolved.protocol === "https:" ? "wss:" : "ws:"
   }
+  let decodedPath = resolved.pathname
+  try {
+    decodedPath = decodeURIComponent(resolved.pathname)
+  } catch {
+    throw transportError({
+      code: "model_egress_target_refused",
+      message: "Model egress received an invalid percent-encoded path.",
+    })
+  }
+  if (
+    containsCredentialPlaceholder(resolved.pathname) ||
+    containsCredentialPlaceholder(decodedPath)
+  ) {
+    throw transportError({
+      code: "model_egress_target_refused",
+      message:
+        "Model egress refused a credential placeholder in the request path.",
+    })
+  }
   for (const [key, value] of resolved.searchParams) {
+    if (containsCredentialPlaceholder(key)) {
+      throw transportError({
+        code: "model_egress_query_credential_refused",
+        message:
+          "Model egress refused a credential placeholder in a query parameter name.",
+      })
+    }
     const normalizedKey = key.toLowerCase().replace(/[^a-z0-9]+/gu, "_")
     if (CREDENTIAL_QUERY_KEYS.test(normalizedKey)) {
       if (!MODEL_TRANSPORT_PLACEHOLDERS.some((item) => item === value)) {
@@ -927,14 +987,15 @@ function authorizedUrl(input: {
       })
     }
   }
-  const safeSearch = redactCredential(
-    replaceCredentialPlaceholders(resolved.search, input.route),
+  const substitutedSearch = replaceCredentialPlaceholders(
+    resolved.search,
     input.route,
   )
+  const safeSearch = redactCredential(substitutedSearch, input.route)
+  const finalUrl = new URL(resolved.toString())
+  finalUrl.search = substitutedSearch
   return {
-    url: new URL(
-      replaceCredentialPlaceholders(resolved.toString(), input.route),
-    ),
+    url: finalUrl,
     normalizedRequestTarget: `${relativePath}${safeSearch}`,
     metering:
       allowed === undefined
@@ -1304,6 +1365,22 @@ function callReceiptId(call: AuthorizedModelEgressCallState) {
   return `receipt:model-call:${call.grant.callGrantId}`
 }
 
+const budgetGates = new WeakMap<
+  AuthorizedModelEgressBudgetState,
+  Semaphore.Semaphore
+>()
+
+function budgetGateFor(
+  budgetState: AuthorizedModelEgressBudgetState,
+): Semaphore.Semaphore {
+  let gate = budgetGates.get(budgetState)
+  if (!gate) {
+    gate = Semaphore.makeUnsafe(1)
+    budgetGates.set(budgetState, gate)
+  }
+  return gate
+}
+
 export function createAuthorizedModelEgressSession(
   input: AuthorizedModelEgressSessionInput,
 ): AuthorizedModelEgressSession {
@@ -1357,7 +1434,7 @@ export function createAuthorizedModelEgressSession(
       ? callerIdentity.operationId
       : undefined
   const states = new Map<string, TransportState>()
-  let accountingHeldBy: RunnerError | undefined
+  const heldAccountingFailures = new Map<string, RunnerError>()
   const bearerExchange = makeBearerExchange(input.bearerExchangeHold)
   const calls =
     input.callRegistry ?? new Map<string, AuthorizedModelEgressCallState>()
@@ -1368,6 +1445,7 @@ export function createAuthorizedModelEgressSession(
   let authorizedRoute: AuthorizedRoute | undefined
   const budgetState =
     input.budgetState ?? createAuthorizedModelEgressBudgetState()
+  const budgetGate = budgetGateFor(budgetState)
   const localAttemptClaims = new Set<string>()
   const localBudgetReservationTicketIds = new Set<string>()
 
@@ -2092,7 +2170,7 @@ export function createAuthorizedModelEgressSession(
     return yield* Effect.void
   })
 
-  const callGrant = (
+  const callGrantUnlocked = (
     route: AuthorizedRoute,
     semanticRequestId: string,
   ): Effect.Effect<AuthorizedModelEgressCallState, RunnerError> => {
@@ -2107,6 +2185,7 @@ export function createAuthorizedModelEgressSession(
         budgetKey,
         limit: input.attemptGrant?.ceilings.modelTurns,
       })
+      let committed = false
       return yield* Effect.gen(function* () {
         const modelProviderAttemptLimit =
           input.attemptGrant?.ceilings.modelProviderAttempts
@@ -2178,13 +2257,16 @@ export function createAuthorizedModelEgressSession(
           semanticTurnReservationActive: semanticTurnReserved,
           settled: false,
         }
-        yield* issueTicket(call, 0, "initial")
+        yield* issueTicketUnlocked(call, 0, "initial")
         calls.set(callKey, call)
-        if (semanticTurnReserved) commitSemanticTurn(budgetKey)
+        if (semanticTurnReserved) {
+          commitSemanticTurn(budgetKey)
+          committed = true
+        }
         return call
       }).pipe(
-        Effect.tapError(() =>
-          semanticTurnReserved
+        Effect.onExit((exit) =>
+          Exit.isFailure(exit) && semanticTurnReserved && !committed
             ? cancelPendingSemanticTurn(budgetKey)
             : Effect.void,
         ),
@@ -2192,7 +2274,7 @@ export function createAuthorizedModelEgressSession(
     })
   }
 
-  const issueTicket = (
+  const issueTicketUnlocked = (
     call: AuthorizedModelEgressCallState,
     physicalAttemptIndex: number,
     relationship: ModelEgressAttemptRelationship,
@@ -2293,7 +2375,10 @@ export function createAuthorizedModelEgressSession(
   const prepareCall = (semanticRequestId: string) =>
     Effect.gen(function* () {
       const route = yield* resolveRoute
-      return yield* callGrant(route, semanticRequestId)
+      return yield* Semaphore.withPermit(
+        budgetGate,
+        callGrantUnlocked(route, semanticRequestId),
+      )
     })
 
   const grantView = (
@@ -2323,42 +2408,45 @@ export function createAuthorizedModelEgressSession(
     metering: ModelEgressMetering,
     opener: TransportOpener,
   ) =>
-    Effect.gen(function* () {
-      const semanticRequestId =
-        payload.semanticRequestId ?? initialSemanticRequestId
-      const call = yield* callGrant(route, semanticRequestId)
-      const requestedAttemptIndex =
-        opener === "refreshed"
-          ? call.attemptTickets.size
-          : (payload.physicalAttemptIndex ?? 0)
-      const localClaimKey = `${call.grant.callGrantId}:${requestedAttemptIndex}`
-      if (localAttemptClaims.has(localClaimKey)) {
-        return yield* Effect.fail(
-          transportError({
-            code: "model_egress_ticket_replayed",
-            message:
-              "The physical model-attempt index was already claimed by this provider session.",
-          }),
+    Semaphore.withPermit(
+      budgetGate,
+      Effect.gen(function* () {
+        const semanticRequestId =
+          payload.semanticRequestId ?? initialSemanticRequestId
+        const call = yield* callGrantUnlocked(route, semanticRequestId)
+        const requestedAttemptIndex =
+          opener === "refreshed"
+            ? call.attemptTickets.size
+            : (payload.physicalAttemptIndex ?? 0)
+        const localClaimKey = `${call.grant.callGrantId}:${requestedAttemptIndex}`
+        if (localAttemptClaims.has(localClaimKey)) {
+          return yield* Effect.fail(
+            transportError({
+              code: "model_egress_ticket_replayed",
+              message:
+                "The physical model-attempt index was already claimed by this provider session.",
+            }),
+          )
+        }
+        const requestedTicket = call.attemptTickets.get(requestedAttemptIndex)
+        const physicalAttemptIndex =
+          requestedTicket && call.usedTicketIds.has(requestedTicket.ticketId)
+            ? call.attemptTickets.size
+            : requestedAttemptIndex
+        const relationship =
+          opener === "refreshed"
+            ? "retry"
+            : (payload.relationship ??
+              (physicalAttemptIndex === 0 ? "initial" : "retry"))
+        const ticket = yield* issueTicketUnlocked(
+          call,
+          physicalAttemptIndex,
+          relationship,
         )
-      }
-      const requestedTicket = call.attemptTickets.get(requestedAttemptIndex)
-      const physicalAttemptIndex =
-        requestedTicket && call.usedTicketIds.has(requestedTicket.ticketId)
-          ? call.attemptTickets.size
-          : requestedAttemptIndex
-      const relationship =
-        opener === "refreshed"
-          ? "retry"
-          : (payload.relationship ??
-            (physicalAttemptIndex === 0 ? "initial" : "retry"))
-      const ticket = yield* issueTicket(
-        call,
-        physicalAttemptIndex,
-        relationship,
-      )
-      yield* reserveAttemptBudget(call, ticket, localClaimKey, metering)
-      return { call, ticket }
-    })
+        yield* reserveAttemptBudget(call, ticket, localClaimKey, metering)
+        return { call, ticket }
+      }),
+    )
 
   const responseObserved = (
     observer: ModelEgressResponseObserver,
@@ -2497,6 +2585,7 @@ export function createAuthorizedModelEgressSession(
       terminalPromise,
       resolveTerminal,
       rejectTerminal,
+      requestBodyDrainWaiters: [],
       fenceCheckInFlight: false,
       fenceCheckAgain: false,
       leaseLost: false,
@@ -2717,28 +2806,23 @@ export function createAuthorizedModelEgressSession(
           cause: Cause.pretty(Cause.fail(cause)),
         }),
       ),
-      Effect.catch((cause) =>
-        diskIsFull(cause) && input.holdAccount !== undefined
-          ? input
-              .holdAccount(
-                account.pipe(
-                  Effect.tap(() =>
-                    Effect.sync(() => {
-                      accountingHeldBy = undefined
-                    }),
-                  ),
-                ),
-              )
-              .pipe(
-                Effect.andThen(
-                  Effect.sync(() => {
-                    accountingHeldBy = accountingFailed(cause)
-                  }),
-                ),
-                Effect.as(debitId),
-              )
-          : Effect.fail(accountingFailed(cause)),
-      ),
+      Effect.catch((cause) => {
+        if (!diskIsFull(cause) || input.holdAccount === undefined) {
+          return Effect.fail(accountingFailed(cause))
+        }
+        heldAccountingFailures.set(debitId, accountingFailed(cause))
+        return input
+          .holdAccount(
+            account.pipe(
+              Effect.tap(() =>
+                Effect.sync(() => {
+                  heldAccountingFailures.delete(debitId)
+                }),
+              ),
+            ),
+          )
+          .pipe(Effect.as(debitId))
+      }),
     )
   }
 
@@ -2928,16 +3012,22 @@ export function createAuthorizedModelEgressSession(
       now: () => now().getTime(),
       request: (signal) =>
         Effect.gen(function* () {
-          const ticket = yield* issueTicket(
-            options.call,
-            options.call.attemptTickets.size,
-            "initial",
-          )
-          yield* reserveAttemptBudget(
-            options.call,
-            ticket,
-            `credential-exchange:${ticket.ticketId}`,
-            "unmetered",
+          const ticket = yield* Semaphore.withPermit(
+            budgetGate,
+            Effect.gen(function* () {
+              const issued = yield* issueTicketUnlocked(
+                options.call,
+                options.call.attemptTickets.size,
+                "initial",
+              )
+              yield* reserveAttemptBudget(
+                options.call,
+                issued,
+                `credential-exchange:${issued.ticketId}`,
+                "unmetered",
+              )
+              return issued
+            }),
           )
           const state = makeState({
             transport: "http",
@@ -3113,9 +3203,9 @@ export function createAuthorizedModelEgressSession(
           let duplex: "half" | undefined
           if (payload.requestBodyMode === "stream" && !initialBody) {
             const drained = () => {
-              const waiting = state.requestBodyDrained
-              state.requestBodyDrained = undefined
-              waiting?.()
+              for (const waiting of state.requestBodyDrainWaiters.splice(0)) {
+                waiting()
+              }
             }
             body = new ReadableStream<Uint8Array>(
               {
@@ -3364,7 +3454,7 @@ export function createAuthorizedModelEgressSession(
     },
   ) =>
     Effect.tryPromise({
-      try: () =>
+      try: (interruption) =>
         new Promise<RunnerHostModelTransportOpenResult>((resolve, reject) => {
           const state = makeState({
             transport: "websocket",
@@ -3377,10 +3467,16 @@ export function createAuthorizedModelEgressSession(
             charged: route,
           })
           states.set(state.metrics.streamId, state)
+          abortTransportStateOnInterruption(state, interruption)
           const emit = eventEmitter(state)
-          let emission = Promise.resolve()
+          let emission: Promise<void> = Promise.resolve()
+          let emitFailure: unknown
           const enqueue = (event: TransportEventDraft) => {
-            emission = emission.then(() => emit(event))
+            emission = emission
+              .then(() => emit(event))
+              .catch((cause) => {
+                emitFailure ??= cause
+              })
             return emission
           }
           const finish = (
@@ -3391,50 +3487,86 @@ export function createAuthorizedModelEgressSession(
             void emission
               .then(() => Effect.runPromise(finalizeState(state, outcome)))
               .then((result) => {
-                if (resolveResult) resolve(result)
-                else reject(cause)
+                if (resolveResult && emitFailure === undefined) resolve(result)
+                else
+                  reject(
+                    cause ??
+                      transportError({
+                        code: "model_egress_websocket_failed",
+                        message:
+                          emitFailure instanceof Error
+                            ? redactCredential(emitFailure.message, route)
+                            : "Provider WebSocket stream failed.",
+                        retryable: !state.abortController.signal.aborted,
+                        cause: emitFailure,
+                      }),
+                  )
               })
               .catch(reject)
           }
+          const failureOutcome = (): ModelEgressCallOutcome =>
+            state.leaseLost
+              ? "lease_lost"
+              : state.deadlineExceeded
+                ? "deadline_exceeded"
+                : state.abortController.signal.aborted
+                  ? "cancelled"
+                  : "failed"
           const fail = (cause: unknown) => {
             if (state.terminal) return
             state.terminal = true
+            const failure = modelHttpTransportFailure({
+              aborted: state.abortController.signal.aborted,
+              at: now(),
+              cause,
+              deadlineAt: state.call.grant.deadlineAt,
+              deadlineExceeded: state.deadlineExceeded,
+              leaseLost: state.leaseLost,
+            })
             const message = redactCredential(
               cause instanceof Error ? cause.message : String(cause),
               route,
             )
+            const errorCode = state.abortController.signal.aborted
+              ? failure.code
+              : "model_egress_websocket_failed"
+            const errorMessage = state.abortController.signal.aborted
+              ? failure.message
+              : message
+            const retryable = state.abortController.signal.aborted
+              ? failure.retryable
+              : true
             void enqueue({
               type: "failed",
               error: {
-                code: "model_egress_websocket_failed",
-                message,
-                retryable: !state.abortController.signal.aborted,
+                code: errorCode,
+                message: errorMessage,
+                retryable,
               },
-            }).finally(() =>
+            }).then(() =>
               finish(
-                state.leaseLost
-                  ? "lease_lost"
-                  : state.deadlineExceeded
-                    ? "deadline_exceeded"
-                    : state.abortController.signal.aborted
-                      ? "cancelled"
-                      : "failed",
+                failureOutcome(),
                 false,
-                transportError({
-                  message,
-                  retryable: !state.abortController.signal.aborted,
-                  cause,
-                }),
+                isRunnerError(cause)
+                  ? cause
+                  : transportError({
+                      code: errorCode,
+                      message: errorMessage,
+                      retryable,
+                      cause,
+                    }),
               ),
             )
           }
           try {
+            if (state.abortController.signal.aborted) {
+              fail(state.abortController.signal.reason)
+              return
+            }
             const headers = outboundHeaders(
               authorizedHeaders(payload.headers, route),
             )
-            const protocols = payload.protocols?.map((protocol) =>
-              replaceCredentialPlaceholders(protocol, route),
-            )
+            const protocols = payload.protocols
             const WebSocketConstructor = websocketConstructor(
               input.websocketFactory ?? input.connectionPool?.websocketFactory,
             )
@@ -3447,23 +3579,52 @@ export function createAuthorizedModelEgressSession(
               },
             )
             state.websocket = socket
-            state.abortController.signal.addEventListener(
-              "abort",
-              () => socket.close(1000, "attempt_closed"),
-              { once: true },
-            )
+            const onAbort = () => {
+              try {
+                socket.close(
+                  state.leaseLost ? 4001 : state.deadlineExceeded ? 4008 : 1000,
+                  state.leaseLost
+                    ? "lease_lost"
+                    : state.deadlineExceeded
+                      ? "deadline_exceeded"
+                      : "attempt_closed",
+                )
+              } catch {
+                // Socket may already be closed.
+              }
+              fail(state.abortController.signal.reason)
+            }
+            if (state.abortController.signal.aborted) {
+              onAbort()
+              return
+            }
+            state.abortController.signal.addEventListener("abort", onAbort, {
+              once: true,
+            })
             socket.addEventListener("open", () => {
+              if (state.terminal) return
               void enqueue({
                 type: "opened",
                 transport: "websocket",
                 grant: grantView(authority.call, authority.ticket),
                 protocol: socket.protocol,
                 extensions: socket.extensions,
+              }).then(() => {
+                if (emitFailure !== undefined && !state.terminal) {
+                  try {
+                    socket.close(1000, "stream_failed")
+                  } catch {
+                    // Socket may already be closed.
+                  }
+                  fail(emitFailure)
+                }
               })
             })
             socket.addEventListener("message", (event) => {
+              if (state.terminal) return
               void transportBytes(event.data)
                 .then(({ bytes, binary }) => {
+                  if (state.terminal) return undefined
                   observeResponse(state, bytes)
                   return enqueue({
                     type: "frame",
@@ -3472,6 +3633,15 @@ export function createAuthorizedModelEgressSession(
                       data: base64FromBytes(bytes),
                     },
                     binary,
+                  }).then(() => {
+                    if (emitFailure !== undefined && !state.terminal) {
+                      try {
+                        socket.close(1000, "stream_failed")
+                      } catch {
+                        // Socket may already be closed.
+                      }
+                      fail(emitFailure)
+                    }
                   })
                 })
                 .catch(fail)
@@ -3482,25 +3652,45 @@ export function createAuthorizedModelEgressSession(
             socket.addEventListener("close", (event) => {
               if (state.terminal) return
               state.terminal = true
+              const outcome: ModelEgressCallOutcome = state.leaseLost
+                ? "lease_lost"
+                : state.deadlineExceeded
+                  ? "deadline_exceeded"
+                  : state.abortController.signal.aborted
+                    ? "cancelled"
+                    : event.wasClean
+                      ? "completed"
+                      : "failed"
+              const completed = outcome === "completed"
+              const closeCause = completed
+                ? undefined
+                : transportError({
+                    code:
+                      outcome === "lease_lost"
+                        ? "lease_lost"
+                        : outcome === "deadline_exceeded"
+                          ? "timeout"
+                          : outcome === "cancelled"
+                            ? "cancelled"
+                            : "model_egress_websocket_failed",
+                    message:
+                      event.reason && event.reason.length > 0
+                        ? redactCredential(event.reason, route)
+                        : outcome === "lease_lost"
+                          ? "The model execution lease was lost."
+                          : outcome === "deadline_exceeded"
+                            ? "The model provider did not respond before the deadline."
+                            : outcome === "cancelled"
+                              ? "The model request was cancelled."
+                              : "Provider WebSocket closed abnormally.",
+                    retryable: outcome !== "cancelled",
+                  })
               void enqueue({
                 type: "closed",
                 code: event.code,
                 reason: event.reason,
                 wasClean: event.wasClean,
-              }).finally(() =>
-                finish(
-                  state.leaseLost
-                    ? "lease_lost"
-                    : state.deadlineExceeded
-                      ? "deadline_exceeded"
-                      : state.abortController.signal.aborted
-                        ? "cancelled"
-                        : event.wasClean
-                          ? "completed"
-                          : "failed",
-                  true,
-                ),
-              )
+              }).then(() => finish(outcome, completed, closeCause))
             })
           } catch (cause) {
             fail(cause)
@@ -3608,6 +3798,19 @@ export function createAuthorizedModelEgressSession(
                 cause,
               }),
       })
+      if (
+        payload.protocols?.some((protocol) =>
+          containsCredentialPlaceholder(protocol),
+        )
+      ) {
+        return yield* Effect.fail(
+          transportError({
+            code: "model_egress_header_credential_refused",
+            message:
+              "Model egress refused a credential placeholder in WebSocket protocols.",
+          }),
+        )
+      }
       const presentationRefusal = credentialPresentationRefusal(
         payload.headers,
         payload.requestTarget,
@@ -3687,6 +3890,18 @@ export function createAuthorizedModelEgressSession(
                 )
           }),
       }).pipe(
+        Effect.onExit((exit) =>
+          Exit.isFailure(exit) &&
+          budgetState.modelTokenReservations.has(authority.ticket.ticketId)
+            ? Effect.sync(() => {
+                reconcileAttemptBudget({
+                  ticketId: authority.ticket.ticketId,
+                  actualTokens: 0,
+                  tokenCeiling: authority.call.grant.ceilings.modelTokens,
+                })
+              })
+            : Effect.void,
+        ),
         Effect.catchIf(
           () => rejectedCredential !== undefined,
           () =>
@@ -3731,19 +3946,56 @@ export function createAuthorizedModelEgressSession(
           const bytes = bytesFromBase64(payload.frame.data)
           observeRequest(state, bytes)
           if (state.websocket) {
-            state.websocket.send(
-              payload.binary ? bytes : new TextDecoder().decode(bytes),
-            )
+            const ws = state.websocket
+            yield* Effect.try({
+              try: () =>
+                ws.send(
+                  payload.binary ? bytes : new TextDecoder().decode(bytes),
+                ),
+              catch: (cause) =>
+                transportError({
+                  code: "model_egress_send_refused",
+                  message: "The model WebSocket stream is no longer writable.",
+                  cause,
+                }),
+            })
           } else if (state.requestBodyController) {
             const controller = state.requestBodyController
-            controller.enqueue(bytes)
-            if ((controller.desiredSize ?? 1) <= 0)
-              yield* Effect.promise(
-                () =>
-                  new Promise<void>((resolve) => {
-                    state.requestBodyDrained = resolve
-                  }),
+            if (state.terminal || state.abortController.signal.aborted) {
+              return yield* Effect.fail(
+                transportError({
+                  code: "model_egress_send_refused",
+                  message: "The model transport stream is already closed.",
+                }),
               )
+            }
+            yield* Effect.try({
+              try: () => controller.enqueue(bytes),
+              catch: (cause) =>
+                transportError({
+                  code: "model_egress_send_refused",
+                  message: "The model transport request stream is closed.",
+                  cause,
+                }),
+            })
+            if (
+              (controller.desiredSize ?? 1) <= 0 &&
+              !state.terminal &&
+              !state.abortController.signal.aborted
+            ) {
+              yield* Effect.callback<void>((resume) => {
+                if (state.terminal || state.abortController.signal.aborted) {
+                  resume(Effect.void)
+                  return undefined
+                }
+                const wake = () => resume(Effect.void)
+                state.requestBodyDrainWaiters.push(wake)
+                return Effect.sync(() => {
+                  const index = state.requestBodyDrainWaiters.indexOf(wake)
+                  if (index >= 0) state.requestBodyDrainWaiters.splice(index, 1)
+                })
+              })
+            }
           } else {
             return yield* Effect.fail(
               transportError({
@@ -3771,8 +4023,17 @@ export function createAuthorizedModelEgressSession(
               }),
             )
           }
-          state.requestBodyController.close()
+          const controller = state.requestBodyController
           state.requestBodyController = undefined
+          yield* Effect.try({
+            try: () => controller.close(),
+            catch: (cause) =>
+              transportError({
+                code: "model_egress_half_close_refused",
+                message: "The streaming HTTP request body is already closed.",
+                cause,
+              }),
+          })
           return mutationResult(payload.streamId)
         })
       case "host.model_transport.close":
@@ -3784,7 +4045,16 @@ export function createAuthorizedModelEgressSession(
           )
           const state = yield* stateFor(payload.streamId)
           if (state.websocket) {
-            state.websocket.close(payload.code ?? 1000, payload.reason ?? "")
+            const ws = state.websocket
+            yield* Effect.try({
+              try: () => ws.close(payload.code ?? 1000, payload.reason ?? ""),
+              catch: (cause) =>
+                transportError({
+                  code: "model_egress_websocket_failed",
+                  message: "The model WebSocket could not be closed cleanly.",
+                  cause,
+                }),
+            })
           } else if (canCompleteObservedHttpResponse(state, payload.reason)) {
             yield* finalizeState(state, "completed")
             state.abortController.abort("host_observed_terminal_response")
@@ -3825,8 +4095,9 @@ export function createAuthorizedModelEgressSession(
       yield* checkCurrentFence(
         input.isSettlementFenceCurrent ?? input.fence?.current,
       )
-      if (accountingHeldBy !== undefined)
-        return yield* Effect.fail(accountingHeldBy)
+      const heldAccountingFailure = heldAccountingFailures.values().next().value
+      if (heldAccountingFailure !== undefined)
+        return yield* Effect.fail(heldAccountingFailure)
       if (budgetState.tokenBudgetExhausted) {
         return yield* Effect.fail(
           transportError({
@@ -3998,8 +4269,14 @@ export function createAuthorizedModelEgressSession(
         bearerExchange.close()
         const active = [...states.values()]
         for (const state of active) {
-          if (state.websocket) state.websocket.close(1000, "attempt_closed")
-          else state.abortController.abort("attempt_closed")
+          state.abortController.abort("attempt_closed")
+          if (state.websocket) {
+            try {
+              state.websocket.close(1000, "attempt_closed")
+            } catch {
+              // Socket may already be closed.
+            }
+          }
         }
         await Promise.allSettled(active.map((state) => state.terminalPromise))
         for (const ticketId of localBudgetReservationTicketIds) {

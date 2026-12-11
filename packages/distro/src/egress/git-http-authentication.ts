@@ -255,12 +255,16 @@ export function classifyRepositoryRequest(input: {
   }
   if (input.target.hostname !== input.repository.hostname) return null
   const base = input.repository.path
-  if (
-    base !== null &&
-    input.pathname !== base &&
-    !input.pathname.startsWith(`${base}/`)
-  ) {
-    return null
+  if (base !== null) {
+    if (
+      /%(?:2f|5c|2e|25)/iu.test(input.pathname) ||
+      input.pathname.includes("\\")
+    ) {
+      return null
+    }
+    if (input.pathname !== base && !input.pathname.startsWith(`${base}/`)) {
+      return null
+    }
   }
   const method = input.method.toUpperCase()
   const relative =

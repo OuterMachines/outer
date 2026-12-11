@@ -587,6 +587,22 @@ export const leadReplicaLayer = Layer.effect(
         }
         return yield* withSqliteTransaction(
           Effect.gen(function* () {
+            const active = yield* stored(
+              db
+                .select({
+                  cutRevision: outerLeadBackfill.cutRevision,
+                  state: outerLeadBackfill.state,
+                })
+                .from(outerLeadBackfill)
+                .where(eq(outerLeadBackfill.owner, id))
+                .get(),
+            )
+            if (
+              active === undefined ||
+              active.cutRevision !== cutRevision ||
+              active.state !== "running"
+            )
+              return []
             const existing = yield* stored(
               db
                 .select({ revision: outerLeadFeed.revision })

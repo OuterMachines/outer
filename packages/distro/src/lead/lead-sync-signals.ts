@@ -1,4 +1,7 @@
-import type { FleetFactJsonValue } from "@outer/gate/contracts/fleet-fact"
+import type {
+  FleetFactJsonValue,
+  FleetFactScope,
+} from "@outer/gate/contracts/fleet-fact"
 import type { LeadInlineContent } from "@outer/gate/contracts/lead-verbs"
 import type { SqliteGatewayDatabaseService } from "@outer/gate-adapters/sqlite"
 import { Effect, Option, PubSub, Result } from "effect"
@@ -18,8 +21,15 @@ const tipIntakeReady = new WeakMap<object, Set<string>>()
 const tipSyncDoneHubs = new WeakMap<object, PubSub.PubSub<string>>()
 const backfillHubs = new WeakMap<object, PubSub.PubSub<string>>()
 
+export type LazyContentHint = {
+  readonly owner: string
+  readonly scope: FleetFactScope
+  readonly subject: string
+}
+
 type LazyContentFetcher = (
   digests: ReadonlyArray<string>,
+  hints?: ReadonlyMap<string, LazyContentHint>,
 ) => Effect.Effect<ReadonlyMap<string, FleetFactJsonValue>>
 
 const lazyFetchers = new WeakMap<object, Map<string, LazyContentFetcher>>()
@@ -204,17 +214,21 @@ export const registerLazyContentFetcher = (
 export const fetchLazyJournalContent = (
   database: SqliteGatewayDatabaseService,
   digests: ReadonlyArray<string>,
+  hints?: ReadonlyMap<string, LazyContentHint>,
 ): Effect.Effect<ReadonlyMap<string, FleetFactJsonValue>> =>
   Effect.gen(function* () {
     const result = new Map<string, FleetFactJsonValue>()
     if (digests.length === 0) return result
     const map = lazyFetchers.get(database.db)
     if (map === undefined || map.size === 0) return result
-    let remaining = [...new Set(digests)]
+    let remaining = [...new Set(digests)].filter((digest) =>
+      digest.startsWith("sha256:"),
+    )
+    if (remaining.length === 0) return result
     const emptyContent: ReadonlyMap<string, FleetFactJsonValue> = new Map()
     for (const fetcher of map.values()) {
       if (remaining.length === 0) break
-      const fetched = yield* fetcher(remaining).pipe(
+      const fetched = yield* fetcher(remaining, hints).pipe(
         Effect.orElseSucceed(() => emptyContent),
       )
       for (const [digest, value] of fetched) result.set(digest, value)

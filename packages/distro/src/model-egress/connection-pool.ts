@@ -244,8 +244,17 @@ const ownedConnectionPoolLayer = Layer.effect(
         { readonly binding: string; readonly dispatcher: UndiciAgent }
       >()
       const currentBindingByLineage = new Map<string, string>()
+      const retiredBindings = new Set<string>()
       const retiring = new Set<UndiciAgent>()
+      const rememberRetiredBinding = (binding: string) => {
+        retiredBindings.add(binding)
+        if (retiredBindings.size > 512) {
+          const oldest = retiredBindings.values().next().value
+          if (oldest !== undefined) retiredBindings.delete(oldest)
+        }
+      }
       const retireBinding = (binding: string) => {
+        rememberRetiredBinding(binding)
         for (const [key, entry] of agents) {
           if (entry.binding !== binding) continue
           agents.delete(key)
@@ -264,9 +273,13 @@ const ownedConnectionPoolLayer = Layer.effect(
         if (lineage !== undefined) {
           const current = currentBindingByLineage.get(lineage)
           if (current !== undefined && current !== binding) {
-            retireBinding(current)
+            if (!retiredBindings.has(binding)) {
+              retireBinding(current)
+              currentBindingByLineage.set(lineage, binding)
+            }
+          } else {
+            currentBindingByLineage.set(lineage, binding)
           }
-          currentBindingByLineage.set(lineage, binding)
         }
         const partitionKey = JSON.stringify([
           binding,

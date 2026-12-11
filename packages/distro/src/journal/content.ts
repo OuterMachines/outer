@@ -420,6 +420,7 @@ export function readJournalContent(input: {
       found.add(row.digest)
     }
     const stillMissing = missing.filter((digest) => !found.has(digest))
+    let lazySkipped = false
     if (stillMissing.length > 0) {
       const transaction = yield* SqliteTransactionContext
       if (Option.isNone(transaction)) {
@@ -432,9 +433,12 @@ export function readJournalContent(input: {
           content.set(digest, value)
           found.add(digest)
         }
+      } else {
+        lazySkipped = true
       }
     }
     if (
+      !lazySkipped &&
       reader.records &&
       (reader.openedAt === null ||
         lastWrittenAt(clock, CONTENT_TABLES) <= reader.openedAt)

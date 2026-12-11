@@ -24,6 +24,7 @@ import { SqliteGatewayDatabase } from "@outer/gate-adapters/sqlite"
 import { liveCopiesOf } from "#outer/folders/copy-on-edit/copies"
 import { taskFileStartBytes } from "#outer/task/composition/task-files"
 import type { PlaceMcpHost } from "#outer/apps/services/mcp-service"
+import { HeldMcpPreparations } from "#outer/apps/services/mcp-runtime-preparation"
 import type {
   PlaceDescription,
   PlaceEndedRecord,
@@ -1857,8 +1858,11 @@ function placesWithTool(input: {
   readonly toolName: string
 }) {
   return Effect.all({
-    described: input.places.describe(input.taskId),
-    excepted: input.places.describe(input.taskId, { only: input.except }),
+    described: input.places.describe(input.taskId, { machinesOnly: true }),
+    excepted: input.places.describe(input.taskId, {
+      only: input.except,
+      machinesOnly: true,
+    }),
   }).pipe(
     Effect.orElseSucceed((): PlacesListed => ({ described: [], excepted: [] })),
     Effect.flatMap(({ described, excepted: [except] }) =>
@@ -1906,5 +1910,6 @@ function placesWithTool(input: {
       ),
     ),
     Effect.map((found) => found.flat()),
+    Effect.provideService(HeldMcpPreparations, new Map()),
   )
 }

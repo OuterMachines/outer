@@ -195,6 +195,7 @@
         "listener-runs-once-per-settled-task",
         "program-reads-the-event-it-started-with",
         "schedule-runs-each-time-and-catches-up-once",
+        "standing-root-waits-for-trigger",
         "usage-limit-wait-resumes-at-its-reset",
         "usage-limit-wait-ends-when-its-task-gets-through",
         "usage-limit-wait-ends-when-another-task-gets-through",

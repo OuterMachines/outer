@@ -6,6 +6,12 @@ import type {
   ComputerStorageSection,
   ComputerStorageSectionId,
 } from "@outer/gate/contracts/computer-setup"
+import {
+  TASK_TENANCY_OWNER_SCHEMA_VERSION,
+  TaskTenancyOwnerQueryService,
+} from "@outer/gate/contracts/task-tenancy-owner"
+import { makeExplicitProcessEnvironment } from "@outer/process-environment/host"
+import { spawn } from "@outer/process-environment/native"
 import { hostProcessFingerprint } from "@outer/services/host-process"
 import { SqliteGatewayDatabase } from "@outer/gate-adapters/sqlite"
 import { isNull } from "drizzle-orm"
@@ -31,9 +37,14 @@ import { PROVIDER_STORAGE_FOLDER } from "#outer/task/providers/storage"
 import { TaskQueryService } from "#outer/task/queries/service"
 
 const LSTAT_BATCH = 256
+const DIR_CONCURRENCY = 16
+const DU_CHUNK_BYTES = 128 * 1024
+const ROOT_OWNER_BATCH = 500
 const LISTED_TASKS = 8
 const LISTED_SPACES = 8
 const BLOCK_BYTES = 512
+const KIB_BYTES = 1024
+const DU_LINE = /^(\d+)\t(.+)$/
 
 type Bucket =
   | { readonly kind: "task"; readonly taskId: string }
@@ -103,33 +114,185 @@ const fileBytes = (info: Stats, walk: Walk) => {
   return allocated(info)
 }
 
+const duChunks = (paths: ReadonlyArray<string>): Array<Array<string>> => {
+  const chunks: Array<Array<string>> = []
+  let current: Array<string> = []
+  let bytes = 0
+  for (const at of paths) {
+    const size = Buffer.byteLength(at) + 1
+    if (current.length > 0 && bytes + size > DU_CHUNK_BYTES) {
+      chunks.push(current)
+      current = []
+      bytes = 0
+    }
+    current.push(at)
+    bytes += size
+  }
+  if (current.length > 0) chunks.push(current)
+  return chunks
+}
+
+const duChunkBytes = (chunk: ReadonlyArray<string>) =>
+  Effect.gen(function* () {
+    const environment = yield* makeExplicitProcessEnvironment({
+      purpose: "measuring Outer's folders with du",
+      environment: {
+        PATH: "/usr/bin:/bin",
+        LC_ALL: "C",
+      },
+    })
+    return yield* Effect.tryPromise({
+      try: (signal) =>
+        new Promise<ReadonlyMap<string, number>>((resolve) => {
+          const requested = new Set(chunk)
+          const measured = new Map<string, number>()
+          if (signal.aborted) {
+            resolve(measured)
+            return
+          }
+          let finished = false
+          const finish = () => {
+            if (finished) return
+            finished = true
+            signal.removeEventListener("abort", onAbort)
+            resolve(measured)
+          }
+          const child = spawn("du", ["-Pskx", "--", ...chunk], {
+            stdio: ["ignore", "pipe", "pipe"],
+            env: environment,
+          })
+          const onAbort = () => {
+            try {
+              child.kill("SIGKILL")
+            } catch {
+              // Ignore already-exited child.
+            }
+            finish()
+          }
+          signal.addEventListener("abort", onAbort, { once: true })
+          const stdout: Array<Buffer> = []
+          child.stdout.on("data", (part: Buffer | string) => {
+            stdout.push(typeof part === "string" ? Buffer.from(part) : part)
+          })
+          child.stderr.resume()
+          child.on("error", () => finish())
+          child.on("close", () => {
+            const text = Buffer.concat(stdout).toString("utf8")
+            for (const line of text.split("\n")) {
+              const match = DU_LINE.exec(line)
+              if (match === null) continue
+              const kblocks = Number(match[1])
+              const at = match[2]
+              if (
+                at !== undefined &&
+                Number.isSafeInteger(kblocks) &&
+                requested.has(at)
+              )
+                measured.set(at, kblocks * KIB_BYTES)
+            }
+            finish()
+          })
+        }),
+      catch: () => new Map<string, number>(),
+    })
+  }).pipe(Effect.orElseSucceed(() => new Map<string, number>()))
+
+const duBytes = (paths: ReadonlyArray<string>) =>
+  Effect.gen(function* () {
+    const measured = new Map<string, number>()
+    if (process.platform === "win32" || paths.length === 0) return measured
+    for (const chunk of duChunks(paths)) {
+      const found = yield* duChunkBytes(chunk)
+      for (const [at, bytes] of found) measured.set(at, bytes)
+    }
+    return measured
+  })
+
+const ancestorClaims = (path: Path, claimed: ReadonlySet<string>) => {
+  const parents = new Set<string>()
+  for (const at of claimed) {
+    let cur = path.dirname(at)
+    while (cur !== at) {
+      if (parents.has(cur)) break
+      parents.add(cur)
+      const next = path.dirname(cur)
+      if (next === cur) break
+      cur = next
+    }
+  }
+  return parents
+}
+
 function treeBytes(
   path: Path,
   at: string,
   info: Stats,
   walk: Walk,
 ): Effect.Effect<number> {
-  return Effect.gen(function* () {
-    if (!info.isDirectory()) return fileBytes(info, walk)
-    let total = allocated(info)
-    const names = (yield* namesIn(at))
-      .map((name) => path.join(at, name))
-      .filter((child) => !walk.claimed.has(child))
-    for (let start = 0; start < names.length; start += LSTAT_BATCH) {
-      const batch = names.slice(start, start + LSTAT_BATCH)
-      const infos = yield* lstatAll(batch)
-      for (const [index, child] of infos.entries()) {
-        const childPath = batch[index]
-        if (child === null || childPath === undefined) continue
-        if (!child.isDirectory()) total += fileBytes(child, walk)
-        else if (child.dev === info.dev)
-          total += yield* Effect.suspend(() =>
-            treeBytes(path, childPath, child, walk),
+  if (!info.isDirectory()) return Effect.sync(() => fileBytes(info, walk))
+  return Effect.tryPromise({
+    try: async (signal) => {
+      let total = allocated(info)
+      const pending: Array<{ readonly at: string; readonly dev: number }> = [
+        { at, dev: info.dev },
+      ]
+      const visit = async (current: {
+        readonly at: string
+        readonly dev: number
+      }) => {
+        if (signal.aborted) return
+        let entries: ReadonlyArray<string>
+        try {
+          entries = await readdir(current.at)
+        } catch {
+          return
+        }
+        const children: Array<string> = []
+        for (const name of entries) {
+          const childPath = path.join(current.at, name)
+          if (!walk.claimed.has(childPath)) children.push(childPath)
+        }
+        for (let start = 0; start < children.length; start += LSTAT_BATCH) {
+          if (signal.aborted) return
+          const batch = children.slice(start, start + LSTAT_BATCH)
+          const infos = await Promise.all(
+            batch.map((child) => lstat(child).catch(() => null)),
           )
+          for (const [index, child] of infos.entries()) {
+            const childPath = batch[index]
+            if (child === null || childPath === undefined) continue
+            if (!child.isDirectory()) total += fileBytes(child, walk)
+            else if (child.dev === current.dev) {
+              total += allocated(child)
+              pending.push({ at: childPath, dev: child.dev })
+            }
+          }
+        }
       }
-    }
-    return total
-  })
+      let active = 0
+      await new Promise<void>((resolve) => {
+        const pump = () => {
+          if (signal.aborted) {
+            if (active === 0) resolve()
+            return
+          }
+          while (active < DIR_CONCURRENCY && pending.length > 0) {
+            const current = pending.pop()
+            if (current === undefined) break
+            active += 1
+            void visit(current).finally(() => {
+              active -= 1
+              pump()
+            })
+          }
+          if (active === 0) resolve()
+        }
+        pump()
+      })
+      return total
+    },
+    catch: () => 0,
+  }).pipe(Effect.orElseSucceed(() => 0))
 }
 
 const claimBytes = (path: Path, at: string, walk: Walk) =>
@@ -147,16 +310,36 @@ type TaskRow = {
 
 const ownerFingerprints = (tasks: ReadonlyArray<TaskRow>) =>
   Effect.gen(function* () {
-    const queries = yield* Effect.serviceOption(TaskQueryService)
     const segments = new Map<string, string>()
-    if (Option.isNone(queries)) return segments
+    if (tasks.length === 0) return segments
+    const tenancy = yield* Effect.serviceOption(TaskTenancyOwnerQueryService)
     const owners = new Map<string, OwnerPrincipalRef | null>()
-    for (const task of tasks) {
-      if (owners.has(task.rootId)) continue
-      const binding = yield* queries.value
-        .getTaskOwnerBinding(task.taskId)
-        .pipe(Effect.orElseSucceed(() => null))
-      owners.set(task.rootId, binding?.ownerPrincipal ?? null)
+    if (Option.isSome(tenancy)) {
+      const rootIds = [...new Set(tasks.map((task) => task.rootId))]
+      for (let start = 0; start < rootIds.length; start += ROOT_OWNER_BATCH) {
+        const batch = rootIds.slice(start, start + ROOT_OWNER_BATCH)
+        const bindings = yield* tenancy.value
+          .listByRoots({
+            schemaVersion: TASK_TENANCY_OWNER_SCHEMA_VERSION,
+            rootRefs: batch.map((taskId) => ({
+              kind: "task" as const,
+              taskId,
+            })),
+          })
+          .pipe(Effect.orElseSucceed(() => []))
+        for (const binding of bindings)
+          owners.set(binding.rootRef.taskId, binding.ownerPrincipal)
+      }
+    } else {
+      const queries = yield* Effect.serviceOption(TaskQueryService)
+      if (Option.isNone(queries)) return segments
+      for (const task of tasks) {
+        if (owners.has(task.rootId)) continue
+        const binding = yield* queries.value
+          .getTaskOwnerBinding(task.taskId)
+          .pipe(Effect.orElseSucceed(() => null))
+        owners.set(task.rootId, binding?.ownerPrincipal ?? null)
+      }
     }
     for (const task of tasks) {
       const owner = owners.get(task.rootId)
@@ -243,11 +426,32 @@ const storageLayout = Effect.gen(function* () {
       .from(outerUserSpaces)
       .all()).map((row) => [row.id, row.displayName || row.slug]),
   )
-  const segments = yield* ownerFingerprints(taskList)
   const places = path.join(roots.workspacesRoot, "task-places")
   const taskWorkspaces = path.join(foldersRoot, "workspaces")
   const taskPrivate = path.join(foldersRoot, TASK_PRIVATE_FOLDERS)
   const taskOwnFiles = path.join(foldersRoot, TASK_OWN_FILES_ROOTS)
+  const entrySet = (at: string) =>
+    namesIn(at).pipe(Effect.map((names): ReadonlySet<string> => new Set(names)))
+  const [placeEntries, workspaceEntries, privateEntries, ownFileEntries] =
+    yield* Effect.all(
+      [
+        entrySet(places),
+        entrySet(taskWorkspaces),
+        entrySet(taskPrivate),
+        entrySet(taskOwnFiles),
+      ],
+      { concurrency: 4 },
+    )
+  const mayExistUnder = (
+    entries: ReadonlySet<string>,
+    first: string | undefined,
+  ) =>
+    first !== undefined &&
+    (first === "" || first === "." || first === ".." || entries.has(first))
+  const segments =
+    placeEntries.size === 0
+      ? new Map<string, string>()
+      : yield* ownerFingerprints(taskList)
   const claims: Array<Claim> = []
   const claim = (at: string, bucket: Bucket) =>
     claims.push({ path: path.resolve(at), bucket })
@@ -259,21 +463,27 @@ const storageLayout = Effect.gen(function* () {
       adopted === undefined
         ? [yield* taskFolderName(task.taskId)]
         : adopted.split("/").map(encodeURIComponent)
-    claim(path.join(taskWorkspaces, ...folderPath), bucket)
-    claim(path.join(taskPrivate, ...folderPath), bucket)
-    claim(path.join(taskOwnFiles, ...folderPath), bucket)
+    const firstFolder = folderPath[0]
+    if (mayExistUnder(workspaceEntries, firstFolder))
+      claim(path.join(taskWorkspaces, ...folderPath), bucket)
+    if (mayExistUnder(privateEntries, firstFolder))
+      claim(path.join(taskPrivate, ...folderPath), bucket)
+    if (mayExistUnder(ownFileEntries, firstFolder))
+      claim(path.join(taskOwnFiles, ...folderPath), bucket)
     if (adopted !== undefined) {
-      claim(path.join(places, ...adopted.split("/")), bucket)
-      if (adopted.startsWith(`${INSTANCE_TASK_FOLDERS}/`))
-        claim(
-          path.join(
-            places,
-            ...adopted.slice(INSTANCE_TASK_FOLDERS.length + 1).split("/"),
-          ),
-          bucket,
-        )
+      const adoptedParts = adopted.split("/")
+      if (mayExistUnder(placeEntries, adoptedParts[0]))
+        claim(path.join(places, ...adoptedParts), bucket)
+      if (adopted.startsWith(`${INSTANCE_TASK_FOLDERS}/`)) {
+        const restParts = adopted
+          .slice(INSTANCE_TASK_FOLDERS.length + 1)
+          .split("/")
+        if (mayExistUnder(placeEntries, restParts[0]))
+          claim(path.join(places, ...restParts), bucket)
+      }
     }
-    if (segment !== undefined) claim(path.join(places, segment), bucket)
+    if (segment !== undefined && placeEntries.has(segment))
+      claim(path.join(places, segment), bucket)
   }
   for (const copy of copies)
     claim(copy.path, { kind: "task", taskId: copy.taskId })
@@ -429,11 +639,43 @@ export const measureComputerStorage = Effect.gen(function* () {
     if (held === undefined) totals.set(key, { bucket, bytes })
     else held.bytes += bytes
   }
+  const uniqueClaims: Array<Claim> = []
   const walked = new Set<string>()
   for (const entry of layout.claims) {
     if (walked.has(entry.path)) continue
     walked.add(entry.path)
-    add(entry.bucket, yield* claimBytes(path, entry.path, walk))
+    uniqueClaims.push(entry)
+  }
+  const hasChildClaim = ancestorClaims(path, claimed)
+  const claimStats = new Map<string, Stats>()
+  for (let start = 0; start < uniqueClaims.length; start += LSTAT_BATCH) {
+    const batch = uniqueClaims.slice(start, start + LSTAT_BATCH)
+    const infos = yield* lstatAll(batch.map((entry) => entry.path))
+    for (const [index, info] of infos.entries()) {
+      const entry = batch[index]
+      if (info !== null && entry !== undefined) claimStats.set(entry.path, info)
+    }
+  }
+  const leafDirs: Array<string> = []
+  for (const entry of uniqueClaims) {
+    const info = claimStats.get(entry.path)
+    if (
+      info !== undefined &&
+      info.isDirectory() &&
+      !hasChildClaim.has(entry.path) &&
+      !entry.path.includes("\n") &&
+      !entry.path.includes("\r")
+    )
+      leafDirs.push(entry.path)
+  }
+  const duMeasured = yield* duBytes(leafDirs)
+  for (const entry of uniqueClaims) {
+    const info = claimStats.get(entry.path)
+    if (info === undefined) continue
+    const fast = duMeasured.get(entry.path)
+    const bytes =
+      fast !== undefined ? fast : yield* treeBytes(path, entry.path, info, walk)
+    add(entry.bucket, bytes)
   }
   for (const at of layout.everythingElse) {
     if (claimed.has(at)) continue

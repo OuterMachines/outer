@@ -470,6 +470,7 @@ type Ending = {
 type LastWords = {
   end: Effect.Effect<Uint8Array | null, LeadChannelLost> | null
   abort: Effect.Effect<Uint8Array | null, LeadChannelLost> | null
+  sending: Semaphore.Semaphore | null
   aborted: boolean
 }
 
@@ -713,38 +714,51 @@ const runStream = (input: {
               state.ackedOut = state.consumed
             }),
           )
-          yield* flush
-          yield* Deferred.succeed(firstSync, undefined)
-          const why = yield* Effect.raceFirst(
-            Effect.all([readLoop(wire), keepAlive(wire)], {
-              concurrency: "unbounded",
-              discard: true,
-            }).pipe(Effect.as(LEAD_CHANNEL_CLOSE.protocol)),
-            Deferred.await(wire.ended),
+          return yield* Effect.gen(function* () {
+            yield* flush
+            yield* Deferred.succeed(firstSync, undefined)
+            const why = yield* Effect.raceFirst(
+              Effect.all([readLoop(wire), keepAlive(wire)], {
+                concurrency: "unbounded",
+                discard: true,
+              }).pipe(Effect.as(LEAD_CHANNEL_CLOSE.protocol)),
+              Deferred.await(wire.ended),
+            )
+            for (const message of yield* wire.rest) yield* handle(wire, message)
+            if (why.code === LEAD_CHANNEL_CLOSE.ended.code)
+              return {
+                kind: "ended",
+                why: why.reason,
+              } satisfies Outcome
+            if (why.code === LEAD_CHANNEL_CLOSE.stopping.code)
+              return {
+                kind: "gone",
+                why: "the lead stopped, so the channel through it ended",
+              } satisfies Outcome
+            if (why.code === LEAD_CHANNEL_CLOSE.gone.code)
+              return {
+                kind: "gone",
+                why: why.reason === "" ? "the channel ended" : why.reason,
+              } satisfies Outcome
+            return {
+              kind: "synced_then_dropped",
+              why:
+                why.reason === ""
+                  ? `the link dropped (${why.code})`
+                  : why.reason,
+            } satisfies Outcome
+          }).pipe(
+            Effect.ensuring(
+              lock.withPermits(1)(
+                Effect.sync(() => {
+                  if (state.wire === wire) {
+                    state.synced = false
+                    state.wire = null
+                  }
+                }),
+              ),
+            ),
           )
-          for (const message of yield* wire.rest) yield* handle(wire, message)
-          state.synced = false
-          state.wire = null
-          if (why.code === LEAD_CHANNEL_CLOSE.ended.code)
-            return {
-              kind: "ended",
-              why: why.reason,
-            } satisfies Outcome
-          if (why.code === LEAD_CHANNEL_CLOSE.stopping.code)
-            return {
-              kind: "gone",
-              why: "the lead stopped, so the channel through it ended",
-            } satisfies Outcome
-          if (why.code === LEAD_CHANNEL_CLOSE.gone.code)
-            return {
-              kind: "gone",
-              why: why.reason === "" ? "the channel ended" : why.reason,
-            } satisfies Outcome
-          return {
-            kind: "synced_then_dropped",
-            why:
-              why.reason === "" ? `the link dropped (${why.code})` : why.reason,
-          } satisfies Outcome
         }),
       ).pipe(
         Effect.catch((failure) =>
@@ -915,18 +929,38 @@ const runStream = (input: {
     const finish = (aborting: boolean) =>
       Effect.gen(function* () {
         if (!(yield* Deferred.isDone(closed)) && state.everSynced) {
-          const lastWords = aborting
-            ? input.lastWords.abort
-            : input.lastWords.end
-          if (lastWords !== null) {
-            const last = yield* lastWords.pipe(Effect.orElseSucceed(() => null))
-            if (last !== null) yield* writeLast(last)
-          }
-          state.sentEnd = true
-          yield* flush
-          yield* drain(aborting).pipe(
-            Effect.raceFirst(Deferred.await(closed).pipe(Effect.ignore)),
-          )
+          const writeClosing = Effect.gen(function* () {
+            if (yield* Deferred.isDone(closed)) return false
+            const lastWords = aborting
+              ? input.lastWords.abort
+              : input.lastWords.end
+            if (lastWords !== null) {
+              const last = yield* lastWords.pipe(
+                Effect.orElseSucceed(() => null),
+              )
+              if (last !== null) yield* writeLast(last)
+            }
+            state.sentEnd = true
+            yield* flush
+            return true
+          })
+          const sendingLock = input.lastWords.sending
+          const wroteClosing =
+            sendingLock === null
+              ? yield* writeClosing
+              : yield* Effect.raceFirst(
+                  sendingLock.withPermits(1)(writeClosing),
+                  Effect.raceFirst(
+                    aborting
+                      ? Effect.sleep(ABORT_DELIVERED_WITHIN)
+                      : ackStalled,
+                    Deferred.await(closed).pipe(Effect.ignore),
+                  ).pipe(Effect.as(false)),
+                )
+          if (wroteClosing)
+            yield* drain(aborting).pipe(
+              Effect.raceFirst(Deferred.await(closed).pipe(Effect.ignore)),
+            )
         }
         const wire = state.wire
         if (wire !== null) yield* wire.close(LEAD_CHANNEL_CLOSE.ended)
@@ -1029,20 +1063,34 @@ const framesOf = (
       }
       return true
     })
+  const peekSize = () => {
+    const first = parts[0]
+    if (first !== undefined && first.byteLength >= 4)
+      return new DataView(
+        first.buffer,
+        first.byteOffset,
+        first.byteLength,
+      ).getUint32(0, false)
+    const sized = new Uint8Array(4)
+    let at = 0
+    for (const part of parts) {
+      const used = Math.min(part.byteLength, 4 - at)
+      sized.set(part.subarray(0, used), at)
+      at += used
+      if (at === 4) break
+    }
+    return new DataView(sized.buffer).getUint32(0, false)
+  }
   return Effect.gen(function* () {
     if (!(yield* fill(4))) return null
-    const sized = take(4)
-    const size = new DataView(
-      sized.buffer,
-      sized.byteOffset,
-      sized.byteLength,
-    ).getUint32(0, false)
+    const size = peekSize()
     if (size > limit.most)
       return yield* lostUnknown(
         `A message on the channel says it is ${size} bytes, more than the ${limit.most} a message may be here.`,
       )
-    if (!(yield* fill(size)))
+    if (!(yield* fill(4 + size)))
       return yield* lostUnknown("The channel ended inside a message.")
+    take(4)
     return take(size)
   })
 }
@@ -1302,7 +1350,12 @@ const makeLeadChannelEndpoint = Effect.gen(function* () {
     readonly ticket: string
   }) =>
     Effect.gen(function* () {
-      const lastWords: LastWords = { end: null, abort: null, aborted: false }
+      const lastWords: LastWords = {
+        end: null,
+        abort: null,
+        sending: null,
+        aborted: false,
+      }
       const stream = yield* runStream({
         dial: input.dial,
         ticket: input.ticket,
@@ -1423,6 +1476,7 @@ const makeLeadChannelEndpoint = Effect.gen(function* () {
       const sealedEnd = sealedLast(SEALED_END)
       lastWords.end = sealedEnd
       lastWords.abort = sealedLast(SEALED_ABORT)
+      lastWords.sending = sending
       const cutShort = lostUnknown(
         `The channel from ${input.peer} ended without its sealed last message, so what ${input.peer} sent may be cut short.`,
       )

@@ -1,4 +1,13 @@
-import { Cause, Deferred, Effect, Exit, Fiber, Option, Ref } from "effect"
+import {
+  Cause,
+  Deferred,
+  Effect,
+  Exit,
+  Fiber,
+  Option,
+  Predicate,
+  Ref,
+} from "effect"
 import {
   createContext,
   createElement,
@@ -24,6 +33,75 @@ import type {
 } from "#internal/command-registration"
 import { inspectCommandDefinition } from "#internal/command-definition"
 import type { RuntimeIdentity } from "#internal/runtime-identity"
+import { inspectAdmittedSurfaceInstance } from "#internal/surface-admission"
+
+const teardownNonResidentMessages = new Set([
+  "Action access requires this application's current admitted Surface instance.",
+  "Surface work requires a resident nominal owner.",
+  "Command Registration requires a resident Surface owner.",
+  "Command Registration registry is closed.",
+])
+
+const isTeardownNonResidentCause = (cause: Cause.Cause<unknown>): boolean => {
+  const defect = Cause.squash(cause)
+  const message = Predicate.isString(defect)
+    ? defect
+    : defect instanceof Error
+      ? defect.message
+      : undefined
+  return message !== undefined && teardownNonResidentMessages.has(message)
+}
+
+const isOwnerReleased = (
+  instance: AdmittedSurfaceInstance,
+): Effect.Effect<boolean> => {
+  const admitted = Option.getOrUndefined(
+    inspectAdmittedSurfaceInstance(instance),
+  )
+  if (admitted === undefined) return Effect.succeed(false)
+  return admitted.owner.residence.pipe(
+    Effect.map((residence) => residence.status !== "resident"),
+    Effect.catchCause(() => Effect.succeed(false)),
+  )
+}
+
+const sameEncodedInput = <Value>(left: Value, right: Value): boolean => {
+  if (Object.is(left, right)) return true
+  if (Array.isArray(left) || Array.isArray(right)) {
+    if (!Array.isArray(left) || !Array.isArray(right)) return false
+    if (left.length !== right.length) return false
+    for (let index = 0; index < left.length; index += 1) {
+      if (!sameEncodedInput(left[index], right[index])) return false
+    }
+    return true
+  }
+  if (!Predicate.isObject(left) || !Predicate.isObject(right)) {
+    return false
+  }
+  if (
+    Object.getPrototypeOf(left) !== Object.prototype ||
+    Object.getPrototypeOf(right) !== Object.prototype
+  ) {
+    return false
+  }
+  const leftEntries = Object.entries(left)
+  const rightMap = new Map(Object.entries(right))
+  if (leftEntries.length !== rightMap.size) return false
+  for (const [key, value] of leftEntries) {
+    if (!rightMap.has(key) || !sameEncodedInput(value, rightMap.get(key))) {
+      return false
+    }
+  }
+  return true
+}
+
+const sameCommandRegistrationInput = <Action extends ActionDefinition>(
+  left: CommandRegistrationInput<Action>,
+  right: CommandRegistrationInput<Action>,
+): boolean =>
+  left.enabled === right.enabled &&
+  Object.is(left.priority, right.priority) &&
+  sameEncodedInput(left.input, right.input)
 
 interface CommandRegistrationReceiptTask {
   readonly hasTask: boolean
@@ -119,6 +197,7 @@ class ReactDomCommandRegistrationReceipt<
   }
 
   processNext(): Effect.Effect<void> {
+    if (this.#closing) return Effect.void
     const operation = this.#operations.shift()
     if (operation === undefined) return Effect.void
     if (operation._tag === "release") {
@@ -142,23 +221,41 @@ class ReactDomCommandRegistrationReceipt<
     }
     return this.#runOperation(
       Effect.uninterruptibleMask((restore) =>
-        restore(
-          registerApplicationCommand(
-            this.#access,
-            this.#instance,
-            this.#definition,
-            operation.input,
-          ),
-        ).pipe(
-          Effect.flatMap((acquired) =>
-            this.#closing
-              ? acquired.release
-              : Effect.sync(() => {
-                  this.#receipt = acquired
-                }),
-          ),
-          Effect.asVoid,
-        ),
+        Effect.gen({ self: this }, function* () {
+          if (this.#closing || (yield* isOwnerReleased(this.#instance))) {
+            return
+          }
+          const exit = yield* Effect.exit(
+            restore(
+              registerApplicationCommand(
+                this.#access,
+                this.#instance,
+                this.#definition,
+                operation.input,
+              ),
+            ),
+          )
+          if (Exit.isFailure(exit)) {
+            if (Cause.hasInterruptsOnly(exit.cause)) {
+              yield* Effect.failCause(exit.cause)
+              return
+            }
+            if (
+              (this.#closing || (yield* isOwnerReleased(this.#instance))) &&
+              isTeardownNonResidentCause(exit.cause)
+            ) {
+              return
+            }
+            yield* Effect.failCause(exit.cause)
+            return
+          }
+          const acquired = exit.value
+          if (this.#closing || (yield* isOwnerReleased(this.#instance))) {
+            yield* acquired.release
+            return
+          }
+          this.#receipt = acquired
+        }),
       ),
     )
   }
@@ -500,7 +597,10 @@ export const useCommandRegistration = <Action extends ActionDefinition>(
   }, [binding, receipt])
 
   useLayoutEffect(() => {
-    if (committedOptionsRef.current !== options) {
+    if (
+      committedOptionsRef.current === undefined ||
+      !sameCommandRegistrationInput(committedOptionsRef.current, options)
+    ) {
       binding.update(receipt, options)
       committedOptionsRef.current = options
     }

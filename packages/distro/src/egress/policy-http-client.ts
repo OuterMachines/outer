@@ -119,10 +119,13 @@ function clientError(input: {
 function requestHeaders(headers: Readonly<Record<string, string>> | undefined) {
   const denied = new Set([
     "authorization",
+    "connection",
+    "content-length",
     "cookie",
     "host",
     "proxy-authorization",
     "proxy-connection",
+    "transfer-encoding",
   ])
   const result = new Map<string, string>([
     ["accept", "*/*"],
@@ -304,7 +307,10 @@ function requestOne(input: {
         agent: false,
         ...(parsed.protocol === "https:"
           ? {
-              servername: isIP(parsed.hostname) ? "" : parsed.hostname,
+              servername: (() => {
+                const bareHost = parsed.hostname.replace(/^\[|\]$/gu, "")
+                return isIP(bareHost) ? "" : bareHost
+              })(),
               ...(input.upstreamTrust
                 ? { ca: [...input.upstreamTrust.certificateAuthorities] }
                 : {}),
@@ -739,12 +745,23 @@ export const defaultPolicyHttpClientLayer = Layer.effect(
                 }),
               catch: (cause) =>
                 cause instanceof PolicyHttpClientError
-                  ? cause
+                  ? clientError({
+                      code: cause.code,
+                      message: cause.message,
+                      decisions,
+                      peerValidations: [
+                        ...peerValidations,
+                        ...cause.peerValidations,
+                      ],
+                      hops,
+                      cause: cause.cause,
+                    })
                   : clientError({
                       code: "transport_failed",
                       message: "Host HTTP transport failed.",
                       decisions,
                       peerValidations,
+                      hops,
                       cause,
                     }),
             })

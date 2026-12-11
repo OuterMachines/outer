@@ -637,7 +637,7 @@ export const taskQueryServiceLayer = Layer.effect(
             }),
         ),
         Effect.flatMap((goal) =>
-          hydrateCurrentOutput(database, outputs).pipe(
+          hydrateCurrentOutput(database, outputs, task).pipe(
             Effect.map((hydrated) => ({ outputs: hydrated, goal })),
           ),
         ),

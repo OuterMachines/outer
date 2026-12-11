@@ -51,7 +51,11 @@ const PluginHostHttpMultipartPartSchema = Schema.Struct({
     Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(1024)),
   ),
   contentType: Schema.optional(
-    Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(512)),
+    Schema.String.check(
+      Schema.isMinLength(1),
+      Schema.isMaxLength(512),
+      Schema.isPattern(/^[^\r\n]+$/u),
+    ),
   ),
 })
 const PluginHostHttpRequestSchema = Schema.Struct({
@@ -177,6 +181,12 @@ function enrolledRoute(input: {
     : scheme === "https"
       ? 443
       : 80
+  if (
+    /%(?:2f|5c|2e|25)/iu.test(input.url.pathname) ||
+    input.url.pathname.includes("\\")
+  ) {
+    return undefined
+  }
   return input.adapters
     .filter(
       (adapter) =>
@@ -184,17 +194,22 @@ function enrolledRoute(input: {
         adapter.artifactFingerprint === input.caller.artifactFingerprint,
     )
     .flatMap((adapter) => adapter.routes)
-    .find(
-      (route) =>
+    .find((route) => {
+      const pathMatches = route.pathPrefix.endsWith("/")
+        ? input.url.pathname.startsWith(route.pathPrefix)
+        : input.url.pathname === route.pathPrefix ||
+          input.url.pathname.startsWith(`${route.pathPrefix}/`)
+      return (
         route.scheme === scheme &&
         route.hostname === input.url.hostname.toLowerCase() &&
         route.port === port &&
         route.methods.includes(input.method) &&
-        input.url.pathname.startsWith(route.pathPrefix) &&
+        pathMatches &&
         input.locations.every((location) =>
           route.credentialLocations.includes(location),
-        ),
-    )
+        )
+      )
+    })
 }
 
 function placeholder(ref: ExecutionCredentialRef) {
@@ -257,12 +272,18 @@ function locations(input: {
   readonly body: Uint8Array | undefined
   readonly multipart: ReadonlyArray<DecodedMultipartPart>
 }) {
-  const forbiddenUrlLocations = decodeURIComponent(
-    `${input.url.origin}${input.url.username}${input.url.password}${input.url.pathname}${input.url.hash}`,
-  )
+  const rawForbiddenUrlLocations = `${input.url.origin}${input.url.username}${input.url.password}${input.url.pathname}${input.url.hash}`
+  let forbiddenUrlLocations = rawForbiddenUrlLocations
+  try {
+    forbiddenUrlLocations = decodeURIComponent(rawForbiddenUrlLocations)
+  } catch {
+    // Check raw string when percent-encoding is malformed.
+  }
   if (
-    input.request.credentialRefs.some((ref) =>
-      forbiddenUrlLocations.includes(placeholder(ref)),
+    input.request.credentialRefs.some(
+      (ref) =>
+        rawForbiddenUrlLocations.includes(placeholder(ref)) ||
+        forbiddenUrlLocations.includes(placeholder(ref)),
     )
   ) {
     throw hostError(
@@ -420,14 +441,16 @@ function substitute(input: {
   }
   let body = input.body
   if (body && input.replacements.size > 0) {
-    body = new TextEncoder().encode(
-      JSON.stringify(
-        replaceJson(
-          decodeJsonString(new TextDecoder().decode(body)),
-          input.replacements,
+    const bodyText = new TextDecoder().decode(body)
+    if (
+      [...input.replacements.keys()].some((marker) => bodyText.includes(marker))
+    ) {
+      body = new TextEncoder().encode(
+        JSON.stringify(
+          replaceJson(decodeJsonString(bodyText), input.replacements),
         ),
-      ),
-    )
+      )
+    }
   }
   const headers = Object.fromEntries(
     Object.entries(input.request.headers ?? {}).map(([name, value]) => [
@@ -461,7 +484,15 @@ function substitute(input: {
             : ""
         }\r\n`,
       )
-      if (part.contentType) pushText(`Content-Type: ${part.contentType}\r\n`)
+      if (part.contentType) {
+        if (/[\r\n]/u.test(part.contentType)) {
+          throw hostError(
+            "invalid_request",
+            "Plugin HTTP multipart content-type must not contain CR or LF.",
+          )
+        }
+        pushText(`Content-Type: ${part.contentType}\r\n`)
+      }
       pushText("\r\n")
       const partText = new TextDecoder().decode(part.value)
       chunks.push(
@@ -483,6 +514,9 @@ function substitute(input: {
     for (const chunk of chunks) {
       body.set(chunk, offset)
       offset += chunk.byteLength
+    }
+    for (const key of Object.keys(headers)) {
+      if (key.toLowerCase() === "content-type") delete headers[key]
     }
     headers["content-type"] = `multipart/form-data; boundary=${boundary}`
   }
@@ -721,7 +755,6 @@ export const pluginHostHttpLayer = Layer.effect(
               ),
             )
           }
-          const now = new Date()
           const attemptId =
             caller.authority.kind === "attempt"
               ? caller.authority.attemptId
@@ -749,6 +782,7 @@ export const pluginHostHttpLayer = Layer.effect(
             exchangeId: string,
           ) =>
             Effect.gen(function* () {
+              const sendNow = new Date()
               const credentialRequestId = yield* effectCrypto.randomUUIDv4
               const spent = bindings.map((binding, index) => ({
                 commandId: `credential-command:plugin-http:${exchangeId}:${credentialRequestId}:${index + 1}`,
@@ -779,9 +813,10 @@ export const pluginHostHttpLayer = Layer.effect(
                     locationName: binding.locationName,
                   },
                 ),
-                issuedAt: now.toISOString(),
+                issuedAt: sendNow.toISOString(),
                 expiresAt: new Date(
-                  now.getTime() + Math.min(request.timeoutMs ?? 30_000, 60_000),
+                  sendNow.getTime() +
+                    Math.min(request.timeoutMs ?? 30_000, 60_000),
                 ).toISOString(),
               }))
               const replacements = new Map<string, string>()
@@ -886,7 +921,7 @@ export const pluginHostHttpLayer = Layer.effect(
                       method,
                       normalizedPath: parsed.pathname,
                       expiresAt: new Date(
-                        now.getTime() +
+                        sendNow.getTime() +
                           Math.min(request.timeoutMs ?? 30_000, 60_000),
                       ).toISOString(),
                     })

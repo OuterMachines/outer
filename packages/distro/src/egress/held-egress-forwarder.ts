@@ -59,11 +59,8 @@ const readHead = (socket: net.Socket) =>
     let received = Buffer.alloc(0)
     const onData = (chunk: Buffer) => {
       received = Buffer.concat([received, chunk])
-      if (received.indexOf(HEAD_END) >= 0) {
-        socket.off("data", onData)
-        socket.pause()
-        resume(Effect.succeed(received))
-      } else if (received.byteLength > HEAD_LIMIT_BYTES) {
+      const end = received.indexOf(HEAD_END)
+      if ((end >= 0 ? end : received.byteLength) > HEAD_LIMIT_BYTES) {
         socket.off("data", onData)
         resume(
           Effect.fail(
@@ -73,6 +70,10 @@ const readHead = (socket: net.Socket) =>
             }),
           ),
         )
+      } else if (end >= 0) {
+        socket.off("data", onData)
+        socket.pause()
+        resume(Effect.succeed(received))
       }
     }
     const onEnd = () =>
@@ -135,6 +136,10 @@ const connectTarget = (state: HeldEgressForwarder) =>
     upstream.once("connect", () => {
       upstream.off("error", failed)
       resume(Effect.succeed(upstream))
+    })
+    return Effect.sync(() => {
+      upstream.off("error", failed)
+      upstream.destroy()
     })
   })
 

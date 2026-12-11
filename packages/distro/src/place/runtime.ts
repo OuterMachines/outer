@@ -105,6 +105,7 @@ type InstanceEntry = {
   cutShort: boolean
   readonly spaceId: string | undefined
   readonly plugins: Set<string>
+  readonly endedPlugins: Set<string>
 }
 
 export type TaskPlaceSpareTeacher = {
@@ -442,11 +443,20 @@ function makeTaskPlaceRuntime() {
           Effect.sync(() => {
             if (instances.get(entry.key) === entry) instances.delete(entry.key)
           }).pipe(
+            Effect.andThen(
+              Deferred.fail(
+                entry.ready,
+                new Error("The place instance closed before it was ready."),
+              ).pipe(Effect.ignore),
+            ),
             Effect.andThen(Deferred.succeed(entry.stopped, undefined)),
             Effect.andThen(
               idle === undefined
                 ? Effect.void
-                : Scope.close(idle.lease, Exit.void),
+                : Fiber.interrupt(idle.expiry).pipe(
+                    Effect.forkIn(scope),
+                    Effect.andThen(Scope.close(idle.lease, Exit.void)),
+                  ),
             ),
           ),
         ),
@@ -625,81 +635,105 @@ function makeTaskPlaceRuntime() {
               plugins: new Set(
                 input.hosts?.pluginId == null ? [] : [input.hosts.pluginId],
               ),
+              endedPlugins: new Set(),
             }
             instances.set(input.key, created)
             yield* input.open.pipe(
               Scope.provide(created.scope),
               Effect.tap((opened) =>
-                opened.worker.failedAndLetGo.pipe(
-                  Effect.catch(() => closeInstanceEntry(created, "always")),
-                  Effect.forkIn(created.scope),
+                Effect.forEach(
+                  [...created.endedPlugins],
+                  (pluginId) => {
+                    created.endedPlugins.delete(pluginId)
+                    return opened.worker.endPlugin(pluginId).pipe(Effect.ignore)
+                  },
+                  { discard: true },
+                ).pipe(
+                  Effect.andThen(
+                    opened.worker.failedAndLetGo.pipe(
+                      Effect.catch(() => closeInstanceEntry(created, "always")),
+                      Effect.forkIn(created.scope),
+                    ),
+                  ),
                 ),
               ),
-              Effect.exit,
-              Effect.flatMap((exit) =>
+              Effect.onExit((exit) =>
                 Deferred.done(created.ready, exit).pipe(
                   Effect.andThen(
-                    Exit.isFailure(exit)
-                      ? closeInstanceEntry(created, "always")
+                    Exit.isFailure(exit) && !created.closed
+                      ? closeInstanceEntry(created, "always").pipe(
+                          Effect.forkIn(scope),
+                          Effect.asVoid,
+                        )
                       : Effect.void,
                   ),
                 ),
               ),
+              Effect.ignore,
               Effect.forkIn(created.scope),
             )
             return created
           }),
         )
-        let selected = yield* acquire
-        while ("waitingFor" in selected) {
-          yield* Deferred.await(selected.waitingFor)
-          selected = yield* acquire
-        }
-        const entry = selected
-        yield* Effect.addFinalizer(() =>
+        const entry = yield* Effect.uninterruptibleMask((restore) =>
           Effect.gen(function* () {
-            const retainFor = yield* input.retainFor
-            const closes = yield* instancePermit.withPermits(1)(
+            let selected = yield* acquire
+            while ("waitingFor" in selected) {
+              yield* restore(Deferred.await(selected.waitingFor))
+              selected = yield* acquire
+            }
+            const acquired = selected
+            yield* Effect.addFinalizer(() =>
               Effect.gen(function* () {
-                entry.holders -= 1
-                if (entry.holders > 0) return false
-                if (entry.closed || entry.retired || Duration.isZero(retainFor))
-                  return true
-                const lease = yield* Scope.fork(scope)
-                const counted = yield* host.capacity
-                  .acquire({
-                    id: `instance:${entry.key}`,
-                    taskId: `instance:${entry.key}`,
-                    source: input.capacity.source,
-                    priority: "prewarm",
-                    room: "occupied",
-                  })
-                  .pipe(
-                    Effect.flatMap((held) =>
-                      held.park(closeInstanceEntry(entry, "idle")),
-                    ),
-                    Scope.provide(lease),
-                    Effect.orElseSucceed(() => false),
-                  )
-                if (!counted) {
-                  yield* Scope.close(lease, Exit.void)
-                  return true
-                }
-                const superseded = isSuperseded(entry)
-                entry.cutShort = superseded
-                const expiry = yield* Effect.sleep(
-                  superseded
-                    ? Duration.min(retainFor, SUPERSEDED_INSTANCE_RETENTION)
-                    : retainFor,
-                ).pipe(
-                  Effect.andThen(closeInstanceEntry(entry, "idle")),
-                  Effect.forkIn(scope),
+                const retainFor = yield* input.retainFor
+                const closes = yield* instancePermit.withPermits(1)(
+                  Effect.gen(function* () {
+                    acquired.holders -= 1
+                    if (acquired.holders > 0) return false
+                    if (
+                      acquired.closed ||
+                      acquired.retired ||
+                      Duration.isZero(retainFor)
+                    )
+                      return true
+                    const lease = yield* Scope.fork(scope)
+                    const counted = yield* host.capacity
+                      .acquire({
+                        id: `instance:${acquired.key}`,
+                        taskId: `instance:${acquired.key}`,
+                        source: input.capacity.source,
+                        priority: "prewarm",
+                        room: "occupied",
+                      })
+                      .pipe(
+                        Effect.flatMap((held) =>
+                          held.park(closeInstanceEntry(acquired, "idle")),
+                        ),
+                        Scope.provide(lease),
+                        Effect.orElseSucceed(() => false),
+                      )
+                    if (!counted) {
+                      yield* Scope.close(lease, Exit.void)
+                      return true
+                    }
+                    const superseded = isSuperseded(acquired)
+                    acquired.cutShort = superseded
+                    const expiry = yield* Effect.sleep(
+                      superseded
+                        ? Duration.min(retainFor, SUPERSEDED_INSTANCE_RETENTION)
+                        : retainFor,
+                    ).pipe(
+                      Effect.andThen(closeInstanceEntry(acquired, "idle")),
+                      Effect.forkIn(scope),
+                    )
+                    acquired.idle = { lease, expiry }
+                    return false
+                  }),
                 )
-                entry.idle = { lease, expiry }
-                return false
+                if (closes) yield* closeInstanceEntry(acquired, "idle")
               }),
             )
-            if (closes) yield* closeInstanceEntry(entry, "idle")
+            return acquired
           }),
         )
         return yield* Deferred.await(entry.ready)
@@ -715,14 +749,18 @@ function makeTaskPlaceRuntime() {
         ).pipe(
           Effect.andThen(
             Effect.forEach(
-              [...instances.values()].filter(
-                (entry) => !entry.closed && Deferred.isDoneUnsafe(entry.ready),
-              ),
+              [...instances.values()].filter((entry) => !entry.closed),
               (entry) =>
-                Deferred.await(entry.ready).pipe(
-                  Effect.flatMap((opened) => opened.worker.endPlugin(pluginId)),
-                  Effect.ignore,
-                ),
+                Deferred.isDoneUnsafe(entry.ready)
+                  ? Deferred.await(entry.ready).pipe(
+                      Effect.flatMap((opened) =>
+                        opened.worker.endPlugin(pluginId),
+                      ),
+                      Effect.ignore,
+                    )
+                  : Effect.sync(() => {
+                      entry.endedPlugins.add(pluginId)
+                    }),
               { discard: true },
             ),
           ),
@@ -742,7 +780,11 @@ function makeTaskPlaceRuntime() {
           ),
           (entry) =>
             Effect.gen(function* () {
-              entry.retired = true
+              yield* instancePermit.withPermits(1)(
+                Effect.sync(() => {
+                  entry.retired = true
+                }),
+              )
               if (Deferred.isDoneUnsafe(entry.ready))
                 yield* Deferred.await(entry.ready).pipe(
                   Effect.flatMap((opened) =>
@@ -750,6 +792,7 @@ function makeTaskPlaceRuntime() {
                   ),
                   Effect.ignore,
                 )
+              else entry.endedPlugins.add(input.pluginId)
               yield* closeInstanceEntry(entry, "idle")
             }),
           { discard: true },

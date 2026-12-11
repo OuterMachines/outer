@@ -13,6 +13,8 @@ const MSG_CTRUNC = DARWIN ? 0x20 : 0x08
 const MSG_CMSG_CLOEXEC = 0x40_000_000
 const FIOCLEX = DARWIN ? 0x20_00_66_01n : 0x54_51n
 const POLLIN = 1
+const POLLHUP = 0x10
+const POLLERR = 0x08
 const BACKLOG = 16
 const NONCE_BYTES = 128
 const CONTROL_BYTES = 64
@@ -21,6 +23,8 @@ const ADDRESS_BYTES = 2 + SOCKET_PATH_BYTES
 const HEADER_BYTES = DARWIN ? 48 : 56
 const CONTROL_HEADER_BYTES = DARWIN ? 12 : 16
 const MOST_DRAINED = 32
+const MOST_PENDING_CONNECTIONS = 16
+const PENDING_CONNECTION_TTL_MS = 5_000
 
 const openLibc = () =>
   dlopen(DARWIN ? "/usr/lib/libSystem.B.dylib" : "libc.so.6", {
@@ -47,14 +51,16 @@ export const closeDescriptor = (descriptor: number) => {
 const keptFromChildren = (libc: Libc, descriptor: number) =>
   libc.ioctl(descriptor, FIOCLEX) === 0
 
-const readable = (libc: Libc, descriptor: number) => {
+const pollStatus = (libc: Libc, descriptor: number, timeoutMs = 0) => {
   const entry = Buffer.alloc(8)
   entry.writeInt32LE(descriptor, 0)
   entry.writeInt16LE(POLLIN, 4)
-  return (
-    libc.poll(ptr(entry), 1, 0) > 0 && (entry.readInt16LE(6) & POLLIN) !== 0
-  )
+  if (libc.poll(ptr(entry), 1, timeoutMs) <= 0) return 0
+  return entry.readInt16LE(6)
 }
+
+const readable = (libc: Libc, descriptor: number, timeoutMs = 0) =>
+  (pollStatus(libc, descriptor, timeoutMs) & POLLIN) !== 0
 
 type Received = {
   readonly nonce: string
@@ -97,12 +103,10 @@ const receiveFrom = (libc: Libc, connection: number): Received | undefined => {
       : Number(control.readBigUInt64LE(0))
     const level = control.readInt32LE(DARWIN ? 4 : 8)
     const type = control.readInt32LE(DARWIN ? 8 : 12)
-    const end = Math.min(length, controlLength, CONTROL_BYTES)
-    for (let offset = CONTROL_HEADER_BYTES; offset + 4 <= end; offset += 4)
-      descriptors.push(control.readInt32LE(offset))
-    if (level !== SOL_SOCKET || type !== SCM_RIGHTS) {
-      for (const descriptor of descriptors) libc.close(descriptor)
-      descriptors.length = 0
+    if (level === SOL_SOCKET && type === SCM_RIGHTS) {
+      const end = Math.min(length, controlLength, CONTROL_BYTES)
+      for (let offset = CONTROL_HEADER_BYTES; offset + 4 <= end; offset += 4)
+        descriptors.push(control.readInt32LE(offset))
     }
   }
   return {
@@ -195,33 +199,74 @@ export const openDescriptorHandover = (
       )
     const expected = new Set<string>()
     const arrived = new Map<string, number>()
+    const pending: Array<{ readonly descriptor: number; readonly at: number }> =
+      []
+    const storeReceived = (received: Received | undefined) => {
+      if (received === undefined) return
+      const [descriptor, ...extra] = received.descriptors
+      for (const other of extra) closeDescriptor(other)
+      if (descriptor === undefined) return
+      const kept =
+        expected.has(received.nonce) ||
+        (options !== undefined && arrived.size < options.keepsUnexpected)
+      if (
+        received.truncated ||
+        !kept ||
+        arrived.has(received.nonce) ||
+        !keptFromChildren(libc, descriptor)
+      ) {
+        closeDescriptor(descriptor)
+        return
+      }
+      arrived.set(received.nonce, descriptor)
+    }
+    const drainPending = () => {
+      const now = Date.now()
+      let writeIndex = 0
+      for (let i = 0; i < pending.length; i += 1) {
+        const entry = pending[i]!
+        const status = pollStatus(libc, entry.descriptor, 0)
+        if ((status & POLLIN) !== 0) {
+          const received = receiveFrom(libc, entry.descriptor)
+          closeDescriptor(entry.descriptor)
+          storeReceived(received)
+          continue
+        }
+        if (
+          (status & (POLLHUP | POLLERR)) !== 0 ||
+          now - entry.at >= PENDING_CONNECTION_TTL_MS
+        ) {
+          closeDescriptor(entry.descriptor)
+          continue
+        }
+        pending[writeIndex] = entry
+        writeIndex += 1
+      }
+      pending.length = writeIndex
+    }
     const drain = () => {
+      drainPending()
+      const now = Date.now()
       for (let drained = 0; drained < MOST_DRAINED; drained += 1) {
         if (!readable(libc, listening)) return
         const connection = libc.accept(listening, null, null)
         if (connection < 0) return
         keptFromChildren(libc, connection)
-        const received = readable(libc, connection)
-          ? receiveFrom(libc, connection)
-          : undefined
-        closeDescriptor(connection)
-        if (received === undefined) continue
-        const [descriptor, ...extra] = received.descriptors
-        for (const other of extra) closeDescriptor(other)
-        if (descriptor === undefined) continue
-        const kept =
-          expected.has(received.nonce) ||
-          (options !== undefined && arrived.size < options.keepsUnexpected)
-        if (
-          received.truncated ||
-          !kept ||
-          arrived.has(received.nonce) ||
-          !keptFromChildren(libc, descriptor)
-        ) {
-          closeDescriptor(descriptor)
+        const status = pollStatus(libc, connection, 0)
+        if ((status & POLLIN) !== 0) {
+          const received = receiveFrom(libc, connection)
+          closeDescriptor(connection)
+          storeReceived(received)
           continue
         }
-        arrived.set(received.nonce, descriptor)
+        if (
+          (status & (POLLHUP | POLLERR)) !== 0 ||
+          pending.length >= MOST_PENDING_CONNECTIONS
+        ) {
+          closeDescriptor(connection)
+          continue
+        }
+        pending.push({ descriptor: connection, at: now })
       }
     }
     const handover: DescriptorHandover = {
@@ -247,6 +292,8 @@ export const openDescriptorHandover = (
     }
     yield* Effect.addFinalizer(() =>
       Effect.sync(() => {
+        for (const entry of pending) closeDescriptor(entry.descriptor)
+        pending.length = 0
         for (const descriptor of arrived.values()) closeDescriptor(descriptor)
         arrived.clear()
         expected.clear()

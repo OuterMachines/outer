@@ -3553,6 +3553,35 @@ export const makeSpaceThreadGatewayCommand = (input: {
   const touchedTasks = new Set<string>()
   const followedThreadIds = new Set<string>()
   const followedSpaces = new Set<string>()
+  const absentThreads = new Map<string, Set<string>>()
+  const absentThreadRootLimit = 64
+  const absentThreadLimit = 1024
+  const rememberAbsentThread = (rootId: string, taskId: string) => {
+    let absent = absentThreads.get(rootId)
+    if (absent === undefined) {
+      if (absentThreads.size >= absentThreadRootLimit) {
+        const oldest = absentThreads.keys().next().value
+        if (oldest !== undefined) absentThreads.delete(oldest)
+      }
+      absent = new Set()
+      absentThreads.set(rootId, absent)
+    } else {
+      absentThreads.delete(rootId)
+      absentThreads.set(rootId, absent)
+    }
+    absent.delete(taskId)
+    absent.add(taskId)
+    if (absent.size > absentThreadLimit) {
+      const oldest = absent.values().next().value
+      if (oldest !== undefined) absent.delete(oldest)
+    }
+  }
+  const forgetAbsentThread = (rootId: string, taskId: string) => {
+    const absent = absentThreads.get(rootId)
+    if (absent === undefined) return
+    absent.delete(taskId)
+    if (absent.size === 0) absentThreads.delete(rootId)
+  }
   let live = false
   let threadsAnchored = false
   let followReset = false
@@ -3781,7 +3810,14 @@ export const makeSpaceThreadGatewayCommand = (input: {
       `/gateway/v1/internal/tasks/${encodeURIComponent(taskId)}/transcript?before=${encodeURIComponent(earlier)}${limit === undefined ? "" : `&limit=${limit}`}${threadsAnchored ? "&threads=anchored" : ""}`,
       TaskTranscriptSchema,
     )
-  const threadsNamed = (rootId: string, taskIds: ReadonlyArray<string>) =>
+  type ThreadsBeside = {
+    readonly asked: ReadonlyArray<string>
+    readonly threads: TaskTranscript["threads"]
+  }
+  const threadsNamed = (
+    rootId: string,
+    taskIds: ReadonlyArray<string>,
+  ): Effect.Effect<ThreadsBeside> =>
     Effect.forEach(
       chunksOf(taskIds, TASK_THREADS_READ_MOST),
       (chunk) =>
@@ -3791,30 +3827,30 @@ export const makeSpaceThreadGatewayCommand = (input: {
             TaskThreadsSchema,
             { taskIds: chunk },
           ),
-        ),
+        ).pipe(Effect.map((found) => ({ chunk, found }))),
       { concurrency: 2 },
     ).pipe(
-      Effect.map((read) =>
-        read.flatMap((found) =>
+      Effect.map((read) => ({
+        asked: read.flatMap(({ chunk, found }) =>
+          Option.isNone(found) ? [] : chunk,
+        ),
+        threads: read.flatMap(({ found }) =>
           Option.isNone(found) ? [] : found.value.threads,
         ),
-      ),
+      })),
     )
-  type ThreadsBeside = {
-    readonly asked: ReadonlyArray<string>
-    readonly threads: TaskTranscript["threads"]
-  }
   const threadsBeside = (
     rootId: string,
     taskIds: ReadonlyArray<string>,
   ): Effect.Effect<ThreadsBeside> => {
-    const asked = [...new Set(taskIds)].filter((taskId) => taskId !== rootId)
+    const absent = absentThreads.get(rootId)
+    const asked = [...new Set(taskIds)].filter(
+      (taskId) => taskId !== rootId && !(absent?.has(taskId) ?? false),
+    )
     return asked.length === 0 ||
       (live && threadReplicas.has(rootId) && followedThreadIds.has(rootId))
       ? Effect.succeed({ asked: [], threads: [] })
-      : threadsNamed(rootId, asked).pipe(
-          Effect.map((threads) => ({ asked, threads })),
-        )
+      : threadsNamed(rootId, asked)
   }
   const withThreadsOf = (
     transcript: TaskTranscript,
@@ -3826,18 +3862,31 @@ export const makeSpaceThreadGatewayCommand = (input: {
       const besideHeld = beside.threads.filter(
         (thread) => !held.has(thread.taskId),
       )
-      for (const taskId of beside.asked) held.add(taskId)
+      for (const thread of besideHeld) held.add(thread.taskId)
+      const asked = new Set(beside.asked)
+      const absent = absentThreads.get(transcript.taskId)
       const wanted = [...new Set(taskIds)].filter(
-        (taskId) => !held.has(taskId) && taskId !== transcript.taskId,
+        (taskId) =>
+          !held.has(taskId) &&
+          !asked.has(taskId) &&
+          !(absent?.has(taskId) ?? false) &&
+          taskId !== transcript.taskId,
       )
-      if (wanted.length === 0 && besideHeld.length === 0) return transcript
-      const read =
+      const read: ThreadsBeside =
         wanted.length === 0
-          ? []
+          ? { asked: [], threads: [] }
           : yield* threadsNamed(transcript.taskId, wanted)
+      for (const thread of read.threads) held.add(thread.taskId)
+      for (const taskId of [...beside.asked, ...read.asked]) {
+        if (held.has(taskId)) forgetAbsentThread(transcript.taskId, taskId)
+        else if (knownReads.has(taskId))
+          rememberAbsentThread(transcript.taskId, taskId)
+      }
+      if (besideHeld.length === 0 && read.threads.length === 0)
+        return transcript
       const merged: TaskTranscript = {
         ...transcript,
-        threads: [...transcript.threads, ...besideHeld, ...read].sort(
+        threads: [...transcript.threads, ...besideHeld, ...read.threads].sort(
           (left, right) =>
             left.createdAt === right.createdAt
               ? left.taskId < right.taskId
@@ -3883,6 +3932,13 @@ export const makeSpaceThreadGatewayCommand = (input: {
         Effect.tap((transcript) =>
           Effect.sync(() => {
             const known = threadReplicas.get(taskId)
+            if (
+              known !== undefined &&
+              known.transcript.tasks.length !== transcript.tasks.length
+            )
+              absentThreads.delete(taskId)
+            for (const thread of transcript.threads)
+              forgetAbsentThread(taskId, thread.taskId)
             threadReplicas.set(taskId, {
               transcript,
               past:
@@ -4020,7 +4076,10 @@ export const makeSpaceThreadGatewayCommand = (input: {
   const applyChange = (change: SpaceViewChange) => {
     if (appliedChanges.has(change)) return
     appliedChanges.add(change)
-    if (change.catalog) catalogEpoch += 1
+    if (change.catalog) {
+      catalogEpoch += 1
+      absentThreads.clear()
+    }
     const replica = spaceReplica(change.spaceSlug)
     replica.spaceId = change.spaceId
     for (const record of change.tasks) {
@@ -4042,11 +4101,18 @@ export const makeSpaceThreadGatewayCommand = (input: {
       const at = thread.transcript.cursor
       if (delta.after !== at && !thread.past.includes(delta.after)) {
         followReset = true
+        absentThreads.delete(delta.taskId)
         continue
       }
       thread.past.push(at)
       if (thread.past.length > threadCursorMemory) thread.past.shift()
-      thread.transcript = mergedTranscript(thread.transcript, delta)
+      const next = mergedTranscript(thread.transcript, delta)
+      if (next.tasks.length !== thread.transcript.tasks.length)
+        absentThreads.delete(delta.taskId)
+      else if (absentThreads.has(delta.taskId))
+        for (const summary of next.threads)
+          forgetAbsentThread(delta.taskId, summary.taskId)
+      thread.transcript = next
     }
     if (change.rows !== undefined && replica.snapshot !== undefined)
       replica.snapshot = {
@@ -5067,6 +5133,7 @@ export const makeSpaceThreadGatewayCommand = (input: {
     Effect.gen(function* () {
       if (command.kind === "read") {
         live = command.live ?? false
+        if (!live) absentThreads.clear()
         for (const change of command.changes ?? []) applyChange(change)
         touchedTasks.clear()
       }

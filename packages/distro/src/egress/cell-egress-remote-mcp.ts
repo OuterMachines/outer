@@ -41,6 +41,7 @@ export type RemoteMcpCall = {
 export type RemoteMcpAdmission = {
   readonly server: CellEgressRemoteMcpServer
   readonly answered: (status: number) => Effect.Effect<void>
+  readonly release: Effect.Effect<void>
 }
 
 export type CellEgressRemoteMcpApi = {
@@ -226,6 +227,7 @@ export const cellEgressRemoteMcpLayer = Layer.effect(
               ? Option.some({
                   server: sessionServer,
                   answered: () => Effect.void,
+                  release: Effect.void,
                 })
               : Option.none()
           const grant = input.grant
@@ -255,6 +257,10 @@ export const cellEgressRemoteMcpLayer = Layer.effect(
                 call.inFlight = false
                 if (!RETRIED_STATUSES.has(status)) call.answered += 1
               }),
+            release: Effect.sync(() => {
+              if (granted.calls.get(grant) !== call) return
+              call.inFlight = false
+            }),
           })
         }),
     })

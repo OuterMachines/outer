@@ -564,17 +564,13 @@ const keeperWith = (
   const keptHolders = new Map<string, Map<string, KeptHolder>>()
   const holdKept = (instance: LocalPlaceInstance, record: PlaceProcessRecord) =>
     Effect.gen(function* () {
+      let done = false
+      let entry: KeptHolder | undefined
       const parking = yield* parkHeldExecProcess(
         heldOf(instance, record.processRef),
       ).pipe(
         Effect.flatMap((exit) =>
-          settle(record, "exited", { exit }).pipe(
-            Effect.andThen(
-              Effect.sync(() => {
-                keptHolders.get(instance.instanceId)?.delete(record.processRef)
-              }),
-            ),
-          ),
+          settle(record, "exited", { exit }).pipe(Effect.asVoid),
         ),
         Effect.catchCause((cause) =>
           Cause.hasInterruptsOnly(cause)
@@ -588,14 +584,25 @@ const keeperWith = (
                 },
               ),
         ),
+        Effect.ensuring(
+          Effect.sync(() => {
+            done = true
+            const held = keptHolders.get(instance.instanceId)
+            if (entry !== undefined && held?.get(record.processRef) === entry)
+              held.delete(record.processRef)
+          }),
+        ),
         Effect.forkIn(dependencies.scope),
       )
+      if (done) return
       let held = keptHolders.get(instance.instanceId)
       if (held === undefined) {
         held = new Map()
         keptHolders.set(instance.instanceId, held)
       }
-      held.set(record.processRef, { record, parking })
+      const keptEntry: KeptHolder = { record, parking }
+      entry = keptEntry
+      held.set(record.processRef, keptEntry)
     })
   const letGo = (instanceId: string, processRef: string) =>
     Effect.gen(function* () {
@@ -604,32 +611,49 @@ const keeperWith = (
       keptHolders.get(instanceId)?.delete(processRef)
       yield* Fiber.interrupt(entry.parking)
     })
-  const park = (instance: LocalPlaceInstance, record: PlaceProcessRecord) =>
-    parkHeldExecProcess(heldOf(instance, record.processRef)).pipe(
-      Effect.flatMap((exit) =>
-        settle(record, "exited", { exit }).pipe(
-          Effect.andThen(
-            Effect.sync(() => {
-              const waiting = keptServers.get(instance.instanceId)
-              if (record.serverKey !== null) waiting?.delete(record.serverKey)
-            }),
-          ),
+  const park = (
+    instance: LocalPlaceInstance,
+    record: PlaceProcessRecord,
+    since: number,
+    waiting: Map<string, KeptServer>,
+  ) =>
+    Effect.gen(function* () {
+      if (record.serverKey === null) return
+      const serverKey = record.serverKey
+      let done = false
+      let entry: KeptServer | undefined
+      const parking = yield* parkHeldExecProcess(
+        heldOf(instance, record.processRef),
+      ).pipe(
+        Effect.flatMap((exit) =>
+          settle(record, "exited", { exit }).pipe(Effect.asVoid),
         ),
-      ),
-      Effect.catchCause((cause) =>
-        Cause.hasInterruptsOnly(cause)
-          ? Effect.void
-          : Effect.logInfo(
-              "Outer lost the stream of a tool server it kept through a Gateway restart.",
-              {
-                instanceId: record.instanceId,
-                processRef: record.processRef,
-                cause: Cause.pretty(cause),
-              },
-            ),
-      ),
-      Effect.forkIn(dependencies.scope),
-    )
+        Effect.catchCause((cause) =>
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.void
+            : Effect.logInfo(
+                "Outer lost the stream of a tool server it kept through a Gateway restart.",
+                {
+                  instanceId: record.instanceId,
+                  processRef: record.processRef,
+                  cause: Cause.pretty(cause),
+                },
+              ),
+        ),
+        Effect.ensuring(
+          Effect.sync(() => {
+            done = true
+            if (entry !== undefined && waiting.get(serverKey) === entry)
+              waiting.delete(serverKey)
+          }),
+        ),
+        Effect.forkIn(dependencies.scope),
+      )
+      if (done) return
+      const keptEntry: KeptServer = { record, since, parking }
+      entry = keptEntry
+      waiting.set(serverKey, keptEntry)
+    })
 
   const heldOf = (
     instance: LocalPlaceInstance,
@@ -750,62 +774,79 @@ const keeperWith = (
     }).pipe(Effect.orElseSucceed(() => undefined))
 
   const follow = (instance: LocalPlaceInstance, record: PlaceProcessRecord) =>
-    Effect.gen(function* () {
-      const taskId = record.taskId
-      if (taskId === null) return
-      const outcome = yield* Effect.scoped(
-        Effect.gen(function* () {
-          const spool = yield* openPlaceSpool({
-            folder: yield* spoolFolderOf(record),
-            processRef: record.processRef,
-          })
-          return yield* followHeldExecProcess({
-            ...heldOf(instance, record.processRef),
-            offsets: spool.offsets,
-            keep: spool.append,
-            skipped: spool.skipped,
-            stopsSilently: localPlacesStopSilently,
-          })
-        }),
-      ).pipe(
-        Effect.map((exit) => ({ kind: "exited" as const, exit })),
-        Effect.raceFirst(
-          watchTask(taskId).pipe(Effect.as({ kind: "task-ended" as const })),
-        ),
-        Effect.catchCause((cause) =>
-          Effect.logWarning(
-            "Outer could not follow a command it kept through a Gateway restart.",
-            {
-              instanceId: record.instanceId,
+    Effect.suspend(() => {
+      let handedToJobs = false
+      return Effect.gen(function* () {
+        const taskId = record.taskId
+        if (taskId === null) return
+        const outcome = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const spool = yield* openPlaceSpool({
+              folder: yield* spoolFolderOf(record),
               processRef: record.processRef,
-              cause: Cause.pretty(cause),
-            },
-          ).pipe(Effect.as({ kind: "lost" as const })),
+            })
+            return yield* followHeldExecProcess({
+              ...heldOf(instance, record.processRef),
+              offsets: spool.offsets,
+              keep: spool.append,
+              skipped: spool.skipped,
+              stopsSilently: localPlacesStopSilently,
+            })
+          }),
+        ).pipe(
+          Effect.map((exit) => ({ kind: "exited" as const, exit })),
+          Effect.raceFirst(
+            watchTask(taskId).pipe(Effect.as({ kind: "task-ended" as const })),
+          ),
+          Effect.catchCause((cause) =>
+            Effect.logWarning(
+              "Outer could not follow a command it kept through a Gateway restart.",
+              {
+                instanceId: record.instanceId,
+                processRef: record.processRef,
+                cause: Cause.pretty(cause),
+              },
+            ).pipe(Effect.as({ kind: "lost" as const })),
+          ),
+        )
+        if (outcome.kind === "exited") {
+          const jobs = outcome.exit.jobs === true
+          yield* settle(record, jobs ? "jobs" : "exited", {
+            exit: outcome.exit,
+          })
+          yield* tell(record, outcome.exit)
+          if (jobs) {
+            handedToJobs = true
+            yield* Effect.forkIn(
+              provided(keepJobs(instance, record)),
+              dependencies.scope,
+            )
+          }
+          return
+        }
+        if (outcome.kind === "task-ended") {
+          yield* Effect.logInfo(
+            `Outer ended ${record.command ?? record.processRef} of Task ${taskId} in ${placeName(record)}: the Task ended while Outer kept it.`,
+            { instanceId: record.instanceId, processRef: record.processRef },
+          )
+          yield* stop(instance, record, "its Task ended")
+          return
+        }
+        yield* settle(record, "ended", { reason: "Outer lost its stream" })
+        yield* toldOnce(
+          record,
+          ["promised"],
+          (output) =>
+            `The command ${commandOf(record)}, which went on running in ${placeName(record)} after its turn was cut off, could not be kept to its end: Outer lost its stream. The output Outer kept of it follows:\n${outputText(output)}\n(end of its output)`,
+        )
+      }).pipe(
+        Effect.ensuring(
+          Effect.suspend(() =>
+            handedToJobs ? Effect.void : released(instance, record),
+          ),
         ),
       )
-      if (outcome.kind === "exited") {
-        const jobs = outcome.exit.jobs === true
-        yield* settle(record, jobs ? "jobs" : "exited", { exit: outcome.exit })
-        yield* tell(record, outcome.exit)
-        if (jobs) yield* startKeepingJobs(instance, record)
-        return
-      }
-      if (outcome.kind === "task-ended") {
-        yield* Effect.logInfo(
-          `Outer ended ${record.command ?? record.processRef} of Task ${taskId} in ${placeName(record)}: the Task ended while Outer kept it.`,
-          { instanceId: record.instanceId, processRef: record.processRef },
-        )
-        yield* stop(instance, record, "its Task ended")
-        return
-      }
-      yield* settle(record, "ended", { reason: "Outer lost its stream" })
-      yield* toldOnce(
-        record,
-        ["promised"],
-        (output) =>
-          `The command ${commandOf(record)}, which went on running in ${placeName(record)} after its turn was cut off, could not be kept to its end: Outer lost its stream. The output Outer kept of it follows:\n${outputText(output)}\n(end of its output)`,
-      )
-    }).pipe(Effect.ensuring(released(instance, record)))
+    })
 
   const startFollowing = (
     instance: LocalPlaceInstance,
@@ -1111,15 +1152,10 @@ const keeperWith = (
           for (const row of jobs) yield* startKeepingJobs(instance, row)
           const now = yield* Clock.currentTimeMillis
           const waiting = new Map<string, KeptServer>()
+          if (servers.length > 0) keptServers.set(instance.instanceId, waiting)
           for (const row of servers)
-            if (row.serverKey !== null)
-              waiting.set(row.serverKey, {
-                record: row,
-                since: now,
-                parking: yield* park(instance, row),
-              })
+            if (row.serverKey !== null) yield* park(instance, row, now, waiting)
           if (waiting.size > 0) {
-            keptServers.set(instance.instanceId, waiting)
             yield* Effect.logInfo(
               "Outer keeps the tool servers a place of this computer ran through a Gateway restart for the Tasks that used them.",
               {
@@ -1127,7 +1163,7 @@ const keeperWith = (
                 servers: servers.map((row) => row.processRef),
               },
             )
-          }
+          } else keptServers.delete(instance.instanceId)
           const kept = new Set([
             ...open.map((row) => row.withinRef),
             ...servers.map((row) => row.withinRef),

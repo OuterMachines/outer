@@ -27,7 +27,6 @@ import {
   gt,
   inArray,
   isNull,
-  like,
   lt,
   lte,
   max,
@@ -35,6 +34,7 @@ import {
   ne,
   notExists,
   or,
+  sql,
 } from "drizzle-orm"
 import {
   Cause,
@@ -118,6 +118,7 @@ import { outerLeadBackfill, outerLeadFeed } from "#outer/lead/lead-schema"
 import { taskTakenThrough, previousTaskRevision } from "#outer/lead/task-heads"
 import { localComputerSyncFaults } from "#outer/lead/task-sync-faults"
 import {
+  outerJournalContent,
   outerJournalHolds,
   outerRecords,
   recordTakesEffect,
@@ -135,6 +136,10 @@ import { TASK_ADMITTED } from "#outer/task/persistence/task-admission-author"
 const TRY_AGAIN_AFTER = Duration.seconds(2)
 const RETRY_UNTAKEN_AFTER = Duration.seconds(5)
 const RETRY_UNTAKEN_LONGEST_MILLIS = 60_000
+const LAZY_FETCH_BACKOFF_INITIAL_MILLIS = 60_000
+const LAZY_FETCH_BACKOFF_LONGEST_MILLIS = 10 * 60_000
+const LAZY_FETCH_TRANSIENT_BACKOFF_INITIAL_MILLIS = 2_000
+const LAZY_FETCH_TRANSIENT_BACKOFF_LONGEST_MILLIS = 30_000
 const TAKE_AT_ONCE = 32
 const FETCH_CONTENT_CONCURRENCY = 6
 
@@ -238,6 +243,12 @@ class RecordNotTaken extends Data.TaggedError("RecordNotTaken")<{
   readonly message: string
 }> {}
 
+type DeferredContentEntry = {
+  readonly address: string
+  readonly scope: FleetFactScope
+  readonly subject: string
+}
+
 type TakenOne =
   | {
       readonly kind: "set_aside"
@@ -246,11 +257,15 @@ type TakenOne =
         readonly taskId: string
       }>
     }
-  | { readonly kind: "owner" }
+  | {
+      readonly kind: "owner"
+      readonly deferredContent: ReadonlyArray<DeferredContentEntry>
+    }
   | {
       readonly kind: "reordered"
       readonly spaceId: string
       readonly taskId: string
+      readonly deferredContent: ReadonlyArray<DeferredContentEntry>
     }
   | {
       readonly kind: "space"
@@ -261,6 +276,7 @@ type TakenOne =
         readonly taskId: string
         readonly turnId: string
       }>
+      readonly deferredContent: ReadonlyArray<DeferredContentEntry>
     }
 
 const decodeTurnOf = Schema.decodeUnknownOption(ConversationTurnSchema)
@@ -411,23 +427,30 @@ const takeOne = (input: {
         })
       return { kind: "set_aside", task } satisfies TakenOne
     }
+    let deferredContent: ReadonlyArray<DeferredContentEntry> = []
     if (missing.length > 0) {
-      const required = requiredContent(
-        kind,
-        entry,
-        input.lazyAttachments,
-      ).filter((address) => missing.includes(address))
-      if (required.length > 0) {
-        const held = new Set(
-          yield* heldJournalContent({ database, digests: required }).pipe(
-            Effect.mapError(notTaken),
-          ),
-        )
-        if (required.some((address) => !held.has(address)))
+      const held = new Set(
+        yield* heldJournalContent({ database, digests: missing }).pipe(
+          Effect.mapError(notTaken),
+        ),
+      )
+      const absent = missing.filter((address) => !held.has(address))
+      if (absent.length > 0) {
+        const required = requiredContent(
+          kind,
+          entry,
+          input.lazyAttachments,
+        ).filter((address) => absent.includes(address))
+        if (required.length > 0)
           return yield* new RecordNotTaken({
             code: "content_missing",
             message: "its content has not reached this computer yet",
           })
+        deferredContent = absent.map((address) => ({
+          address,
+          scope: entry.scope,
+          subject: entry.subject,
+        }))
       }
     }
     if (
@@ -439,6 +462,7 @@ const takeOne = (input: {
         kind: "reordered",
         spaceId: entry.scope.space.spaceId,
         taskId: entry.subject,
+        deferredContent,
       } satisfies TakenOne
     yield* registry
       .admitReceived({
@@ -463,7 +487,7 @@ const takeOne = (input: {
         ),
       )
     if (entry.scope.kind !== "space")
-      return { kind: "owner" } satisfies TakenOne
+      return { kind: "owner", deferredContent } satisfies TakenOne
     return {
       kind: "space",
       spaceId: entry.scope.space.spaceId,
@@ -477,6 +501,7 @@ const takeOne = (input: {
               turnId: turn.turnId,
             }))
           : Option.none(),
+      deferredContent,
     } satisfies TakenOne
   })
 
@@ -503,6 +528,9 @@ const take = (input: {
   readonly reordered: ReadonlySet<string>
   readonly deferredRefoldTasks?: ReadonlySet<string>
   readonly deferReorderedRefolds?: boolean
+  readonly onDeferredBeforeCommit?: (
+    entries: ReadonlyArray<DeferredContentEntry>,
+  ) => void
   readonly blocked: {
     readonly lanes: ReadonlySet<string>
     readonly records: ReadonlySet<string>
@@ -536,6 +564,8 @@ const take = (input: {
     const admitted = new Set<string>()
     const woken = new Set<WaitingReason>()
     const stored: Array<string> = []
+    const fetchedDigests: Array<string> = []
+    const deferredContent: Array<DeferredContentEntry> = []
     const deferred = new Set<string>()
     const blockedLanes = new Set(input.blocked.lanes)
     const blockedRecords = new Set(input.blocked.records)
@@ -596,7 +626,13 @@ const take = (input: {
         })
       }
       const taken = exit.value
-      if (one.setAside === null) stored.push(...one.record.body.content)
+      if (one.setAside === null) {
+        stored.push(...one.record.body.content)
+        for (const piece of input.fetched.get(one.record.id) ?? [])
+          fetchedDigests.push(piece.object.digest)
+      }
+      if (taken.kind !== "set_aside" && taken.deferredContent.length > 0)
+        deferredContent.push(...taken.deferredContent)
       if (taken.kind === "reordered") {
         reorderedTasks.set(taken.taskId, {
           spaceId: taken.spaceId,
@@ -669,6 +705,8 @@ const take = (input: {
           setAsideTasks.set(taskId, { spaceId: reordered.spaceId, taskId })
       }
     }
+    if (deferredContent.length > 0)
+      input.onDeferredBeforeCommit?.(deferredContent)
     return {
       admitted,
       refusedHere,
@@ -677,6 +715,8 @@ const take = (input: {
       ruled,
       woken,
       stored,
+      fetchedDigests,
+      deferredContent,
       deferred,
       turns,
       deferredReorderedTasks,
@@ -1180,46 +1220,110 @@ export const runLeadRecordIntake = (owner: LeadOwner) =>
                 },
               }
             : { kind: "context", context: personRef(row.scopeIdentityId) }
-      yield* registerLazyContentFetcher(database, id, (digests) =>
+      const deferredContent = new Map<
+        string,
+        { readonly scope: FleetFactScope; readonly subject: string }
+      >()
+      const lazyBackoff = new Map<
+        string,
+        { readonly until: number; readonly attempts: number }
+      >()
+      const deferredSeedGate = yield* Semaphore.make(1)
+      let deferredSeeded = false
+      const ensureDeferredSeeded = Effect.suspend(() =>
+        deferredSeeded
+          ? Effect.void
+          : deferredSeedGate.withPermits(1)(
+              Effect.gen(function* () {
+                if (deferredSeeded) return
+                const rows = yield* database.db.all<{
+                  readonly scopeKind: "context" | "space" | "collective"
+                  readonly scopeIdentityId: string
+                  readonly recordRef: string
+                  readonly address: string
+                }>(
+                  sql`select r.scope_kind as scopeKind, r.scope_identity_id as scopeIdentityId, r.record_ref as recordRef, c.value as address from ${outerRecords} r, json_each(r.record_json, '$.body.content') c where r.owner = ${id} and r.state <> 'set_aside' and not exists (select 1 from ${outerJournalContent} jc where jc.digest = c.value)`,
+                )
+                for (const row of rows) {
+                  if (
+                    typeof row.address === "string" &&
+                    row.address.startsWith("sha256:") &&
+                    !deferredContent.has(row.address)
+                  )
+                    deferredContent.set(row.address, {
+                      scope: ownerScopeOf(row),
+                      subject: row.recordRef,
+                    })
+                }
+                deferredSeeded = true
+              }),
+            ),
+      )
+      yield* registerLazyContentFetcher(database, id, (digests, hints) =>
         Effect.gen(function* () {
           const out = new Map<string, FleetFactJsonValue>()
           if (yield* client.inProcess) return out
+          const candidates = digests.filter((address) =>
+            address.startsWith("sha256:"),
+          )
+          if (candidates.length === 0) return out
+          yield* ensureDeferredSeeded
+          const now = yield* Clock.currentTimeMillis
+          const toFetch: Array<{
+            readonly address: string
+            readonly fallback: {
+              readonly scope: FleetFactScope
+              readonly subject: string
+            }
+          }> = []
+          for (const address of candidates) {
+            const held = deferredContent.get(address)
+            const hint = hints?.get(address)
+            const fallback =
+              held ??
+              (hint !== undefined && hint.owner === id
+                ? { scope: hint.scope, subject: hint.subject }
+                : undefined)
+            if (fallback === undefined) continue
+            const failed = lazyBackoff.get(address)
+            if (failed !== undefined && failed.until > now) continue
+            toFetch.push({ address, fallback })
+          }
+          if (toFetch.length === 0) return out
           const results = yield* Effect.forEach(
-            digests,
-            (address) =>
+            toFetch,
+            ({ address, fallback }) =>
               Effect.gen(function* () {
-                const ownerRow = yield* database.db
-                  .select({
-                    scopeKind: outerRecords.scopeKind,
-                    scopeIdentityId: outerRecords.scopeIdentityId,
-                    recordRef: outerRecords.recordRef,
-                  })
-                  .from(outerRecords)
-                  .where(
-                    and(
-                      eq(outerRecords.owner, id),
-                      like(outerRecords.recordJson, `%${address}%`),
-                    ),
+                const pieceResult = yield* fetchOne(address).pipe(Effect.result)
+                const piece = Result.isSuccess(pieceResult)
+                  ? pieceResult.success
+                  : Option.none<Fetched>()
+                if (Option.isNone(piece)) {
+                  const transient = Result.isFailure(pieceResult)
+                  const attempts = (lazyBackoff.get(address)?.attempts ?? 0) + 1
+                  const baseWait = transient
+                    ? LAZY_FETCH_TRANSIENT_BACKOFF_INITIAL_MILLIS
+                    : LAZY_FETCH_BACKOFF_INITIAL_MILLIS
+                  const maxWait = transient
+                    ? LAZY_FETCH_TRANSIENT_BACKOFF_LONGEST_MILLIS
+                    : LAZY_FETCH_BACKOFF_LONGEST_MILLIS
+                  const wait = Math.min(
+                    baseWait * 2 ** Math.min(attempts - 1, 4),
+                    maxWait,
                   )
-                  .limit(1)
-                  .get()
-                if (ownerRow === undefined) return
-                const piece = yield* fetchOne(address).pipe(
-                  Effect.orElseSucceed(() => Option.none<Fetched>()),
-                )
-                if (Option.isNone(piece)) return
+                  lazyBackoff.set(address, {
+                    until: (yield* Clock.currentTimeMillis) + wait,
+                    attempts,
+                  })
+                  return
+                }
                 const target = piece.value.binding
                 const stored = yield* withSqliteTransaction(
                   storeJournalContent({
                     database,
-                    scope:
-                      target !== undefined
-                        ? target.scope
-                        : ownerScopeOf(ownerRow),
+                    scope: target !== undefined ? target.scope : fallback.scope,
                     subject:
-                      target !== undefined
-                        ? target.subject
-                        : ownerRow.recordRef,
+                      target !== undefined ? target.subject : fallback.subject,
                     objects: [piece.value.object],
                     ...(target !== undefined
                       ? { valueRef: piece.value.object.digest }
@@ -1227,8 +1331,11 @@ export const runLeadRecordIntake = (owner: LeadOwner) =>
                   }),
                   database,
                 ).pipe(Effect.result)
-                if (Result.isSuccess(stored))
+                if (Result.isSuccess(stored)) {
+                  deferredContent.delete(address)
+                  lazyBackoff.delete(address)
                   out.set(address, piece.value.object.value)
+                }
               }),
             { concurrency: 4 },
           )
@@ -1593,6 +1700,15 @@ export const runLeadRecordIntake = (owner: LeadOwner) =>
                       deferredRefoldTasks: new Set(deferredRefolds.keys()),
                       deferReorderedRefolds: true,
                     }),
+                onDeferredBeforeCommit: (entries) => {
+                  for (const entry of entries) {
+                    deferredContent.set(entry.address, {
+                      scope: entry.scope,
+                      subject: entry.subject,
+                    })
+                    lazyBackoff.delete(entry.address)
+                  }
+                },
                 blocked,
               }),
               database,
@@ -1673,6 +1789,17 @@ export const runLeadRecordIntake = (owner: LeadOwner) =>
               continue
             }
             const taken = attempt.success
+            for (const address of taken.fetchedDigests) {
+              deferredContent.delete(address)
+              lazyBackoff.delete(address)
+            }
+            for (const entry of taken.deferredContent) {
+              deferredContent.set(entry.address, {
+                scope: entry.scope,
+                subject: entry.subject,
+              })
+              lazyBackoff.delete(entry.address)
+            }
             if (deferredRefolds !== undefined)
               for (const [taskId, entry] of taken.deferredReorderedTasks)
                 deferredRefolds.set(taskId, entry)
@@ -2331,6 +2458,7 @@ export const runLeadRecordIntake = (owner: LeadOwner) =>
         Effect.forever(
           Effect.gen(function* () {
             if ((yield* PubSub.take(linked)) !== id) return
+            lazyBackoff.clear()
             for (const recordId of backoff.keys()) {
               const why = untakenWhy.get(recordId)
               if (why === undefined || why.code === "content_missing")

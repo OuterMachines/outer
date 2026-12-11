@@ -724,52 +724,63 @@ export const taskPlacePreparationLayer = Layer.effect(
           Effect.catch(() => forget),
           Effect.forkIn(ownerScope),
         )
-        const room = yield* runtime
-          .hold({
-            id: `spare:${folderPath}`,
-            capacity: input.capacity,
-            reclaim: close,
-            reclaimed: "first",
+        yield* Effect.gen(function* () {
+          const room = yield* runtime
+            .hold({
+              id: `spare:${folderPath}`,
+              capacity: input.capacity,
+              reclaim: close,
+              reclaimed: "first",
+            })
+            .pipe(
+              Scope.provide(lease),
+              Effect.raceFirst(input.worker.failed),
+              Effect.as(true),
+              Effect.catchTag("PlaceCapacityError", () =>
+                Effect.succeed(false),
+              ),
+            )
+          if (!room) {
+            yield* forget
+            return
+          }
+          if (state !== "starting") return
+          yield* fs.makeDirectory(processorDir, {
+            recursive: true,
+            mode: 0o700,
           })
-          .pipe(
-            Scope.provide(lease),
-            Effect.raceFirst(input.worker.failed),
-            Effect.as(true),
-            Effect.catchTag("PlaceCapacityError", () => Effect.succeed(false)),
+          const reserved = yield* input.ports.pipe(
+            Scope.provide(held),
+            Effect.option,
           )
-        if (!room) {
-          yield* forget
-          return
-        }
-        if (state !== "starting") return
-        yield* fs.makeDirectory(processorDir, { recursive: true, mode: 0o700 })
-        const reserved = yield* input.ports.pipe(
-          Scope.provide(held),
-          Effect.option,
-        )
-        if (Option.isSome(reserved)) localHttpPorts = reserved.value ?? []
-        const started =
-          Option.isSome(reserved) &&
-          (yield* input.worker.spare({
-            from: input.from,
-            spareId: folderPath,
-            processorDir,
-            localHttpPorts: reserved.value,
-            ended: forget,
-          }))
-        if (!started || state !== "starting") {
-          yield* input.worker.unspare(folderPath).pipe(Effect.andThen(forget))
-          return
-        }
-        state = "parked"
-        spares.set(input.lineage, spare)
-        sparesParkedAt.set(spare, yield* Clock.currentTimeMillis)
-        yield* Effect.logInfo(
-          "A spare harness process is ready for a fresh Task.",
-          {
-            code: "spare_ready",
-            folder: folderPath,
-          },
+          if (Option.isSome(reserved)) localHttpPorts = reserved.value ?? []
+          const started =
+            Option.isSome(reserved) &&
+            (yield* input.worker.spare({
+              from: input.from,
+              spareId: folderPath,
+              processorDir,
+              localHttpPorts: reserved.value,
+              ended: forget,
+            }))
+          if (!started || state !== "starting") {
+            yield* input.worker.unspare(folderPath).pipe(Effect.andThen(forget))
+            return
+          }
+          state = "parked"
+          spares.set(input.lineage, spare)
+          sparesParkedAt.set(spare, yield* Clock.currentTimeMillis)
+          yield* Effect.logInfo(
+            "A spare harness process is ready for a fresh Task.",
+            {
+              code: "spare_ready",
+              folder: folderPath,
+            },
+          )
+        }).pipe(
+          Effect.onExit((exit) =>
+            Exit.isFailure(exit) ? forget : Effect.void,
+          ),
         )
       }).pipe(
         Effect.ensuring(Effect.sync(() => filling.delete(input.lineage))),
@@ -1221,7 +1232,7 @@ export const taskPlacePreparationLayer = Layer.effect(
               topping = undefined
               if (running !== undefined) yield* Fiber.interrupt(running)
               return taken
-            }),
+            }).pipe(Effect.uninterruptible),
         }
         yield* Effect.gen(function* () {
           const holdRoom = runtime
@@ -4054,7 +4065,15 @@ export const taskPlacePreparationLayer = Layer.effect(
               Effect.as(null),
               Effect.orElseSucceed(() => null),
             ),
-          ).pipe(Effect.ensuring(unpublish(identity, published)))
+          ).pipe(
+            Effect.ensuring(
+              Effect.suspend(() =>
+                Deferred.isDoneUnsafe(published)
+                  ? Effect.void
+                  : unpublish(identity, published),
+              ),
+            ),
+          )
         }),
       openSessionAhead: (taskId) =>
         Effect.suspend(() => openAhead?.(taskId) ?? Effect.void),

@@ -1116,8 +1116,14 @@ export const startLocalPlaces = Effect.gen(function* () {
       const adopted = yield* Effect.exit(unit.handlers.adopt({ egress, api }))
       if (Exit.isSuccess(adopted)) handedOn.set(relayId, live.link)
       else {
-        if (egress !== undefined) yield* live.link.relayAccept(relayId)
-        if (api !== undefined) yield* live.link.relayAccept(apiRelayId)
+        if (egress !== undefined) {
+          closeDescriptor(egress)
+          yield* live.link.relayAccept(relayId)
+        }
+        if (api !== undefined) {
+          closeDescriptor(api)
+          yield* live.link.relayAccept(apiRelayId)
+        }
         yield* Effect.logWarning(
           "Outer could not accept on the listener a place handed it, so the place listens again itself.",
           { instanceId, relayId, cause: Cause.pretty(adopted.cause) },
@@ -1238,21 +1244,24 @@ export const startLocalPlaces = Effect.gen(function* () {
       if (running !== undefined) return yield* Deferred.await(running)
       const done = Deferred.makeUnsafe<LocalPlaceRelayHandlers | undefined>()
       restoringRelays.set(relayId, done)
-      const restored = yield* restoreRelay(instanceId, relayId).pipe(
+      return yield* restoreRelay(instanceId, relayId).pipe(
         Effect.catchCause((cause) =>
           Effect.logWarning(
             "Outer could not take over the network of a place's kept commands.",
             { instanceId, relayId, cause: Cause.pretty(cause) },
           ).pipe(Effect.as(undefined)),
         ),
-        Effect.ensuring(
+        Effect.onExit((exit) =>
           Effect.sync(() => {
-            restoringRelays.delete(relayId)
+            if (restoringRelays.get(relayId) === done)
+              restoringRelays.delete(relayId)
+            Deferred.doneUnsafe(
+              done,
+              Exit.succeed(Exit.isSuccess(exit) ? exit.value : undefined),
+            )
           }),
         ),
       )
-      Deferred.doneUnsafe(done, Exit.succeed(restored))
-      return restored
     })
 
   const keeper = yield* makeLocalPlaceKeeper({
@@ -1867,8 +1876,12 @@ export const startLocalPlaces = Effect.gen(function* () {
         Effect.provideService(FileSystem.FileSystem, fs),
         Effect.provideService(Path.Path, path),
         Scope.provide(relayScope),
+        Effect.onError(() => Scope.close(relayScope, Exit.void)),
+        Effect.onInterrupt(() => Scope.close(relayScope, Exit.void)),
       )
+      const previous = vmRelays.get(instanceId)
       vmRelays.set(instanceId, relayScope)
+      if (previous !== undefined) yield* Scope.close(previous, Exit.void)
       return relaySocketPath
     })
   const hub: LocalPlaceHubApi = {

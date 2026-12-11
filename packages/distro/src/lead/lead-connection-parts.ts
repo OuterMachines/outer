@@ -46,24 +46,18 @@ export const makeLeadConnectionWriter = (input: {
     const parted = yield* Semaphore.make(1)
     const sendAll = (pieces: ReadonlyArray<string>) =>
       Effect.forEach(pieces, input.send, { discard: true })
-    const inOrder = (made: Effect.Effect<string>, partedFirst: boolean) =>
+    const inOrder = (made: Effect.Effect<string>) =>
       ordered.withPermits(1)(
         Effect.gen(function* () {
           const pieces = leadConnectionFramesOf(yield* made)
-          return yield* pieces.length === 1 || partedFirst
+          return yield* pieces.length === 1
             ? sendAll(pieces)
             : parted.withPermits(1)(sendAll(pieces))
         }),
       )
-    const urgentFrom = (made: Effect.Effect<string>, likelyParted: boolean) =>
-      likelyParted
-        ? parted.withPermits(1)(inOrder(made, true))
-        : inOrder(made, false)
-    const urgent = (text: string) =>
-      urgentFrom(
-        Effect.succeed(text),
-        text.length > LEAD_CONNECTION_PART_CHARACTERS,
-      )
+    const urgentFrom = (made: Effect.Effect<string>, _likelyParted: boolean) =>
+      inOrder(made)
+    const urgent = (text: string) => inOrder(Effect.succeed(text))
     const alone = (text: string) =>
       text.length > LEAD_CONNECTION_PART_CHARACTERS
         ? urgent(text)
@@ -71,15 +65,43 @@ export const makeLeadConnectionWriter = (input: {
     const bulk = (text: string) =>
       Effect.suspend(() => {
         const pieces = leadConnectionFramesOf(text)
-        const paced = Effect.forEach(
-          pieces,
-          (piece) =>
-            input
-              .room(textBytes(piece))
-              .pipe(Effect.andThen(input.send(piece))),
-          { discard: true },
+        if (pieces.length === 1) {
+          const piece = pieces[0]
+          return piece === undefined
+            ? Effect.void
+            : input
+                .room(textBytes(piece))
+                .pipe(Effect.andThen(input.send(piece)))
+        }
+        return parted.withPermits(1)(
+          Effect.gen(function* () {
+            let sent = 0
+            return yield* Effect.forEach(
+              pieces,
+              (piece) =>
+                input.room(textBytes(piece)).pipe(
+                  Effect.andThen(
+                    Effect.uninterruptible(
+                      input.send(piece).pipe(
+                        Effect.tap(() =>
+                          Effect.sync(() => {
+                            sent += 1
+                          }),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              { discard: true },
+            ).pipe(
+              Effect.onInterrupt(() =>
+                sent > 0 && sent < pieces.length
+                  ? sendAll(pieces.slice(sent))
+                  : Effect.void,
+              ),
+            )
+          }),
         )
-        return pieces.length === 1 ? paced : parted.withPermits(1)(paced)
       })
     return {
       urgent,
@@ -115,6 +137,8 @@ export const makeLeadConnectionJoin = () => {
     heldText += textBytes(part.value.text)
     if (heldText > LEAD_CONNECTION_MAX_MESSAGE_BYTES) {
       held = []
+      heldBytes = 0
+      heldText = 0
       return { kind: "too_large" }
     }
     if (!part.value.last) return { kind: "part", bytes }

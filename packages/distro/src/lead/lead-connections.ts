@@ -2219,6 +2219,7 @@ const handingOn = (input: {
     })
     const welcomed = reached.find((one) => one.kind === "leads")
     if (welcomed !== undefined && welcomed.kind === "leads") {
+      yield* (yield* Lead).stepBack(owner)
       yield* connections.stand(owner, {
         state: "connecting",
         lead: to,
@@ -2241,6 +2242,7 @@ const handingOn = (input: {
         until: (yield* Clock.currentTimeMillis) + MOVE_DIAL_EVERY_MILLIS,
       } satisfies Round
     if ((yield* connections.standingOf(owner)).successorHolds) {
+      yield* (yield* Lead).stepBack(owner)
       yield* connections.stand(owner, {
         state: "undecided",
         lead: to,
@@ -2867,6 +2869,7 @@ const roundOf = (input: {
       }
       if (leading && tail)
         yield* connections.stand(owner, { yieldingTo: link.lead })
+      const leadHere = yield* Lead
       const passed =
         leading && tail
           ? yield* passTailWhileLeading(owner, link).pipe(
@@ -2880,27 +2883,30 @@ const roundOf = (input: {
         yield* link.close("this computer could not pass its term on yet")
         return { kind: "leading", passAgain: true } satisfies Round
       }
-      if (leading)
-        yield* Effect.logInfo(
-          "This computer stops leading its owner's feed and follows the lead it reached: one that ranks above it, or a standing lead while this computer led only provisionally.",
-          {
-            owner: leadOwnerId(owner),
+      const followed = yield* Effect.gen(function* () {
+        if (leading)
+          yield* Effect.logInfo(
+            "This computer stops leading its owner's feed and follows the lead it reached: one that ranks above it, or a standing lead while this computer led only provisionally.",
+            {
+              owner: leadOwnerId(owner),
+              lead: choice.reached.computer,
+              provisional,
+              leadProvisional: choice.reached.provisional,
+            },
+          )
+        if (Option.isNone(passed))
+          yield* connections.stand(owner, {
+            state: "connecting",
             lead: choice.reached.computer,
-            provisional,
-            leadProvisional: choice.reached.provisional,
-          },
-        )
-      if (Option.isNone(passed))
-        yield* connections.stand(owner, {
-          state: "connecting",
-          lead: choice.reached.computer,
-          link: null,
-          caughtUp: false,
-        })
-      const leadHere = yield* Lead
-      const followed = yield* Option.isSome(passed)
-        ? follow({ owner, link, self, passed: passed.value }).pipe(
-            Effect.onError(() =>
+            link: null,
+            caughtUp: false,
+          })
+        return yield* Option.isSome(passed)
+          ? follow({ owner, link, self, passed: passed.value })
+          : follow({ owner, link, self })
+      }).pipe(
+        Option.isSome(passed)
+          ? Effect.onError(() =>
               leadHere.stepBack(owner).pipe(
                 Effect.andThen(
                   connections.stand(owner, {
@@ -2909,9 +2915,9 @@ const roundOf = (input: {
                   }),
                 ),
               ),
-            ),
-          )
-        : follow({ owner, link, self })
+            )
+          : (effect) => effect,
+      )
       return yield* afterFollow(owner, self, followed, input.lookAtStore)
     }
     if (leading)

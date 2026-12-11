@@ -1507,15 +1507,17 @@ function openHeldHarnessSession(
           }
     if (Option.isSome(taskPlaces))
       yield* taskPlaces.value.noteHostedTools(task.taskId, hostedAsked)
-    const describedPlaces = Option.isNone(taskPlaces)
+    const describedMachinePlaces = Option.isNone(taskPlaces)
       ? Effect.succeed([])
       : taskPlaces.value
-          .describe(
-            task.taskId,
-            hostedAsked === undefined ? undefined : { hosted: hostedAsked },
-          )
+          .describe(task.taskId, {
+            machinesOnly: true,
+            ...(hostedAsked === undefined ? {} : { hosted: hostedAsked }),
+          })
           .pipe(Effect.orElseSucceed(() => []))
-    const hostingOf = (described: Effect.Success<typeof describedPlaces>) =>
+    const hostingOf = (
+      described: Effect.Success<typeof describedMachinePlaces>,
+    ) =>
       described.flatMap((listedPlace) =>
         listedPlace.app === undefined &&
         listedPlace.notHosting === undefined &&
@@ -1523,7 +1525,9 @@ function openHeldHarnessSession(
           ? [listedPlace.placeId]
           : [],
       )
-    const placesKeyOf = (described: Effect.Success<typeof describedPlaces>) =>
+    const placesKeyOf = (
+      described: Effect.Success<typeof describedMachinePlaces>,
+    ) =>
       Option.isNone(taskPlaces)
         ? Effect.succeed("")
         : Effect.forEach(
@@ -1587,123 +1591,177 @@ function openHeldHarnessSession(
       yield* taskPlaces.value
         .whenOpenedForWork(task.taskId, listWhenOpened)
         .pipe(Scope.provide(sessionScope))
-    const otherPlacesServersOf = (
-      described: Effect.Success<typeof describedPlaces>,
+    const readElsewherePlace = (
+      listedPlace: Effect.Success<typeof describedMachinePlaces>[number],
     ) =>
-      Option.isNone(taskPlaces)
-        ? Effect.succeed([])
-        : Effect.forEach(
-            described.filter(
-              (listedPlace) =>
-                listedPlace.app === undefined &&
-                listedPlace.refusal === null &&
-                !listedPlace.inUse &&
-                listedPlace.placeId !== defaultPlaceName,
-            ),
-            (listedPlace) =>
-              taskPlaces.value
-                .declarationOf(task.taskId, listedPlace.placeId)
-                .pipe(
-                  Effect.flatMap((declaration) =>
-                    declaration === null
-                      ? Effect.succeed([])
-                      : taskPlaces.value
-                          .toolServersOffIn(task.taskId, listedPlace.placeId)
-                          .pipe(
-                            Effect.flatMap((off) =>
-                              Effect.gen(function* () {
-                                const readServers = () =>
-                                  placeMcp.servers({
-                                    spaceSlug: runtimeContext.space.space.slug,
-                                    spaceId: task.identity.spaceId,
-                                    taskId: task.taskId,
-                                    serving: "place",
-                                    off,
-                                    webAccess: listedPlace.webAccess,
-                                    place: declaration,
-                                  })
-                                let servers = yield* readServers()
-                                const keptFromPeer = yield* syncCachedPeerTools(
-                                  {
-                                    placeId: listedPlace.placeId,
-                                    declaration,
-                                    executions: servers.executions,
-                                  },
-                                )
-                                if (keptFromPeer) servers = yield* readServers()
-                                return [
-                                  {
-                                    placeId: listedPlace.placeId,
-                                    target: declaration.target,
-                                    servers: {
-                                      ...servers,
-                                      executions: servers.executions.filter(
-                                        (execution) =>
-                                          execution.toolsUnknown !== true,
-                                      ),
-                                    },
-                                    named: scriptNames.has(listedPlace.bareId),
-                                    declaration,
-                                    unknown: servers.executions.filter(
-                                      (execution) =>
-                                        execution.toolsUnknown === true,
-                                    ),
-                                    keptFromPeer,
-                                  },
-                                ]
-                              }),
-                            ),
-                          ),
-                  ),
-                  Effect.catch((error) =>
-                    Effect.logWarning(
-                      "A place's tool servers could not be read, so its tools are not offered in this session.",
-                      { placeId: listedPlace.placeId, error },
-                    ).pipe(Effect.as([])),
-                  ),
+      withinMcpListingDeadline(
+        Effect.gen(function* () {
+          if (Option.isNone(taskPlaces)) return null
+          const declaration = yield* taskPlaces.value.declarationOf(
+            task.taskId,
+            listedPlace.placeId,
+          )
+          if (declaration === null) return null
+          const off = yield* taskPlaces.value.toolServersOffIn(
+            task.taskId,
+            listedPlace.placeId,
+          )
+          const readServers = () =>
+            placeMcp.servers({
+              spaceSlug: runtimeContext.space.space.slug,
+              spaceId: task.identity.spaceId,
+              taskId: task.taskId,
+              serving: "place",
+              off,
+              webAccess: listedPlace.webAccess,
+              place: declaration,
+            })
+          let servers = yield* readServers()
+          const keptFromPeer = yield* syncCachedPeerTools({
+            placeId: listedPlace.placeId,
+            declaration,
+            executions: servers.executions,
+          })
+          if (keptFromPeer) servers = yield* readServers()
+          return {
+            ready: true as const,
+            place: {
+              placeId: listedPlace.placeId,
+              target: declaration.target,
+              servers: {
+                ...servers,
+                executions: servers.executions.filter(
+                  (execution) => execution.toolsUnknown !== true,
                 ),
-            { concurrency: "unbounded" },
-          ).pipe(Effect.map((places) => places.flat()))
-    const gatewayServers = placeMcp
-      .servers({
+              },
+              named: scriptNames.has(listedPlace.bareId),
+              declaration,
+              unknown: servers.executions.filter(
+                (execution) => execution.toolsUnknown === true,
+              ),
+              keptFromPeer,
+            },
+          }
+        }),
+        () =>
+          Effect.logWarning(
+            "Another place's tool servers were not ready in time, so its tools are not offered in this session.",
+            { taskId: task.taskId, placeId: listedPlace.placeId },
+          ).pipe(
+            Effect.as({
+              ready: false as const,
+              placeId: listedPlace.placeId,
+            }),
+          ),
+      ).pipe(
+        Effect.catch((error) =>
+          Effect.logWarning(
+            "A place's tool servers could not be read, so its tools are not offered in this session.",
+            { taskId: task.taskId, placeId: listedPlace.placeId, error },
+          ).pipe(
+            Effect.as({
+              ready: false as const,
+              placeId: listedPlace.placeId,
+            }),
+          ),
+        ),
+      )
+    const readGatewayScope = thinksOnManagerComputer
+      ? withinMcpListingDeadline(
+          placeMcp
+            .servers({
+              spaceSlug: runtimeContext.space.space.slug,
+              spaceId: task.identity.spaceId,
+              taskId: task.taskId,
+              serving: "gateway",
+              place: {
+                target: hostPlaceTarget(),
+                cannot: [],
+                folders: { supports: ["on_disk"], starting: "on_disk" },
+                displayName: "this Gateway",
+              },
+            })
+            .pipe(Effect.map((servers) => ({ ready: true as const, servers }))),
+          () =>
+            Effect.logWarning(
+              "The Space's Gateway tool servers were not ready in time, so their tools are not offered in this session.",
+              { taskId: task.taskId },
+            ).pipe(
+              Effect.as({
+                ready: false as const,
+                reason: `it was not ready on this Gateway within ${Duration.toSeconds(mcpCapabilitiesDeadline())} seconds.`,
+              }),
+            ),
+        ).pipe(
+          Effect.catch((error) =>
+            Effect.logWarning(
+              "The Space's Gateway tool servers could not be read, so their tools are not offered in this session.",
+              { taskId: task.taskId, error },
+            ).pipe(
+              Effect.as({
+                ready: false as const,
+                reason: "it could not be prepared on this Gateway.",
+              }),
+            ),
+          ),
+        )
+      : Effect.succeed({ ready: true as const, servers: undefined })
+    const readDefaultPlace = () =>
+      placeMcp.servers({
         spaceSlug: runtimeContext.space.space.slug,
         spaceId: task.identity.spaceId,
         taskId: task.taskId,
-        serving: "gateway",
-        place: {
-          target: hostPlaceTarget(),
-          cannot: [],
-          folders: { supports: ["on_disk"], starting: "on_disk" },
-          displayName: "this Gateway",
-        },
+        serving: thinksOnManagerComputer ? "place" : undefined,
+        off: defaultPlaceOff,
+        webAccess: defaultPlaceWeb,
+        place: mcpPlace ?? undefined,
       })
-      .pipe(
-        Effect.catch((error) =>
-          Effect.logWarning(
-            "The Space's Gateway tool servers could not be read, so their tools are not offered in this session.",
-            error,
-          ).pipe(Effect.as(undefined)),
+    const readDefaultScope = withinMcpListingDeadline(
+      Effect.gen(function* () {
+        const initial = yield* readDefaultPlace()
+        const keptFromPeer =
+          thinksOnManagerComputer && mcpPlace !== null && mcpPlace !== undefined
+            ? yield* syncCachedPeerTools({
+                placeId: defaultPlaceAt,
+                declaration: mcpPlace,
+                executions: initial.executions,
+              })
+            : false
+        const servers = keptFromPeer ? yield* readDefaultPlace() : initial
+        return { ready: true as const, servers, keptFromPeer }
+      }),
+      () =>
+        Effect.logWarning(
+          "The Space's MCP servers for this place were not ready in time, so this Attempt starts without this place's MCP tools.",
+          { taskId: task.taskId, placeId: defaultPlaceName },
+        ).pipe(
+          Effect.as({
+            ready: false as const,
+            reason: `it was not ready in ${defaultPlaceName} within ${Duration.toSeconds(mcpCapabilitiesDeadline())} seconds.`,
+          }),
         ),
-      )
+    ).pipe(
+      Effect.catch((error) =>
+        Effect.logWarning(
+          "The Space's MCP servers for this place could not be prepared, so this Attempt starts without this place's MCP tools.",
+          { taskId: task.taskId, placeId: defaultPlaceName, error },
+        ).pipe(
+          Effect.as({
+            ready: false as const,
+            reason: `it could not be prepared in ${defaultPlaceName}.`,
+          }),
+        ),
+      ),
+    )
     const offersMcp = Option.isSome(mcpService) && !liveCall
     const offerMcp = (
       listed: SandboxMcpRunFields | undefined,
-      described: typeof describedPlaces = describedPlaces,
-    ) =>
-      Effect.gen(function* () {
-        const elsewhereAhead = offersMcp
-          ? yield* described.pipe(
-              Effect.flatMap(otherPlacesServersOf),
-              Effect.forkChild({ startImmediately: true }),
-            )
-          : undefined
-        const gatewayAhead =
-          offersMcp && thinksOnManagerComputer
-            ? yield* gatewayServers.pipe(
-                Effect.forkChild({ startImmediately: true }),
-              )
-            : undefined
-        const mcpPreparations: HeldMcpPreparationMap = new Map()
+      described: typeof describedMachinePlaces = describedMachinePlaces,
+      options?: { readonly probeOnly?: boolean },
+    ) => {
+      const mcpPreparations: HeldMcpPreparationMap = new Map()
+      const probeOnly = options?.probeOnly === true
+      return Effect.gen(function* () {
         const listedMcp: TaskMcpRunFields | undefined =
           Option.isNone(mcpService) || liveCall
             ? undefined
@@ -1715,197 +1773,238 @@ function openHeldHarnessSession(
                   spaceSlug: runtimeContext.space.space.slug,
                   runId: commit.sessionKey,
                   taskId: task.taskId,
-                }).pipe(
-                  Effect.provideService(HeldMcpPreparations, mcpPreparations),
-                  Effect.withSpan("task.invocation.session.mcp"),
-                )
+                }).pipe(Effect.withSpan("task.invocation.session.mcp"))
         const offeredMcp =
           listedMcp?.ready === true ? listedMcp.fields : undefined
-        const unreadyMcp = (reason: string) =>
-          offeredMcpServers(offeredMcp).map((server) => ({
-            ...server,
-            reason,
-          }))
         const placeMcpServers =
           offeredMcp === undefined
             ? undefined
-            : yield* placeMcp
-                .servers({
-                  spaceSlug: runtimeContext.space.space.slug,
-                  spaceId: task.identity.spaceId,
-                  taskId: task.taskId,
-                  serving: thinksOnManagerComputer ? "place" : undefined,
-                  off: defaultPlaceOff,
-                  webAccess: defaultPlaceWeb,
-                  place: mcpPlace ?? undefined,
-                })
-                .pipe(
-                  Effect.provideService(HeldMcpPreparations, mcpPreparations),
-                  Effect.flatMap((initialServers) =>
-                    Effect.gen(function* () {
-                      const [defaultKeptFromPeer, elsewhere] =
-                        yield* Effect.all(
-                          [
-                            thinksOnManagerComputer &&
-                            mcpPlace !== null &&
-                            mcpPlace !== undefined
-                              ? syncCachedPeerTools({
-                                  placeId: defaultPlaceAt,
-                                  declaration: mcpPlace,
-                                  executions: initialServers.executions,
-                                })
-                              : Effect.succeed(false),
-                            elsewhereAhead === undefined
-                              ? Effect.succeed([])
-                              : Fiber.join(elsewhereAhead),
-                          ],
-                          { concurrency: "unbounded" },
-                        )
-                      const anyKeptFromPeer =
-                        defaultKeptFromPeer ||
-                        elsewhere.some(
-                          (listedPlace) => listedPlace.keptFromPeer,
-                        )
-                      const servers = anyKeptFromPeer
-                        ? yield* placeMcp
-                            .servers({
-                              spaceSlug: runtimeContext.space.space.slug,
-                              spaceId: task.identity.spaceId,
-                              taskId: task.taskId,
-                              serving: thinksOnManagerComputer
-                                ? "place"
-                                : undefined,
-                              off: defaultPlaceOff,
-                              webAccess: defaultPlaceWeb,
-                              place: mcpPlace ?? undefined,
-                            })
-                            .pipe(
-                              Effect.provideService(
-                                HeldMcpPreparations,
-                                mcpPreparations,
+            : yield* Effect.gen(function* () {
+                const [gatewayOutcome, defaultOutcome, elsewhereOutcomes] =
+                  yield* Effect.all(
+                    [
+                      readGatewayScope,
+                      readDefaultScope,
+                      described.pipe(
+                        Effect.flatMap((places) =>
+                          Option.isNone(taskPlaces)
+                            ? Effect.succeed([])
+                            : Effect.forEach(
+                                places.filter(
+                                  (listedPlace) =>
+                                    listedPlace.app === undefined &&
+                                    listedPlace.refusal === null &&
+                                    !listedPlace.inUse &&
+                                    listedPlace.placeId !== defaultPlaceName,
+                                ),
+                                readElsewherePlace,
+                                { concurrency: "unbounded" },
                               ),
-                            )
-                        : initialServers
-                      const unknown = thinksOnManagerComputer
-                        ? servers.executions.filter(
-                            (execution) => execution.toolsUnknown === true,
-                          )
-                        : []
-                      const open =
-                        unknown.length === 0 &&
-                        !servers.executions.some(
-                          (execution) => execution.listTools === true,
-                        )
-                          ? false
-                          : yield* defaultOpenForWork
-                      const failedBefore = (
-                        execution: SandboxMcpServerExecution,
-                      ) =>
-                        mcpPlace === null || mcpPlace === undefined
-                          ? undefined
-                          : listingFailure(listingKeyOf(execution, mcpPlace))
-                      yield* lookInDefaultPlace(
-                        thinksOnManagerComputer
-                          ? looks(servers.executions)
-                          : [],
-                        open,
-                      )
-                      const listedNow = new Set(
-                        unknown.map((execution) => execution.serverId),
-                      )
-                      const known = {
-                        ...servers,
-                        learned: servers.learned.map((entry) =>
-                          listedNow.has(entry.serverId)
-                            ? { ...entry, tools: [] }
-                            : entry,
                         ),
-                      }
-                      const onTheGateway =
-                        gatewayAhead === undefined
-                          ? undefined
-                          : yield* Fiber.join(gatewayAhead)
-                      const offeredElsewhere = new Set(
-                        elsewhere.flatMap((listedPlace) =>
-                          listedPlace.servers.executions.map(
-                            (execution) => execution.serverId,
-                          ),
-                        ),
-                      )
-                      return {
-                        mcp: withPlacesMcpServers(offeredMcp, {
-                          places: [
-                            {
-                              placeId: defaultPlaceName,
-                              target: mcpPlace?.target ?? "",
-                              servers: known,
-                            },
-                            ...elsewhere,
-                          ],
-                          local: thinksOnManagerComputer ? onTheGateway : known,
-                          gatewayServerIds: new Set(
-                            thinksOnManagerComputer
-                              ? (onTheGateway?.executions ?? []).map(
-                                  (execution) => execution.serverId,
-                                )
-                              : servers.gatewayServerIds,
-                          ),
-                        }),
-                        unavailable: [
-                          ...servers.unavailable.filter(
-                            (server) => !offeredElsewhere.has(server.serverId),
-                          ),
-                          ...unknown.map((execution) => ({
-                            serverId: execution.serverId,
-                            serverName: execution.serverName,
-                            reason: listingReason({
-                              place: defaultPlaceName,
-                              open,
-                              failed: failedBefore(execution),
-                            }),
-                          })),
-                        ],
-                        noScreen: servers.noScreen,
-                        listing: yield* learnInPlaces(
-                          unknown,
-                          open || scriptOpensItsPlaces,
-                          elsewhere,
-                          defaultKeptFromPeer,
-                        ),
-                      }
-                    }),
-                  ),
-                  (listing) =>
-                    withinMcpListingDeadline(listing, () =>
-                      Effect.logWarning(
-                        "The Space's MCP servers for this place were not ready in time, so this Attempt starts without MCP tools.",
-                      ).pipe(
-                        Effect.as({
-                          mcp: undefined,
-                          unavailable: unreadyMcp(
-                            `it was not ready in this place within ${Duration.toSeconds(mcpCapabilitiesDeadline())} seconds.`,
-                          ),
-                          noScreen: undefined,
-                          listing: undefined,
-                        }),
                       ),
-                    ),
-                  Effect.catch((error) =>
-                    Effect.logWarning(
-                      "The Space's MCP servers for this place could not be prepared, so this Attempt starts without MCP tools.",
-                      error,
-                    ).pipe(
-                      Effect.as({
-                        mcp: undefined,
-                        unavailable: unreadyMcp(
-                          "it could not be prepared in this place.",
-                        ),
-                        noScreen: undefined,
-                        listing: undefined,
-                      }),
+                    ],
+                    { concurrency: "unbounded" },
+                  )
+                const elsewhere = elsewhereOutcomes.flatMap((outcome) =>
+                  outcome !== null && outcome.ready ? [outcome.place] : [],
+                )
+                const elsewhereIncomplete = elsewhereOutcomes.some(
+                  (outcome) => outcome !== null && !outcome.ready,
+                )
+                const onTheGateway = gatewayOutcome.ready
+                  ? gatewayOutcome.servers
+                  : undefined
+                const offeredElsewhere = new Set(
+                  elsewhere.flatMap((listedPlace) =>
+                    listedPlace.servers.executions.map(
+                      (execution) => execution.serverId,
                     ),
                   ),
                 )
+                const remoteIds = new Set(
+                  (offeredMcp.remoteServers ?? []).map(
+                    (server) => server.serverId,
+                  ),
+                )
+                const appIds = new Set(
+                  (offeredMcp.publishedCallables ?? []).flatMap((callable) =>
+                    callable.provenance.publisher.kind === "dynamic_source" &&
+                    callable.provenance.publisher.sourceKind ===
+                      "app_socket_provider"
+                      ? [callable.provenance.publisher.sourceId]
+                      : [],
+                  ),
+                )
+                const allOffered = offeredMcpServers(offeredMcp)
+                if (!defaultOutcome.ready) {
+                  const gatewayIds = new Set(
+                    thinksOnManagerComputer
+                      ? (onTheGateway?.executions ?? []).map(
+                          (execution) => execution.serverId,
+                        )
+                      : [],
+                  )
+                  const defaultUnavailable = allOffered
+                    .filter(
+                      (server) =>
+                        !remoteIds.has(server.serverId) &&
+                        !appIds.has(server.serverId) &&
+                        !gatewayIds.has(server.serverId),
+                    )
+                    .map((server) => ({
+                      ...server,
+                      reason: defaultOutcome.reason,
+                    }))
+                  return {
+                    mcp: withPlacesMcpServers(offeredMcp, {
+                      places: [
+                        {
+                          placeId: defaultPlaceName,
+                          target: mcpPlace?.target ?? "",
+                          servers: {
+                            executions: [],
+                            unavailable: defaultUnavailable,
+                            learned: [],
+                          },
+                        },
+                        ...elsewhere,
+                      ],
+                      local: thinksOnManagerComputer ? onTheGateway : undefined,
+                      gatewayServerIds: gatewayIds,
+                    }),
+                    unavailable: defaultUnavailable.filter(
+                      (server) => !offeredElsewhere.has(server.serverId),
+                    ),
+                    noScreen: undefined,
+                    listing: probeOnly
+                      ? undefined
+                      : yield* learnInPlaces([], false, elsewhere, false),
+                    incomplete: true,
+                  }
+                }
+                const servers =
+                  !defaultOutcome.keptFromPeer &&
+                  elsewhere.some((listedPlace) => listedPlace.keptFromPeer)
+                    ? yield* withinMcpListingDeadline(readDefaultPlace(), () =>
+                        Effect.succeed(defaultOutcome.servers),
+                      ).pipe(Effect.orElseSucceed(() => defaultOutcome.servers))
+                    : defaultOutcome.servers
+                const unknown = thinksOnManagerComputer
+                  ? servers.executions.filter(
+                      (execution) => execution.toolsUnknown === true,
+                    )
+                  : []
+                const open =
+                  unknown.length === 0 &&
+                  !servers.executions.some(
+                    (execution) => execution.listTools === true,
+                  )
+                    ? false
+                    : yield* defaultOpenForWork
+                const failedBefore = (execution: SandboxMcpServerExecution) =>
+                  mcpPlace === null || mcpPlace === undefined
+                    ? undefined
+                    : listingFailure(listingKeyOf(execution, mcpPlace))
+                if (!probeOnly)
+                  yield* lookInDefaultPlace(
+                    thinksOnManagerComputer ? looks(servers.executions) : [],
+                    open,
+                  )
+                const listedNow = new Set(
+                  unknown.map((execution) => execution.serverId),
+                )
+                const known = {
+                  ...servers,
+                  learned: servers.learned.map((entry) =>
+                    listedNow.has(entry.serverId)
+                      ? { ...entry, tools: [] }
+                      : entry,
+                  ),
+                }
+                const gatewayUnavailable =
+                  thinksOnManagerComputer && !gatewayOutcome.ready
+                    ? (() => {
+                        const placeKnownIds = new Set([
+                          ...servers.executions.map(
+                            (execution) => execution.serverId,
+                          ),
+                          ...servers.unavailable.map(
+                            (server) => server.serverId,
+                          ),
+                          ...offeredElsewhere,
+                        ])
+                        return allOffered
+                          .filter(
+                            (server) =>
+                              !remoteIds.has(server.serverId) &&
+                              !appIds.has(server.serverId) &&
+                              !placeKnownIds.has(server.serverId),
+                          )
+                          .map((server) => ({
+                            ...server,
+                            reason: gatewayOutcome.reason,
+                          }))
+                      })()
+                    : []
+                return {
+                  mcp: withPlacesMcpServers(offeredMcp, {
+                    places: [
+                      {
+                        placeId: defaultPlaceName,
+                        target: mcpPlace?.target ?? "",
+                        servers: known,
+                      },
+                      ...elsewhere,
+                      ...(gatewayUnavailable.length > 0
+                        ? [
+                            {
+                              placeId: "this Gateway",
+                              target: hostPlaceTarget(),
+                              servers: {
+                                executions: [],
+                                unavailable: gatewayUnavailable,
+                                learned: [],
+                              },
+                            },
+                          ]
+                        : []),
+                    ],
+                    local: thinksOnManagerComputer ? onTheGateway : known,
+                    gatewayServerIds: new Set(
+                      thinksOnManagerComputer
+                        ? (onTheGateway?.executions ?? []).map(
+                            (execution) => execution.serverId,
+                          )
+                        : servers.gatewayServerIds,
+                    ),
+                  }),
+                  unavailable: [
+                    ...servers.unavailable.filter(
+                      (server) => !offeredElsewhere.has(server.serverId),
+                    ),
+                    ...gatewayUnavailable,
+                    ...unknown.map((execution) => ({
+                      serverId: execution.serverId,
+                      serverName: execution.serverName,
+                      reason: listingReason({
+                        place: defaultPlaceName,
+                        open,
+                        failed: failedBefore(execution),
+                      }),
+                    })),
+                  ],
+                  noScreen: servers.noScreen,
+                  listing: probeOnly
+                    ? undefined
+                    : yield* learnInPlaces(
+                        unknown,
+                        open || scriptOpensItsPlaces,
+                        elsewhere,
+                        defaultOutcome.keptFromPeer,
+                      ),
+                  incomplete: !gatewayOutcome.ready || elsewhereIncomplete,
+                }
+              })
         const leftOut =
           listedMcp?.ready === true
             ? mcpServersLeftOut({
@@ -1913,8 +2012,13 @@ function openHeldHarnessSession(
                 listed: listedMcp.fields,
               })
             : []
-        return { listedMcp, placeMcpServers, leftOut }
-      })
+        const incomplete =
+          (offersMcp && listedMcp?.ready !== true) ||
+          leftOut.length > 0 ||
+          placeMcpServers?.incomplete === true
+        return { listedMcp, placeMcpServers, leftOut, incomplete }
+      }).pipe(Effect.provideService(HeldMcpPreparations, mcpPreparations))
+    }
     const mcpOfferKey = (
       offered: Effect.Success<ReturnType<typeof offerMcp>>,
     ) =>
@@ -1925,7 +2029,7 @@ function openHeldHarnessSession(
         noScreen: offered.placeMcpServers?.noScreen ?? null,
       }).pipe(Effect.option)
     const mcpRevisionAtOpen = yield* mcpRevision
-    const describingAtOpen = yield* describedPlaces.pipe(
+    const describingAtOpen = yield* describedMachinePlaces.pipe(
       Effect.forkChild({ startImmediately: true }),
     )
     const describedAtOpen = Fiber.join(describingAtOpen)
@@ -3827,27 +3931,29 @@ function openHeldHarnessSession(
     let mcpOffered = {
       revision: mcpRevisionAtOpen,
       key: yield* mcpOfferKey(offeredAtOpen),
-      leftOut: offeredAtOpen.leftOut.length > 0,
+      incomplete: offeredAtOpen.incomplete,
       places: placesAtOpen,
     }
     const hostingKeyAtOpen = hostingAtOpen.join("\n")
     const mcpCurrent = Effect.gen(function* () {
-      const described = yield* describedPlaces
+      const described = yield* describedMachinePlaces
       if (
         hostedAsked !== undefined &&
         hostingOf(described).join("\n") !== hostingKeyAtOpen
       )
         return false
-      if (listedMcp?.ready !== true) return true
+      if (!offersMcp) return true
       const revision = yield* mcpRevision
       const places = yield* placesKeyOf(described)
       if (
         revision === mcpOffered.revision &&
-        !mcpOffered.leftOut &&
+        !mcpOffered.incomplete &&
         places === mcpOffered.places
       )
         return true
-      const offered = yield* offerMcp(undefined)
+      const offered = yield* offerMcp(undefined, Effect.succeed(described), {
+        probeOnly: true,
+      })
       if (offered.listedMcp?.ready !== true) return true
       const key = yield* mcpOfferKey(offered)
       const same =
@@ -3858,7 +3964,7 @@ function openHeldHarnessSession(
         mcpOffered = {
           revision,
           key,
-          leftOut: offered.leftOut.length > 0,
+          incomplete: offered.incomplete,
           places,
         }
       return same

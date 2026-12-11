@@ -778,6 +778,7 @@ export const cellEgressBrokerLayer = Layer.effect(
       }
     >()
     const keptTrusts = new Map<string, KeptTrust>()
+    const keptTrustGate = yield* Semaphore.make(1)
     const renewDue = (taskId: string, kept: KeptTrust) =>
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis
@@ -817,12 +818,16 @@ export const cellEgressBrokerLayer = Layer.effect(
         ),
       )
     const forgetUnkept = (taskId: string, kept: KeptTrust) =>
-      Effect.gen(function* () {
-        if (keptTrusts.get(taskId) !== kept || kept.holders > 0) return
-        if (!kept.trust.disposed() && (yield* keptAuthorityHeld(taskId))) return
-        keptTrusts.delete(taskId)
-        if (kept.owned) kept.trust.dispose()
-      }).pipe(Effect.provide(keptFiles))
+      Semaphore.withPermit(
+        keptTrustGate,
+        Effect.gen(function* () {
+          if (keptTrusts.get(taskId) !== kept || kept.holders > 0) return
+          if (!kept.trust.disposed() && (yield* keptAuthorityHeld(taskId)))
+            return
+          keptTrusts.delete(taskId)
+          if (kept.owned) kept.trust.dispose()
+        }).pipe(Effect.provide(keptFiles)),
+      )
     const keepHeldEgress = Effect.gen(function* () {
       for (const started of yield* keepHeldForwardersRunning)
         yield* Effect.logInfo(
@@ -903,6 +908,7 @@ export const cellEgressBrokerLayer = Layer.effect(
             >
           >
         >()
+        const spaceTokenGate = yield* Semaphore.make(1)
         const table = makeSecretTable({ prefix: OUTER_PLACEHOLDER_PREFIX })
         yield* secretSwaps.attach({ launchId, taskId: input.taskId, table })
         yield* Effect.addFinalizer(() => secretSwaps.detach(launchId))
@@ -1110,6 +1116,7 @@ export const cellEgressBrokerLayer = Layer.effect(
         let transferredBytes = 0
         let openSequence = 0
         let packageSequence = 0
+        let repositoryAttemptSequence = 0
         const account = (bytes: number) => {
           transferredBytes += bytes
           return transferredBytes <= maximumBytesNow()
@@ -1630,47 +1637,53 @@ export const cellEgressBrokerLayer = Layer.effect(
               return
             }
             const remoteServer = admission.value.server
-            const credential = await runEffect(remoteServer.credential)
-            if (credential.kind === "refused") {
-              refused(credential.refusal, credential.message)
-              return
-            }
-            await forwardPublic({
-              request,
-              body,
-              response,
-              target,
-              url,
-              method,
-              startedAt,
-              redactedPath,
-              credential: {
-                headers: Object.fromEntries(
-                  Object.entries(credential.headers).map(([name, value]) => [
-                    name.toLowerCase(),
-                    value,
-                  ]),
-                ),
-                secrets: credential.secrets,
-                answered: (status, headers) => {
-                  const challenged =
-                    status === 403 ? insufficientScope(headers) : undefined
-                  return runEffect(
-                    Effect.all(
-                      [
-                        admission.value.answered(status),
-                        status === 401
-                          ? remoteServer.rejected
-                          : challenged === undefined
-                            ? Effect.void
-                            : remoteServer.stepUp(challenged.scope),
-                      ],
-                      { discard: true },
-                    ),
-                  )
+            let answeredCalled = false
+            try {
+              const credential = await runEffect(remoteServer.credential)
+              if (credential.kind === "refused") {
+                refused(credential.refusal, credential.message)
+                return
+              }
+              await forwardPublic({
+                request,
+                body,
+                response,
+                target,
+                url,
+                method,
+                startedAt,
+                redactedPath,
+                credential: {
+                  headers: Object.fromEntries(
+                    Object.entries(credential.headers).map(([name, value]) => [
+                      name.toLowerCase(),
+                      value,
+                    ]),
+                  ),
+                  secrets: credential.secrets,
+                  answered: (status, headers) => {
+                    answeredCalled = true
+                    const challenged =
+                      status === 403 ? insufficientScope(headers) : undefined
+                    return runEffect(
+                      Effect.all(
+                        [
+                          admission.value.answered(status),
+                          status === 401
+                            ? remoteServer.rejected
+                            : challenged === undefined
+                              ? Effect.void
+                              : remoteServer.stepUp(challenged.scope),
+                        ],
+                        { discard: true },
+                      ),
+                    )
+                  },
                 },
-              },
-            })
+              })
+            } finally {
+              if (!answeredCalled) await runEffect(admission.value.release)
+            }
             return
           }
           const serverSwapped = serverSwapIn(
@@ -1950,14 +1963,37 @@ export const cellEgressBrokerLayer = Layer.effect(
                   )
                 const authority = spaceCredentials.value
                 const tokenKey = `${grant.grantId}:${url.origin}`
-                const token =
-                  spaceTokens.get(tokenKey) ??
-                  (yield* authority.issueForRoute(grant, url.origin))
-                spaceTokens.set(tokenKey, token)
-                if (listened.closed()) {
-                  yield* authority.revoke(token.tokenId)
-                  return yield* Effect.fail(new Error("Cell launch is closed."))
-                }
+                const token = yield* Semaphore.withPermit(
+                  spaceTokenGate,
+                  Effect.gen(function* () {
+                    const existing = spaceTokens.get(tokenKey)
+                    if (
+                      existing !== undefined &&
+                      Date.parse(existing.expiresAt) > Date.now()
+                    ) {
+                      return existing
+                    }
+                    const issued = yield* authority.issueForRoute(
+                      grant,
+                      url.origin,
+                    )
+                    if (listened.closed()) {
+                      yield* authority
+                        .revoke(issued.tokenId)
+                        .pipe(Effect.ignore)
+                      return yield* Effect.fail(
+                        new Error("Cell launch is closed."),
+                      )
+                    }
+                    if (existing !== undefined) {
+                      yield* authority
+                        .revoke(existing.tokenId)
+                        .pipe(Effect.ignore)
+                    }
+                    spaceTokens.set(tokenKey, issued)
+                    return issued
+                  }),
+                )
                 const validateSpaceRoute = (
                   receiptIds: ReadonlyArray<string> = [],
                 ) =>
@@ -2124,7 +2160,8 @@ export const cellEgressBrokerLayer = Layer.effect(
             if (!response.writableFinished) abort.abort()
           }
           request.socket.once("close", onClose)
-          const egressAttemptId = `egress-attempt:${launchId}:${requestSequence + 1}`
+          repositoryAttemptSequence += 1
+          const egressAttemptId = `egress-attempt:${launchId}:repo:${repositoryAttemptSequence}`
           const policy = Schema.decodeUnknownSync(
             ExecutionDestinationPolicySchema,
           )({
@@ -2506,7 +2543,10 @@ export const cellEgressBrokerLayer = Layer.effect(
               if (!inspector.terminate(socket, head, target))
                 finish(502, "Trust Unavailable", "outcome_unknown", [], target)
             },
-            () => finish(502, "Broker Failure", "outcome_unknown", [], target),
+            () => {
+              table.untrack(socket)
+              finish(502, "Broker Failure", "outcome_unknown", [], target)
+            },
           )
         }
 
@@ -2863,100 +2903,101 @@ export const cellEgressBrokerLayer = Layer.effect(
             bindStarted = true
             return Effect.gen(function* () {
               const bindScope = yield* Scope.make()
-              const known = keptTrusts.get(input.taskId)
-              let kept =
-                known === undefined || known.trust.disposed()
-                  ? undefined
-                  : known
-              if (kept === undefined) {
-                const onDisk = yield* readKeptAuthority(input.taskId).pipe(
-                  Effect.provide(keptFiles),
-                )
-                if (Option.isSome(onDisk)) {
-                  kept = {
-                    trust: restoreCellTrustAuthority(onDisk.value),
-                    owned: true,
-                    holders: 0,
-                  }
-                  keptTrusts.set(input.taskId, kept)
-                }
-              }
-              if (kept !== undefined) {
-                const holding = kept
-                holding.holders += 1
-                yield* Scope.addFinalizer(
-                  bindScope,
-                  Effect.suspend(() => {
-                    holding.holders -= 1
-                    return forgetUnkept(input.taskId, holding)
-                  }).pipe(Effect.ignore),
-                )
-                yield* renewDue(input.taskId, holding)
-              }
-              const boundTrust = kept?.trust ?? trust
-              const bound = {
-                taskId: input.taskId,
-                trust: boundTrust,
-                renewed: input.trustRenewed,
-              }
-              boundTrusts.set(expectedProxyAuthorization, bound)
-              yield* Scope.addFinalizer(
-                bindScope,
-                Effect.sync(() => {
-                  if (boundTrusts.get(expectedProxyAuthorization) === bound)
-                    boundTrusts.delete(expectedProxyAuthorization)
-                }),
-              )
-              const handlers = yield* bindLaunch(
-                {
-                  launchId,
-                  trust: boundTrust,
-                  expectedProxyAuthorization,
-                  closed: () => closed || opened.closed(),
-                },
-                input,
-              ).pipe(
-                Scope.provide(bindScope),
-                Effect.onError(() => Scope.close(bindScope, Exit.void)),
-              )
-              const apiSocket =
-                input.apiRoute === undefined
-                  ? undefined
-                  : opened.relayed
-                    ? opened.apiSocket
-                    : input.apiSocket === undefined
-                      ? undefined
-                      : yield* serveApiSocket(
-                          input.apiSocket,
-                          handlers.api,
-                        ).pipe(
-                          Scope.provide(bindScope),
-                          Effect.onError(() =>
-                            Scope.close(bindScope, Exit.void),
-                          ),
-                        )
-              if (closed) {
-                yield* Scope.close(bindScope, Exit.void)
-                return yield* Effect.fail(
-                  new CellEgressBrokerError({
-                    code: "closed",
-                    message: "The cell egress launch closed while binding.",
+              return yield* Effect.gen(function* () {
+                const kept = yield* Semaphore.withPermit(
+                  keptTrustGate,
+                  Effect.gen(function* () {
+                    const known = keptTrusts.get(input.taskId)
+                    let found =
+                      known === undefined || known.trust.disposed()
+                        ? undefined
+                        : known
+                    if (found === undefined) {
+                      const onDisk = yield* readKeptAuthority(
+                        input.taskId,
+                      ).pipe(Effect.provide(keptFiles))
+                      if (Option.isSome(onDisk)) {
+                        found = {
+                          trust: restoreCellTrustAuthority(onDisk.value),
+                          owned: true,
+                          holders: 0,
+                        }
+                        keptTrusts.set(input.taskId, found)
+                      }
+                    }
+                    if (found !== undefined) {
+                      const holding = found
+                      holding.holders += 1
+                      yield* Scope.addFinalizer(
+                        bindScope,
+                        Effect.suspend(() => {
+                          holding.holders -= 1
+                          return forgetUnkept(input.taskId, holding)
+                        }).pipe(Effect.ignore),
+                      )
+                    }
+                    return found
                   }),
                 )
-              }
-              registered.bound = {
-                ...handlers,
-                release: Scope.close(bindScope, Exit.void),
-              }
-              const launch: CellEgressBrokerLaunch = {
-                ...handlers.launch,
-                ...unbound,
-                certificateAuthorityPem: boundTrust.certificateAuthorityPem,
-                certificateAuthorityFingerprint:
-                  boundTrust.certificateAuthorityFingerprint,
-                ...(apiSocket === undefined ? {} : { apiSocket }),
-              }
-              return launch
+                if (kept !== undefined) {
+                  yield* renewDue(input.taskId, kept)
+                }
+                const boundTrust = kept?.trust ?? trust
+                const bound = {
+                  taskId: input.taskId,
+                  trust: boundTrust,
+                  renewed: input.trustRenewed,
+                }
+                boundTrusts.set(expectedProxyAuthorization, bound)
+                yield* Scope.addFinalizer(
+                  bindScope,
+                  Effect.sync(() => {
+                    if (boundTrusts.get(expectedProxyAuthorization) === bound)
+                      boundTrusts.delete(expectedProxyAuthorization)
+                  }),
+                )
+                const handlers = yield* bindLaunch(
+                  {
+                    launchId,
+                    trust: boundTrust,
+                    expectedProxyAuthorization,
+                    closed: () => closed || opened.closed(),
+                  },
+                  input,
+                ).pipe(Scope.provide(bindScope))
+                const apiSocket =
+                  input.apiRoute === undefined
+                    ? undefined
+                    : opened.relayed
+                      ? opened.apiSocket
+                      : input.apiSocket === undefined
+                        ? undefined
+                        : yield* serveApiSocket(
+                            input.apiSocket,
+                            handlers.api,
+                          ).pipe(Scope.provide(bindScope))
+                if (closed || opened.closed()) {
+                  return yield* Effect.fail(
+                    new CellEgressBrokerError({
+                      code: "closed",
+                      message: "The cell egress launch closed while binding.",
+                    }),
+                  )
+                }
+                registered.bound = {
+                  ...handlers,
+                  release: Scope.close(bindScope, Exit.void),
+                }
+                const launch: CellEgressBrokerLaunch = {
+                  ...handlers.launch,
+                  ...unbound,
+                  certificateAuthorityPem: boundTrust.certificateAuthorityPem,
+                  certificateAuthorityFingerprint:
+                    boundTrust.certificateAuthorityFingerprint,
+                  ...(apiSocket === undefined ? {} : { apiSocket }),
+                }
+                return launch
+              }).pipe(Effect.onError(() => Scope.close(bindScope, Exit.void)))
             })
           })
         const unbound: Omit<UnboundCellEgressLaunch, "bind"> = {
@@ -3094,33 +3135,53 @@ export const cellEgressBrokerLayer = Layer.effect(
     )
 
     const keepAuthority: CellEgressBrokerApi["keepAuthority"] = (launch) =>
-      Effect.gen(function* () {
-        const bound = [...boundTrusts.entries()].find(([authorization]) =>
-          constantTimeEquals(authorization, launch.proxyAuthorization),
-        )?.[1]
-        if (bound === undefined || bound.taskId !== launch.taskId)
-          return Option.none<CellEgressBrokerKeptAuthority>()
-        const known = keptTrusts.get(launch.taskId)
-        const kept: KeptTrust =
-          known !== undefined && !known.trust.disposed()
-            ? known
-            : { trust: bound.trust, owned: false, holders: 0 }
-        if (!(yield* keptAuthorityHeld(launch.taskId))) {
-          const keeping = kept.trust.kept()
-          if (keeping === undefined)
+      Semaphore.withPermit(
+        keptTrustGate,
+        Effect.gen(function* () {
+          const bound = [...boundTrusts.entries()].find(([authorization]) =>
+            constantTimeEquals(authorization, launch.proxyAuthorization),
+          )?.[1]
+          if (bound === undefined || bound.taskId !== launch.taskId)
             return Option.none<CellEgressBrokerKeptAuthority>()
-          yield* writeKeptAuthority(launch.taskId, keeping)
-        }
-        keptTrusts.set(launch.taskId, kept)
-        return Option.some({
-          certificateAuthorities: [
-            ...new Set([
-              kept.trust.certificateAuthorityPem,
-              bound.trust.certificateAuthorityPem,
-            ]),
-          ],
-        })
-      }).pipe(
+          const known = keptTrusts.get(launch.taskId)
+          let kept: KeptTrust
+          if (known !== undefined && !known.trust.disposed()) {
+            kept = known
+          } else {
+            const keeping = bound.trust.kept()
+            if (keeping === undefined)
+              return Option.none<CellEgressBrokerKeptAuthority>()
+            kept = {
+              trust: restoreCellTrustAuthority(keeping),
+              owned: true,
+              holders: 0,
+            }
+          }
+          if (!(yield* keptAuthorityHeld(launch.taskId))) {
+            const keeping = kept.trust.kept()
+            if (keeping === undefined) {
+              if (kept !== known && kept.owned) kept.trust.dispose()
+              return Option.none<CellEgressBrokerKeptAuthority>()
+            }
+            yield* writeKeptAuthority(launch.taskId, keeping).pipe(
+              Effect.onError(() =>
+                Effect.sync(() => {
+                  if (kept !== known && kept.owned) kept.trust.dispose()
+                }),
+              ),
+            )
+          }
+          keptTrusts.set(launch.taskId, kept)
+          return Option.some({
+            certificateAuthorities: [
+              ...new Set([
+                kept.trust.certificateAuthorityPem,
+                bound.trust.certificateAuthorityPem,
+              ]),
+            ],
+          })
+        }),
+      ).pipe(
         Effect.provide(keptFiles),
         Effect.catch((cause) =>
           Effect.logWarning(

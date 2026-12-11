@@ -339,6 +339,15 @@ export function buildAttemptPrompt(
                   )
                 ? [{ kind: "place_rule" as const }]
                 : []),
+          ...(input.task.standing === true &&
+          input.task.declaration === undefined
+            ? [
+                {
+                  kind: "standing_task" as const,
+                  hasTriggers: (input.task.triggers?.length ?? 0) > 0,
+                },
+              ]
+            : []),
           ...(input.unreachableServices.length === 0
             ? []
             : [

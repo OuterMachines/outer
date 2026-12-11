@@ -3,7 +3,7 @@ import type {
   LocalPlaceSpool,
 } from "@outer/services/host-process"
 import { placeError } from "@outer/services/place"
-import { Effect, FileSystem, Option, Path, Schema } from "effect"
+import { Effect, FileSystem, Option, Path, Schema, Semaphore } from "effect"
 
 const PLACE_OUTPUT_FOLDER = "place-output"
 const SPOOL_CAP_BYTES = 268_435_456
@@ -92,45 +92,60 @@ export const openPlaceSpool = (input: {
     }
     const offsets = (channel: LocalPlaceOutputChannel) =>
       sizes[channel] + lostOf(skipped.gaps[channel]) + skipped.overCap[channel]
-    const saveSkipped = Effect.suspend(() =>
-      fs.writeFileString(paths.skipped, JSON.stringify(skipped), {
-        mode: 0o600,
-      }),
-    )
+    const writeLock = yield* Semaphore.make(1)
+    const saveSkipped = Effect.suspend(() => {
+      const temporary = `${paths.skipped}.tmp`
+      return fs
+        .writeFileString(temporary, JSON.stringify(skipped), {
+          mode: 0o600,
+        })
+        .pipe(Effect.andThen(fs.rename(temporary, paths.skipped)))
+    })
     const spool: LocalPlaceSpool = {
       offsets: { stdout: offsets("stdout"), stderr: offsets("stderr") },
       append: (channel, payload) =>
-        Effect.gen(function* () {
-          const room = Math.max(0, SPOOL_CAP_BYTES - sizes[channel])
-          const kept =
-            payload.byteLength <= room ? payload : payload.subarray(0, room)
-          if (kept.byteLength > 0) {
-            yield* files[channel].writeAll(kept)
-            sizes[channel] += kept.byteLength
-          }
-          if (kept.byteLength < payload.byteLength) {
-            skipped.overCap[channel] += payload.byteLength - kept.byteLength
-            yield* saveSkipped
-          }
-        }).pipe(
-          Effect.mapError(
-            spoolFailure("Outer could not keep a place process's output."),
+        writeLock
+          .withPermits(1)(
+            Effect.gen(function* () {
+              const room = Math.max(0, SPOOL_CAP_BYTES - sizes[channel])
+              const kept =
+                payload.byteLength <= room ? payload : payload.subarray(0, room)
+              if (kept.byteLength > 0) {
+                yield* files[channel].writeAll(kept)
+                sizes[channel] += kept.byteLength
+              }
+              if (kept.byteLength < payload.byteLength) {
+                skipped.overCap[channel] += payload.byteLength - kept.byteLength
+                yield* saveSkipped
+              }
+            }),
+          )
+          .pipe(
+            Effect.mapError(
+              spoolFailure("Outer could not keep a place process's output."),
+            ),
           ),
-        ),
       skipped: (channel, bytes) =>
-        Effect.gen(function* () {
-          const gaps = skipped.gaps[channel]
-          const last = gaps.at(-1)
-          if (skipped.overCap[channel] > 0) skipped.overCap[channel] += bytes
-          else if (last !== undefined && last[0] === sizes[channel])
-            gaps[gaps.length - 1] = [last[0], last[1] + bytes]
-          else gaps.push([sizes[channel], bytes])
-          yield* saveSkipped
-        }).pipe(
-          Effect.mapError(
-            spoolFailure("Outer could not note a place process's lost output."),
+        writeLock
+          .withPermits(1)(
+            Effect.gen(function* () {
+              const gaps = skipped.gaps[channel]
+              const last = gaps.at(-1)
+              if (skipped.overCap[channel] > 0)
+                skipped.overCap[channel] += bytes
+              else if (last !== undefined && last[0] === sizes[channel])
+                gaps[gaps.length - 1] = [last[0], last[1] + bytes]
+              else gaps.push([sizes[channel], bytes])
+              yield* saveSkipped
+            }),
+          )
+          .pipe(
+            Effect.mapError(
+              spoolFailure(
+                "Outer could not note a place process's lost output.",
+              ),
+            ),
           ),
-        ),
     }
     return spool
   }).pipe(

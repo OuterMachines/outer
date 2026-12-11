@@ -1,0 +1,340 @@
+{
+  "id": "standing-root-waits-for-trigger",
+  "lane": "L2",
+  "budgetMs": 180000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "triggers",
+    "shows": "A standing Task with a schedule created as a root (roots: true) does not run on creation, waits until its trigger fires, receives standing-Task instructions not to self-settle on run end, and runs again on its next tick"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "sr-main",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "gateway.internal.bots.designate",
+        "input": {
+          "path": { "spaceSlug": "scenarios" },
+          "body": {
+            "look": {
+              "agentName": "Scenarios",
+              "avatar": null,
+              "color": null
+            },
+            "main": true
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [{ "pointer": "", "expect": { "equals": 200 } }]
+    },
+    {
+      "id": "sr-submit",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "turns.submit",
+        "input": {
+          "body": {
+            "idempotencyKey": "sr-submit",
+            "to": {
+              "kind": "space",
+              "spaceId": { "$binding": "space" }
+            },
+            "submission": {
+              "kind": "prompt",
+              "parts": [
+                {
+                  "kind": "text",
+                  "text": "Set up a root schedule that waits for its tick. [sr-setup]"
+                }
+              ]
+            },
+            "requestedAt": "2026-12-10T12:00:00.000Z"
+          }
+        },
+        "select": "/data/outcome"
+      },
+      "retain": "",
+      "assert": [
+        { "pointer": "/kind", "expect": { "equals": "task_steered" } },
+        { "pointer": "/rootId", "expect": { "present": true } }
+      ]
+    },
+    {
+      "id": "sr-creator-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "sr-submit", "pointer": "/rootId" },
+        "match": {
+          "messageIncludes": ["[sr-setup]"],
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
+        },
+        "timeoutMs": 40000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "sr-create",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "sr-creator-request" },
+        "actions": [
+          {
+            "tool": "create_task",
+            "input": {
+              "key": "sr-root-schedule",
+              "roots": true,
+              "nodes": [
+                {
+                  "key": "sr-watch",
+                  "title": "Standing root schedule",
+                  "goal": {
+                    "statement": "Run only when the schedule fires. [sr-watch]",
+                    "details": null
+                  },
+                  "executionSelection": {
+                    "$binding": "harness",
+                    "pointer": "/selection"
+                  },
+                  "place": "local-computer-sandboxed",
+                  "standing": true,
+                  "triggers": [
+                    {
+                      "key": "sr-tick",
+                      "source": {
+                        "kind": "schedule",
+                        "schedule": {
+                          "kind": "interval",
+                          "anchorAt": { "$secondsFromNow": 15 },
+                          "everyMs": 12000
+                        },
+                        "timezone": "UTC"
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "sr-creator-told",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "sr-submit", "pointer": "/rootId" },
+        "match": {
+          "messageIncludes": ["[sr-setup]"],
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
+        },
+        "timeoutMs": 25000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "sr-creator-asks",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "sr-creator-told" },
+        "actions": [{ "say": "Asked the person to allow the root schedule." }]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "sr-asked",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.authorizations",
+          "input": {
+            "path": {
+              "taskId": { "$binding": "sr-submit", "pointer": "/rootId" }
+            }
+          },
+          "select": "/data"
+        },
+        "pointer": "/pendingCount",
+        "expect": { "equals": 1 },
+        "timeoutMs": 20000
+      },
+      "retain": "/items/0/requestId",
+      "assert": [
+        {
+          "pointer": "/items/0/kind",
+          "expect": { "equals": "pending_question" }
+        }
+      ]
+    },
+    {
+      "id": "sr-allow",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "internal.spaceThread.answerAsk",
+        "input": {
+          "body": {
+            "scope": {
+              "kind": "root",
+              "rootRef": {
+                "kind": "task",
+                "taskId": { "$binding": "sr-submit", "pointer": "/rootId" }
+              }
+            },
+            "interactionRequestId": { "$binding": "sr-asked" },
+            "response": { "optionId": "approve" }
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [{ "pointer": "", "expect": { "equals": true } }]
+    },
+    {
+      "id": "sr-creator-woken",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "sr-submit", "pointer": "/rootId" },
+        "match": {
+          "messageIncludes": ["[sr-setup]"],
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
+        },
+        "timeoutMs": 25000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "sr-creator-done",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "sr-creator-woken" },
+        "actions": [{ "say": "The root schedule is set." }]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "sr-watch",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.list",
+        "input": { "query": { "spaceSlug": "scenarios" } },
+        "select": "/data/task",
+        "filter": { "pointer": "/triggers/0/key", "equals": "sr-tick" }
+      },
+      "retain": "/0/taskId",
+      "assert": [
+        { "pointer": "", "expect": { "length": 1 } },
+        { "pointer": "/0/standing", "expect": { "equals": true } },
+        { "pointer": "/0/triggers/0/nextAt", "expect": { "present": true } }
+      ]
+    },
+    {
+      "id": "sr-does-not-run-early",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "sr-watch" },
+        "match": { "messageIncludes": ["[sr-watch]"] },
+        "timeoutMs": 5000
+      },
+      "expectError": "deadline_exceeded",
+      "assert": [{ "pointer": "", "expect": { "present": true } }]
+    },
+    {
+      "id": "sr-zero-attempts-before-trigger",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": { "path": { "taskId": { "$binding": "sr-watch" } } },
+        "select": "/data/task/attempts"
+      },
+      "assert": [{ "pointer": "", "expect": { "length": 0 } }]
+    },
+    {
+      "id": "sr-first",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "sr-watch" },
+        "match": {
+          "messageIncludes": [
+            "Run only when the schedule fires. [sr-watch]",
+            "Your trigger \"sr-tick\" fired (Every 12 seconds).",
+            "\"kind\":\"schedule\"",
+            "\"occurrenceAt\""
+          ],
+          "systemIncludes": "do not call update_task settle when a run finishes"
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "sr-first-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "sr-first" },
+        "actions": [{ "say": "First scheduled run done." }]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "sr-second",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "sr-watch" },
+        "match": {
+          "messageIncludes": [
+            "Your trigger \"sr-tick\" fired (Every 12 seconds)."
+          ]
+        },
+        "timeoutMs": 25000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "sr-second-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "sr-second" },
+        "actions": [{ "say": "Second scheduled run done." }]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "sr-two-runs",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": { "path": { "taskId": { "$binding": "sr-watch" } } },
+        "select": "/data/task/attempts"
+      },
+      "assert": [{ "pointer": "", "expect": { "length": 2 } }]
+    },
+    {
+      "id": "sr-settle",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.settle",
+        "input": {
+          "path": { "taskId": { "$binding": "sr-watch" } },
+          "body": { "reason": "The standing root schedule was verified." }
+        },
+        "select": "/data/task/status"
+      },
+      "assert": [{ "pointer": "", "expect": { "equals": "settled" } }]
+    }
+  ]
+}

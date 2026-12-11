@@ -26,6 +26,8 @@ import {
 } from "#internal/document-highlight/document-highlight"
 import type { OfficeDocumentKind } from "#internal/office-preview/office-protocol"
 import { IconButton } from "#components/icon-button/icon-button"
+import { Markdown } from "#components/markdown/markdown"
+import { SegmentedControl } from "#components/segmented-control/segmented-control"
 import {
   DiffSummary,
   DocumentDiff,
@@ -142,6 +144,15 @@ function DocumentCode({
   )
 }
 
+type MarkdownView = "rendered" | "source"
+
+const markdownViewSegments = [
+  { id: "rendered", label: "Rendered" },
+  { id: "source", label: "Source" },
+] as const
+
+const isMarkdownName = (name: string) => /\.(md|markdown)$/iu.test(name)
+
 function DocumentBody({
   name,
   framed = false,
@@ -163,6 +174,11 @@ function DocumentBody({
     </div>
   )
 }
+
+const isTextEntryTarget = (target: EventTarget | null) =>
+  target instanceof HTMLElement &&
+  (target.isContentEditable ||
+    target.closest("input, textarea, select, [role=slider]") !== null)
 
 function DocumentImageStage({
   image,
@@ -190,9 +206,29 @@ function DocumentImageStage({
     const entry = gallery[next]
     if (entry) onActiveNameChange?.(entry.name)
   }
+  const stepWithArrowKeys = (element: HTMLDivElement | null) => {
+    const view = element?.ownerDocument.defaultView
+    if (!view || gallery.length < 2) return undefined
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (
+        event.defaultPrevented ||
+        event.altKey ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.shiftKey ||
+        (event.key !== "ArrowLeft" && event.key !== "ArrowRight") ||
+        isTextEntryTarget(event.target)
+      )
+        return
+      event.preventDefault()
+      step(event.key === "ArrowRight" ? 1 : -1)
+    }
+    view.addEventListener("keydown", onKeyDown)
+    return () => view.removeEventListener("keydown", onKeyDown)
+  }
 
   return (
-    <div {...stylex.props(s.mediaStage)}>
+    <div ref={stepWithArrowKeys} {...stylex.props(s.mediaStage)}>
       <div {...stylex.props(s.mediaScroll)}>
         {current ? (
           <img
@@ -335,6 +371,7 @@ export function DocumentPreview({
   )
   const [diffTreeOpen, setDiffTreeOpen] = useState(initialDiffTreeOpen)
   const [galleryName, setGalleryName] = useState({ src: image?.src, name })
+  const [markdownView, setMarkdownView] = useState<MarkdownView>("rendered")
 
   const activeName =
     image !== undefined && galleryName.src === image.src
@@ -421,6 +458,16 @@ export function DocumentPreview({
   )
   const showThreadPane = thread !== undefined && threadOpen
   const hasDiffTree = changedFiles !== undefined && changedFiles.length > 1
+  const isMarkdown =
+    isMarkdownName(name) &&
+    diff !== true &&
+    diffByFile === undefined &&
+    pdfUrl === undefined &&
+    office === undefined &&
+    image === undefined &&
+    video === undefined &&
+    text !== undefined &&
+    text.length > 0
 
   return (
     <Dialog
@@ -473,6 +520,16 @@ export function DocumentPreview({
               ) : null}
             </div>
             <div {...stylex.props(s.actions)}>
+              {isMarkdown ? (
+                <SegmentedControl
+                  label="Markdown view"
+                  segments={markdownViewSegments}
+                  selected={markdownView}
+                  onSelect={(id) =>
+                    setMarkdownView(id === "source" ? "source" : "rendered")
+                  }
+                />
+              ) : null}
               {hasSpeakerNotes ? (
                 <IconButton
                   icon={showNotes ? "eye-off" : "eye"}
@@ -607,6 +664,14 @@ export function DocumentPreview({
                   </p>
                 ) : text.length === 0 ? (
                   <p {...stylex.props(s.status)}>This document is empty.</p>
+                ) : isMarkdown && markdownView === "rendered" ? (
+                  <div {...stylex.props(s.markdown)}>
+                    <Markdown
+                      source={text}
+                      label={`${name} rendered`}
+                      variant="document"
+                    />
+                  </div>
                 ) : (
                   <DocumentCode
                     key={`${name}:${text}`}

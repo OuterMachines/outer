@@ -59,6 +59,9 @@ function eventWords(
     ...extractor.fields.flatMap((field) =>
       field.paths.map((path) => path.at(-1)),
     ),
+    ...(extractor.cacheLifetimes ?? []).flatMap((lifetime) =>
+      lifetime.paths.map((path) => path.at(-1)),
+    ),
     ...(extractor.model?.paths ?? []).map((path) => path.at(-1)),
     ...(extractor.terminal?.values ?? []),
     ...(extractor.terminal?.failed ?? []).map((entry) =>
@@ -400,6 +403,7 @@ function observeBinaryUsage(state: UsageState, input: Uint8Array) {
       ) {
         state.skippedBytes = length
         state.binaryBuffer = new Uint8Array(0)
+        continue
       }
       if (length !== 0) continue
     }

@@ -206,6 +206,13 @@ export const styles = stylex.create({
     paddingRight: 24,
     minWidth: 0,
   },
+  markdown: {
+    maxWidth: 760,
+    marginInline: "auto",
+    paddingInline: 32,
+    paddingBlock: 12,
+    color: t.foregroundBase,
+  },
   token: (color: string) => ({ color }),
   italic: { fontStyle: "italic" },
   bold: { fontWeight: 600 },

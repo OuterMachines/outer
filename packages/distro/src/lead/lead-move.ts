@@ -46,6 +46,18 @@ type Moved =
 const FOLLOWING_LOOKED_AT_EVERY = Duration.millis(20)
 const SUCCESSOR_BEHIND_AT_MOST = 256
 const LEAD_MOVES_WAIT_MS = LEAD_MOVE_WITHIN_MILLIS + 500
+const movingOwnersByConnections = new WeakMap<
+  LeadConnections["Service"],
+  Set<string>
+>()
+
+const movingOwnersOf = (connections: LeadConnections["Service"]) => {
+  const known = movingOwnersByConnections.get(connections)
+  if (known !== undefined) return known
+  const created = new Set<string>()
+  movingOwnersByConnections.set(connections, created)
+  return created
+}
 
 const successorOf = (owner: LeadOwner, self: string, only?: string) =>
   Effect.gen(function* () {
@@ -92,73 +104,96 @@ const moveOne = (input: {
   readonly until: number
 }) =>
   Effect.gen(function* () {
-    const { owner } = input
-    const id = leadOwnerId(owner)
+    const id = leadOwnerId(input.owner)
     const connections = yield* LeadConnections
-    const clients = yield* LeadClients
-    const signer = yield* LeadSigner
-    const replica = yield* LeadReplica
-    const lead = yield* Lead
-    const self = yield* clients.computer
-    if (!(yield* connections.leads(owner))) return Option.none<Moved>()
-    const to = yield* successorOf(owner, self, input.to)
-    if (to === undefined)
-      return Option.some<Moved>({ owner: id, outcome: "no_successor" })
-    const term = (yield* replica.held(owner)).term
-    const current = yield* clients.of(owner).read({ keys: [LEAD_HANDOFF_KEY] })
-    if (term === null || current.outcome !== "read")
+    const movingOwners = movingOwnersOf(connections)
+    if (movingOwners.has(id))
       return Option.some<Moved>({
         owner: id,
         outcome: "refused",
-        message: "This lead holds no term or could not read its hand-off.",
+        message: "This lead is already handing on this owner.",
       })
-    const startedAt = yield* Clock.currentTimeMillis
-    const value: LeadHandoff = {
-      to,
-      term: { term: term.term, lead: term.lead },
-      reason: input.reason,
-    }
-    const write = yield* signer.write({
-      schema: LEAD_WRITE_SCHEMA,
-      author: self,
-      owner,
-      key: LEAD_HANDOFF_KEY,
-      expected: current.objects[0]?.version ?? null,
-      value,
-      content: [],
-      writtenAt: new Date(startedAt).toISOString(),
-    })
-    yield* connections.stand(owner, {
-      movingTo: to,
-      movingSince: startedAt,
-      movingAt: null,
-      successorHolds: false,
-      message: `This computer hands the lead to ${to}.`,
-    })
-    const answer = yield* lead
-      .handOff(owner, write)
-      .pipe(Effect.onError(() => connections.stand(owner, { movingTo: null })))
-    if (answer.outcome === "written")
-      yield* connections.stand(owner, { movingAt: answer.revision })
-    if (answer.outcome !== "written") {
-      yield* connections.stand(owner, { movingTo: null })
-      return Option.some<Moved>({
-        owner: id,
-        outcome: "refused",
-        message: answer.message,
+    movingOwners.add(id)
+    return yield* Effect.gen(function* () {
+      const { owner } = input
+      const clients = yield* LeadClients
+      const signer = yield* LeadSigner
+      const replica = yield* LeadReplica
+      const lead = yield* Lead
+      const self = yield* clients.computer
+      if (!(yield* connections.leads(owner))) return Option.none<Moved>()
+      const to = yield* successorOf(owner, self, input.to)
+      if (to === undefined)
+        return Option.some<Moved>({ owner: id, outcome: "no_successor" })
+      const term = (yield* replica.held(owner)).term
+      const current = yield* clients
+        .of(owner)
+        .read({ keys: [LEAD_HANDOFF_KEY] })
+      if (term === null || current.outcome !== "read")
+        return Option.some<Moved>({
+          owner: id,
+          outcome: "refused",
+          message: "This lead holds no term or could not read its hand-off.",
+        })
+      const startedAt = yield* Clock.currentTimeMillis
+      const value: LeadHandoff = {
+        to,
+        term: { term: term.term, lead: term.lead },
+        reason: input.reason,
+      }
+      const write = yield* signer.write({
+        schema: LEAD_WRITE_SCHEMA,
+        author: self,
+        owner,
+        key: LEAD_HANDOFF_KEY,
+        expected: current.objects[0]?.version ?? null,
+        value,
+        content: [],
+        writtenAt: new Date(startedAt).toISOString(),
       })
-    }
-    yield* connections.wakeOwner(owner)
-    const left = Math.max(0, input.until - (yield* Clock.currentTimeMillis))
-    const followed = yield* followingNow(owner, to).pipe(
-      Effect.timeoutOption(Duration.millis(left)),
-      Effect.map(Option.getOrElse(() => false)),
-    )
-    const ms = (yield* Clock.currentTimeMillis) - startedAt
-    return Option.some<Moved>(
-      followed
-        ? { owner: id, outcome: "moved", to, ms }
-        : { owner: id, outcome: "not_moved", to, ms },
+      const clearOwnMoving = Effect.gen(function* () {
+        const standing = yield* connections.standingOf(owner)
+        if (standing.movingTo === to && standing.movingSince === startedAt)
+          yield* connections.stand(owner, { movingTo: null })
+      })
+      yield* connections.stand(owner, {
+        movingTo: to,
+        movingSince: startedAt,
+        movingAt: null,
+        successorHolds: false,
+        message: `This computer hands the lead to ${to}.`,
+      })
+      const answer = yield* lead
+        .handOff(owner, write)
+        .pipe(Effect.onError(() => clearOwnMoving))
+      if (answer.outcome === "written")
+        yield* connections.stand(owner, { movingAt: answer.revision })
+      if (answer.outcome !== "written") {
+        yield* clearOwnMoving
+        return Option.some<Moved>({
+          owner: id,
+          outcome: "refused",
+          message: answer.message,
+        })
+      }
+      yield* connections.wakeOwner(owner)
+      const left = Math.max(0, input.until - (yield* Clock.currentTimeMillis))
+      const followed = yield* followingNow(owner, to).pipe(
+        Effect.timeoutOption(Duration.millis(left)),
+        Effect.map(Option.getOrElse(() => false)),
+      )
+      const ms = (yield* Clock.currentTimeMillis) - startedAt
+      return Option.some<Moved>(
+        followed
+          ? { owner: id, outcome: "moved", to, ms }
+          : { owner: id, outcome: "not_moved", to, ms },
+      )
+    }).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          movingOwners.delete(id)
+        }),
+      ),
     )
   })
 

@@ -1,3 +1,5 @@
+import { personRef } from "@outer/gate/contracts/context-identity"
+import { leadOwnerId } from "@outer/gate/contracts/lead"
 import { storedTaskOfRow } from "#outer/execution-core/task-rows"
 import { MODEL_SCHEMA_VERSION } from "@outer/gate/contracts/model"
 import {
@@ -22,7 +24,10 @@ import {
 import { taskRows } from "#outer/execution-core/task-row-schema"
 import type { JournalContent } from "#outer/journal/content"
 import { SqliteTransactionContext } from "#outer/database/sqlite-transaction"
-import { fetchLazyJournalContent } from "#outer/lead/lead-sync-signals"
+import {
+  fetchLazyJournalContent,
+  type LazyContentHint,
+} from "#outer/lead/lead-sync-signals"
 import {
   type JournalEntry,
   journalSpaceScope,
@@ -567,6 +572,7 @@ export function readTaskOutputs(input: {
 export function hydrateCurrentOutput(
   database: SqliteGatewayDatabaseService,
   outputs: ReadonlyArray<ListedTaskOutput>,
+  task?: Pick<TaskRecord, "taskId" | "identity">,
 ) {
   const current = outputs.find(({ output }) => output.status === "current")
   const digest = current?.output.bodyRef
@@ -578,9 +584,24 @@ export function hydrateCurrentOutput(
     return Effect.succeed(outputs)
   return Effect.gen(function* () {
     if (Option.isSome(yield* SqliteTransactionContext)) return outputs
-    const body = (yield* fetchLazyJournalContent(database, [digest])).get(
-      digest,
-    )
+    const hints: ReadonlyMap<string, LazyContentHint> | undefined =
+      task === undefined
+        ? undefined
+        : new Map([
+            [
+              digest,
+              {
+                owner: leadOwnerId(personRef(task.identity.personId)),
+                scope: journalSpaceScope(task.identity.spaceId),
+                subject: task.taskId,
+              },
+            ],
+          ])
+    const body = (yield* fetchLazyJournalContent(
+      database,
+      [digest],
+      hints,
+    )).get(digest)
     if (typeof body !== "string") return outputs
     const hydrated = Schema.decodeUnknownOption(TaskOutputSchema)({
       ...current.output,
@@ -637,7 +658,7 @@ export function readTaskOutputsOf(input: {
         ? Effect.succeed<ReadonlyArray<ListedTaskOutput>>([])
         : readTaskOutputs({ database: input.database, task: stored }).pipe(
             Effect.flatMap((outputs) =>
-              hydrateCurrentOutput(input.database, outputs),
+              hydrateCurrentOutput(input.database, outputs, stored),
             ),
           ),
     ),

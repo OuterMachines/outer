@@ -1,5 +1,5 @@
 import { SqliteGatewayDatabase } from "@outer/gate-adapters/sqlite"
-import { eq } from "drizzle-orm"
+import { eq, sql } from "drizzle-orm"
 import { Effect } from "effect"
 import { taskTurnIds } from "#outer/conversation/conversation-reader"
 import { queueInput, storeFailure } from "#outer/execution-core/rows"
@@ -9,14 +9,20 @@ export function queueOpeningTurn(taskId: string) {
   return Effect.gen(function* () {
     const database = yield* SqliteGatewayDatabase
     const task = yield* database.db
-      .select({ spaceId: taskRows.spaceId })
+      .select({
+        spaceId: taskRows.spaceId,
+        hasTriggers:
+          sql<boolean>`json_type(${taskRows.definitionJson}, '$.triggers') = 'array' AND json_array_length(${taskRows.definitionJson}, '$.triggers') > 0`.mapWith(
+            Boolean,
+          ),
+      })
       .from(taskRows)
       .where(eq(taskRows.taskId, taskId))
       .get()
       .pipe(
         Effect.mapError(storeFailure("The created Task could not be read.")),
       )
-    if (task === undefined) return
+    if (task === undefined || task.hasTriggers) return
     const turns = yield* taskTurnIds({
       database,
       spaceId: task.spaceId,

@@ -597,9 +597,13 @@ export function prepareMcpServers(
     ])
     const known = held.get(key)
     if (known !== undefined) return yield* known
-    const once = yield* Effect.cached(preparedMcpServersNow(spaceName, options))
-    held.set(key, once)
-    return yield* once
+    const created = yield* Effect.cached(
+      preparedMcpServersNow(spaceName, options),
+    )
+    const existing = held.get(key)
+    if (existing !== undefined) return yield* existing
+    held.set(key, created)
+    return yield* created
   })
 }
 
