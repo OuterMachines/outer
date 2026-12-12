@@ -170,7 +170,9 @@ export function serveScriptedRealtimeCalls(options: {
   readonly calls: ReadonlyArray<ScriptedCallPlan>
 }) {
   return Effect.gen(function* () {
+    const REALTIME_CALL_MAX_BODY_BYTES = 4 * 1024 * 1024
     const states = yield* Ref.make<ReadonlyArray<CallState>>([])
+    let nextPlanIndex = 0
     let sequence = 0
     const id = (prefix: string) => {
       sequence += 1
@@ -179,6 +181,18 @@ export function serveScriptedRealtimeCalls(options: {
 
     const createCall = (request: HttpServerRequest.HttpServerRequest) =>
       Effect.gen(function* () {
+        const lengthHeader = request.headers["content-length"]
+        if (lengthHeader !== undefined) {
+          const parsed = Number(lengthHeader)
+          if (
+            Number.isFinite(parsed) &&
+            parsed > REALTIME_CALL_MAX_BODY_BYTES
+          ) {
+            return yield* Effect.fail(
+              new Error("Request body exceeds maximum size."),
+            )
+          }
+        }
         const source = yield* Schema.decodeUnknownEffect(WebRequestSchema)(
           request.source,
         )
@@ -187,7 +201,7 @@ export function serveScriptedRealtimeCalls(options: {
         const session = yield* Schema.decodeUnknownEffect(
           Schema.fromJsonString(JsonObjectSchema),
         )(yield* formText(form, "session"))
-        const placed = (yield* Ref.get(states)).length
+        const placed = nextPlanIndex
         const plan = options.calls[placed]
         if (plan === undefined)
           return HttpServerResponse.jsonUnsafe(
@@ -199,6 +213,7 @@ export function serveScriptedRealtimeCalls(options: {
             },
             { status: 400 },
           )
+        nextPlanIndex += 1
         const callId = id("rtc_scripted_")
         const record = yield* Ref.make<ScriptedRealtimeCall>({
           callId,

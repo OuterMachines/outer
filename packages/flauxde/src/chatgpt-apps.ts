@@ -1,5 +1,7 @@
 import { Effect, Option, Schema } from "effect"
-import { type HttpServerRequest, HttpServerResponse } from "effect/http"
+import { HttpServerRequest, HttpServerResponse } from "effect/http"
+
+const CHATGPT_APPS_MAX_BODY_BYTES = 4 * 1024 * 1024
 
 export const CHATGPT_APPS_MCP_PATH = "/backend-api/ps/mcp"
 
@@ -76,7 +78,13 @@ export function answerChatGptApps(
       return HttpServerResponse.empty({ status: 200 })
     if (request.method !== "POST")
       return HttpServerResponse.empty({ status: 405 })
-    const body = yield* request.text.pipe(Effect.orElseSucceed(() => ""))
+    const body = yield* request.text.pipe(
+      Effect.provideService(
+        HttpServerRequest.MaxBodySize,
+        BigInt(CHATGPT_APPS_MAX_BODY_BYTES),
+      ),
+      Effect.orElseSucceed(() => ""),
+    )
     const message = decodeRequest(body)
     if (Option.isNone(message))
       return HttpServerResponse.jsonUnsafe(

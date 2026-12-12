@@ -176,6 +176,7 @@ type LeadFoldersHereApi = {
   readonly maySend: (
     owner: LeadOwner,
     address: string,
+    folderId?: string,
   ) => Effect.Effect<boolean>
   readonly pathOf: (address: string) => string
   readonly copyTo: (

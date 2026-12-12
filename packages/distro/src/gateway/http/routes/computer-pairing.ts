@@ -1,6 +1,18 @@
 import { personRef } from "@outer/gate/contracts/context-identity"
+import { leadOwnerId } from "@outer/gate/contracts/lead"
+import { and, count, eq, ne } from "drizzle-orm"
 import { LeadChannelEndpoint } from "#outer/lead/lead-channel-end"
-import { ComputerLeadOrderInputSchema } from "@outer/gate/contracts/computer-lead"
+import { LeadConnections } from "#outer/lead/lead-connections"
+import { LeadRecordSender } from "#outer/lead/lead-record-sender"
+import { outerRecords } from "#outer/lead/records-schema"
+import { NO_TASK_CONTENT } from "#outer/task/projections/content"
+import { TaskQueryService } from "#outer/task/queries/service"
+import { taskContinuitySummary } from "#outer/execution-host/task-continuity"
+import {
+  ComputerLeadOrderInputSchema,
+  ComputerOfflineInputSchema,
+} from "@outer/gate/contracts/computer-lead"
+import { offlineChoices } from "#outer/computers/offline-choices"
 import {
   leadOverviewFor,
   setLeadOrder,
@@ -159,7 +171,90 @@ function answerPairing<A, E, R>(
   )
 }
 
+const readTaskContinuity = (taskId: string, personId: string) =>
+  Effect.gen(function* () {
+    const owner = personRef(personId)
+    const queries = yield* TaskQueryService
+    const task = yield* queries
+      .getTaskForOwner({
+        taskId,
+        ownerPrincipal: owner,
+        reader: { kind: "person", personId },
+        window: NO_TASK_CONTENT,
+      })
+      .pipe(
+        Effect.catchTag("TaskTenancyOwnerFailure", () =>
+          Effect.succeed(Option.none()),
+        ),
+      )
+    if (Option.isNone(task)) return undefined
+    const spaceId = task.value.spaceRef.spaceId
+    const ownerId = leadOwnerId(owner)
+    const database = yield* SqliteGatewayDatabase
+    const counts = yield* database.db
+      .select({ state: outerRecords.state, total: count() })
+      .from(outerRecords)
+      .where(
+        and(
+          eq(outerRecords.owner, ownerId),
+          eq(outerRecords.scopeKind, "space"),
+          eq(outerRecords.scopeIdentityId, spaceId),
+          eq(outerRecords.recordRef, taskId),
+          eq(outerRecords.stream, "task"),
+          ne(outerRecords.state, "confirmed"),
+        ),
+      )
+      .groupBy(outerRecords.state)
+      .all()
+      .pipe(Effect.option)
+    if (Option.isNone(counts)) return undefined
+    const attempt = task.value.attempts.at(-1)
+    const host = attempt?.placeHost ?? attempt?.place?.host
+    return {
+      id: taskId,
+      placeId: attempt?.place?.placeId,
+      computerId: host?.computerId,
+      waitingFor: attempt?.waiting?.statement,
+      ...(yield* taskContinuitySummary({ ownerId, taskId, spaceId })),
+      waiting:
+        counts.value.find((entry) => entry.state === "pending")?.total ?? 0,
+      setAside:
+        counts.value.find((entry) => entry.state === "set_aside")?.total ?? 0,
+    }
+  })
+
 export const computerPairingOperations = {
+  "computers.continuity": (context: ComputerPairingRouteContext) =>
+    Effect.gen(function* () {
+      if (!isPerson(context))
+        return unauthorized(
+          context.request,
+          context.options,
+          "Sign in to see your connections.",
+        )
+      const service = yield* ComputerPairingService
+      const { personId } = yield* service.whoAsks
+      const owner = personRef(personId)
+      const endpoints = yield* LeadChannelEndpoint
+      const records = yield* LeadRecordSender
+      const connections = yield* LeadConnections
+      const taskId = context.url.searchParams.get("taskId")
+      const task = taskId
+        ? yield* readTaskContinuity(taskId, personId)
+        : undefined
+      const blocked = yield* records.blocked(owner)
+      return ok(context.request, context.options, {
+        connection: {
+          ...(yield* connections.view(owner)),
+          waitingRecords: yield* records.waiting(owner),
+          ...(blocked === undefined ? {} : { blocked }),
+          channels: endpoints.snapshots(owner),
+          routeDecisions: endpoints.decisions(owner),
+        },
+        offline: yield* endpoints.offline.view(owner),
+        ...(task === undefined ? {} : { task }),
+      })
+    }),
   "computers.pair.overview": (context: ComputerPairingRouteContext) =>
     Effect.gen(function* () {
       const service = yield* ComputerPairingService
@@ -187,12 +282,66 @@ export const computerPairingOperations = {
                 leadConnection: {
                   ...overview.leadConnection,
                   channels: endpoints.snapshots(personRef(who.personId)),
+                  routeDecisions: endpoints.decisions(personRef(who.personId)),
                 },
               }
             : overview
-          return Option.isSome(lead) ? { ...view, lead: lead.value } : view
+          const owner = personRef(who.personId)
+          const result = Option.isSome(lead)
+            ? { ...view, lead: lead.value }
+            : view
+          if (!isPerson(context)) return result
+          return {
+            ...result,
+            offline: yield* endpoints.offline.view(owner),
+            offlineChoices: yield* offlineChoices(owner),
+          }
         }),
       )
+    }),
+  "computers.offline.set": (context: ComputerPairingRouteContext) =>
+    Effect.gen(function* () {
+      if (!isPerson(context))
+        return unauthorized(
+          context.request,
+          context.options,
+          "Sign in to change offline access.",
+        )
+      const request = yield* decodeBody(context, ComputerOfflineInputSchema)
+      const who = yield* (yield* ComputerPairingService).whoAsks
+      const owner = personRef(who.personId)
+      const refused = (message: string) =>
+        jsonResponse(
+          context.request,
+          context.options,
+          { code: "refused", message },
+          409,
+        )
+      if (request.enabled) {
+        const space = (yield* offlineChoices(owner)).find(
+          (option) => option.spaceId === request.spaceId,
+        )
+        if (
+          !space ||
+          (!request.folderIds.length && !request.placeIds.length) ||
+          request.folderIds.some(
+            (id) => !space.folders.some((folder) => folder.id === id),
+          ) ||
+          request.placeIds.some(
+            (id) => !space.places.some((place) => place.id === id),
+          )
+        )
+          return refused(
+            "Choose an accessible Folder or an isolated Place on this computer.",
+          )
+      }
+      const error = yield* (yield* LeadChannelEndpoint).offline.configure(
+        owner,
+        request,
+      )
+      return error
+        ? refused(error)
+        : ok(context.request, context.options, { saved: true })
     }),
   "computers.lead.order.set": (context: ComputerPairingRouteContext) =>
     Effect.gen(function* () {

@@ -12,7 +12,7 @@ export const leadComputerStatusKey = (computerId: string) =>
 export const leadComputerFolderMirrorsKey = (computerId: string) =>
   `computer/${computerId}/folder-mirrors`
 
-export const LEAD_PROTOCOL = 6
+export const LEAD_PROTOCOL = 7
 export const LEAD_RECORD_SCHEMA = "lead-record.v1" as const
 export const LEAD_WRITE_SCHEMA = "lead-write.v1" as const
 export const LEAD_RECORD_SIGNATURE_DOMAIN = "outer.lead-record.v1" as const

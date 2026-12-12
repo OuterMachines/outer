@@ -108,7 +108,10 @@ import {
   launchNetworkPosture,
   spaceDirectNetworkRequested,
 } from "#outer/execution-host/space-network-posture"
-import { TaskPlaceAuthority } from "#outer/execution-host/task-place"
+import {
+  OfflinePlace,
+  TaskPlaceAuthority,
+} from "#outer/execution-host/task-place"
 import type { RuntimePackPluginCellBrokerApi } from "#outer/runtime-packs/plugin-cell-broker"
 import {
   RepositoryRouteGrantLaunchMinter,
@@ -905,6 +908,17 @@ function bindHostPlaceEgress(
   },
 ): Effect.Effect<PlaceEgress, PlaceError, Scope.Scope> {
   return Effect.gen(function* () {
+    const granted = yield* OfflinePlace
+    const offline = granted?.taskId === place.taskId
+    if (
+      offline &&
+      (identity.ownPlace || identity.directNetwork || !(yield* granted.valid))
+    )
+      return yield* placeError({
+        code: "policy_refused",
+        message:
+          "Offline execution requires an approved sandbox with enforced network isolation.",
+      })
     const listened = place.listened
     const check = place.check
     const networkPosture = launchNetworkPosture({
@@ -917,36 +931,42 @@ function bindHostPlaceEgress(
       egressAttemptId: place.key,
       attemptId: place.key,
     }
-    yield* mintPlaceRoutes(services, identity, {
-      taskId: place.taskId,
-      binding,
-    })
+    if (!offline)
+      yield* mintPlaceRoutes(services, identity, {
+        taskId: place.taskId,
+        binding,
+      })
     const cellEgress = yield* bindCellEgressLaunch({
       listened,
       broker: services.egressBroker.value,
-      apiRoute: place.apiClient
-        ? placeApiRoute(services, identity, { ...place })
-        : undefined,
+      apiRoute:
+        !offline && place.apiClient
+          ? placeApiRoute(services, identity, { ...place })
+          : undefined,
       networkPosture: cellEgressLaunchPosture({
-        commandNetwork: check.commandNetwork,
+        commandNetwork: !offline && check.commandNetwork,
         isolated: !identity.ownPlace,
         hostNetwork: identity.directNetwork,
         spaceNetworkPosture: check.network,
       }),
-      resolveNetworkPosture: liveCellEgressPosture({
-        places: services.places,
-        spaceId: identity.spaceId,
-        placeId: identity.placeId,
-        computerId: identity.computerId,
-        prewarm: check.prewarm,
-        isolated: !identity.ownPlace,
-        hostNetwork: identity.directNetwork,
-      }),
-      enforcement: cellEgressEnforcement({
-        ownPlace: identity.ownPlace,
-        networkPosture,
-        directNetwork: identity.directNetwork,
-      }),
+      resolveNetworkPosture: offline
+        ? Effect.succeed(Option.some("off" as const))
+        : liveCellEgressPosture({
+            places: services.places,
+            spaceId: identity.spaceId,
+            placeId: identity.placeId,
+            computerId: identity.computerId,
+            prewarm: check.prewarm,
+            isolated: !identity.ownPlace,
+            hostNetwork: identity.directNetwork,
+          }),
+      enforcement: offline
+        ? "enforced"
+        : cellEgressEnforcement({
+            ownPlace: identity.ownPlace,
+            networkPosture,
+            directNetwork: identity.directNetwork,
+          }),
       binding,
       taskId: place.taskId,
       spaceId: identity.spaceId,
@@ -955,7 +975,7 @@ function bindHostPlaceEgress(
     })
     yield* Effect.addFinalizer(() => cellEgress.release)
     const relayed = listened.launch.relayed
-    if (place.keep !== undefined && relayed !== undefined) {
+    if (!offline && place.keep !== undefined && relayed !== undefined) {
       const grant = cellEgress.attachment.launch.apiClient?.grant
       yield* place.keep({
         launchId: relayed.launchId,

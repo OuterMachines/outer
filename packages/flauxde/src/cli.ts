@@ -225,8 +225,18 @@ const runChild = (command: ReadonlyArray<string>, baseUrl: string) =>
         ),
     }),
     (child) =>
-      Effect.sync(() => {
-        if (child.exitCode === null && child.signalCode === null) child.kill()
+      Effect.gen(function* () {
+        if (child.exitCode !== null || child.signalCode !== null) return
+        child.kill("SIGTERM")
+        const exited = yield* Effect.promise(() => child.exited).pipe(
+          Effect.timeoutOption("5 seconds"),
+        )
+        if (exited._tag === "None" && child.exitCode === null) {
+          child.kill("SIGKILL")
+          yield* Effect.promise(() => child.exited).pipe(
+            Effect.timeoutOption("1 second"),
+          )
+        }
       }),
   ).pipe(Effect.flatMap((child) => Effect.promise(() => child.exited)))
 

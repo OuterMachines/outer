@@ -1,6 +1,7 @@
 import { leadOwnerId, type LeadOwner } from "@outer/gate/contracts/lead"
 import type { SqliteGatewayDatabaseService } from "@outer/gate-adapters/sqlite"
-import { and, desc, eq, ne } from "drizzle-orm"
+import { unrestrictedFolder } from "#outer/folders/offline-folder-access"
+import { and, desc, eq, ne, isNull } from "drizzle-orm"
 import { Effect, Option, Schema } from "effect"
 import {
   outerSpaceFolders,
@@ -77,7 +78,11 @@ export const makeFolderPeerAccess = (
         }
         return objects.has(address)
       })
-    const ownedRoots = (owner: LeadOwner, computer: string) =>
+    const ownedRoots = (
+      owner: LeadOwner,
+      computer: string,
+      folderId?: string,
+    ) =>
       Effect.gen(function* () {
         const id = leadOwnerId(owner)
         const versions = yield* database.db
@@ -102,6 +107,13 @@ export const makeFolderPeerAccess = (
               eq(outerUserSpaces.ownerPrincipalKind, owner.kind),
               eq(outerUserSpaces.ownerPrincipalId, id),
               eq(outerSpaceFolders.status, "active"),
+              folderId === undefined
+                ? undefined
+                : and(
+                    eq(outerSpaceFolders.folderId, folderId),
+                    isNull(outerSpaceFolders.role),
+                    unrestrictedFolder(database),
+                  ),
               eq(
                 outerSpaceFolders.generation,
                 outerSpaceFolderVersions.folderGeneration,
@@ -173,15 +185,20 @@ export const makeFolderPeerAccess = (
           writtenHere,
         }))
       })
-    return (store: LeadFolderStore, owner: LeadOwner, address: string) =>
+    return (
+      store: LeadFolderStore,
+      owner: LeadOwner,
+      address: string,
+      folderId?: string,
+    ) =>
       Effect.gen(function* () {
         const computer = yield* self
         if (Option.isNone(computer)) return false
         const id = leadOwnerId(owner)
         const permitted = yield* roots.read(
-          JSON.stringify(owner),
+          JSON.stringify([owner, folderId]),
           computer.value,
-          ownedRoots(owner, computer.value),
+          ownedRoots(owner, computer.value, folderId),
         )
         const received = yield* database.db
           .select({ address: outerLeadContentHolders.address })

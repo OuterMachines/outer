@@ -26,6 +26,7 @@ import {
   Schedule,
   Scope,
   Semaphore,
+  type Types,
 } from "effect"
 import { LocalComputerIdentity } from "#outer/computers/local-computer-identity"
 import {
@@ -101,6 +102,7 @@ type PutInput<E> = {
 }
 
 type GetInput<E> = {
+  readonly folderId?: string
   readonly address: string
   readonly offset: number
   readonly length?: number
@@ -111,6 +113,10 @@ type GetInput<E> = {
 }
 
 type LeadContentChannelsApi = {
+  readonly offlineSources: (
+    owner: LeadOwner,
+    folderId: string,
+  ) => Effect.Effect<readonly string[] | undefined>
   readonly put: <E>(
     owner: LeadOwner,
     input: PutInput<E>,
@@ -536,7 +542,11 @@ export const leadContentChannelsLayer = Layer.effect(
       options?: { readonly peer?: boolean; readonly directOnly?: boolean },
     ) =>
       Effect.gen(function* () {
-        const key = `${leadOwnerId(owner)}|${computer}`
+        const isolated =
+          options?.peer &&
+          !(yield* connections.leads(owner)) &&
+          Option.isNone(yield* connections.linkOf(owner))
+        const key = `${leadOwnerId(owner)}|${computer}${isolated ? "|offline" : ""}`
         const waitMillis = options?.peer
           ? PEER_RESUME_WITHIN_MILLIS
           : RESUME_WITHIN_MILLIS
@@ -788,6 +798,18 @@ export const leadContentChannelsLayer = Layer.effect(
     const getFromLink = <E>(link: Link, input: GetInput<E>) =>
       Effect.uninterruptibleMask((restore) =>
         Effect.gen(function* () {
+          if (
+            !(yield* link.channel.mayStart) ||
+            (link.channel.offline &&
+              !link.channel.offline.spaces.some((s) =>
+                s.folderIds.some((f) => f === input.folderId),
+              ))
+          )
+            return yield* new LeadContentChannelFailure({
+              message:
+                "This computer needs current permission for the requested Folder.",
+              reached: "no",
+            })
           yield* restore(link.slots.take(1))
           const { id, entry } = yield* enter(link, "get")
           return yield* restore(
@@ -797,16 +819,13 @@ export const leadContentChannelsLayer = Layer.effect(
                   message: "A get was entered as a put.",
                   reached: "no",
                 })
-              yield* request(link, {
-                id,
-                get: {
-                  address: input.address,
-                  offset: input.offset,
-                  ...(input.length === undefined
-                    ? {}
-                    : { length: input.length }),
-                },
-              })
+              const get: Types.Mutable<
+                Extract<LeadContentRequest, { readonly get: unknown }>["get"]
+              > = { address: input.address, offset: input.offset }
+              if (link.channel.offline && input.folderId)
+                get.folderId = input.folderId
+              if (input.length !== undefined) get.length = input.length
+              yield* request(link, { id, get })
               const first = yield* watched(
                 link,
                 Deferred.await(entry.answered),
@@ -1070,6 +1089,23 @@ export const leadContentChannelsLayer = Layer.effect(
       Effect.forkIn(scope),
     )
     return LeadContentChannels.of({
+      offlineSources: (owner, folderId) =>
+        Effect.gen(function* () {
+          if (
+            (yield* connections.leads(owner)) ||
+            Option.isSome(yield* connections.linkOf(owner))
+          )
+            return undefined
+          const here = yield* self.pipe(Effect.orElseSucceed(() => undefined))
+          const permissions = yield* endpoint.offline.view(owner)
+          return permissions.flatMap((g) =>
+            g.peer === here &&
+            g.state === "active" &&
+            g.folderIds.includes(folderId)
+              ? [g.host]
+              : [],
+          )
+        }),
       put: (owner, input) =>
         converge(input.offset ?? 0, (offset) => putFrom(owner, input, offset)),
       probe: (owner, input) =>

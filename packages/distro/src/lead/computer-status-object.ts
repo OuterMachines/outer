@@ -161,6 +161,7 @@ const writeStatus = (owner: LeadOwner, state: LeadComputerState) =>
         held.value.state === state &&
         held.value.release?.version === release?.version &&
         sameAddresses(held.value.addresses, addresses) &&
+        held.value.offlineProtocol === 1 &&
         held.value.offers.join(",") === LEAD_CHANNEL_OFFERS_HERE.join(",") &&
         (held.value.historyComplete ?? true) === historyComplete &&
         Equal.equals(held.value.syncFaults ?? [], syncFaults ?? []) &&
@@ -180,6 +181,7 @@ const writeStatus = (owner: LeadOwner, state: LeadComputerState) =>
             : at,
         addresses,
         offers: LEAD_CHANNEL_OFFERS_HERE,
+        offlineProtocol: 1,
         historyComplete,
       }
       if (syncFaults !== undefined && syncFaults.length > 0)

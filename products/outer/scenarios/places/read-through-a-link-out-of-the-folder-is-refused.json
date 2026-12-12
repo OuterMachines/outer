@@ -368,11 +368,59 @@
       ]
     },
     {
-      "id": "rl-answer",
+      "id": "rl-remove-sandbox-link",
       "operation": "model.respond",
       "input": {
         "requestId": {
           "$binding": "rl-refused-here"
+        },
+        "actions": [
+          {
+            "tool": "bash",
+            "input": {
+              "command": "test -L folder/etclink && unlink folder/etclink && echo rl-unlinked"
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rl-unlinked",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "rl-task"
+        },
+        "match": {
+          "messageIncludes": ["rl-unlinked"]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "rl-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "rl-unlinked"
         },
         "actions": [
           {

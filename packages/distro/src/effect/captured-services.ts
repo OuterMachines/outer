@@ -1,5 +1,5 @@
 import type { GatewayUnknownValue } from "@outer/gate/contracts/common"
-import { Context, Effect, Scope, Tracer } from "effect"
+import { Context, Effect, References, Scope, Tracer } from "effect"
 
 export type ServiceOperations<Api> = {
   readonly [Operation in keyof Api]: Api[Operation] extends (
@@ -13,5 +13,13 @@ export type ServiceOperations<Api> = {
 
 export const capturedServices = <R>() =>
   Effect.context<R>().pipe(
-    Effect.map(Context.omit(Scope.Scope, Tracer.ParentSpan)),
+    Effect.map(
+      Context.omit(
+        Scope.Scope,
+        Tracer.ParentSpan,
+        References.MinimumLogLevel,
+        References.CurrentLogAnnotations,
+        References.CurrentLogSpans,
+      ),
+    ),
   )

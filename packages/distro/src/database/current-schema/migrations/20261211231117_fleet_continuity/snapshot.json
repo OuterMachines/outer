@@ -1,9 +1,9 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "8b9d3d96-1a8b-4b37-9a24-a419438bb9fc",
+  "id": "db588eed-0435-4927-a0f9-432752f00600",
   "prevIds": [
-    "6973186a-f608-48bb-a08b-ca11b35bcc9f"
+    "8b9d3d96-1a8b-4b37-9a24-a419438bb9fc"
   ],
   "ddl": [
     {
@@ -175,6 +175,14 @@
       "entityType": "tables"
     },
     {
+      "name": "outer_offline_clocks",
+      "entityType": "tables"
+    },
+    {
+      "name": "outer_offline_withdrawals",
+      "entityType": "tables"
+    },
+    {
       "name": "outer_lead_terms",
       "entityType": "tables"
     },
@@ -204,6 +212,18 @@
     },
     {
       "name": "outer_place_server_holders",
+      "entityType": "tables"
+    },
+    {
+      "name": "outer_pending_place_closures",
+      "entityType": "tables"
+    },
+    {
+      "name": "outer_hosted_place_receipts",
+      "entityType": "tables"
+    },
+    {
+      "name": "outer_task_continuity",
       "entityType": "tables"
     },
     {
@@ -4622,6 +4642,76 @@
     },
     {
       "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "owner",
+      "entityType": "columns",
+      "table": "outer_offline_clocks"
+    },
+    {
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "observed_at",
+      "entityType": "columns",
+      "table": "outer_offline_clocks"
+    },
+    {
+      "type": "integer",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "invalid_before",
+      "entityType": "columns",
+      "table": "outer_offline_clocks"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "owner",
+      "entityType": "columns",
+      "table": "outer_offline_withdrawals"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "host",
+      "entityType": "columns",
+      "table": "outer_offline_withdrawals"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "peer",
+      "entityType": "columns",
+      "table": "outer_offline_withdrawals"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "space_id",
+      "entityType": "columns",
+      "table": "outer_offline_withdrawals"
+    },
+    {
+      "type": "text",
       "notNull": true,
       "autoincrement": false,
       "default": null,
@@ -5229,6 +5319,236 @@
       "name": "recorded_at_millis",
       "entityType": "columns",
       "table": "outer_place_server_holders"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "owner_id",
+      "entityType": "columns",
+      "table": "outer_pending_place_closures"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "task_id",
+      "entityType": "columns",
+      "table": "outer_pending_place_closures"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "computer_id",
+      "entityType": "columns",
+      "table": "outer_pending_place_closures"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "place_id",
+      "entityType": "columns",
+      "table": "outer_pending_place_closures"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "id",
+      "entityType": "columns",
+      "table": "outer_hosted_place_receipts"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "person_id",
+      "entityType": "columns",
+      "table": "outer_hosted_place_receipts"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "origin",
+      "entityType": "columns",
+      "table": "outer_hosted_place_receipts"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "task_id",
+      "entityType": "columns",
+      "table": "outer_hosted_place_receipts"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "place_id",
+      "entityType": "columns",
+      "table": "outer_hosted_place_receipts"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "attempt_id",
+      "entityType": "columns",
+      "table": "outer_hosted_place_receipts"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "request_digest",
+      "entityType": "columns",
+      "table": "outer_hosted_place_receipts"
+    },
+    {
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "admitted_at",
+      "entityType": "columns",
+      "table": "outer_hosted_place_receipts"
+    },
+    {
+      "type": "integer",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "completed_at",
+      "entityType": "columns",
+      "table": "outer_hosted_place_receipts"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "result_json",
+      "entityType": "columns",
+      "table": "outer_hosted_place_receipts"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "owner_id",
+      "entityType": "columns",
+      "table": "outer_task_continuity"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "space_id",
+      "entityType": "columns",
+      "table": "outer_task_continuity"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "task_id",
+      "entityType": "columns",
+      "table": "outer_task_continuity"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "local_birth",
+      "entityType": "columns",
+      "table": "outer_task_continuity"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "selected_place",
+      "entityType": "columns",
+      "table": "outer_task_continuity"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "selected_computer",
+      "entityType": "columns",
+      "table": "outer_task_continuity"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "reason",
+      "entityType": "columns",
+      "table": "outer_task_continuity"
+    },
+    {
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "needs_review",
+      "entityType": "columns",
+      "table": "outer_task_continuity"
+    },
+    {
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "cancellation_pending",
+      "entityType": "columns",
+      "table": "outer_task_continuity"
     },
     {
       "type": "text",
@@ -12077,6 +12397,16 @@
       "default": null,
       "generated": null,
       "name": "restored_from_version_id",
+      "entityType": "columns",
+      "table": "outer_space_folder_versions"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "conflict_with",
       "entityType": "columns",
       "table": "outer_space_folder_versions"
     },
@@ -22925,6 +23255,18 @@
     {
       "columns": [
         "owner",
+        "host",
+        "peer",
+        "space_id"
+      ],
+      "nameExplicit": false,
+      "name": "outer_offline_withdrawals_pk",
+      "entityType": "pks",
+      "table": "outer_offline_withdrawals"
+    },
+    {
+      "columns": [
+        "owner",
         "term"
       ],
       "nameExplicit": false,
@@ -22994,6 +23336,28 @@
       "name": "outer_place_server_holders_pk",
       "entityType": "pks",
       "table": "outer_place_server_holders"
+    },
+    {
+      "columns": [
+        "owner_id",
+        "task_id",
+        "computer_id",
+        "place_id"
+      ],
+      "nameExplicit": false,
+      "name": "outer_pending_place_closures_pk",
+      "entityType": "pks",
+      "table": "outer_pending_place_closures"
+    },
+    {
+      "columns": [
+        "owner_id",
+        "task_id"
+      ],
+      "nameExplicit": false,
+      "name": "outer_task_continuity_pk",
+      "entityType": "pks",
+      "table": "outer_task_continuity"
     },
     {
       "columns": [
@@ -23752,11 +24116,29 @@
     },
     {
       "columns": [
+        "owner"
+      ],
+      "nameExplicit": false,
+      "name": "outer_offline_clocks_pk",
+      "table": "outer_offline_clocks",
+      "entityType": "pks"
+    },
+    {
+      "columns": [
         "address"
       ],
       "nameExplicit": false,
       "name": "outer_lead_content_pk",
       "table": "outer_lead_content",
+      "entityType": "pks"
+    },
+    {
+      "columns": [
+        "id"
+      ],
+      "nameExplicit": false,
+      "name": "outer_hosted_place_receipts_pk",
+      "table": "outer_hosted_place_receipts",
       "entityType": "pks"
     },
     {
@@ -25869,6 +26251,28 @@
       "name": "outer_handle_attachments_task_idx",
       "entityType": "indexes",
       "table": "outer_handle_attachments"
+    },
+    {
+      "columns": [
+        {
+          "value": "person_id",
+          "isExpression": false
+        },
+        {
+          "value": "task_id",
+          "isExpression": false
+        },
+        {
+          "value": "place_id",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "name": "outer_hosted_place_receipts_task_idx",
+      "entityType": "indexes",
+      "table": "outer_hosted_place_receipts"
     },
     {
       "columns": [

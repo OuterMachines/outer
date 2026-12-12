@@ -1,3 +1,4 @@
+import { recordTaskContinuity } from "#outer/execution-host/task-continuity"
 import {
   TaskPlaces,
   type TaskStopReach,
@@ -2825,6 +2826,16 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
           (entry) =>
             entry.refusal === null && entry.declaration?.available !== false,
         )
+        if (!pinned && order?.automatic && Option.isSome(places)) {
+          const selected = yield* places.value.automaticPlace({
+            order: order.automatic,
+            taskId,
+            personId: request.runtimePackSourceInput.personId,
+            spaceId: request.placement.spaceId,
+            candidates: usable,
+          })
+          if (selected) return { first: selected, selected: true }
+        }
         const here = (choice: TaskPlaceChoice) =>
           choice.host === undefined ||
           choice.host.computerId === coreComputer.computerId
@@ -2840,9 +2851,12 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
               ? usable.find((entry) => entry.choice.placeId === pinned.placeId)
                   ?.choice
               : pinned
-        return agent
-          ? (first ?? order?.pinned ?? order?.entries[0]?.choice ?? undefined)
-          : first
+        return {
+          first: agent
+            ? (first ?? order?.pinned ?? order?.entries[0]?.choice ?? undefined)
+            : first,
+          selected: false,
+        }
       })
     const spaceHasNoPlace = (taskId: string) =>
       Option.isNone(placeAuthority)
@@ -2866,19 +2880,20 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
     }) =>
       Effect.gen(function* () {
         const taskId = input.request.operationRef.taskId
-        const first = yield* firstPlaceOf(input.request, input.agent)
-        const host = first?.host?.computerId
-        if (
-          first === undefined ||
-          host === undefined ||
-          host === coreComputer.computerId
+        const { first, selected } = yield* firstPlaceOf(
+          input.request,
+          input.agent,
         )
-          return undefined
+        const host = first?.host?.computerId
+        if (first === undefined || host === undefined) return undefined
+        if (host === coreComputer.computerId && !selected) return undefined
         const place = {
           placeId: first.placeId,
           host: { computerId: host },
           source: "chosen",
         } satisfies TaskPlaceChoice
+        if (host === coreComputer.computerId)
+          return { reached: true, here: true, place }
         if (input.agent) return { reached: true, here: false, place }
         const link = yield* Effect.serviceOption(PlacesPeerLink)
         if (Option.isNone(link)) return undefined
@@ -2932,7 +2947,7 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
       })
     const agentStartsAnyway = (request: AttemptPlacementRequest) =>
       firstPlaceOf(request, true).pipe(
-        Effect.map((first) =>
+        Effect.map(({ first }) =>
           first === undefined
             ? undefined
             : {
@@ -3409,6 +3424,26 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
           reserved.kind === "remote_place"
             ? reserved.place.placeId
             : (declared?.placeId ?? reserved.offer.profileId)
+        const destination = remotePlace?.host?.computerId ?? computerId
+        const wasChosen =
+          request.placement.place !== undefined ||
+          (task.place?.list?.length ?? 0) > 0
+        const reason = wasChosen
+          ? "This Task uses the place you selected."
+          : reserved.kind === "remote_place" && reserved.down
+            ? "Waiting for a computer that can run this Task’s tools."
+            : destination === coreComputer.computerId
+              ? "This computer can run the Task without sending its files elsewhere."
+              : "This computer can run the tools in the selected Space with the current permissions."
+        yield* recordTaskContinuity(
+          sqlite,
+          {
+            ownerId: task.identity.personId,
+            taskId: task.taskId,
+            spaceId: task.identity.spaceId,
+          },
+          { selectedPlace: placeId, selectedComputer: destination, reason },
+        ).pipe(Effect.ignore)
         const { attemptId: _attemptId, ...packSource } =
           request.runtimePackSourceInput
         const digest = yield* input.digestOf(input.planned.prepared.start)

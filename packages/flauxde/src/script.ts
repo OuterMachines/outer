@@ -186,6 +186,21 @@ function numberedLines(input: typeof NumberedLinesSchema.Type) {
   ).join("\n")
 }
 
+const MAX_DELAY_MS = 86_400_000
+const MAX_USAGE_LIMIT_SECONDS = 86_400 * 30
+const MAX_TOKEN_COUNT = 100_000_000
+const MAX_FROM_TOOL_RESULT_REGEX_LENGTH = 256
+const NESTED_QUANTIFIER_PATTERN =
+  /\((?:[^()\\]|\\.)*[+*](?:[^()\\]|\\.)*\)[+*{]/u
+
+function parseBoundedWholeNumber(raw: string, max: number): number | undefined {
+  if (!/^\d+$/u.test(raw)) return undefined
+  const value = Number(raw)
+  return Number.isSafeInteger(value) && value >= 0 && value <= max
+    ? value
+    : undefined
+}
+
 export const ScriptActionSchema = Schema.Union([
   Schema.Struct({ say: Schema.String }),
   Schema.Struct({ sayLines: NumberedLinesSchema }),
@@ -199,11 +214,13 @@ export const ScriptActionSchema = Schema.Union([
   Schema.Struct({ status: Schema.Literal(429) }),
   Schema.Struct({
     usageLimitResetsInSeconds: Schema.Int.check(
-      Schema.isGreaterThanOrEqualTo(0),
+      Schema.isBetween({ minimum: 0, maximum: MAX_USAGE_LIMIT_SECONDS }),
     ),
   }),
   Schema.Struct({
-    delayMs: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+    delayMs: Schema.Int.check(
+      Schema.isBetween({ minimum: 0, maximum: MAX_DELAY_MS }),
+    ),
   }),
   Schema.Struct({ wait: Schema.Literal(true) }),
   Schema.Struct({ hold: Schema.Literal(true) }),
@@ -305,20 +322,24 @@ function parseAction(raw: string): ParsedScript {
       return { actions: [{ status: 429 }] }
     case "wait":
       return { actions: [{ wait: true }] }
-    case "limit":
-      return /^\d+$/u.test(rest)
-        ? { actions: [{ usageLimitResetsInSeconds: Number(rest) }] }
+    case "limit": {
+      const seconds = parseBoundedWholeNumber(rest, MAX_USAGE_LIMIT_SECONDS)
+      return seconds !== undefined
+        ? { actions: [{ usageLimitResetsInSeconds: seconds }] }
         : {
             invalid: `"${trimmed}" is not a usage limit reset in whole seconds`,
           }
+    }
     case "hold":
       return rest === ""
         ? { actions: [{ hold: true }] }
         : { invalid: `"${trimmed}" gives hold words, and hold takes none` }
-    case "delay":
-      return /^\d+$/u.test(rest)
-        ? { actions: [{ delayMs: Number(rest) }] }
+    case "delay": {
+      const delayMs = parseBoundedWholeNumber(rest, MAX_DELAY_MS)
+      return delayMs !== undefined
+        ? { actions: [{ delayMs }] }
         : { invalid: `"${trimmed}" is not a delay in whole milliseconds` }
+    }
     case "fail":
       return rest === ""
         ? { invalid: `"${trimmed}" gives the failure no message` }
@@ -333,14 +354,21 @@ function parseAction(raw: string): ParsedScript {
         : { invalid: `"${trimmed}" gives streamfail words, and it takes none` }
     case "usage": {
       const counts = rest.split(/\s+/u)
-      return counts.length === 2 &&
-        counts.every((count) => /^\d+$/u.test(count))
+      const input =
+        counts.length === 2
+          ? parseBoundedWholeNumber(counts[0] ?? "", MAX_TOKEN_COUNT)
+          : undefined
+      const output =
+        counts.length === 2
+          ? parseBoundedWholeNumber(counts[1] ?? "", MAX_TOKEN_COUNT)
+          : undefined
+      return input !== undefined && output !== undefined
         ? {
             actions: [
               {
                 usage: {
-                  input: Number(counts[0]),
-                  output: Number(counts[1]),
+                  input,
+                  output,
                 },
               },
             ],
@@ -544,10 +572,34 @@ const FromToolResultSchema = Schema.Struct({ fromToolResult: Schema.String })
 type ResolvedInput =
   | { readonly resolved: string | Readonly<Record<string, Schema.Json>> }
   | { readonly missing: string }
+  | { readonly invalid: string }
 
 type ResolvedValue =
   | { readonly resolved: Schema.Json }
   | { readonly missing: string }
+  | { readonly invalid: string }
+
+function compileFromToolResultPattern(
+  source: string,
+): { readonly regex: RegExp } | { readonly invalid: string } {
+  if (source.length > MAX_FROM_TOOL_RESULT_REGEX_LENGTH) {
+    return {
+      invalid: `fromToolResult pattern exceeds ${MAX_FROM_TOOL_RESULT_REGEX_LENGTH} characters`,
+    }
+  }
+  if (NESTED_QUANTIFIER_PATTERN.test(source)) {
+    return {
+      invalid: `fromToolResult pattern "${source}" uses unsafe nested quantifiers`,
+    }
+  }
+  try {
+    return { regex: new RegExp(source, "u") }
+  } catch (error) {
+    return {
+      invalid: `fromToolResult pattern "${source}" is not a valid regular expression: ${error instanceof Error ? error.message : String(error)}`,
+    }
+  }
+}
 
 function resolveValue(
   value: Schema.Json,
@@ -556,11 +608,20 @@ function resolveValue(
   if (value === null || typeof value !== "object") return { resolved: value }
   const reference = Schema.decodeUnknownOption(FromToolResultSchema)(value)
   if (reference._tag === "Some") {
-    const pattern = new RegExp(reference.value.fromToolResult, "u")
-    const found = [...results]
-      .reverse()
-      .map((result) => pattern.exec(result)?.[1])
-      .find((match) => match !== undefined)
+    const compiled = compileFromToolResultPattern(
+      reference.value.fromToolResult,
+    )
+    if ("invalid" in compiled) return compiled
+    let found: string | undefined
+    for (let index = results.length - 1; index >= 0; index -= 1) {
+      const candidate = results[index]
+      if (candidate === undefined) continue
+      const match = compiled.regex.exec(candidate)?.[1]
+      if (match !== undefined) {
+        found = match
+        break
+      }
+    }
     if (found === undefined) return { missing: reference.value.fromToolResult }
     return { resolved: /^-?\d+$/u.test(found) ? Number(found) : found }
   }
@@ -568,7 +629,7 @@ function resolveValue(
     const items: Array<Schema.Json> = []
     for (const item of value) {
       const resolved = resolveValue(item, results)
-      if ("missing" in resolved) return resolved
+      if ("missing" in resolved || "invalid" in resolved) return resolved
       items.push(resolved.resolved)
     }
     return { resolved: items }
@@ -576,7 +637,7 @@ function resolveValue(
   const fields: Record<string, Schema.Json> = {}
   for (const [key, field] of Object.entries(value)) {
     const resolved = resolveValue(field, results)
-    if ("missing" in resolved) return resolved
+    if ("missing" in resolved || "invalid" in resolved) return resolved
     fields[key] = resolved.resolved
   }
   return { resolved: fields }
@@ -590,7 +651,7 @@ function resolveInput(
   const resolved: Record<string, Schema.Json> = {}
   for (const [key, value] of Object.entries(given)) {
     const field = resolveValue(value, results)
-    if ("missing" in field) return field
+    if ("missing" in field || "invalid" in field) return field
     resolved[key] = field.resolved
   }
   return { resolved }
@@ -620,6 +681,7 @@ function namedCall(
   if (tool === undefined)
     return `No tool named ${name} was offered; the tools were: ${toolList(tools)}.`
   const resolved = resolveInput(given ?? {}, results)
+  if ("invalid" in resolved) return resolved.invalid
   if ("missing" in resolved)
     return `No tool result matches ${resolved.missing}.`
   const input = resolved.resolved
@@ -738,7 +800,8 @@ function scriptTurns(
     if ("say" in action) current.steps.push({ kind: "text", text: action.say })
     else if ("sayLines" in action)
       current.steps.push({ kind: "text", text: numberedLines(action.sayLines) })
-    else if ("delayMs" in action) current.delayMs += action.delayMs
+    else if ("delayMs" in action)
+      current.delayMs = Math.min(MAX_DELAY_MS, current.delayMs + action.delayMs)
     else if ("hold" in action) current.hold = true
     else if ("fail" in action) current.failure = action.fail
     else if ("contextTooLong" in action)

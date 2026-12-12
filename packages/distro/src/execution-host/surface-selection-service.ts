@@ -1,3 +1,4 @@
+import type { TaskPlaceCheck } from "#outer/execution-host/task-place"
 import type {
   ExecutionSurfaceReservationReceipt,
   ExecutionSurfaceReservationRefusal,
@@ -20,6 +21,14 @@ export const AttemptPlacementSchema = Schema.Struct({
   checkPlace: Schema.optional(Schema.Literal(true)),
 })
 export type AttemptPlacement = Schema.Schema.Type<typeof AttemptPlacementSchema>
+
+export type AutomaticPlaceRequest = {
+  readonly order: "ordered" | "ranked"
+  readonly taskId: string
+  readonly personId: string
+  readonly spaceId: string
+  readonly candidates: ReadonlyArray<TaskPlaceCheck>
+}
 
 export type ExecutionSurfaceSelectionFailure = {
   readonly message: string

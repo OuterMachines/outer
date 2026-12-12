@@ -645,9 +645,38 @@ export const FolderFileEntrySchema = Schema.Struct({
 export type FolderFileEntry = Schema.Schema.Type<typeof FolderFileEntrySchema>
 
 export const FolderFilesListResultSchema = Schema.Struct({
+  waitingForSync: Schema.optional(Schema.Boolean).annotate({
+    description:
+      "The current Folder has local changes awaiting acceptance by the host.",
+  }),
+  pendingVersions: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        writer: GatewayNonEmptyStringSchema,
+        versionId: GatewayNonEmptyStringSchema,
+        parentVersionId: GatewayNonEmptyStringSchema,
+        createdAt: Schema.String,
+      }),
+    ),
+  ).annotate({
+    description:
+      "Read-only versions held by authorized offline writers, awaiting acceptance by the lead.",
+  }),
   folderId: SpaceFolderIdSchema,
   path: Schema.String,
   writable: Schema.Boolean,
+  conflicts: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        savedVersion: GatewayNonEmptyStringSchema,
+        acceptedVersion: GatewayNonEmptyStringSchema,
+        savedAt: Schema.String,
+      }),
+    ),
+  ).annotate({
+    description:
+      "Versions kept on this computer after conflicting edits. The Folder owner can review either copy read-only.",
+  }),
   offlineComputer: Schema.optional(GatewayNonEmptyStringSchema),
   truncated: Schema.Boolean,
   entries: Schema.Array(FolderFileEntrySchema),

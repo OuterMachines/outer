@@ -1,3 +1,4 @@
+import { leadGrantedOfflineAccess } from "#outer/lead/offline-grants"
 import { watchTableWrites } from "#outer/database/table-writes"
 import { personRef } from "@outer/gate/contracts/context-identity"
 import {
@@ -58,6 +59,7 @@ import {
 import {
   and,
   asc,
+  count,
   eq,
   gt,
   gte,
@@ -189,6 +191,7 @@ type Standing = {
   resumedFrom: number | null
   received: number
   caughtUp: boolean
+  lastSyncedAt?: number
   message: string | undefined
   heardAt: number
   personWaits: boolean
@@ -594,6 +597,12 @@ export const leadConnectionsLayer = Layer.effectContext(
         }
         if (change.provisionalAlone === false) standing.startedAlone = false
         Object.assign(standing, change)
+        if (
+          standing.state === "following" &&
+          standing.caughtUp &&
+          (change.caughtUp === true || change.received !== undefined)
+        )
+          standing.lastSyncedAt = now
         levelsHere.set(leadOwnerId(owner), isLevel(standing))
         if (!wasLeading && standing.state === "leading")
           yield* PubSub.publish(beganLeading, leadOwnerId(owner))
@@ -911,7 +920,13 @@ export const leadConnectionsLayer = Layer.effectContext(
             Option.map((computer) => computer.computerId),
             Option.getOrNull,
           )
-          const view: LeadConnectionView = {
+          const queued = yield* database.db
+            .select({ waiting: count() })
+            .from(outerLeadWriteOutbox)
+            .where(eq(outerLeadWriteOutbox.owner, leadOwnerId(owner)))
+            .get()
+            .pipe(Effect.orElseSucceed(() => undefined))
+          let view: LeadConnectionView = {
             state: standing.state,
             lead: standing.state === "leading" ? self : standing.lead,
             since: new Date(standing.since).toISOString(),
@@ -926,10 +941,19 @@ export const leadConnectionsLayer = Layer.effectContext(
             connected: presentOf(leadOwnerId(owner)).map(
               (present) => present.computer,
             ),
-            ...(cursor.term === null
-              ? {}
-              : { term: { term: cursor.term.term, lead: cursor.term.lead } }),
           }
+          if (queued !== undefined)
+            view = { ...view, waitingWrites: queued.waiting }
+          if (standing.lastSyncedAt !== undefined)
+            view = {
+              ...view,
+              lastSyncedAt: new Date(standing.lastSyncedAt).toISOString(),
+            }
+          if (cursor.term !== null)
+            view = {
+              ...view,
+              term: { term: cursor.term.term, lead: cursor.term.lead },
+            }
           const now = yield* Clock.currentTimeMillis
           const provisional =
             standing.state === "leading" &&
@@ -2610,12 +2634,22 @@ const roundOf = (input: {
     if (Option.isSome(stuckLook) && stuckLook.value.written)
       yield* connections.stand(owner, { storeStuck: false })
     const roundStartedAt = yield* Clock.currentTimeMillis
+    const prior =
+      !leading && owner.kind === "context_identity"
+        ? (yield* replica.held(owner)).term
+        : null
+    const waitForLead =
+      prior !== null &&
+      prior.lead !== self &&
+      order.includes(prior.lead) &&
+      (yield* leadGrantedOfflineAccess(leadOwnerId(owner), prior))
     const expecting =
       standing.expect !== null &&
       roundStartedAt - standing.expectSince < EXPECT_WITHIN
     if (
       !leading &&
       standing.personWaits &&
+      !waitForLead &&
       !expecting &&
       !standing.surveyFoundLead &&
       roundStartedAt - standing.surveyedAt < PERSON_SURVEY_FRESH_MILLIS &&
@@ -2940,6 +2974,27 @@ const roundOf = (input: {
         kind: "waiting",
         until: now + choice.retryMillis,
       } satisfies Round
+    }
+    if (
+      waitForLead &&
+      choice.how !== "planned" &&
+      prior.lead === heard.term?.lead &&
+      !surveyed.some(
+        (one) =>
+          one.computer === prior.lead &&
+          one.kind === "follows" &&
+          one.cannotLead,
+      )
+    ) {
+      yield* connections.stand(owner, {
+        state: "away",
+        link: null,
+        caughtUp: false,
+        noLead: true,
+        message:
+          "The lead is unreachable. This computer can keep working locally and use any unexpired offline permissions.",
+      })
+      return { kind: "waiting", until: now + 5000 } satisfies Round
     }
     if (choice.at <= now) {
       if (!leading) {

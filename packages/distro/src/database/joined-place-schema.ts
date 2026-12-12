@@ -240,7 +240,66 @@ export const outerPlaceExecLaunches = sqliteTable(
   ],
 )
 
+export const outerHostedPlaceReceipts = sqliteTable(
+  "outer_hosted_place_receipts",
+  {
+    id: text("id").primaryKey(),
+    personId: text("person_id").notNull(),
+    origin: text("origin").notNull(),
+    taskId: text("task_id").notNull(),
+    placeId: text("place_id").notNull(),
+    attemptId: text("attempt_id").notNull(),
+    requestDigest: text("request_digest").notNull(),
+    admittedAt: integer("admitted_at").notNull(),
+    completedAt: integer("completed_at"),
+    resultJson: text("result_json"),
+  },
+  (row) => [
+    index("outer_hosted_place_receipts_task_idx").on(
+      row.personId,
+      row.taskId,
+      row.placeId,
+    ),
+  ],
+)
+
+export const outerTaskContinuity = sqliteTable(
+  "outer_task_continuity",
+  {
+    ownerId: text("owner_id").notNull(),
+    spaceId: text("space_id").notNull(),
+    taskId: text("task_id").notNull(),
+    localBirth: text("local_birth"),
+    selectedPlace: text("selected_place"),
+    selectedComputer: text("selected_computer"),
+    reason: text("reason"),
+    needsReview: integer("needs_review", { mode: "boolean" }).notNull(),
+    cancellationPending: integer("cancellation_pending", {
+      mode: "boolean",
+    }).notNull(),
+  },
+  (row) => [primaryKey({ columns: [row.ownerId, row.taskId] })],
+)
+
+export const outerPendingPlaceClosures = sqliteTable(
+  "outer_pending_place_closures",
+  {
+    ownerId: text("owner_id").notNull(),
+    taskId: text("task_id").notNull(),
+    computerId: text("computer_id").notNull(),
+    placeId: text("place_id").notNull(),
+  },
+  (row) => [
+    primaryKey({
+      columns: [row.ownerId, row.taskId, row.computerId, row.placeId],
+    }),
+  ],
+)
+
 export const joinedPlaceTables = {
+  outerPendingPlaceClosures,
+  outerHostedPlaceReceipts,
+  outerTaskContinuity,
   outerPlaceJoinTokens,
   outerJoinedPlaces,
   outerPlaceJoinListeners,

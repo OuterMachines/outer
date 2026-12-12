@@ -2,6 +2,11 @@ import { Schema } from "effect"
 
 import { OuterIdentityColorIdSchema } from "#internal/identity-palette"
 import {
+  ComputerOfflineChoiceSchema,
+  ComputerOfflineInputSchema,
+  ComputerOfflineViewSchema,
+} from "@outer/gate/contracts/computer-lead"
+import {
   ComputerReadinessStateSchema,
   PairedComputerExchangeStateSchema,
 } from "@outer/gate/contracts/computer-pairing"
@@ -160,6 +165,8 @@ export const ComputersRecordSchema = Schema.Struct({
   ),
   outerNames: Schema.optional(ComputersOuterNamesSchema),
   lead: Schema.optional(ComputersLeadSchema),
+  offline: Schema.optional(Schema.Array(ComputerOfflineViewSchema)),
+  offlineChoices: Schema.optional(Schema.Array(ComputerOfflineChoiceSchema)),
 })
 export type ComputersRecord = typeof ComputersRecordSchema.Type
 export type ComputersRecordEncoded = typeof ComputersRecordSchema.Encoded
@@ -179,6 +186,7 @@ export type ComputersSchedulingPatch =
   typeof ComputersSchedulingPatchSchema.Type
 
 export const ComputersPairingCommandSchema = Schema.Union([
+  Schema.TaggedStruct("offline", { access: ComputerOfflineInputSchema }),
   Schema.TaggedStruct("remove", { computerId: NonEmptyString }),
   Schema.TaggedStruct("resync", { computerId: NonEmptyString }),
   Schema.TaggedStruct("update-outer", { computerId: NonEmptyString }),

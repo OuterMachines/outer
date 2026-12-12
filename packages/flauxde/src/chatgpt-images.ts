@@ -52,11 +52,19 @@ function editedImage(input: {
   return Base64.encode(edited)
 }
 
+const CHATGPT_IMAGES_MAX_BODY_BYTES = 32 * 1024 * 1024
+
 export function answerChatGptImages(
   request: HttpServerRequest.HttpServerRequest,
 ) {
   return Effect.gen(function* () {
-    const body = yield* request.text.pipe(Effect.orElseSucceed(() => ""))
+    const body = yield* request.text.pipe(
+      Effect.provideService(
+        HttpServerRequest.MaxBodySize,
+        BigInt(CHATGPT_IMAGES_MAX_BODY_BYTES),
+      ),
+      Effect.orElseSucceed(() => ""),
+    )
     const asked = decodeImageRequest(body)
     const prompt = Option.match(asked, {
       onNone: () => "",

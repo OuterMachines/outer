@@ -60,3 +60,46 @@ export const ComputerLeadOrderResultSchema = Schema.Struct({
 export type ComputerLeadOrderResult = Schema.Schema.Type<
   typeof ComputerLeadOrderResultSchema
 >
+
+const OfflineResources = {
+  spaceId: Schema.NonEmptyString.check(Schema.isMaxLength(256)),
+  folderIds: Schema.Array(
+    Schema.NonEmptyString.check(Schema.isMaxLength(256)),
+  ).check(Schema.isMaxLength(64), Schema.isUnique()),
+  placeIds: Schema.Array(
+    Schema.NonEmptyString.check(Schema.isMaxLength(256)),
+  ).check(Schema.isMaxLength(32), Schema.isUnique()),
+}
+
+export const ComputerOfflineInputSchema = Schema.Struct({
+  peer: ComputerIdSchema,
+  enabled: Schema.Boolean,
+  ...OfflineResources,
+})
+export type ComputerOfflineInput = typeof ComputerOfflineInputSchema.Type
+
+export const ComputerOfflineResultSchema = Schema.Struct({
+  saved: Schema.Literal(true),
+})
+
+export const ComputerOfflineViewSchema = Schema.Struct({
+  host: ComputerIdSchema,
+  peer: ComputerIdSchema,
+  ...OfflineResources,
+  expiresAt: Schema.NullOr(Schema.Int),
+  state: Schema.Literals(["pending", "active", "expired", "withdrawn"]),
+})
+export type ComputerOfflineView = typeof ComputerOfflineViewSchema.Type
+
+const OfflineChoiceSchema = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+})
+
+export const ComputerOfflineChoiceSchema = Schema.Struct({
+  spaceId: Schema.String,
+  name: Schema.String,
+  folders: Schema.Array(OfflineChoiceSchema),
+  places: Schema.Array(OfflineChoiceSchema),
+})
+export type ComputerOfflineChoice = typeof ComputerOfflineChoiceSchema.Type

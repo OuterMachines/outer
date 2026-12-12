@@ -112,6 +112,11 @@
       "types": "./dist/outer-updates.d.ts",
       "default": "./dist/outer-updates.js"
     },
+    "#computer-continuity-section": {
+      "development": "./src/computer-continuity-section.tsx",
+      "types": "./dist/computer-continuity-section.d.ts",
+      "default": "./dist/computer-continuity-section.js"
+    },
     "#computers": {
       "development": "./src/computers.tsx",
       "types": "./dist/computers.d.ts",

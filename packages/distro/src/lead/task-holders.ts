@@ -1,3 +1,4 @@
+import { activeOfflineBirth } from "#outer/lead/offline-task"
 import {
   gatewayIsStopping,
   GATEWAY_STOPPING_MESSAGE,
@@ -161,6 +162,7 @@ type TaskHoldersApi = {
     readonly owner: LeadOwner
     readonly spaceId: string
   }) => Effect.Effect<FreeClaim>
+  readonly canActOnBirth: (input: HeldTask) => Effect.Effect<boolean>
   readonly bornHere: (taskId: string) => Effect.Effect<boolean>
   readonly bear: (
     owner: LeadOwner,
@@ -650,6 +652,20 @@ export const taskHoldersLayer = Layer.effect(
           }
           const here = yield* computer
           const copyTrusted = !distrusted.has(key) && !racesRelease
+          if (
+            copyTrusted &&
+            row === undefined &&
+            !takeOver &&
+            owner.kind === "context_identity"
+          ) {
+            const birth = yield* activeOfflineBirth(
+              database,
+              leadOwnerId(owner),
+              taskId,
+              here,
+            ).pipe(Effect.mapError(unavailable))
+            if (birth !== undefined) return birth.stamp
+          }
           const copiedHolding = copyTrusted
             ? holderOf(row)
             : Option.none<TaskHolder>()
@@ -1133,11 +1149,41 @@ export const taskHoldersLayer = Layer.effect(
         freeRule === undefined
           ? Effect.succeed<FreeClaim>({ kind: "now" })
           : freeRule(owner, { spaceId }),
+      canActOnBirth: ({ owner, taskId }) =>
+        Effect.gen(function* () {
+          if (
+            owner.kind !== "context_identity" ||
+            distrusted.has(cacheKey(owner, taskId))
+          )
+            return false
+          return (
+            (yield* activeOfflineBirth(
+              database,
+              leadOwnerId(owner),
+              taskId,
+              yield* computer,
+            )) !== undefined
+          )
+        }).pipe(Effect.orElseSucceed(() => false)),
       bornHere: (taskId) =>
         heldTasks.has(taskId)
           ? Effect.succeed(false)
           : unclaimedBirth(taskId).pipe(
-              Effect.map((stamp) => stamp !== undefined),
+              Effect.flatMap((stamp) =>
+                Effect.gen(function* () {
+                  if (stamp === undefined) return false
+                  const birth = births.get(taskId)
+                  if (!birth) return true
+                  return (
+                    (yield* activeOfflineBirth(
+                      database,
+                      leadOwnerId(birth.owner),
+                      taskId,
+                      yield* computer,
+                    )) === undefined
+                  )
+                }).pipe(Effect.orElseSucceed(() => true)),
+              ),
             ),
       bear: (owner, taskId, stamp) =>
         Effect.sync(() => {

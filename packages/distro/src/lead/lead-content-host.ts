@@ -1,3 +1,4 @@
+import { servePendingFolder } from "#outer/folders/pending-folder-versions"
 import { leadOwnerId, type LeadOwner } from "@outer/gate/contracts/lead"
 import {
   LEAD_CONTENT_DATA_BYTES,
@@ -153,6 +154,10 @@ const answerOfPut = (id: number, put: LeadPutAnswer): LeadContentAnswer =>
 
 const serveChannel = (channel: LeadChannel) =>
   Effect.gen(function* () {
+    if (channel.offline?.pendingFolderId) {
+      yield* servePendingFolder(channel, channel.offline.pendingFolderId)
+      return
+    }
     const connections = yield* LeadConnections
     const contentHere = yield* Effect.serviceOption(LeadContentHere)
     const uploads = yield* Effect.serviceOption(LeadContent)
@@ -515,7 +520,11 @@ const serveChannel = (channel: LeadChannel) =>
           const folderSize = yield* here.folders.value.sizeOf(head.address)
           if (
             Option.isSome(folderSize) &&
-            (yield* here.folders.value.maySend(channel.owner, head.address))
+            (yield* here.folders.value.maySend(
+              channel.owner,
+              head.address,
+              channel.offline ? head.folderId : undefined,
+            ))
           ) {
             const folders = here.folders.value
             source = {
@@ -529,6 +538,13 @@ const serveChannel = (channel: LeadChannel) =>
             }
           }
         }
+        if (source === undefined && channel.offline)
+          return yield* answer({
+            id,
+            outcome: "refused",
+            reason: "not_held",
+            message: missingMessage,
+          })
         if (source === undefined) {
           const carrySize = yield* here
             .carrySizeOf(ownerId, head.address)
@@ -643,7 +659,7 @@ const serveChannel = (channel: LeadChannel) =>
     const getHere = (id: number, head: GetHead, entry: GetServed) =>
       Effect.gen(function* () {
         const leading = yield* connections.leads(channel.owner)
-        if (!leading)
+        if (!leading || channel.offline)
           return yield* getLocalHere(
             id,
             head,
@@ -691,6 +707,17 @@ const serveChannel = (channel: LeadChannel) =>
         if ("cancel" in request) {
           const entry = served.get(id)
           if (entry !== undefined) yield* stop(id, entry)
+          return
+        }
+        if (
+          !(yield* channel.mayStart) ||
+          (channel.offline &&
+            ("put" in request ||
+              !channel.offline.spaces.some((s) =>
+                s.folderIds.some((id) => id === request.get.folderId),
+              )))
+        ) {
+          yield* failed(id, "A current permission for this Folder is required.")
           return
         }
         if (!(yield* channel.stillMember)) {

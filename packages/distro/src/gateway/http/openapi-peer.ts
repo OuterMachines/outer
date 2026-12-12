@@ -69,6 +69,27 @@ const PAIRING_CODE_UNUSABLE =
   "The code was used, expired, replaced, stopped after too many wrong tries, or connects a client rather than a computer."
 
 export const peerOpenApiPaths = {
+  "/gateway/v1/computers/continuity": {
+    get: {
+      ...operation({
+        tag: "computers",
+        operationId: "computers.continuity",
+        description:
+          "Read current network paths, recent route decisions, offline access and pending changes for the signed-in person.",
+        response: "ComputerContinuity",
+        refusals: { "401": "Sign in to see this person's connections." },
+      }),
+      parameters: [
+        {
+          name: "taskId",
+          in: "query",
+          required: false,
+          schema: { type: "string" },
+          description: "Include progress for one Task the person owns.",
+        },
+      ],
+    },
+  },
   "/gateway/v1/computers/pair": {
     get: {
       ...operation({
@@ -133,6 +154,21 @@ export const peerOpenApiPaths = {
         "Choose which of this person's computers leads them, and the order the others take over in when it is away.",
       request: "ComputerLeadOrderInput",
       response: "ComputerLeadOrderResult",
+      refusals: {
+        "401": COMPUTERS_SIGNED_IN,
+        "403": COMPUTERS_REFUSED,
+        "409": COMPUTERS_REFUSED,
+      },
+    }),
+  },
+  "/gateway/v1/computers/offline": {
+    post: operation({
+      tag: "computers",
+      operationId: "computers.offline.set",
+      description:
+        "Allow or withdraw offline collaboration from another of your computers for selected Folders and sandboxed Places in this Space. A grant is valid for at most eight hours.",
+      request: "ComputerOfflineInput",
+      response: "ComputerOfflineResult",
       refusals: {
         "401": COMPUTERS_SIGNED_IN,
         "403": COMPUTERS_REFUSED,

@@ -5,8 +5,11 @@ import {
 import {
   ComputerLeadOrderInputSchema,
   ComputerLeadOrderResultSchema,
+  ComputerOfflineInputSchema,
+  ComputerOfflineResultSchema,
 } from "@outer/gate/contracts/computer-lead"
 import {
+  ComputerContinuitySchema,
   ComputerRemoveInputSchema,
   ComputerRemoveResultSchema,
   ComputerResyncInputSchema,
@@ -28,6 +31,7 @@ export const GATEWAY_API_PEER_COMPONENT_SCHEMAS = gatewayApiComponentBindings({
   OuterNamesChange: OuterNamesChangeSchema,
   ServedPortRef: ServedPortRefSchema,
   ServedPortView: ServedPortViewSchema,
+  ComputerContinuity: ComputerContinuitySchema,
   ComputerPairingOverview: ComputerPairingOverviewSchema,
   ComputerPairingInfo: ComputerPairingInfoSchema,
   ComputerPairingCodeInput: ComputerPairingCodeInputSchema,
@@ -39,4 +43,6 @@ export const GATEWAY_API_PEER_COMPONENT_SCHEMAS = gatewayApiComponentBindings({
   ComputerResyncResult: ComputerResyncResultSchema,
   ComputerLeadOrderInput: ComputerLeadOrderInputSchema,
   ComputerLeadOrderResult: ComputerLeadOrderResultSchema,
+  ComputerOfflineInput: ComputerOfflineInputSchema,
+  ComputerOfflineResult: ComputerOfflineResultSchema,
 })

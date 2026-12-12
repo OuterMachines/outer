@@ -356,7 +356,8 @@ export const leadContentHereLayer = Layer.effect(
           ),
         ),
       folders: Option.map(opened, (store) => ({
-        maySend: (owner, address) => maySend(store, owner, address),
+        maySend: (owner, address, folderId) =>
+          maySend(store, owner, address, folderId),
         pathOf: store.pathOf,
         copyTo: (contentAddress: string, targetPath: string) =>
           store.objects

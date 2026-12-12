@@ -25,7 +25,7 @@ export function makeWeighedCache<K, V>(
     const known = held.get(key)
     if (known === undefined) return
     held.delete(key)
-    total -= known.weight
+    total = held.size === 0 ? 0 : Math.max(0, total - known.weight)
   }
   return {
     get: (key) => {
@@ -37,8 +37,11 @@ export function makeWeighedCache<K, V>(
     },
     set: (key, value) => {
       forget(key)
-      const weight = Math.max(0, limits.weigh(value))
-      if (weight > limits.bytes) return
+      if (!(limits.entries >= 1)) return
+      const rawWeight = limits.weigh(value)
+      if (!Number.isFinite(rawWeight)) return
+      const weight = Math.max(0, rawWeight)
+      if (!(weight <= limits.bytes)) return
       held.set(key, { value, weight })
       total += weight
       for (const oldest of held.keys()) {

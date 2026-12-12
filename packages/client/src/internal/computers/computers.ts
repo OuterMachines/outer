@@ -4,6 +4,7 @@ import {
   type ResourceObserverPublisher,
 } from "@outer/constellation"
 import { accountInviteLink } from "@outer/gate/contracts/account-invite"
+import { ComputerContinuitySchema } from "@outer/gate/contracts/computer-pairing"
 import {
   deviceAppConnectLink,
   devicePairingLink,
@@ -62,6 +63,12 @@ export const computersUnavailable = (
  * A fixture Layer and the Gateway-backed computers data implement it.
  */
 export interface OuterClientComputersService {
+  readonly observeContinuity?: (input: {
+    readonly taskId: string | undefined
+    readonly publish: ResourceObserverPublisher<
+      typeof ComputerContinuitySchema.Encoded | null
+    >
+  }) => Effect.Effect<void, OuterClientComputersUnavailable, Scope.Scope>
   readonly observe: (input: {
     readonly publish: ResourceObserverPublisher<ComputersRecordEncoded>
   }) => Effect.Effect<void, OuterClientComputersUnavailable, Scope.Scope>
@@ -231,6 +238,49 @@ export const OuterComputersResource = Resource.define({
     Effect.gen(function* () {
       const computers = yield* OuterClientComputers
       yield* computers.observe({ publish: input.publish })
+    }),
+})
+
+const ContinuityInput = Schema.Struct({
+  taskId: Schema.optional(Schema.NonEmptyString),
+})
+
+export const ComputerContinuityResource = Resource.define({
+  id: "outer.computers.continuity",
+  input: ContinuityInput,
+  value: Schema.NullOr(ComputerContinuitySchema),
+  failure: OuterClientComputersUnavailable,
+  requires: [OuterClientComputers] as const,
+  key: {
+    codec: Schema.String,
+    select: (input: typeof ContinuityInput.Type) => input.taskId ?? "",
+  },
+  mode: "observer",
+  refreshOn: "none",
+  acquire: ({
+    input,
+    publish,
+  }: {
+    readonly input: typeof ContinuityInput.Type
+    readonly key: string
+    readonly publish: ResourceObserverPublisher<
+      typeof ComputerContinuitySchema.Encoded | null
+    >
+  }): Effect.Effect<
+    void,
+    OuterClientComputersUnavailable,
+    OuterClientComputers | Scope.Scope
+  > =>
+    Effect.gen(function* () {
+      const computers = yield* OuterClientComputers
+      if (computers.observeContinuity !== undefined)
+        return yield* computers.observeContinuity({
+          taskId: input.taskId,
+          publish,
+        })
+      yield* publish.initial(null)
+      yield* publish.drain
+      return yield* Effect.never
     }),
 })
 

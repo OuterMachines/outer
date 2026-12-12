@@ -109,6 +109,13 @@ function spaceFolderControl<E, R>(
   })
 }
 
+const reviewVersion = (input: GatewayRouteInput) => {
+  const id = input.url.searchParams.get("reviewVersion")
+  return id === null
+    ? Effect.succeed(undefined)
+    : decodeRequest(SpaceFolderVersionIdSchema)(id)
+}
+
 function spaceFolderBody(
   input: GatewayRouteInput,
   control: SpaceFolderControl,
@@ -690,6 +697,10 @@ export const spaceFoldersOperations = {
           yield* listFolderFiles({
             actor: control.actor,
             folderId,
+            reviewVersion: yield* reviewVersion(input),
+            pendingFrom: input.url.searchParams.get("pendingFrom") ?? undefined,
+            pendingVersion:
+              input.url.searchParams.get("pendingVersion") ?? undefined,
             path: rawPath,
             query: rawQuery,
             limit:
@@ -718,6 +729,10 @@ export const spaceFoldersOperations = {
         const content = yield* readFolderFileContent({
           actor: control.actor,
           folderId,
+          reviewVersion: yield* reviewVersion(input),
+          pendingFrom: input.url.searchParams.get("pendingFrom") ?? undefined,
+          pendingVersion:
+            input.url.searchParams.get("pendingVersion") ?? undefined,
           path: filePath,
         })
         const safeName = content.name.replace(/["\\\r\n]/gu, "_")
@@ -737,6 +752,16 @@ export const spaceFoldersOperations = {
   "spaceFolders.files.mutate": (input) =>
     spaceFolderControl(input, (control) =>
       Effect.gen(function* () {
+        if (
+          ["reviewVersion", "pendingFrom", "pendingVersion"].some((name) =>
+            input.url.searchParams.has(name),
+          )
+        )
+          return badRequest(
+            input.request,
+            input.options,
+            "A saved version is read-only.",
+          )
         const folderId = yield* decodeRequest(SpaceFolderIdSchema)(
           routeParameter(input, "folderId"),
         )

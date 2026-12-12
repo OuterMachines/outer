@@ -34,7 +34,7 @@ export const channelRotation = <
   return <E>(key: string, link: Link, replacement: Effect.Effect<Link, E>) =>
     Effect.gen(function* () {
       const before = rank(link.channel)
-      if (before === 0 || before === 3 || pending.has(key)) return
+      if (before === 3 || pending.has(key)) return
       const now = yield* Clock.currentTimeMillis
       const revision = endpoint.networkRevision()
       const last = attempts.get(link)
@@ -42,6 +42,8 @@ export const channelRotation = <
       if (same && now - last.at < last.interval) return
       const interval =
         before === 2 ? Math.min(15000, same ? last.interval * 3 : 1500) : 15000
+      const release = endpoint.probe(link.channel, now)
+      if (!release) return
       attempts.set(link, { revision, rank: before, at: now, interval })
       pending.add(key)
       yield* link.channel.canImprove.pipe(
@@ -50,7 +52,12 @@ export const channelRotation = <
           Effect.gen(function* () {
             if (
               links.get(key) !== link ||
-              rank(fresh.channel) >= rank(link.channel)
+              rank(fresh.channel) === 3 ||
+              link.channel.snapshot().route ===
+                fresh.channel.snapshot().route ||
+              (rank(link.channel) !== 2 &&
+                endpoint.rank(fresh.channel) >=
+                  0.8 * endpoint.rank(link.channel))
             ) {
               yield* Scope.close(fresh.scope, Exit.void)
               return
@@ -66,7 +73,12 @@ export const channelRotation = <
           }),
         ),
         Effect.ignore,
-        Effect.ensuring(Effect.sync(() => pending.delete(key))),
+        Effect.ensuring(
+          Effect.sync(() => {
+            pending.delete(key)
+            release()
+          }),
+        ),
         Effect.forkIn(scope),
       )
     })

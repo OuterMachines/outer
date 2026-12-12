@@ -60,7 +60,7 @@ function openLeadChannel(context: GatewayRouteContext) {
   return Effect.gen(function* () {
     const direct = context.pathname === "/gateway/v1/lead/direct"
     const accept = direct
-      ? (yield* LeadChannelEndpoint).claim(
+      ? yield* (yield* LeadChannelEndpoint).claim(
           request.headers["x-outer-direct"] ?? "",
         )
       : undefined

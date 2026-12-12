@@ -39,6 +39,8 @@ import {
   ComputerSetupPairedSection,
 } from "#computer-setup-section"
 import { ComputerStorageSection } from "#computer-storage-section"
+import { ComputerContinuitySection } from "#computer-continuity-section"
+import { channelDetailOf } from "#internal/computer-continuity"
 import { NetworkOptionsResource } from "#network-options-data"
 import {
   NetworkOptionsSection,
@@ -62,6 +64,7 @@ import type {
 import {
   DevicePairingMakeAction,
   DevicePairingProgressResource,
+  ComputerContinuityResource,
   ComputerUpdateAction,
   ComputersPairingAction,
   ComputersSchedulingUpdateAction,
@@ -164,7 +167,12 @@ const CommandLineRow = ({
   )
 }
 
-type PairingControl = "this-computer" | "computers" | "host" | "clients"
+type PairingControl =
+  | "this-computer"
+  | "computers"
+  | "host"
+  | "clients"
+  | "offline"
 
 const computerDescription = (computer: ComputerRecord): string =>
   computer.label === undefined
@@ -826,6 +834,11 @@ const ConfigureComputers = ({
   const updateComputer = useAction(ComputerUpdateAction)
   const updateScheduling = useAction(ComputersSchedulingUpdateAction)
   const pairing = useAction(ComputersPairingAction)
+  const continuity = useResource(ComputerContinuityResource, {})
+  const live =
+    continuity.status === "ready" || continuity.status === "refreshing"
+      ? continuity.value
+      : null
   const outerUpdates = useOuterUpdatesController()
   const [seenOutcome, setSeenOutcome] = useState<unknown>(pairing.state.latest)
   const computer = shownComputer(record, selectedComputer)
@@ -968,7 +981,14 @@ const ConfigureComputers = ({
         </SettingsGroup>
       )}
       <ComputersGroup
-        computers={record.computers.map((entry) => {
+        computers={record.computers.map((saved) => {
+          const entry =
+            live === null
+              ? saved
+              : {
+                  ...saved,
+                  channelDetail: channelDetailOf(live.connection, saved.id),
+                }
           if (
             entry.removable ||
             outerUpdates.updates?.status !== "up-to-date" ||
@@ -1035,6 +1055,16 @@ const ConfigureComputers = ({
           computerId={computer.id}
           here={!computer.removable}
           highlighted={highlightedNetworkOption(field)}
+        />
+      )}
+      {live === null ? null : (
+        <ComputerContinuitySection
+          computer={computer}
+          record={record}
+          live={live}
+          busy={busy}
+          failure={failureIn("offline")}
+          save={(access) => run("offline", { _tag: "offline", access })}
         />
       )}
       {computer === undefined ? null : (
@@ -1123,7 +1153,10 @@ const ConfigureComputerOnceRead = ({
   })
   const setup = useResource(OuterComputerSetupResource, { version: 1 })
   const appSettings = useResource(OuterAppSettingsResource, { version: 1 })
-  return network.status === "pending" ||
+  const remote = record.computers.some(
+    (entry) => entry.id === computerId && entry.removable,
+  )
+  return (!remote && network.status === "pending") ||
     setup.status === "pending" ||
     appSettings.status === "pending" ? (
     <ComputersSkeleton />

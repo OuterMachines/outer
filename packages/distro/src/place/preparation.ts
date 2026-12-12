@@ -1,3 +1,4 @@
+import { personRef } from "@outer/gate/contracts/context-identity"
 import {
   SpaceFolderSpaceIdSchema,
   WorkspaceTaskFolderBindingSchema,
@@ -168,6 +169,7 @@ import {
 import { listenCellEgressLaunch } from "#outer/execution-host/cell-egress-launch"
 import {
   launchCandidates,
+  OfflinePlace,
   TaskPlaceAuthority,
 } from "#outer/execution-host/task-place"
 import { OwnerOsAccountResolver } from "#outer/execution-host/owner-os-account"
@@ -2002,51 +2004,62 @@ export const taskPlacePreparationLayer = Layer.effect(
             : vm === undefined
               ? taskPlaceSlot(taskId, chosenPlace.placeId)
               : vmPlaceSlot(vm, chosenPlace.placeId, taskId)
-        const recorded = yield* records.getTask(taskId)
-        if (Option.isNone(recorded)) return null
-        const record = recorded.value
+        const grant = yield* OfflinePlace
+        const offline =
+          grant?.fresh &&
+          grant.taskId === taskId &&
+          grant.placeId === chosenPlace?.placeId &&
+          priority === "work" &&
+          source === undefined &&
+          vm === undefined
+            ? grant
+            : undefined
+        const record = Option.getOrUndefined(yield* records.getTask(taskId))
+        const spaceId = record?.identity.spaceId ?? offline?.spaceId
+        if (
+          spaceId === undefined ||
+          (offline !== undefined &&
+            (record !== undefined || !(yield* offline.valid)))
+        )
+          return null
         if (
           chosenPlace === undefined &&
-          record.executor?.kind === "program" &&
+          record?.executor?.kind === "program" &&
           record.executor.language === "shell"
         )
           return null
         const always =
-          record.standing === true &&
+          record?.standing === true &&
           record.declaration?.warm === "always" &&
           record.taskId === record.rootRef.taskId &&
           record.settlement === null
-        if (record.settlement !== null) {
+        if (record && record.settlement !== null) {
           preparedFrom.delete(slot)
           yield* runtime.invalidate(slot)
           return null
         }
         if (priority === "work")
-          spaceWorkedAt.set(
-            record.identity.spaceId,
-            yield* Clock.currentTimeMillis,
-          )
+          spaceWorkedAt.set(spaceId, yield* Clock.currentTimeMillis)
         if (
           priority === "prewarm" &&
           (warmedAgain === undefined ? !always : always)
         )
           return null
-        if (priority === "prewarm" && taskHasLiveAttempt(record))
+        if (priority === "prewarm" && record && taskHasLiveAttempt(record))
           return yield* runtime.current(taskId)
         if (priority === "work")
           yield* runtime.followRules(
             taskId,
-            spaceRulesIdentityOf(
-              (yield* rules.current(record.identity.spaceId)).pin,
-            ),
+            spaceRulesIdentityOf((yield* rules.current(spaceId)).pin),
           )
         const from =
-          chosenPlace === undefined
+          chosenPlace === undefined && record
             ? yield* preparedFromOf(record, source?.ownerPrincipal)
             : null
         const remembered = preparedFrom.get(taskId)
         if (
           from !== null &&
+          record &&
           remembered !== undefined &&
           (priority === "prewarm"
             ? remembered.standing === from.standing
@@ -2061,11 +2074,34 @@ export const taskPlacePreparationLayer = Layer.effect(
             return unchanged
         }
         const found = yield* queries.getTask(taskId)
-        if (Option.isNone(found)) return null
-        const task = preparedTaskOf(found.value)
-        const ownerPrincipal =
-          source?.ownerPrincipal ??
-          (yield* queries.getTaskOwnerBinding(taskId))?.ownerPrincipal
+        const task =
+          offline === undefined
+            ? Option.isSome(found) && record !== undefined
+              ? preparedTaskOf(found.value)
+              : undefined
+            : {
+                taskId,
+                identity: { personId: offline.personId, spaceId },
+                spaceRef: { spaceId },
+                rootRef: { taskId },
+                rules: (yield* rules.current(spaceId)).pin,
+                standing: false,
+                executionSelection: { source: "default", selection: undefined },
+                attempts: [],
+                declaration: undefined,
+                instructions: undefined,
+                place: undefined,
+                folderBindings: {
+                  revision: 1,
+                  bindings: [],
+                  primaryFolderId: null,
+                },
+              }
+        if (task === undefined || (offline && Option.isSome(found))) return null
+        const ownerPrincipal = offline
+          ? personRef(offline.personId)
+          : (source?.ownerPrincipal ??
+            (yield* queries.getTaskOwnerBinding(taskId))?.ownerPrincipal)
         if (ownerPrincipal === undefined || placement.prepareTask === undefined)
           return null
         const space: TaskPlaceSpacePlan =
@@ -2099,7 +2135,7 @@ export const taskPlacePreparationLayer = Layer.effect(
           }))
         const context = space.runtimeContext
         const { defaults, catalog } = space
-        const programExecutorId = taskExecutorDeclares(record.executor)
+        const programExecutorId = taskExecutorDeclares(record?.executor)
           .runsWithoutModel
           ? executionSurfaceExecutorId({
               plan: context.plan,
@@ -2273,7 +2309,9 @@ export const taskPlacePreparationLayer = Layer.effect(
                 ? undefined
                 : ((yield* places.checkTask(taskId, selection.place)) ??
                   undefined)))
-            : ((yield* places.checkTask(taskId, chosenPlace)) ?? undefined)
+            : (offline?.check ??
+              (yield* places.checkTask(taskId, chosenPlace)) ??
+              undefined)
         if (
           entry === undefined ||
           ("refusal" in entry && entry.refusal !== null)
@@ -2288,7 +2326,7 @@ export const taskPlacePreparationLayer = Layer.effect(
           declared !== null && placeRunsOutsideRunner(declared)
         const managerRunner =
           chosenPlace === undefined &&
-          ((taskExecutorDeclares(record.executor).runsWithoutModel &&
+          ((taskExecutorDeclares(record?.executor).runsWithoutModel &&
             placeRunsCalls &&
             placedIn?.registration.hostProcess !== true) ||
             runsHarness)
@@ -2594,7 +2632,7 @@ export const taskPlacePreparationLayer = Layer.effect(
           sharedRunner &&
           followsDefault &&
           task.instructions === undefined &&
-          record.declaration === undefined
+          record?.declaration === undefined
         const taskSegment = (yield* hostProcessFingerprint({
           taskId: slot,
           owner: ownerPrincipal,

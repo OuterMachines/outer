@@ -132,6 +132,17 @@ const answerCall = (input: {
         "unknown_call",
         `${name} is not found on ${input.offer} here.`,
       )
+    const offline = input.channel.offline
+    if (
+      !(yield* input.channel.mayStart) ||
+      (offline &&
+        (input.offer !== "places" ||
+          offline.noticesOnly !== (name === "place-notice.request")))
+    )
+      return failed(
+        "failed",
+        "The permission to start work on this computer has expired.",
+      )
     const agreed = input.channel.protocol
     if (name === "place.request") {
       const unknown = peerCallKindUnknown(
@@ -147,6 +158,7 @@ const answerCall = (input: {
         const answer = yield* answerPlaceFromPeer({
           personId: input.personId,
           fromComputer: input.channel.peer,
+          ...(offline ? { offline } : {}),
           request,
         })
         return yield* encodePeerMessage("place.reply")(answer, agreed)
@@ -154,6 +166,8 @@ const answerCall = (input: {
       if (name === "place-notice.request") {
         const request = yield* decodePeerMessage(name)(body, agreed)
         const answer = yield* answerPlaceNoticeFromPeer({
+          fromComputer: input.channel.peer,
+          ...(offline ? { offline } : {}),
           personId: input.personId,
           request,
         })
@@ -384,7 +398,8 @@ const serveOffer =
           : Option.flatMap(readJson(first), decodeOpening)
       if (Option.isNone(opening) || !(yield* channel.stillMember)) return
       if (opening.value.lane === "port") {
-        if (offer !== "places") return
+        if (offer !== "places" || channel.offline || !(yield* channel.mayStart))
+          return
         if (served.count >= LEAD_PORT_CHANNELS_EACH_WAY) {
           yield* Effect.logInfo(
             "This computer already serves as many port connections to other computers as it may, so it refused another.",

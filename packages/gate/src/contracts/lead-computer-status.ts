@@ -41,6 +41,7 @@ export const LeadComputerStatusValueSchema = Schema.Struct({
   since: Schema.String,
   addresses: Schema.NullOr(SignedComputerAddressesSchema),
   offers: Schema.Array(LeadChannelOfferSchema),
+  offlineProtocol: Schema.optionalKey(Schema.Literal(1)),
   going: Schema.optionalKey(LeadComputerGoingSchema),
   historyComplete: Schema.optionalKey(Schema.Boolean),
   syncFaults: Schema.optionalKey(Schema.Array(LeadComputerSyncFaultSchema)),

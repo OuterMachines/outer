@@ -1,16 +1,11 @@
-Outer 0.10.3-beta.1 introduces a unified accent-aware navigation rail, refreshes the mobile Spaces drawer, upgrades all five agent harnesses, adds direct peer transfers with on-demand lead relays, reduces Gateway CPU usage, and delivers a comprehensive security and reliability hardening sweep across the entire stack.
+Outer 0.10.3-beta.2 adds fleet continuity for offline Tasks, Folder access, and live transfers, upgrades the Codex harness to 0.177.3 for GPT-6.3 Astra audio input, and hardens the product entrypoint, shared utilities, and flauxde.
 
-## Navigation, messaging, and mobile
+## Fleet continuity and live transfers
 
-- **Unified accent-aware rail.** Spaces and top-level app navigation now live together in one accent-aware rail.
-- **Cleaner message reading and Find.** Long messages fold behind **Show more**, code blocks in message Markdown render with syntax highlighting, popovers inside outgoing bubbles keep proper thread styling, and using Find no longer causes transcript flashing or snap-back.
-- **Refreshed mobile Spaces drawer.** Mobile Spaces now feature per-space highlights and a seamless swipe blur.
+- **Keep working through fleet interruptions.** Live peer transfers now negotiate route quality and stream migration, share egress capacity, and display connection decisions in Computers settings.
+- **Scoped offline collaboration.** Tasks and Folder access continue working during disconnects using scoped, expiring offline grants, durable Task receipts, cancellation recovery, and Folder conflict review.
 
-## Harnesses, transfers, and performance
+## Harnesses and runtime hardening
 
-- **All five harnesses upgraded.** Updated Claude, Codex, Cursor, OpenCode, and Pi with place RPC and model-cache conformance fixes, routed native attachments according to model and harness MIME types, and kept prewarm and pinned programs pinned to their target place.
-- **Direct peer transfers and lower Gateway CPU.** Peer transfers now route directly with an on-demand lead relay fallback, Gateway CPU load is reduced across SQLite, projections, and exec framing (plus a Pi place failover cache fix), and Task view patches remain compatible across Gateway revisions.
-
-## End-to-end hardening
-
-- **Full-stack security and reliability pass.** Hardened Spaces, Collectives, apps, Handles, MCP, runtime, SQLite/Drizzle storage, retention, history, search, model graph, redaction, telemetry, execution sandboxes, VM networking, kernel primitives, desktop/web/mobile/CLI shells, SDK, authoring, all capability/harness/messaging/VM/Swarm plugins, and the installer, updater, and gateway infrastructure scripts; removed the unused TUI surface.
+- **Codex 0.177.3 with GPT-6.3 Astra audio input.** Updated Outer's Codex harness to `0.177.3` with support for GPT-6.3 Astra audio input.
+- **Entrypoint and utility hardening.** Hardened the product entrypoint against leaking host paths to confined child processes, tightened logging/JSON/cache utilities in distro, and hardened standalone `flauxde`.

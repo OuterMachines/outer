@@ -224,6 +224,7 @@ export function executeTaskVerbLocally(input: {
       })
     if (
       seat.kind !== "remote" &&
+      !seat.held &&
       (yield* leftToTheFirstRanked({
         taskId: task.taskId,
         spaceId: task.spaceRef.spaceId,

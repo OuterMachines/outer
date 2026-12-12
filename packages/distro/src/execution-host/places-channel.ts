@@ -1,3 +1,5 @@
+import { taskRows } from "#outer/execution-core/task-row-schema"
+import type { OfflineScope } from "#outer/lead/offline-access"
 import { channelRotation } from "#outer/lead/channel-rotation"
 import { OuterComputerPairingRepository } from "#outer/computers/pairing-repository"
 import { personRef } from "@outer/gate/contracts/context-identity"
@@ -89,6 +91,8 @@ type Pending = {
 }
 
 type LinkAsked = {
+  readonly noticesOnly?: boolean
+  readonly isolated?: boolean
   readonly personId: string
   readonly computerId: string
   readonly offer: LeadChannelOffer
@@ -274,7 +278,7 @@ export const placesChannelsLayer = Layer.effect(
     const portsOpen = new Map<string, number>()
     const changes = yield* PubSub.unbounded<string>()
     const keyOf = (input: LinkAsked) =>
-      `${input.personId}|${input.computerId}|${input.offer}|${input.lane}`
+      `${input.personId}|${input.computerId}|${input.offer}|${input.lane}${input.isolated ? (input.noticesOnly ? "|notices" : "|offline") : ""}`
     const direct = (input: LinkAsked) =>
       links.get(keyOf(input))?.channel.snapshot().transport === "direct"
     const improve = channelRotation(endpoint, links, retired, scope)
@@ -350,6 +354,7 @@ export const placesChannelsLayer = Layer.effect(
         readonly computerId: string
         readonly offer: LeadChannelOffer
         readonly use: LeadOpen["use"]
+        readonly noticesOnly?: boolean
       },
       into: Scope.Scope,
       directOnly = false,
@@ -360,6 +365,7 @@ export const placesChannelsLayer = Layer.effect(
           { computer: input.computerId, offer: input.offer },
           input.use,
           directOnly,
+          input.noticesOnly,
         )
         .pipe(
           Scope.provide(into),
@@ -377,16 +383,7 @@ export const placesChannelsLayer = Layer.effect(
             }),
           ),
         )
-    const openLink = (
-      input: {
-        readonly personId: string
-        readonly computerId: string
-        readonly offer: LeadChannelOffer
-        readonly lane: Lane
-      },
-      key: string,
-      directOnly = false,
-    ) =>
+    const openLink = (input: LinkAsked, key: string, directOnly = false) =>
       Effect.gen(function* () {
         const linkScope = yield* Scope.fork(scope)
         return yield* Effect.gen(function* () {
@@ -422,6 +419,8 @@ export const placesChannelsLayer = Layer.effect(
               computerId: input.computerId,
               offer: input.offer,
               lane: input.lane,
+              isolated: input.isolated,
+              noticesOnly: input.noticesOnly,
             },
             nextId: 1,
             lastUsed: yield* Clock.currentTimeMillis,
@@ -430,12 +429,9 @@ export const placesChannelsLayer = Layer.effect(
           return link
         }).pipe(Effect.onError(() => Scope.close(linkScope, Exit.void)))
       })
-    const linkFor = (input: {
-      readonly personId: string
-      readonly computerId: string
-      readonly offer: LeadChannelOffer
-      readonly lane: Lane
-    }): Effect.Effect<Link, PlacesChannelFailure> =>
+    const linkFor = (
+      input: LinkAsked,
+    ): Effect.Effect<Link, PlacesChannelFailure> =>
       Effect.gen(function* () {
         const key = keyOf(input)
         const held = links.get(key)
@@ -563,15 +559,58 @@ export const placesChannelsLayer = Layer.effect(
         }
         return false
       })
+    const placeTask = Schema.is(
+      Schema.Struct({
+        taskId: Schema.NonEmptyString,
+        placeId: Schema.NonEmptyString,
+      }),
+    )
+    const allowsTask = (
+      policy: OfflineScope,
+      personId: string,
+      value: PeerWireType<PlacesChannelCallName>,
+    ) =>
+      Effect.gen(function* () {
+        if (!placeTask(value)) return false
+        const placeId = value.placeId
+        const task = yield* database.db
+          .select({ space: taskRows.spaceId })
+          .from(taskRows)
+          .where(
+            and(
+              eq(taskRows.taskId, value.taskId),
+              eq(taskRows.personId, personId),
+            ),
+          )
+          .get()
+        return (
+          task !== undefined &&
+          policy.spaces.some(
+            (space) =>
+              space.spaceId === task.space && space.placeIds.includes(placeId),
+          )
+        )
+      }).pipe(Effect.orElseSucceed(() => false))
     const asked: PlacesChannelsApi["ask"] = (input) =>
       Effect.gen(function* () {
         const began = yield* Clock.currentTimeMillis
-        const reached = direct(input)
-          ? "reached"
-          : yield* connections.leadWithin(
-              personRef(input.personId),
-              Duration.min(LEAD_FOR_CALL_WITHIN, input.within),
-            )
+        const owner = personRef(input.personId)
+        const isolated =
+          input.offer === "places" &&
+          !(yield* connections.leads(owner)) &&
+          Option.isNone(yield* connections.linkOf(owner))
+        const marked = {
+          ...input,
+          isolated,
+          noticesOnly: isolated && input.name === "place-notice.request",
+        }
+        const reached =
+          isolated || direct(input)
+            ? "reached"
+            : yield* connections.leadWithin(
+                personRef(input.personId),
+                Duration.min(LEAD_FOR_CALL_WITHIN, input.within),
+              )
         if (reached !== "reached")
           return yield* cannotReachLead(input.computerId)
         const going = yield* goingNow(input.personId, input.computerId)
@@ -591,7 +630,7 @@ export const placesChannelsLayer = Layer.effect(
           if (!back) return yield* saidItWent(input.computerId, going)
         }
         const takenWithin = Duration.min(TAKEN_WITHIN, input.within)
-        const found = yield* linkFor(input).pipe(
+        const found = yield* linkFor(marked).pipe(
           Effect.timeoutOption(takenWithin),
         )
         if (Option.isNone(found))
@@ -601,6 +640,25 @@ export const placesChannelsLayer = Layer.effect(
             transient: true,
           })
         const link = found.value
+        const offline = link.channel.offline
+        if (
+          !(yield* link.channel.mayStart) ||
+          (offline &&
+            (input.offer !== "places" ||
+              (!offline.noticesOnly &&
+                !(yield* allowsTask(offline, input.personId, input.value))) ||
+              offline.noticesOnly !==
+                (input.name === "place-notice.request"))) ||
+          (!offline &&
+            placeTask(input.value) &&
+            "offlineBirth" in input.value &&
+            input.value.offlineBirth !== undefined)
+        )
+          return yield* new PlacesChannelFailure({
+            message:
+              "A current permission is required to start work on this computer.",
+            reached: "no",
+          })
         const body = yield* encodePeerMessage(input.name)(
           input.value,
           link.channel.protocol,

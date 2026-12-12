@@ -14,8 +14,14 @@ import {
   type SpaceFolderId,
   SpaceFolderService,
   type SpaceFolderVersion,
+  type SpaceFolderVersionId,
 } from "@outer/gate/contracts/space-folders"
 import { SqliteGatewayDatabase } from "@outer/gate-adapters/sqlite"
+import { leadFolderHeadKey } from "@outer/gate/contracts/lead"
+import { and, desc, eq, isNotNull } from "drizzle-orm"
+import { outerSpaceFolderVersions } from "#outer/database/space-folder-schema"
+import { outerLeadWriteOutbox } from "#outer/lead/records-schema"
+import { pendingFolderVersions } from "#outer/folders/pending-folder-versions"
 import * as Base64 from "effect/encoding/Base64"
 import { Clock, Effect, Option, Result, type Types } from "effect"
 import { LocalComputerIdentity } from "#outer/computers/local-computer-identity"
@@ -420,13 +426,153 @@ function canEditFolder(input: {
   })
 }
 
-export function listFolderFiles(input: {
+type FolderRead = {
   readonly actor: OwnerPrincipalRef
   readonly folderId: SpaceFolderId
-  readonly path?: string | undefined
-  readonly query?: string | undefined
-  readonly limit?: number | undefined
-}): Effect.Effect<
+  readonly reviewVersion?: SpaceFolderVersionId | undefined
+  readonly pendingVersion?: string | undefined
+  readonly pendingFrom?: string | undefined
+}
+
+const folderCopies = (
+  request: FolderRead,
+  folder: SpaceFolder,
+  listing: boolean,
+) =>
+  Effect.gen(function* () {
+    const service = yield* SpaceFolderService
+    const { actor, folderId, reviewVersion, pendingFrom, pendingVersion } =
+      request
+    const pending = pendingFrom !== undefined || pendingVersion !== undefined
+    const unavailable = new SpaceFolderError({
+      code: "folder_missing",
+      message: "That copy is unavailable for this Folder.",
+      folderId,
+    })
+    const current = yield* service.head(actor, folderId).pipe(
+      Effect.map(Option.some),
+      Effect.catchIf(
+        (cause) =>
+          cause.code === "managed_path_missing" ||
+          cause.code === "folder_missing",
+        () => Effect.succeedNone,
+      ),
+    )
+    const managed = isManagedFolder(folder, Option.getOrNull(current))
+    const owner =
+      managed &&
+      folder.status === "active" &&
+      (listing || reviewVersion !== undefined || pending) &&
+      (yield* canEditFolder({ actor, folder }))
+    let head = current
+    let waitingForSync: boolean | undefined
+    let conflicts: FolderFilesListResult["conflicts"]
+    let pendingVersions: FolderFilesListResult["pendingVersions"]
+    if (
+      (pending || reviewVersion !== undefined) &&
+      (!owner || (pending && reviewVersion !== undefined))
+    )
+      return yield* Effect.fail(unavailable)
+    if (owner && !pending && Option.isSome(current)) {
+      const db = (yield* SqliteGatewayDatabase).db
+      if (
+        listing &&
+        reviewVersion === undefined &&
+        actor.kind === "context_identity"
+      ) {
+        const queued = yield* db
+          .select({ id: outerLeadWriteOutbox.writeId })
+          .from(outerLeadWriteOutbox)
+          .where(
+            and(
+              eq(outerLeadWriteOutbox.owner, actor.contextIdentityId),
+              eq(outerLeadWriteOutbox.objectKey, leadFolderHeadKey(folderId)),
+            ),
+          )
+          .limit(1)
+          .get()
+          .pipe(Effect.mapError(() => unavailable))
+        if (queued) waitingForSync = true
+      }
+      const versions = yield* db
+        .select({
+          savedVersion: outerSpaceFolderVersions.versionId,
+          acceptedVersion: outerSpaceFolderVersions.conflictWith,
+          savedAt: outerSpaceFolderVersions.createdAt,
+        })
+        .from(outerSpaceFolderVersions)
+        .where(
+          and(
+            eq(outerSpaceFolderVersions.folderId, folderId),
+            eq(outerSpaceFolderVersions.folderGeneration, folder.generation),
+            isNotNull(outerSpaceFolderVersions.conflictWith),
+          ),
+        )
+        .orderBy(desc(outerSpaceFolderVersions.createdAt))
+        .limit(HISTORY_VERSIONS_READ)
+        .all()
+        .pipe(Effect.mapError(() => unavailable))
+      if (versions.length > 0)
+        conflicts = versions.flatMap(
+          ({ savedVersion, acceptedVersion, savedAt }) =>
+            acceptedVersion === null
+              ? []
+              : [{ savedVersion, acceptedVersion, savedAt }],
+        )
+    }
+    if (reviewVersion !== undefined) {
+      if (
+        !conflicts?.some(
+          (pair) =>
+            pair.savedVersion === reviewVersion ||
+            pair.acceptedVersion === reviewVersion,
+        )
+      )
+        return yield* Effect.fail(unavailable)
+      const version = yield* service.getVersion(actor, reviewVersion)
+      if (
+        version.ref.folderId !== folderId ||
+        version.ref.folderGeneration !== folder.generation ||
+        Option.isNone(manifestAddressOf(version))
+      )
+        return yield* Effect.fail(unavailable)
+      head = Option.some(version)
+    } else if (owner) {
+      const other = yield* pendingFolderVersions({
+        actor,
+        folder,
+        pendingFrom,
+        pendingVersion,
+      })
+      pendingVersions = other.pendingVersions
+      if (pending) {
+        if (
+          other.head === undefined ||
+          other.head.ref.folderId !== folderId ||
+          other.head.ref.folderGeneration !== folder.generation ||
+          other.head.ref.versionId !== pendingVersion ||
+          Option.isNone(manifestAddressOf(other.head))
+        )
+          return yield* Effect.fail(unavailable)
+        head = Option.some(other.head)
+      }
+    }
+    return {
+      head,
+      waitingForSync,
+      conflicts,
+      pendingVersions,
+      writable: owner && !pending && reviewVersion === undefined,
+    }
+  })
+
+export function listFolderFiles(
+  input: FolderRead & {
+    readonly path?: string | undefined
+    readonly query?: string | undefined
+    readonly limit?: number | undefined
+  },
+): Effect.Effect<
   FolderFilesListResult,
   SpaceFolderError,
   | SpaceFolderService
@@ -450,23 +596,16 @@ export function listFolderFiles(input: {
       MAX_LIST_LIMIT,
       Math.max(1, input.limit ?? DEFAULT_LIST_LIMIT),
     )
-    const head = yield* service.head(input.actor, input.folderId).pipe(
-      Effect.map(Option.some),
-      Effect.catchIf(
-        (cause) =>
-          cause.code === "managed_path_missing" ||
-          cause.code === "folder_missing",
-        () => Effect.succeedNone,
-      ),
-    )
+    const { head, writable, waitingForSync, conflicts, pendingVersions } =
+      yield* folderCopies(input, folder, true)
 
     if (isManagedFolder(folder, Option.getOrNull(head))) {
-      const writable = yield* canEditFolder({ actor: input.actor, folder })
       if (Option.isNone(head)) {
         return {
           folderId: folder.folderId,
           path: relPath,
           writable,
+          pendingVersions,
           truncated: false,
           entries: [],
         }
@@ -566,6 +705,9 @@ export function listFolderFiles(input: {
         folderId: folder.folderId,
         path: relPath,
         writable,
+        waitingForSync,
+        conflicts,
+        pendingVersions,
         truncated,
         entries,
       }
@@ -750,11 +892,11 @@ export function listFolderFiles(input: {
   })
 }
 
-export function readFolderFileContent(input: {
-  readonly actor: OwnerPrincipalRef
-  readonly folderId: SpaceFolderId
-  readonly path: string
-}): Effect.Effect<
+export function readFolderFileContent(
+  input: FolderRead & {
+    readonly path: string
+  },
+): Effect.Effect<
   {
     readonly name: string
     readonly mediaType: string
@@ -762,6 +904,7 @@ export function readFolderFileContent(input: {
   },
   SpaceFolderError,
   | SpaceFolderService
+  | SpaceFolderRepository
   | SpaceFolderRuntimeService
   | FolderMirrors
   | LocalComputerIdentity
@@ -778,15 +921,7 @@ export function readFolderFileContent(input: {
     )
     const name = baseNameOf(relPath)
     const mediaType = inferMediaType(name)
-    const head = yield* service.head(input.actor, input.folderId).pipe(
-      Effect.map(Option.some),
-      Effect.catchIf(
-        (cause) =>
-          cause.code === "managed_path_missing" ||
-          cause.code === "folder_missing",
-        () => Effect.succeedNone,
-      ),
-    )
+    const { head } = yield* folderCopies(input, folder, false)
 
     if (isManagedFolder(folder, Option.getOrNull(head))) {
       if (Option.isNone(head)) {

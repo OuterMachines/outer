@@ -33,6 +33,8 @@ import {
   type BrowserPreviewTarget,
 } from "#browser-preview-host"
 import { DocumentPreviewHost } from "#document-preview-host"
+import { ComputerContinuityResource } from "#internal/computers"
+import { changesWaiting, channelLabel } from "#internal/computer-continuity"
 import { fileTypeLabel } from "#internal/document-preview"
 import {
   ArtifactViewerHost,
@@ -5308,7 +5310,7 @@ const SpaceTaskListRow = memo(
                     confirm: {
                       title: "Cancel this task?",
                       detail:
-                        "It stops its work now and ends canceled. Its conversation and history stay.",
+                        "Outer asks the computer running this Task to stop. If it’s offline, cancellation waits for it to reconnect. The conversation and history stay.",
                       action: "Cancel task",
                       dismiss: "Keep running",
                     },
@@ -5835,6 +5837,104 @@ const SpaceTaskThreadTranscriptList = memo(
   },
 )
 
+const TaskContinuityDetails = ({
+  root,
+  taskId,
+  running,
+  resolved,
+  wait,
+}: {
+  readonly root: SpaceThreadRoot
+  readonly taskId: string
+  readonly running: boolean
+  readonly resolved: boolean
+  readonly wait: string | undefined
+}) => {
+  const resource = useResource(ComputerContinuityResource, { taskId })
+  const live =
+    resource.status === "ready" || resource.status === "refreshing"
+      ? resource.value
+      : null
+  const places = useContext(SpacePlacesContext)
+  const task = live?.task?.id === taskId ? live.task : undefined
+  const connection = live?.connection
+  const placeId =
+    task?.placeId ?? (root.id === taskId ? root.placeId : undefined)
+  const host =
+    task?.computerId ?? (root.id === taskId ? root.placeComputerId : undefined)
+  const place =
+    placeId === undefined || placeId === UNPLACED_PLACE_ID
+      ? undefined
+      : spacePlace(places, placeId, host)
+  const channel = connection?.channels?.find(
+    (path) => path.peer === host && path.offer === "places",
+  )
+  const holding = resolved ? undefined : (task?.waitingFor ?? wait)
+  const location =
+    place === undefined
+      ? undefined
+      : `${running && !resolved && !holding ? "Running on" : "Place on"} ${place.computer.name} · ${place.displayName}`
+  const sync =
+    task === undefined || connection === undefined
+      ? undefined
+      : task.waiting > 0
+        ? `${connection.state === "following" && connection.caughtUp && !connection.blocked ? "Syncing" : "Saved on this computer"} · ${changesWaiting(task.waiting)}`
+        : connection.state === "following" && !connection.caughtUp
+          ? "Receiving updates from the host"
+          : connection.state === "leading" || connection.state === "following"
+            ? "No Task changes waiting to sync"
+            : "Host unreachable · Showing the copy saved here"
+  return (
+    <Stack gap="tight" align="start">
+      <Text size="label">{location ?? "Task progress"}</Text>
+      {task?.reason ? (
+        <Text size="label" tone="muted">
+          {task.reason}
+        </Text>
+      ) : null}
+      {channel && connection && !resolved ? (
+        <Text size="label" tone="muted">
+          Computer connection · {channelLabel(channel, connection)}
+        </Text>
+      ) : null}
+      {holding ? <Text size="label">{holding}</Text> : null}
+      {sync ? (
+        <Text size="label" tone="muted">
+          {sync}
+        </Text>
+      ) : null}
+      {resource.status === "pending" ? (
+        <Text size="label" tone="muted">
+          Checking sync…
+        </Text>
+      ) : null}
+      {!sync && resource.status !== "pending" ? (
+        <Text size="label" tone="muted">
+          Sync status unavailable
+        </Text>
+      ) : null}
+      {task?.cancellationPending ? (
+        <Text size="label">
+          Cancellation pending. Waiting for the computer running this Task to
+          confirm it stopped.
+        </Text>
+      ) : null}
+      {task?.needsReview ? (
+        <Text size="label" tone="critical">
+          Needs review. Check what finished on the other computer before
+          retrying.
+        </Text>
+      ) : null}
+      {task && task.setAside > 0 ? (
+        <Text size="label" tone="critical">
+          Needs review. The host accepted a different version. Compare the Task
+          history here and on the host before continuing.
+        </Text>
+      ) : null}
+    </Stack>
+  )
+}
+
 const SpaceTaskThreadPanel = ({
   space,
   spaceName,
@@ -6158,7 +6258,7 @@ const SpaceTaskThreadPanel = ({
                                 confirm: {
                                   title: "Cancel this task?",
                                   detail:
-                                    "It stops its work now and ends canceled. Its conversation and history stay.",
+                                    "Outer asks the computer running this Task to stop. If it’s offline, cancellation waits for it to reconnect. The conversation and history stay.",
                                   action: "Cancel task",
                                   dismiss: "Keep running",
                                 },
@@ -6224,27 +6324,32 @@ const SpaceTaskThreadPanel = ({
         }
         followSignal={followSignal}
         composerAccessory={
-          onOpenChild === undefined && details === undefined ? undefined : (
-            <SpaceComposerPills>
-              {onOpenChild === undefined ? null : (
-                <SpaceChildTasksButton
-                  parent={title}
-                  tasks={(root.tasks ?? []).map((task) => ({
-                    id: task.id,
-                    title: task.title ?? `Task ${task.shortId}`,
-                    status: task.status ?? "running",
-                    statusLabel: spaceThreadTaskStatusLabel(task.status),
-                  }))}
-                  onSelect={(task) => onOpenChild(task.id)}
+          <SpaceComposerPills>
+            {onOpenChild === undefined ? null : (
+              <SpaceChildTasksButton
+                parent={title}
+                tasks={(root.tasks ?? []).map((task) => ({
+                  id: task.id,
+                  title: task.title ?? `Task ${task.shortId}`,
+                  status: task.status ?? "running",
+                  statusLabel: spaceThreadTaskStatusLabel(task.status),
+                }))}
+                onSelect={(task) => onOpenChild(task.id)}
+              />
+            )}
+            <SpaceTaskDetailsButton parent={title}>
+              <Stack gap="normal">
+                {details}
+                <TaskContinuityDetails
+                  taskId={endsTask.task}
+                  root={root}
+                  running={running}
+                  resolved={resolved}
+                  wait={awayHeadline ?? waitLabel}
                 />
-              )}
-              {details === undefined ? null : (
-                <SpaceTaskDetailsButton parent={title}>
-                  {details}
-                </SpaceTaskDetailsButton>
-              )}
-            </SpaceComposerPills>
-          )
+              </Stack>
+            </SpaceTaskDetailsButton>
+          </SpaceComposerPills>
         }
         onFilesDrop={addAttachments}
         composer={

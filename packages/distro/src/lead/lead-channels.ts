@@ -1,3 +1,4 @@
+import { makeEgress, trafficOf } from "#outer/lead/channel-traffic"
 import { leadOwnerId, type LeadOwner } from "@outer/gate/contracts/lead"
 import {
   LEAD_CHANNEL_CLOSE,
@@ -43,6 +44,8 @@ import {
 import * as Base64Url from "effect/encoding/Base64Url"
 import { LeadMembers } from "#outer/lead/lead-members"
 import { outerLeadObjects } from "#outer/lead/lead-schema"
+
+type PathFeatures = { probes?: true; migration?: true }
 
 export type LeadChannelClose = {
   readonly code: number
@@ -205,6 +208,7 @@ export const leadChannelsLayer = Layer.effect(
     const leadsNow = (owner: LeadOwner) =>
       standing.leads === null ? Effect.succeed(true) : standing.leads(owner)
     const channels = new Map<string, Channel>()
+    const egress = yield* makeEgress
     const byTicket = new Map<
       string,
       { readonly channel: string; readonly side: 0 | 1 }
@@ -235,7 +239,7 @@ export const leadChannelsLayer = Layer.effect(
       held === undefined ? undefined : [...held.values()].at(-1)
     const forget = (channel: Channel) =>
       Effect.sync(() => {
-        channels.delete(channel.id)
+        if (channels.get(channel.id) === channel) channels.delete(channel.id)
         for (const side of channel.sides) {
           if (side.ticket !== null) byTicket.delete(side.ticket)
           if (side.token !== null) byToken.delete(side.token)
@@ -323,7 +327,10 @@ export const leadChannelsLayer = Layer.effect(
         if (
           !remote ||
           ((invite.direct || invite.resume || invite.reverse) &&
-            remote.direct?.version !== 1)
+            remote.direct?.version !== 1) ||
+          (invite.direct?.stream?.migration &&
+            !remote.direct?.stream?.migration) ||
+          (invite.direct?.stream?.probes && !remote.direct?.stream?.probes)
         )
           return false
         return yield* remote.deliver(invite)
@@ -484,16 +491,31 @@ export const leadChannelsLayer = Layer.effect(
             server.dial &&
             caller.listen &&
             source?.addresses?.payload.addresses.some((a) => a.trust !== "none")
-          if (forward || reverse) {
+          const delayed =
+            caller.stream?.migration &&
+            server.stream?.migration &&
+            caller.stream.probes &&
+            server.stream.probes &&
+            caller.dial &&
+            server.listen &&
+            direct !== "only"
+          if (forward || reverse || delayed) {
             const channel = `ch_${yield* randomText(16)}`
             const ticket = yield* randomText(LEAD_CHANNEL_TICKET_BYTES)
+            const features: PathFeatures = {}
+            if (caller.stream?.probes && server.stream?.probes) {
+              features.probes = true
+              if (caller.stream.migration && server.stream.migration)
+                features.migration = true
+            }
             const plan = {
               version: 1 as const,
-              dialer: forward ? opener : target,
+              dialer: forward || !reverse ? opener : target,
               use,
               reverse: !!(forward && reverse),
               only: direct === "only",
               stream: {
+                ...features,
                 receiveWindowBytes: Math.min(
                   LEAD_CHANNEL_WINDOW_BYTES,
                   caller.stream?.receiveWindowBytes ??
@@ -788,7 +810,21 @@ export const leadChannelsLayer = Layer.effect(
           other.waiting.push(message)
           return
         }
-        yield* other.leg.send(message)
+        const leg = other.leg
+        if (message.byteLength <= 64) yield* leg.send(message)
+        else
+          yield* Effect.acquireUseRelease(
+            egress.reserve(
+              channel.owner + "|" + other.computer,
+              trafficOf(channel.offer, message.byteLength),
+              message.byteLength,
+            ),
+            () =>
+              current(arrival) === channel && leg === other.leg
+                ? leg.send(message)
+                : Effect.void,
+            (permit) => Effect.sync(permit.release),
+          )
       })
     const left: LeadChannelsApi["left"] = (arrival, close) =>
       Effect.gen(function* () {

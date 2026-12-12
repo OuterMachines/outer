@@ -22,6 +22,8 @@ const isClientGatewayPathname = (pathname: string) =>
   pathname === computerPairingPath ||
   pathname.startsWith(`${computerPairingPath}/`) ||
   pathname === computerLeadPath ||
+  pathname === "/gateway/v1/computers/continuity" ||
+  pathname === "/gateway/v1/computers/offline" ||
   pathname === selfSignupPath ||
   pathname === invitesPath ||
   pathname === SERVED_PORT_RESOLVE_PATH

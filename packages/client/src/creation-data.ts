@@ -273,7 +273,14 @@ export const FolderAuthoritySetRequestSchema = Schema.Struct({
 export type FolderAuthoritySetRequest =
   typeof FolderAuthoritySetRequestSchema.Type
 
+const folderCopyFields = {
+  reviewVersion: Schema.optional(Text),
+  pendingFrom: Schema.optional(Text),
+  pendingVersion: Schema.optional(Text),
+}
+
 export const FolderFilesListQuerySchema = Schema.Struct({
+  ...folderCopyFields,
   folderId: Text,
   path: Schema.String,
   query: Schema.optional(Schema.String),
@@ -282,10 +289,22 @@ export const FolderFilesListQuerySchema = Schema.Struct({
 export type FolderFilesListQuery = typeof FolderFilesListQuerySchema.Type
 
 export const FolderFileReadRequestSchema = Schema.Struct({
+  ...folderCopyFields,
   folderId: Text,
   path: Text,
 })
 export type FolderFileReadRequest = typeof FolderFileReadRequestSchema.Type
+
+const appendFolderCopy = (
+  query: URLSearchParams,
+  copy: FolderFileReadRequest,
+) => {
+  if (copy.reviewVersion !== undefined)
+    query.set("reviewVersion", copy.reviewVersion)
+  if (copy.pendingFrom !== undefined) query.set("pendingFrom", copy.pendingFrom)
+  if (copy.pendingVersion !== undefined)
+    query.set("pendingVersion", copy.pendingVersion)
+}
 
 export const FolderFileReadResultSchema = Schema.Struct({
   src: Schema.NonEmptyString,
@@ -352,6 +371,7 @@ export const CreationCommandSchema = Schema.Union([
   }),
   Schema.Struct({
     kind: Schema.Literal("list-folder-files"),
+    ...folderCopyFields,
     folderId: Text,
     path: Schema.String,
     query: Schema.optional(Schema.String),
@@ -547,14 +567,9 @@ export class OuterClientCreation extends Context.Service<
       typeof FolderAuthoritySetResultSchema.Type,
       CreationFailure
     >
-    readonly listFolderFiles: (input: {
-      readonly folderId: string
-      readonly path: string
-      readonly query?: string | undefined
-    }) => Effect.Effect<
-      typeof FolderFilesListResultSchema.Type,
-      CreationFailure
-    >
+    readonly listFolderFiles: (
+      input: Omit<FolderFilesListQuery, "refreshKey">,
+    ) => Effect.Effect<typeof FolderFilesListResultSchema.Type, CreationFailure>
     readonly readFolderFile: (
       input: FolderFileReadRequest,
     ) => Effect.Effect<FolderFileReadResult, CreationFailure>
@@ -1356,7 +1371,15 @@ export const FolderFilesListResource = Resource.define({
   key: {
     codec: Schema.String,
     select: (input: FolderFilesListQuery) =>
-      `${input.folderId}\u0000${input.path}\u0000${input.query ?? ""}\u0000${input.refreshKey ?? 0}`,
+      JSON.stringify([
+        input.folderId,
+        input.path,
+        input.query,
+        input.refreshKey,
+        input.reviewVersion,
+        input.pendingFrom,
+        input.pendingVersion,
+      ]),
   },
   mode: "request",
   refreshOn: "none",
@@ -1377,6 +1400,9 @@ export const FolderFilesListResource = Resource.define({
         folderId: input.folderId,
         path: input.path,
         query: input.query,
+        reviewVersion: input.reviewVersion,
+        pendingFrom: input.pendingFrom,
+        pendingVersion: input.pendingVersion,
       })
     }),
 })
@@ -2442,6 +2468,7 @@ export const makeCreationGatewayCommand = ({
       if (command.kind === "list-folder-files") {
         const params = new URLSearchParams()
         if (command.path !== "") params.set("path", command.path)
+        appendFolderCopy(params, command)
         if (command.query !== undefined && command.query.trim() !== "")
           params.set("query", command.query.trim())
         const qs = params.toString()
@@ -2455,10 +2482,12 @@ export const makeCreationGatewayCommand = ({
         }
       }
       if (command.kind === "read-folder-file") {
+        const params = new URLSearchParams({ path: command.path })
+        appendFolderCopy(params, command)
         const response = yield* Effect.tryPromise((signal) =>
           request({
             method: "GET",
-            path: `/gateway/v1/internal/space-folders/${encodeURIComponent(command.folderId)}/files/content?path=${encodeURIComponent(command.path)}`,
+            path: `/gateway/v1/internal/space-folders/${encodeURIComponent(command.folderId)}/files/content?${params.toString()}`,
             signal,
             as: "blob",
           }),

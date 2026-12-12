@@ -49,6 +49,9 @@ export const LeadContentRequestSchema = Schema.Union([
   Schema.Struct({
     id: LeadContentRequestIdSchema,
     get: Schema.Struct({
+      folderId: Schema.optionalKey(
+        Schema.NonEmptyString.check(Schema.isMaxLength(512)),
+      ),
       address: LeadContentAddressSchema,
       offset: LeadContentSizeSchema,
       length: Schema.optionalKey(

@@ -127,6 +127,7 @@ const HEAD_MOVED_FIRST =
 
 function clashSummary(input: {
   readonly won: string
+  readonly folderName?: string
   readonly paths: ReadonlyArray<string>
   readonly clashes: ReadonlyArray<string>
   readonly kept: string
@@ -146,7 +147,9 @@ function clashSummary(input: {
     parts.length > 0
       ? parts.join(" and ")
       : `the same files (${input.paths.join(", ")})`
-  return `${input.won} changed ${what} in this Space's folder first, differently. Its version is kept; this change was kept as version ${input.kept}, outside the folder. Make this change again.`
+  if (input.folderName)
+    return `${input.won} also changed ${what} in ${input.folderName}. The host accepted its version. Open this Folder on the computer where you made the other edit and choose Review copies to compare both versions.`
+  return `${input.won} changed ${what} first. The host accepted its version. This computer kept your change as version ${input.kept} outside the Folder.`
 }
 
 export const folderHeadRefusals = Effect.gen(function* () {
@@ -632,6 +635,27 @@ export const folderHeadRefusals = Effect.gen(function* () {
       const winnerVersion = winner.value.value.version
       const localHead = yield* readFolderHead(database, folderId)
       if (localHead === null) return waits("this computer holds no head")
+      const keepConflict = Effect.gen(function* () {
+        if ((yield* readFolderHead(database, folderId)) !== localHead)
+          return yield* Effect.fail(
+            new SpaceFolderError({
+              code: "folder_head_conflict",
+              message:
+                "The saved version changed during review. Retry with the new head.",
+            }),
+          )
+        yield* database.db
+          .update(outerSpaceFolderVersions)
+          .set({ conflictWith: winnerVersion.ref.versionId })
+          .where(
+            and(
+              eq(outerSpaceFolderVersions.folderId, folderId),
+              eq(outerSpaceFolderVersions.versionId, localHead),
+            ),
+          )
+          .run()
+        return yield* takeWinner(owner, refused.key, folderId)
+      })
       const shared = yield* meet(winnerVersion.ref.versionId, localHead)
       if (Option.isSome(shared) && shared.value === localHead)
         return yield* withSqliteTransaction(
@@ -659,7 +683,7 @@ export const folderHeadRefusals = Effect.gen(function* () {
           .get()
         failedTries.delete(refused.sent.id)
         firstRefusedAt.delete(refused.sent.id)
-        yield* toldWith(takeWinner(owner, refused.key, folderId), {
+        yield* toldWith(keepConflict, {
           producerTaskId: kept.producerTaskRef?.taskId,
           spaceId: spaceRow?.spaceId ?? null,
           owner: refused.owner,
@@ -712,7 +736,7 @@ export const folderHeadRefusals = Effect.gen(function* () {
         ) {
           failedTries.delete(refused.sent.id)
           firstRefusedAt.delete(refused.sent.id)
-          yield* toldWith(takeWinner(owner, refused.key, folderId), {
+          yield* toldWith(keepConflict, {
             producerTaskId: proposal.producerTaskRef?.taskId,
             spaceId: vcsFolder.spaceId,
             owner: refused.owner,
@@ -770,7 +794,7 @@ export const folderHeadRefusals = Effect.gen(function* () {
                 return waits(
                   "this computer moved the Folder again while merging onto the winner",
                 )
-              yield* takeWinner(owner, refused.key, folderId)
+              yield* keepConflict
               firstRefusedAt.delete(refused.sent.id)
               yield* noticeTo({
                 producerTaskId: proposal.producerTaskRef?.taskId,
@@ -905,7 +929,7 @@ export const folderHeadRefusals = Effect.gen(function* () {
             localHead,
             head: winnerVersion.ref.versionId,
           })
-        yield* toldWith(takeWinner(owner, refused.key, folderId), {
+        yield* toldWith(keepConflict, {
           producerTaskId: proposal.producerTaskRef?.taskId,
           spaceId: row?.spaceId ?? null,
           owner: refused.owner,
@@ -1033,8 +1057,8 @@ export const folderHeadRefusals = Effect.gen(function* () {
       const folder =
         row?.role === "space_folder" && Option.isSome(rowSpace)
           ? ((yield* repository.spaceFolder(rowSpace.value)) ?? undefined)
-          : (yield* repository.folderRecords(undefined, folderId))[0]?.folder
-      if (folder === undefined)
+          : yield* repository.get(actor, folderRef.value)
+      if (folder === undefined || folder.status !== "active")
         return yield* abandon(refused, "the Folder is not on this computer")
       const at = new Date(yield* Clock.currentTimeMillis).toISOString()
       const byOuter =
@@ -1069,14 +1093,15 @@ export const folderHeadRefusals = Effect.gen(function* () {
             return waits(
               "this computer moved the Folder again while its change was merged onto the head that won",
             )
-          yield* takeWinner(owner, refused.key, folderId)
           firstRefusedAt.delete(refused.sent.id)
           if (conflicts.length > 0) {
+            yield* keepConflict
             yield* noticeTo({
               producerTaskId: proposal.producerTaskRef?.taskId,
               spaceId: row?.spaceId ?? null,
               owner: refused.owner,
               summary: clashSummary({
+                folderName: folder.displayName,
                 won: yield* computerThatWon(
                   winnerEntry.value.entry,
                   refused.owner,
@@ -1099,6 +1124,7 @@ export const folderHeadRefusals = Effect.gen(function* () {
             )
             return settled
           }
+          yield* takeWinner(owner, refused.key, folderId)
           const again = yield* commitManagedTree({
             objects: store.value.objects,
             repository,

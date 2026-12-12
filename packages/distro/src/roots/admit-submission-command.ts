@@ -83,6 +83,11 @@ import {
   type TaskAdmissionDisposition,
 } from "@outer/gate/contracts/task"
 import { SqliteGatewayDatabase } from "@outer/gate-adapters/sqlite"
+import {
+  OfflineTaskOwner,
+  supportsOfflineTasks,
+} from "#outer/lead/offline-task"
+import { recordTaskContinuity } from "#outer/execution-host/task-continuity"
 import { taskBirthStamp } from "#outer/lead/task-birth"
 import { privateRootMember } from "#outer/spaces/private-root-reader"
 import { parentTaskIdOf } from "#outer/task/core/task-parent"
@@ -1210,6 +1215,7 @@ export function makeAdmitSubmissionCommandServiceLayer(options?: {
           ),
         )
 
+      type IsolatedAdmission = { stamp?: string }
       const claimedFirst = (
         preparedCommit: {
           readonly decoded: ResolvedAdmitSubmissionCommand
@@ -1217,6 +1223,7 @@ export function makeAdmitSubmissionCommandServiceLayer(options?: {
           readonly prepared: AdmitSubmissionPreparedAdmission
         },
         claimedHere: Array<string>,
+        isolated: IsolatedAdmission,
       ) =>
         Effect.gen(function* () {
           const holders = yield* Effect.serviceOption(TaskHolders)
@@ -1231,6 +1238,26 @@ export function makeAdmitSubmissionCommandServiceLayer(options?: {
               taskBirthStamp(minted, here),
             )
           })
+          const ownerHere = preparedCommit.authority.ownerPrincipal
+          if (
+            target.kind === "create_task" &&
+            ownerHere.kind === "context_identity" &&
+            ownerHere.contextIdentityId ===
+              preparedCommit.decoded.identity.personId &&
+            ownerHere.contextIdentityId === (yield* OfflineTaskOwner) &&
+            !holders.value.holdsHere(minted)
+          ) {
+            yield* bornFree
+            isolated.stamp = taskBirthStamp(
+              minted,
+              yield* holders.value.computer,
+            )
+            yield* Effect.logInfo(
+              "A new personal Task can start under its local admission while the lead is away.",
+              { code: "offline_task_admitted", taskId: minted },
+            )
+            return
+          }
           if (target.kind !== "root" && !holders.value.holdsHere(minted)) {
             const free = yield* holders.value.freeClaimIn({
               owner: preparedCommit.authority.ownerPrincipal,
@@ -1265,8 +1292,21 @@ export function makeAdmitSubmissionCommandServiceLayer(options?: {
                   asksToRunAgainOutside(claimed.failure))
               ) {
                 yield* bornFree
+                const owner = preparedCommit.authority.ownerPrincipal
+                if (
+                  target.kind === "create_task" &&
+                  owner.kind === "context_identity" &&
+                  owner.contextIdentityId ===
+                    preparedCommit.decoded.identity.personId &&
+                  claimed.failure.unreached === true &&
+                  (yield* supportsOfflineTasks(sqlite, owner.contextIdentityId))
+                )
+                  isolated.stamp = taskBirthStamp(
+                    minted,
+                    yield* holders.value.computer,
+                  )
                 yield* Effect.logInfo(
-                  "The new Task was admitted under its birth stamp. It will claim its holder at the lead before it runs.",
+                  "The new Task was admitted under its birth stamp.",
                   { code: "task_born_unclaimed", taskId },
                 )
               }
@@ -1290,7 +1330,8 @@ export function makeAdmitSubmissionCommandServiceLayer(options?: {
         const fingerprint = prepared.commandFingerprint
 
         const claimedHere: Array<string> = []
-        return claimedFirst(preparedCommit, claimedHere)
+        const isolated: IsolatedAdmission = {}
+        return claimedFirst(preparedCommit, claimedHere, isolated)
           .pipe(
             Effect.andThen(
               withSqliteTransaction(
@@ -2152,6 +2193,26 @@ export function makeAdmitSubmissionCommandServiceLayer(options?: {
                     ),
                   )
                   yield* commitTurn
+                  if (isolated.stamp !== undefined)
+                    yield* recordTaskContinuity(
+                      sqlite,
+                      {
+                        ownerId: decoded.identity.personId,
+                        spaceId: decoded.identity.spaceId,
+                        taskId: taskRecord.taskId,
+                      },
+                      { localBirth: isolated.stamp },
+                    ).pipe(
+                      Effect.mapError(
+                        (cause) =>
+                          new AdmitSubmissionTransactionError({
+                            stage: "task_stream",
+                            message:
+                              "The local Task's admission could not be saved.",
+                            cause,
+                          }),
+                      ),
+                    )
                   yield* announceTaskCommit(sqlite, taskRecord.taskId)
                   const state = decodeAdmitSubmissionCommandState({
                     schemaVersion:

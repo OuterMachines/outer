@@ -5052,6 +5052,34 @@
       "note": "2026-11-07: the person's client removes a computer from the fleet."
     },
     {
+      "operationId": "computers.continuity",
+      "method": "GET",
+      "path": "/gateway/v1/computers/continuity",
+      "family": "computers",
+      "openApiTag": "computers",
+      "requestSchema": null,
+      "requestSchemaKind": "none",
+      "responseSchema": "ComputerContinuity",
+      "responseSchemaKind": "component",
+      "consequenceClass": "read",
+      "receipt": "none",
+      "note": "2026-12-11: the person's client reads current paths, offline access and local changes awaiting sync, optionally for a Task they own."
+    },
+    {
+      "operationId": "computers.offline.set",
+      "method": "POST",
+      "path": "/gateway/v1/computers/offline",
+      "family": "computers",
+      "openApiTag": "computers",
+      "requestSchema": "ComputerOfflineInput",
+      "requestSchemaKind": "component",
+      "responseSchema": "ComputerOfflineResult",
+      "responseSchemaKind": "component",
+      "consequenceClass": "mutation",
+      "receipt": "domain",
+      "note": "2026-12-11: the owner grants or withdraws offline access to selected Folders and sandboxed Places on this computer for a paired computer."
+    },
+    {
       "operationId": "computers.lead.order.set",
       "method": "POST",
       "path": "/gateway/v1/computers/lead",

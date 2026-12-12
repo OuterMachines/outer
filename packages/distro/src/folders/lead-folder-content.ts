@@ -222,6 +222,7 @@ export const leadFolderContentSourcesLayer = Layer.effect(
                     let expectedSize: number | undefined
                     let receivedBytes = 0
                     const got = yield* contentChannels.value.get(owner, {
+                      folderId: input.folderId,
                       address,
                       offset: 0,
                       sources,
@@ -312,6 +313,12 @@ export const leadFolderContentSourcesLayer = Layer.effect(
           ) =>
             Effect.gen(function* () {
               const startedAt = yield* Clock.currentTimeMillis
+              const offline = Option.isSome(contentChannels)
+                ? yield* contentChannels.value.offlineSources(
+                    owner,
+                    input.folderId,
+                  )
+                : undefined
               const locate = yield* Effect.cached(
                 Effect.gen(function* () {
                   const selfId = Option.isNone(identity)
@@ -365,6 +372,16 @@ export const leadFolderContentSourcesLayer = Layer.effect(
                   const remoteLead = keepsFiles && !here
                   if ((yield* adoptHere(address)) === "brought")
                     return "brought" satisfies Brought
+                  if (offline !== undefined) {
+                    if (!offline.length) return "unreached" satisfies Brought
+                    const peer = yield* fetchFromPeers(
+                      address,
+                      expectedByteLength,
+                      offline,
+                    )
+                    if (peer === "brought") fromPeers = true
+                    return peer
+                  }
                   if (remoteLead && askPeers && tryWriter) {
                     const { writerId, sources } = yield* locate
                     if (writerId && sources.includes(writerId)) {
@@ -418,7 +435,8 @@ export const leadFolderContentSourcesLayer = Layer.effect(
               let arrived = brought.filter(
                 ([, done]) => done === "brought",
               ).length
-              const waitForArrival = keepsFiles ? ARRIVING_WAIT_MILLIS : 0
+              const waitForArrival =
+                keepsFiles && offline === undefined ? ARRIVING_WAIT_MILLIS : 0
               for (
                 let waited = 0;
                 waited < waitForArrival &&
@@ -466,6 +484,14 @@ export const leadFolderContentSourcesLayer = Layer.effect(
                   millis: (yield* Clock.currentTimeMillis) - startedAt,
                 },
               )
+              if (left.length && offline !== undefined)
+                yield* Effect.fail(
+                  contentUnavailable(
+                    offline.length
+                      ? "Waiting for a reachable address for an authorized copy of this Folder."
+                      : "Reconnect to the lead or grant this computer offline access to this Folder.",
+                  ),
+                )
               if (left.length > 0 && !keepsFiles) {
                 const { writerId, selfId, sources } = yield* locate
                 const writerName = yield* computerNameOf(
@@ -573,6 +599,7 @@ export const leadFolderContentSourcesLayer = Layer.effect(
                     let expectedSize: number | undefined
                     let receivedBytes = 0
                     const got = yield* contentChannels.value.get(owner, {
+                      folderId: input.folderId,
                       address,
                       offset: 0,
                       sources,
@@ -672,9 +699,11 @@ export const leadFolderContentSourcesLayer = Layer.effect(
             writer !== null &&
             writer !== selfId &&
             writer !== leadId
-          const fallbackPeers = peerSources.filter(
-            (id) => id !== leadId || !keepsFiles,
-          )
+          const offline = Option.isSome(contentChannels)
+            ? yield* contentChannels.value.offlineSources(owner, input.folderId)
+            : undefined
+          const fallbackPeers =
+            offline ?? peerSources.filter((id) => id !== leadId || !keepsFiles)
           for (const step of chain) {
             const address = step.bundle.address
             const already = yield* input.into
@@ -697,7 +726,7 @@ export const leadFolderContentSourcesLayer = Layer.effect(
                     .pipe(Effect.orElseSucceed(() => false))
                 }
               }
-              if (!ok && preferWriter && writer) {
+              if (!ok && offline === undefined && preferWriter && writer) {
                 ok = yield* fetchAddressFromChannel(
                   address,
                   step.bundle.byteLength,
@@ -706,7 +735,7 @@ export const leadFolderContentSourcesLayer = Layer.effect(
                 )
                 if (!ok) preferWriter = false
               }
-              if (!ok && keepsFiles) {
+              if (!ok && offline === undefined && keepsFiles) {
                 const leadChannelSources =
                   leadId !== null && leadId !== selfId ? [leadId] : []
                 if (leadChannelSources.length > 0)

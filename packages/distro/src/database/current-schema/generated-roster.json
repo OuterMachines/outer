@@ -1,7 +1,7 @@
 {
   "schemaId": "outer.product-store",
-  "generation": 20,
-  "objectCount": 643,
+  "generation": 21,
+  "objectCount": 649,
   "generations": [
     {
       "generation": 1,
@@ -233,6 +233,20 @@
         "CREATE INDEX `outer_task_resource_ledger_reservation_idx` ON `outer_task_resource_ledger` (`reservation_ref`);",
         "CREATE INDEX `outer_workspace_access_grants_person_status_space_idx` ON `outer_workspace_access_grants` (`person_id`,`status`,`space_id`);",
         "CREATE INDEX `outer_workspace_access_grants_status_space_idx` ON `outer_workspace_access_grants` (`status`,`space_id`);"
+      ]
+    },
+    {
+      "generation": 21,
+      "name": "20261211231117_fleet_continuity",
+      "catalogFingerprint": "sha256:b53ff60832df8d946592347eb6db5f2420c4f8f67c5d6490d20d266d7f720733",
+      "statements": [
+        "CREATE TABLE `outer_offline_clocks` (\n\t`owner` text PRIMARY KEY NOT NULL,\n\t`observed_at` integer NOT NULL,\n\t`invalid_before` integer\n);",
+        "CREATE TABLE `outer_offline_withdrawals` (\n\t`owner` text NOT NULL,\n\t`host` text NOT NULL,\n\t`peer` text NOT NULL,\n\t`space_id` text NOT NULL,\n\tCONSTRAINT `outer_offline_withdrawals_pk` PRIMARY KEY(`owner`, `host`, `peer`, `space_id`)\n);",
+        "CREATE TABLE `outer_pending_place_closures` (\n\t`owner_id` text NOT NULL,\n\t`task_id` text NOT NULL,\n\t`computer_id` text NOT NULL,\n\t`place_id` text NOT NULL,\n\tCONSTRAINT `outer_pending_place_closures_pk` PRIMARY KEY(`owner_id`, `task_id`, `computer_id`, `place_id`)\n);",
+        "CREATE TABLE `outer_hosted_place_receipts` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`person_id` text NOT NULL,\n\t`origin` text NOT NULL,\n\t`task_id` text NOT NULL,\n\t`place_id` text NOT NULL,\n\t`attempt_id` text NOT NULL,\n\t`request_digest` text NOT NULL,\n\t`admitted_at` integer NOT NULL,\n\t`completed_at` integer,\n\t`result_json` text\n);",
+        "CREATE TABLE `outer_task_continuity` (\n\t`owner_id` text NOT NULL,\n\t`space_id` text NOT NULL,\n\t`task_id` text NOT NULL,\n\t`local_birth` text,\n\t`selected_place` text,\n\t`selected_computer` text,\n\t`reason` text,\n\t`needs_review` integer NOT NULL,\n\t`cancellation_pending` integer NOT NULL,\n\tCONSTRAINT `outer_task_continuity_pk` PRIMARY KEY(`owner_id`, `task_id`)\n);",
+        "ALTER TABLE `outer_space_folder_versions` ADD `conflict_with` text;",
+        "CREATE INDEX `outer_hosted_place_receipts_task_idx` ON `outer_hosted_place_receipts` (`person_id`,`task_id`,`place_id`);"
       ]
     }
   ],
@@ -2431,7 +2445,7 @@
           "type": "table",
           "name": "outer_space_folder_versions",
           "tableName": "outer_space_folder_versions",
-          "sql": "CREATE TABLE \"outer_space_folder_versions\" (\"version_id\" text PRIMARY KEY NOT NULL, \"folder_id\" text NOT NULL, \"ordinal\" integer NOT NULL, \"folder_generation\" integer NOT NULL, \"parent_version_id\" text, \"kind_id\" text NOT NULL, \"descriptor_schema_version\" text NOT NULL, \"provider_protocol_version\" text NOT NULL, \"provider_artifact_fingerprint\" text NOT NULL, \"provider_ref_format_version\" text NOT NULL, \"provider_ref_digest\" text NOT NULL, \"provider_ref_json\" text NOT NULL, \"provider_attestation_json\" text NOT NULL, \"producer_task_id\" text, \"producer_root_id\" text, \"settlement_receipt_id\" text NOT NULL, \"restored_from_version_id\" text, \"rules_digest\" text, \"rules_revision\" integer, \"rules_text\" text, \"created_at\" text NOT NULL, `lead_bundle_json` text, CONSTRAINT \"outer_space_folder_versions_folder_id_outer_space_folders_folder_id_fk\" FOREIGN KEY (\"folder_id\") REFERENCES \"outer_space_folders\" (\"folder_id\") ON DELETE RESTRICT, CONSTRAINT \"outer_space_folder_versions_parent_fk\" FOREIGN KEY (\"parent_version_id\") REFERENCES \"outer_space_folder_versions\" (\"version_id\") ON DELETE RESTRICT, CONSTRAINT \"outer_space_folder_versions_ordinal_check\" CHECK (\"outer_space_folder_versions\".\"ordinal\" >= 0))"
+          "sql": "CREATE TABLE \"outer_space_folder_versions\" (\"version_id\" text PRIMARY KEY NOT NULL, \"folder_id\" text NOT NULL, \"ordinal\" integer NOT NULL, \"folder_generation\" integer NOT NULL, \"parent_version_id\" text, \"kind_id\" text NOT NULL, \"descriptor_schema_version\" text NOT NULL, \"provider_protocol_version\" text NOT NULL, \"provider_artifact_fingerprint\" text NOT NULL, \"provider_ref_format_version\" text NOT NULL, \"provider_ref_digest\" text NOT NULL, \"provider_ref_json\" text NOT NULL, \"provider_attestation_json\" text NOT NULL, \"producer_task_id\" text, \"producer_root_id\" text, \"settlement_receipt_id\" text NOT NULL, \"restored_from_version_id\" text, \"rules_digest\" text, \"rules_revision\" integer, \"rules_text\" text, \"created_at\" text NOT NULL, `lead_bundle_json` text, `conflict_with` text, CONSTRAINT \"outer_space_folder_versions_folder_id_outer_space_folders_folder_id_fk\" FOREIGN KEY (\"folder_id\") REFERENCES \"outer_space_folders\" (\"folder_id\") ON DELETE RESTRICT, CONSTRAINT \"outer_space_folder_versions_parent_fk\" FOREIGN KEY (\"parent_version_id\") REFERENCES \"outer_space_folder_versions\" (\"version_id\") ON DELETE RESTRICT, CONSTRAINT \"outer_space_folder_versions_ordinal_check\" CHECK (\"outer_space_folder_versions\".\"ordinal\" >= 0))"
         },
         {
           "type": "table",
@@ -3481,6 +3495,18 @@
           "name": "outer_lead_terms",
           "tableName": "outer_lead_terms",
           "sql": "CREATE TABLE \"outer_lead_terms\" (\"owner\" text NOT NULL, \"term\" integer NOT NULL, \"lead\" text NOT NULL, \"from_revision\" integer NOT NULL, \"from_chain\" text, CONSTRAINT \"outer_lead_terms_owner_term_pk\" PRIMARY KEY (\"owner\", \"term\"))"
+        },
+        {
+          "type": "table",
+          "name": "outer_offline_clocks",
+          "tableName": "outer_offline_clocks",
+          "sql": "CREATE TABLE `outer_offline_clocks` (\n\t`owner` text PRIMARY KEY NOT NULL,\n\t`observed_at` integer NOT NULL,\n\t`invalid_before` integer\n)"
+        },
+        {
+          "type": "table",
+          "name": "outer_offline_withdrawals",
+          "tableName": "outer_offline_withdrawals",
+          "sql": "CREATE TABLE `outer_offline_withdrawals` (\n\t`owner` text NOT NULL,\n\t`host` text NOT NULL,\n\t`peer` text NOT NULL,\n\t`space_id` text NOT NULL,\n\tCONSTRAINT `outer_offline_withdrawals_pk` PRIMARY KEY(`owner`, `host`, `peer`, `space_id`)\n)"
         }
       ]
     },
@@ -3538,6 +3564,12 @@
       "owner": "execution",
       "source": "database/joined-place-schema",
       "objects": [
+        {
+          "type": "index",
+          "name": "outer_hosted_place_receipts_task_idx",
+          "tableName": "outer_hosted_place_receipts",
+          "sql": "CREATE INDEX `outer_hosted_place_receipts_task_idx` ON `outer_hosted_place_receipts` (`person_id`,`task_id`,`place_id`)"
+        },
         {
           "type": "index",
           "name": "outer_joined_place_sessions_instance_idx",
@@ -3618,6 +3650,12 @@
         },
         {
           "type": "table",
+          "name": "outer_hosted_place_receipts",
+          "tableName": "outer_hosted_place_receipts",
+          "sql": "CREATE TABLE `outer_hosted_place_receipts` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`person_id` text NOT NULL,\n\t`origin` text NOT NULL,\n\t`task_id` text NOT NULL,\n\t`place_id` text NOT NULL,\n\t`attempt_id` text NOT NULL,\n\t`request_digest` text NOT NULL,\n\t`admitted_at` integer NOT NULL,\n\t`completed_at` integer,\n\t`result_json` text\n)"
+        },
+        {
+          "type": "table",
           "name": "outer_joined_place_sessions",
           "tableName": "outer_joined_place_sessions",
           "sql": "CREATE TABLE \"outer_joined_place_sessions\" (\"process_id\" text PRIMARY KEY NOT NULL, \"instance_id\" text NOT NULL, \"task_id\" text NOT NULL, \"targets_json\" text NOT NULL, \"opened_at_millis\" integer NOT NULL)"
@@ -3627,6 +3665,12 @@
           "name": "outer_joined_places",
           "tableName": "outer_joined_places",
           "sql": "CREATE TABLE \"outer_joined_places\" (\"instance_id\" text PRIMARY KEY NOT NULL, \"token_id\" text NOT NULL, \"space_id\" text NOT NULL, \"place_id\" text NOT NULL, \"name\" text NOT NULL, \"labels_json\" text NOT NULL, \"platform\" text NOT NULL, \"architecture\" text NOT NULL, \"as_root\" integer NOT NULL, \"workspace_root\" text NOT NULL, \"ephemeral\" integer NOT NULL, \"credential_hash\" text NOT NULL, \"fence_json\" text NOT NULL, \"state\" text NOT NULL, \"joined_at_millis\" integer NOT NULL, \"seen_at_millis\" integer NOT NULL, \"gone_at_millis\" integer, \"gone_reason\" text, CONSTRAINT \"outer_joined_places_state_check\" CHECK (\"outer_joined_places\".\"state\" IN ('running', 'away', 'gone')), CONSTRAINT \"outer_joined_places_platform_check\" CHECK (\"outer_joined_places\".\"platform\" IN ('linux', 'macos')), CONSTRAINT \"outer_joined_places_architecture_check\" CHECK (\"outer_joined_places\".\"architecture\" IN ('arm64', 'x64')))"
+        },
+        {
+          "type": "table",
+          "name": "outer_pending_place_closures",
+          "tableName": "outer_pending_place_closures",
+          "sql": "CREATE TABLE `outer_pending_place_closures` (\n\t`owner_id` text NOT NULL,\n\t`task_id` text NOT NULL,\n\t`computer_id` text NOT NULL,\n\t`place_id` text NOT NULL,\n\tCONSTRAINT `outer_pending_place_closures_pk` PRIMARY KEY(`owner_id`, `task_id`, `computer_id`, `place_id`)\n)"
         },
         {
           "type": "table",
@@ -3675,6 +3719,12 @@
           "name": "outer_place_session_epochs",
           "tableName": "outer_place_session_epochs",
           "sql": "CREATE TABLE \"outer_place_session_epochs\" (\"scope\" text PRIMARY KEY NOT NULL, \"epoch\" integer NOT NULL, CONSTRAINT \"outer_place_session_epochs_epoch_check\" CHECK (\"outer_place_session_epochs\".\"epoch\" >= 1))"
+        },
+        {
+          "type": "table",
+          "name": "outer_task_continuity",
+          "tableName": "outer_task_continuity",
+          "sql": "CREATE TABLE `outer_task_continuity` (\n\t`owner_id` text NOT NULL,\n\t`space_id` text NOT NULL,\n\t`task_id` text NOT NULL,\n\t`local_birth` text,\n\t`selected_place` text,\n\t`selected_computer` text,\n\t`reason` text,\n\t`needs_review` integer NOT NULL,\n\t`cancellation_pending` integer NOT NULL,\n\tCONSTRAINT `outer_task_continuity_pk` PRIMARY KEY(`owner_id`, `task_id`)\n)"
         }
       ]
     },

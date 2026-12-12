@@ -23,7 +23,11 @@ import {
   ComputerAddressRouteKindSchema,
   SignedComputerAddressesSchema,
 } from "@outer/gate/contracts/computer-addresses"
-import { ComputerLeadOverviewSchema } from "@outer/gate/contracts/computer-lead"
+import {
+  ComputerLeadOverviewSchema,
+  ComputerOfflineChoiceSchema,
+  ComputerOfflineViewSchema,
+} from "@outer/gate/contracts/computer-lead"
 import { LeadComputerStatusViewSchema } from "@outer/gate/contracts/lead-computer-status"
 import { LeadConnectionViewSchema } from "@outer/gate/contracts/lead-connection"
 import { PairingCodeSchema } from "@outer/gate/contracts/device-pairing"
@@ -49,7 +53,7 @@ export const COMPUTER_PROOF_COMPACT_VERSION = "computer-proof.v2"
 export const COMPUTER_PROOF_COMPACT_TOKEN_PREFIX = "computer_proof2."
 export const COMPUTER_PROOF_COMPACT_REUSE_MS = 60_000
 export const TOLERANT_PEER_PROTOCOL = 85
-export const PEER_PROTOCOL_VERSION = 104
+export const PEER_PROTOCOL_VERSION = 105
 export const PEER_PROTOCOL_OLDEST = 104
 export const PEER_PROTOCOL_HEADER = "outer-peer-protocol"
 export const PEER_PROTOCOL_RANGE_HEADER = "outer-peer-protocol-range"
@@ -642,6 +646,28 @@ export const PhoneRouteSchema = Schema.Struct({
 })
 export type PhoneRoute = Schema.Schema.Type<typeof PhoneRouteSchema>
 
+export const ComputerContinuitySchema = Schema.Struct({
+  connection: LeadConnectionViewSchema,
+  offline: Schema.Array(ComputerOfflineViewSchema),
+  task: Schema.optionalKey(
+    Schema.Struct({
+      id: Schema.String,
+      waiting: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+      setAside: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+      placeId: Schema.optional(Schema.String),
+      computerId: Schema.optional(Schema.String),
+      waitingFor: Schema.optional(Schema.String),
+      reason: Schema.optional(Schema.String),
+      cancellationPending: Schema.optional(Schema.Boolean),
+      needsReview: Schema.optional(Schema.Boolean),
+    }),
+  ),
+}).annotate({
+  description:
+    "This person's live routes, host synchronization and offline access. A requested Task this person owns also shows local changes awaiting sync, conflicts and execution status.",
+})
+export type ComputerContinuity = typeof ComputerContinuitySchema.Type
+
 export const ComputerPairingOverviewSchema = Schema.Struct({
   computer: ComputerPeerSchema,
   address: Schema.NullOr(Schema.String),
@@ -658,6 +684,8 @@ export const ComputerPairingOverviewSchema = Schema.Struct({
       "The addresses this computer publishes to its paired computers, signed by its computer key.",
   }),
   lead: Schema.optionalKey(ComputerLeadOverviewSchema),
+  offline: Schema.optionalKey(Schema.Array(ComputerOfflineViewSchema)),
+  offlineChoices: Schema.optionalKey(Schema.Array(ComputerOfflineChoiceSchema)),
   status: Schema.optionalKey(LeadComputerStatusViewSchema),
   leadConnection: Schema.optionalKey(LeadConnectionViewSchema),
   syncFaultTasks: Schema.optionalKey(

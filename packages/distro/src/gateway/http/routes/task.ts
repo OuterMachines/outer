@@ -1,4 +1,10 @@
+import {
+  OfflineTaskOwner,
+  supportsOfflineTasks,
+} from "#outer/lead/offline-task"
 import { LeadConnections } from "#outer/lead/lead-connections"
+import { leadGrantedOfflineAccess } from "#outer/lead/offline-grants"
+import { TaskHolders } from "#outer/lead/task-holders"
 import { PersonWaitsForLead } from "#outer/lead/person-waits"
 import { withParkedCommandsReadFor } from "#outer/fleet/away-holder"
 import { decodeRequest } from "#outer/gateway/http/request-decode"
@@ -1535,24 +1541,52 @@ function verbOnTask(action: TaskVerbAction) {
   }
 }
 
-const readyForPerson = (context: GatewayRouteContext) =>
+const readyForPerson = (context: GatewayRouteInput) =>
   Effect.gen(function* () {
     const connections = yield* Effect.serviceOption(LeadConnections)
-    if (Option.isNone(connections)) return
+    if (Option.isNone(connections)) return undefined
     const owner = personRef(yield* currentPersonId(context))
     yield* connections.value.leadAnswers(owner)
+    const standing = yield* connections.value.standingOf(owner)
+    if (
+      standing.state === "away" &&
+      (yield* supportsOfflineTasks(
+        yield* SqliteGatewayDatabase,
+        owner.contextIdentityId,
+      ))
+    ) {
+      const taskId = context.params.taskId
+      if (!taskId) return owner.contextIdentityId
+      const holders = yield* Effect.serviceOption(TaskHolders)
+      if (
+        Option.isSome(holders) &&
+        (yield* holders.value.canActOnBirth({ owner, taskId }))
+      )
+        return owner.contextIdentityId
+      const { term } = yield* connections.value.view(owner)
+      if (
+        term &&
+        (yield* leadGrantedOfflineAccess(owner.contextIdentityId, term))
+      )
+        return owner.contextIdentityId
+    }
     yield* connections.value.leadNow(owner)
     yield* connections.value.reached(owner)
-  }).pipe(Effect.ignore)
+    return undefined
+  }).pipe(Effect.orElseSucceed(() => undefined))
 
 const byPerson =
-  <I extends GatewayRouteContext, A, E, R>(
+  <I extends GatewayRouteInput, A, E, R>(
     handler: (input: I) => Effect.Effect<A, E, R>,
   ) =>
   (input: I) =>
     readyForPerson(input).pipe(
-      Effect.andThen(handler(input)),
-      Effect.provideService(PersonWaitsForLead, true),
+      Effect.flatMap((offlineOwner) =>
+        handler(input).pipe(
+          Effect.provideService(PersonWaitsForLead, offlineOwner === undefined),
+          Effect.provideService(OfflineTaskOwner, offlineOwner),
+        ),
+      ),
     )
 
 export const taskOperations = {

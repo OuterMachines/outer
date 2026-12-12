@@ -371,6 +371,44 @@ export const LeadComputerSyncCatchingUpSchema = Schema.Struct({
 export type LeadComputerSyncCatchingUp =
   typeof LeadComputerSyncCatchingUpSchema.Type
 
+const NonNegative = Schema.Number.check(Schema.isGreaterThanOrEqualTo(0))
+
+const LeadChannelViewSchema = Schema.Struct({
+  peer: ComputerIdSchema,
+  offer: Schema.String,
+  transport: Schema.Literals(["direct", "relay", "reconnecting"]),
+  route: Schema.String,
+  sent: Schema.Number,
+  received: Schema.Number,
+  resumes: Schema.Number,
+  latencyMs: Schema.NullOr(Schema.Number),
+  channel: Schema.optional(Schema.String),
+  generation: Schema.optional(NonNegative),
+  traffic: Schema.optional(Schema.String),
+  candidate: Schema.optional(Schema.String),
+  rttMs: Schema.optional(NonNegative),
+  jitterMs: Schema.optional(NonNegative),
+  queueMs: Schema.optional(NonNegative),
+  queuedBytes: Schema.optional(NonNegative),
+  acknowledged: Schema.optional(NonNegative),
+  goodputBps: Schema.optional(NonNegative),
+  retransmitted: Schema.optional(NonNegative),
+  stalls: Schema.optional(NonNegative),
+}).annotate({
+  description:
+    "One logical channel to this person's computer. The channel stays the same across path changes. latencyMs measures setup. rttMs and jitterMs measure active probes. goodputBps counts acknowledged bytes per second. Retransmissions are reported separately.",
+})
+
+const LeadRouteDecisionSchema = Schema.Struct({
+  peer: ComputerIdSchema,
+  at: Schema.Number,
+  route: Schema.String,
+  reason: Schema.String,
+}).annotate({
+  description:
+    "Why a path was chosen or kept, with the time in milliseconds since the epoch. Recent decisions can outlive the channel.",
+})
+
 export const LeadConnectionViewSchema = Schema.Struct({
   state: LeadConnectionStateSchema,
   lead: Schema.NullOr(ComputerIdSchema),
@@ -380,20 +418,16 @@ export const LeadConnectionViewSchema = Schema.Struct({
   resumedFrom: Schema.NullOr(LeadRevisionSchema),
   received: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   connected: Schema.Array(ComputerIdSchema),
-  channels: Schema.optionalKey(
-    Schema.Array(
-      Schema.Struct({
-        peer: ComputerIdSchema,
-        offer: Schema.String,
-        transport: Schema.Literals(["direct", "relay", "reconnecting"]),
-        route: Schema.String,
-        sent: Schema.Number,
-        received: Schema.Number,
-        resumes: Schema.Number,
-        latencyMs: Schema.NullOr(Schema.Number),
-      }),
-    ),
-  ),
+  channels: Schema.optionalKey(Schema.Array(LeadChannelViewSchema)),
+  routeDecisions: Schema.optionalKey(Schema.Array(LeadRouteDecisionSchema)),
+  lastSyncedAt: Schema.optionalKey(Schema.String).annotate({
+    description:
+      "When this Gateway last reached the host's feed tip during this run.",
+  }),
+  waitingWrites: Schema.optionalKey(NonNegative).annotate({
+    description:
+      "Pending updates to shared objects, in addition to waitingRecords.",
+  }),
   message: Schema.optionalKey(Schema.String),
   syncFaults: Schema.optionalKey(Schema.Array(LeadComputerSyncFaultSchema)),
   syncCatchingUp: Schema.optionalKey(LeadComputerSyncCatchingUpSchema),

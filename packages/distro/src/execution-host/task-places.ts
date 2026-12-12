@@ -1,3 +1,16 @@
+import type { AutomaticPlaceRequest } from "#outer/execution-host/surface-selection-service"
+import { activeOfflineBirth } from "#outer/lead/offline-task"
+import { makePlacementEstimates } from "#outer/execution-host/capability-placement"
+import { placeClosures } from "#outer/execution-host/place-closure"
+import { folderOfCopyKey } from "#outer/execution-host/offline-place"
+import { ComputerKeyService } from "#outer/computers/computer-key"
+import {
+  placeReceipts,
+  placeReceiptId,
+  ReceiptAttempt,
+  samePlaceCaller,
+} from "#outer/execution-host/place-receipt"
+import { recordTaskContinuity } from "#outer/execution-host/task-continuity"
 import { PREWARM_PLUGIN_ID } from "@outer/gate/contracts/space-declaration"
 import { and, eq, inArray } from "drizzle-orm"
 import { outerLearnedMcpTools } from "#outer/database/learned-mcp-tools-schema"
@@ -169,6 +182,7 @@ import {
 import {
   Cause,
   Clock,
+  Config,
   Context,
   Data,
   Deferred,
@@ -216,6 +230,7 @@ import {
   checkedPlaceComputer,
   launchCandidates,
   type PlaceSettingUp,
+  OfflinePlace,
   TaskPlaceAuthority,
   type TaskPlaceCheck,
   taskRunsIsolatedOnly,
@@ -1530,6 +1545,7 @@ type PlaceSession = {
   copied: TaskPlaceCopies | null
   hostedFor: string | null
   hostedPersonId?: string | null
+  readonly offlineBirthValid?: Effect.Effect<boolean> | undefined
   readonly hostedContent: FolderContentStore | null
   onDisk: object | null
   environment: Readonly<Record<string, string>>
@@ -1711,7 +1727,14 @@ type HostedOpening = {
   }) => Effect.Effect<void>
 }
 
+type RemoteAttempt = { programAttemptId?: string; receiptAttemptId?: string }
+
 type HostedCall = {
+  readonly caller: Pick<
+    PlaceHostRequest,
+    "taskId" | "placeId" | "fromComputer" | "personId"
+  >
+  readonly digest?: string
   readonly done: Deferred.Deferred<PlaceCallResult>
   readonly startedAt: number
 }
@@ -2853,6 +2876,9 @@ export type ProgramPlaceInstead =
   | { readonly kind: "waits"; readonly note: string }
 
 export type TaskPlacesApi = {
+  readonly automaticPlace: (
+    request: AutomaticPlaceRequest,
+  ) => Effect.Effect<TaskPlaceChoice | undefined>
   readonly busyPlaces: (taskId: string) => Effect.Effect<BusyPlaces | undefined>
   readonly call: (input: PlaceCall) => Effect.Effect<PlaceCallResult>
   readonly handleOf: (ask: PlaceHandleAsk) => Effect.Effect<PlaceHandleRoute>
@@ -3251,6 +3277,30 @@ export const taskPlacesLayer = Layer.effect(
     const hostFiles = yield* Effect.serviceOption(FileSystem.FileSystem)
     const hostPath = yield* Effect.serviceOption(Path.Path)
     const database = yield* Effect.serviceOption(SqliteGatewayDatabase)
+    const computerKeys = yield* ComputerKeyService
+    const receipts = Option.isSome(database)
+      ? placeReceipts(database.value, computerKeys, localComputer)
+      : undefined
+    const noteContinuity = (
+      taskId: string,
+      change: Parameters<typeof recordTaskContinuity>[2],
+    ) =>
+      Effect.gen(function* () {
+        if (Option.isNone(database)) return
+        const task = yield* queries
+          .getTask(taskId)
+          .pipe(Effect.orElseSucceed(() => Option.none()))
+        if (Option.isNone(task)) return
+        yield* recordTaskContinuity(
+          database.value,
+          {
+            ownerId: task.value.identity.personId,
+            spaceId: task.value.spaceRef.spaceId,
+            taskId,
+          },
+          change,
+        ).pipe(Effect.ignore)
+      })
     const keptWith = <A>(
       effect: (
         store: SqliteGatewayDatabaseService,
@@ -3298,6 +3348,15 @@ export const taskPlacesLayer = Layer.effect(
         Option.none<KeptCommandRead>(),
       )
     const link = yield* Effect.serviceOption(PlacesPeerLink)
+    const closures =
+      Option.isSome(link) && Option.isSome(database)
+        ? placeClosures(database.value, link.value)
+        : undefined
+    const timing = makePlacementEstimates()
+    const automatic = yield* Config.Boolean("OUTER_AUTOMATIC_PLACEMENT").pipe(
+      Config.withDefault(true),
+      Effect.orElseSucceed(() => false),
+    )
     const hostedPluginStreams = yield* makeHostedPluginStreams(ownerScope)
     const contentStore = yield* Effect.serviceOption(FolderContentService)
     const pulledInto = (
@@ -5057,6 +5116,97 @@ export const taskPlacesLayer = Layer.effect(
         Effect.orElseSucceed(() => undefined),
       )
 
+    const automaticPlace: TaskPlacesApi["automaticPlace"] = (request) =>
+      Effect.gen(function* () {
+        if (!automatic || request.candidates.length < 2 || Option.isNone(link))
+          return undefined
+        const { taskId, personId, spaceId } = request
+        const first = request.candidates[0]
+        if (
+          !first?.declaration ||
+          runsAsItsOwner(first.declaration) ||
+          first.declaration.joined
+        )
+          return undefined
+        const person = personRef(personId)
+        const now = yield* Clock.currentTimeMillis
+        const eligible = Array<{
+          choice: TaskPlaceChoice
+          expectedMs: number
+          local: boolean
+        }>()
+        const peers = link.value
+        const birth = Option.isSome(database)
+          ? yield* activeOfflineBirth(
+              database.value,
+              personId,
+              taskId,
+              localComputer,
+            ).pipe(Effect.orElseSucceed(() => undefined))
+          : undefined
+        if (!birth && request.order === "ordered") return undefined
+        const grants = birth ? yield* peers.offline(person) : undefined
+        for (const candidate of request.candidates) {
+          const host = candidate.declaration
+          if (
+            !host?.available ||
+            candidate.refusal ||
+            candidate.waitsForSetup ||
+            host.joined ||
+            runsAsItsOwner(host) ||
+            host.placeId !== first.choice.placeId ||
+            host.confinement !== first.declaration.confinement ||
+            candidate.network !== first.network ||
+            candidate.commandNetwork !== first.commandNetwork
+          )
+            continue
+          const computerId = host.host.computerId
+          const local = computerId === localComputer
+          const route = local ? undefined : peers.quality(person, computerId)
+          if (
+            !local &&
+            grants &&
+            !grants.some(
+              (grant) =>
+                grant.state === "active" &&
+                grant.spaceId === spaceId &&
+                grant.host === computerId &&
+                grant.peer === localComputer &&
+                grant.placeIds.includes(host.placeId),
+            )
+          )
+            continue
+          if (!local && (yield* peers.away(computerId))) continue
+          if (request.order === "ordered")
+            return candidate === first ? undefined : candidate.choice
+          const active = local ? sessions.values() : remotes.values()
+          let running = 0
+          for (const session of active)
+            if (
+              session.place.computerId === computerId &&
+              session.place.placeId === host.placeId &&
+              session.taskId !== taskId &&
+              session.inFlight > 0
+            )
+              running++
+          const cost = timing.estimate(
+            { personId, spaceId, computerId, placeId: host.placeId },
+            now,
+            local,
+            running,
+            route,
+          )
+          eligible.push({
+            choice: candidate.choice,
+            expectedMs: cost.expectedMs,
+            local,
+          })
+        }
+        return eligible.sort(
+          (a, b) =>
+            a.expectedMs - b.expectedMs || Number(b.local) - Number(a.local),
+        )[0]?.choice
+      })
     const firstUpAt = (taskId: string) =>
       Effect.gen(function* () {
         const order = yield* authority
@@ -8335,10 +8485,20 @@ export const taskPlacesLayer = Layer.effect(
                   ),
                   Effect.onError(() => Scope.close(scope, Exit.void)),
                 )
+          const approved = yield* OfflinePlace
           const session: PlaceSession = {
             slot,
             taskId,
             spaceId: prepared.spaceId,
+            offlineBirthValid:
+              approved?.fresh &&
+              approved.taskId === taskId &&
+              approved.placeId === place.placeId &&
+              approved.spaceId === prepared.spaceId &&
+              approved.fromComputer === hosted?.fromComputer &&
+              approved.personId === hosted.personId
+                ? approved.valid
+                : undefined,
             services,
             place,
             physical,
@@ -15423,8 +15583,64 @@ export const taskPlacesLayer = Layer.effect(
     const call = (given: PlaceCall): Effect.Effect<PlaceCallResult> =>
       Effect.suspend(() => {
         const reach: PlaceCallReach = { place: undefined, handed: false }
+        const measure =
+          automatic &&
+          (given.operation.kind === "run" ||
+            given.operation.kind === "process.start")
+        const began = measure ? performance.now() : 0
         return callReaching(given, reach).pipe(
           Effect.tap((result) => noteHandle(given, reach.place, result)),
+          Effect.tap((result) =>
+            Effect.gen(function* () {
+              const at = reach.place
+              if (
+                !result.ok &&
+                result.code === "interrupted" &&
+                (given.operation.kind === "process.output" ||
+                  given.operation.kind === "process.status") &&
+                at &&
+                at.computerId !== localComputer
+              )
+                yield* noteContinuity(given.taskId, { needsReview: true })
+              if (
+                !measure ||
+                !result.ok ||
+                !at ||
+                (given.operation.kind !== "run" &&
+                  given.operation.kind !== "process.start")
+              )
+                return
+              const executionMs = performance.now() - began
+              const task = yield* queries
+                .getTask(given.taskId)
+                .pipe(Effect.orElseSucceed(() => Option.none()))
+              if (Option.isNone(task)) return
+              const { personId, spaceId } = task.value.identity
+              const observedAt = yield* Clock.currentTimeMillis
+              const route =
+                at.computerId !== localComputer && Option.isSome(link)
+                  ? link.value.quality(personRef(personId), at.computerId)
+                  : undefined
+              const requestBytes = Buffer.byteLength(
+                given.operation.command ?? "",
+              )
+              const responseBytes =
+                result.answer.kind === "run"
+                  ? Buffer.byteLength(result.answer.stdout) +
+                    Buffer.byteLength(result.answer.stderr)
+                  : 0
+              timing.observe(
+                {
+                  personId,
+                  spaceId,
+                  computerId: at.computerId,
+                  placeId: at.placeId,
+                },
+                { executionMs, requestBytes, responseBytes, observedAt },
+                route,
+              )
+            }),
+          ),
         )
       })
 
@@ -16619,6 +16835,23 @@ export const taskPlacesLayer = Layer.effect(
     ) =>
       Effect.gen(function* () {
         if (remotes.get(session.slot) !== session) return
+        const terminal =
+          closures && (tell === "ending" || tell === "ending_answered")
+            ? yield* queries.getTask(session.taskId).pipe(
+                Effect.map(Option.getOrUndefined),
+                Effect.orElseSucceed(() => undefined),
+              )
+            : undefined
+        const row = {
+          ownerId: session.personId,
+          taskId: session.taskId,
+          computerId: session.place.computerId,
+          placeId: session.place.placeId,
+        }
+        const deferred =
+          terminal?.settlement?.lifecycle === "terminal" &&
+          closures !== undefined &&
+          (yield* closures.defer(row, terminal.spaceRef.spaceId))
         remotes.delete(session.slot)
         pullTold.delete(session.slot)
         if (tell !== "no") yield* owedSettled(session)
@@ -16660,6 +16893,12 @@ export const taskPlacesLayer = Layer.effect(
                 placeId: session.place.key,
                 token: session.copied.token,
               })
+          if (deferred && closures !== undefined) {
+            if (tell === "ending")
+              yield* closures.deliver(row).pipe(Effect.forkIn(ownerScope))
+            else yield* closures.deliver(row)
+            return
+          }
           if (tell === "ending")
             yield* sendTo(session, {
               kind: "close",
@@ -17068,10 +17307,12 @@ export const taskPlacesLayer = Layer.effect(
     ) =>
       Effect.gen(function* () {
         const send = resumable ? sendOverLink : sendTo
-        const fromProgram =
-          session.programAttemptId === undefined
-            ? {}
-            : { programAttemptId: session.programAttemptId }
+        const receiptAttemptId = yield* ReceiptAttempt
+        const fromProgram: RemoteAttempt = {}
+        if (session.programAttemptId)
+          fromProgram.programAttemptId = session.programAttemptId
+        if (receiptAttemptId && recorded(operation))
+          fromProgram.receiptAttemptId = receiptAttemptId
         let reply = yield* send(session, {
           kind: "call",
           toolCallId,
@@ -17453,15 +17694,56 @@ export const taskPlacesLayer = Layer.effect(
           })
         }
         const journaled = recorded(operation)
+        const attempt = journaled
+          ? (input.attemptId ?? (yield* liveAttemptOf(input.taskId))?.attemptId)
+          : undefined
+        const recover = Effect.gen(function* () {
+          if (!attempt || Option.isNone(link)) return undefined
+          const task = yield* queries
+            .getTask(input.taskId)
+            .pipe(Effect.orElseSucceed(() => Option.none()))
+          if (
+            Option.isNone(task) ||
+            task.value.settlement?.lifecycle === "terminal"
+          )
+            return undefined
+          const target = {
+            personId: task.value.identity.personId,
+            taskId: input.taskId,
+            placeId: place.placeId,
+            computer: place.computer,
+            computerId: place.computerId,
+          }
+          const callId = placeReceiptId(
+            { ...target, fromComputer: localComputer },
+            place.computerId,
+            input,
+            attempt,
+          )
+          const reply = yield* link.value
+            .send({ ...target, action: { kind: "await", callId } })
+            .pipe(
+              Effect.timeoutOption(PLACE_TASK_END_WITHIN),
+              Effect.orElseSucceed(() => Option.none()),
+            )
+          return Option.isSome(reply) && reply.value.kind === "answered"
+            ? reply.value.result
+            : undefined
+        })
         if (journaled) {
           const intended = yield* input.judge.intend(place)
-          if (intended.disposition !== "recorded")
+          if (intended.disposition !== "recorded") {
+            const prior = yield* recover
+            if (prior?.ok || (prior && prior.code !== "interrupted"))
+              return prior
+            yield* noteContinuity(input.taskId, { needsReview: true })
             return yield* new PlaceFailure({
               code: "interrupted",
               message:
                 intended.message ??
                 "interrupted: this call was cut off before and may have run, so it is not run again.",
             })
+          }
         }
         const approved: Array<{
           readonly permission: string
@@ -17537,6 +17819,25 @@ export const taskPlacesLayer = Layer.effect(
               input.approvedBy,
               approved,
             ).pipe(
+              Effect.provideService(ReceiptAttempt, attempt),
+              Effect.catchIf(
+                (failure) =>
+                  failure instanceof PlaceFailure &&
+                  failure.callUnknown === true,
+                (failure) =>
+                  Effect.gen(function* () {
+                    const prior = yield* recover
+                    if (prior?.ok) return prior.answer
+                    return yield* Effect.fail(failure)
+                  }),
+              ),
+              Effect.tapError((failure) =>
+                journaled &&
+                failure instanceof PlaceFailure &&
+                (failure.callUnknown === true || failure.code === "interrupted")
+                  ? noteContinuity(input.taskId, { needsReview: true })
+                  : Effect.void,
+              ),
               Effect.onError(() =>
                 operation.kind === "run" || operation.kind === "mcp.call"
                   ? oweSync(session)
@@ -17644,6 +17945,26 @@ export const taskPlacesLayer = Layer.effect(
 
     const hostedPlace = (taskId: string, placeId: string, personId: string) =>
       Effect.gen(function* () {
+        const offline = yield* OfflinePlace
+        if (
+          offline?.fresh &&
+          offline.taskId === taskId &&
+          offline.placeId === placeId &&
+          offline.personId === personId &&
+          offline.check.declaration
+        ) {
+          const declaration = offline.check.declaration
+          const shown = declaration.displayName ?? placeId
+          return {
+            placeId,
+            computerId: localComputer,
+            key: keyOf({ placeId, computerId: localComputer }),
+            name: shown,
+            shown,
+            spoken: shown,
+            computer: declaration.hostName,
+          } satisfies PlaceRef
+        }
         const owner = leadOwnerId(personRef(personId))
         let taskReadable = false
         for (let tries = 0; tries < 20; tries += 1) {
@@ -18340,6 +18661,27 @@ export const taskPlacesLayer = Layer.effect(
             request.placeId,
           )
           if (
+            (action.kind === "open" ||
+              (action.kind === "call" && !action.receiptAttemptId)) &&
+            receipts &&
+            (yield* receipts.closed(request))
+          )
+            return {
+              kind: "refused",
+              message: "This Task already closed its place.",
+            } satisfies PlacePeerReply
+          const grant = yield* OfflinePlace
+          if (
+            grant &&
+            (!(yield* grant.valid) ||
+              (existingHosted &&
+                existingHosted.hostedFor !== request.fromComputer))
+          )
+            return {
+              kind: "refused",
+              message: "This place is unavailable to this offline Task.",
+            } satisfies PlacePeerReply
+          if (
             existingHosted !== undefined &&
             existingHosted.hostedPersonId != null &&
             existingHosted.hostedPersonId !== request.personId
@@ -18512,7 +18854,16 @@ export const taskPlacesLayer = Layer.effect(
               remembered: before !== null && before !== undefined,
               content: request.content,
               tell: tellHolder(request, place.key),
-            })
+            }).pipe(
+              Effect.tapError((cause) =>
+                Effect.logWarning("A peer could not open a Task's place.", {
+                  taskId: request.taskId,
+                  placeId: request.placeId,
+                  code: cause.code,
+                  reason: cause.message,
+                }),
+              ),
+            )
             closedHosted.delete(taskPlaceSlot(request.taskId, place.key))
             return {
               kind: "opened" as const,
@@ -18620,8 +18971,48 @@ export const taskPlacesLayer = Layer.effect(
                   },
                 }
             }
-            const callId = `${request.fromComputer}:${request.taskId}:${action.toolCallId}:${String(now)}`
+            if (action.receiptAttemptId !== undefined && receipts === undefined)
+              return {
+                kind: "refused",
+                message:
+                  "This computer cannot save a receipt for this operation.",
+              } satisfies PlacePeerReply
+            const admission =
+              action.receiptAttemptId !== undefined &&
+              recorded(action.operation)
+                ? yield* (
+                    receipts?.admit(
+                      request,
+                      action,
+                      action.receiptAttemptId,
+                      now,
+                    ) ?? Effect.succeed(undefined)
+                  )
+                : undefined
+            if (admission?.kind === "stop") return admission.reply
+            if (admission?.kind === "duplicate" && receipts !== undefined) {
+              const running = hostedCalls.get(admission.id)
+              if (
+                running !== undefined &&
+                samePlaceCaller(running.caller, request) &&
+                running.digest === admission.digest
+              )
+                return yield* heldOrPending(admission.id, running)
+              return yield* receipts.replay(
+                request,
+                admission.id,
+                admission.digest,
+              )
+            }
+            const callId = admission?.id ?? crypto.randomUUID()
             const call: HostedCall = {
+              caller: {
+                personId: request.personId,
+                taskId: request.taskId,
+                placeId: request.placeId,
+                fromComputer: request.fromComputer,
+              },
+              ...(admission === undefined ? {} : { digest: admission.digest }),
               done: yield* Deferred.make<PlaceCallResult>(),
               startedAt: now,
             }
@@ -18661,6 +19052,11 @@ export const taskPlacesLayer = Layer.effect(
                         : String(squashed),
                   }
                 }),
+              ),
+              Effect.flatMap((result) =>
+                admission !== undefined && receipts !== undefined
+                  ? receipts.complete(call.caller, callId, result)
+                  : Effect.succeed(result),
               ),
               Effect.flatMap((result) => Deferred.succeed(call.done, result)),
               Effect.forkIn(ownerScope),
@@ -18734,7 +19130,9 @@ export const taskPlacesLayer = Layer.effect(
           }
           case "await": {
             const call = hostedCalls.get(action.callId)
-            if (call === undefined)
+            if (call === undefined && receipts !== undefined)
+              return yield* receipts.replay(request, action.callId)
+            if (call === undefined || !samePlaceCaller(call.caller, request))
               return {
                 kind: "refused" as const,
                 message: "This computer holds no such call any more.",
@@ -18742,6 +19140,17 @@ export const taskPlacesLayer = Layer.effect(
             return yield* heldOrPending(action.callId, call)
           }
           case "close": {
+            if (
+              action.terminal &&
+              action.settled &&
+              receipts !== undefined &&
+              !(yield* receipts.close(request, now))
+            )
+              return {
+                kind: "refused",
+                message:
+                  "This computer could not record the Task's cancellation.",
+              } satisfies PlacePeerReply
             const session = hostedSessionOf(request.taskId, request.placeId)
             if (action.settled)
               closedHosted.delete(
@@ -19771,10 +20180,10 @@ export const taskPlacesLayer = Layer.effect(
               placed.lost === null &&
               !placed.stopped,
           )
-        if (
-          Option.isNone(task) ||
-          (task.value.settlement?.lifecycle === "terminal" && !watched)
-        ) {
+        const ended = Option.isSome(task)
+          ? task.value.settlement?.lifecycle === "terminal" && !watched
+          : !session.offlineBirthValid || !(yield* session.offlineBirthValid)
+        if (ended) {
           if (endingAfterReturn.has(session)) continue
           if (yield* joinedAway(session)) {
             if (!heldWhileAway.has(session)) {
@@ -19969,6 +20378,11 @@ export const taskPlacesLayer = Layer.effect(
           )
       }
     })
+    if (closures)
+      yield* closures.retry.pipe(
+        Effect.repeat(Schedule.spaced(PLACE_SWEEP_EVERY)),
+        Effect.forkIn(ownerScope),
+      )
     yield* sweepRemotes.pipe(
       Effect.catchCause((cause) =>
         Effect.logWarning("Places on other computers could not be swept.", {
@@ -20245,16 +20659,6 @@ export const taskPlacesLayer = Layer.effect(
         ),
       ),
     )
-
-    const folderOfCopyKey = (key: string) => {
-      const last = key.split(":").at(-1)
-      if (last === undefined || last.length === 0) return null
-      try {
-        return decodeURIComponent(last)
-      } catch {
-        return null
-      }
-    }
 
     const sameAsTaskCopy = (
       made: HeldCopyEntry | undefined,
@@ -21634,6 +22038,7 @@ export const taskPlacesLayer = Layer.effect(
             ),
           ),
         ),
+      automaticPlace,
       upInsteadOfAsleep: programUpInstead,
       copyChanged,
       checkoutIn,

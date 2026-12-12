@@ -96,7 +96,7 @@ function taskHolderOf(input: {
     const holders = yield* Effect.serviceOption(TaskHolders)
     const spaces = yield* Effect.serviceOption(SpaceRepository)
     if (Option.isNone(holders) || Option.isNone(spaces))
-      return Option.none<TaskHolder>()
+      return { holder: Option.none<TaskHolder>(), localBirth: false }
     const unknown = (cause: unknown) =>
       new TaskHolderUnknown({
         taskId: input.taskId,
@@ -106,9 +106,13 @@ function taskHolderOf(input: {
     const owner = yield* spaces.value
       .loadSpaceOwner(input.spaceId)
       .pipe(Effect.mapError(unknown))
-    return yield* holders.value
+    const holder = yield* holders.value
       .holder({ owner, taskId: input.taskId })
       .pipe(Effect.mapError(unknown))
+    const localBirth =
+      Option.isNone(holder) &&
+      (yield* holders.value.canActOnBirth({ owner, taskId: input.taskId }))
+    return { holder, localBirth }
   })
 }
 
@@ -118,12 +122,12 @@ export function taskSeatRoute(input: {
 }) {
   return Effect.gen(function* () {
     const local = yield* (yield* LocalComputerIdentity).current()
-    const holder = yield* taskHolderOf(input)
+    const { holder, localBirth } = yield* taskHolderOf(input)
     if (Option.isNone(holder) || holder.value.computer === local.computerId)
       return {
         kind: "local" as const,
         computer: local,
-        held: Option.isSome(holder),
+        held: Option.isSome(holder) || localBirth,
       }
     return {
       kind: "remote" as const,

@@ -44,7 +44,7 @@ export const leadContentSender = (channel: LeadChannel) =>
       while (true) {
         const next = yield* Queue.poll(controls)
         if (Option.isSome(next)) {
-          yield* channel.send(next.value)
+          yield* channel.send(next.value, "control")
           continue
         }
         const more = yield* Queue.poll(data)

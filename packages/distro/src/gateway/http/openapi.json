@@ -18638,6 +18638,33 @@
             }
           },
           {
+            "name": "pendingFrom",
+            "in": "query",
+            "required": false,
+            "description": "Computer holding the selected pending version. Supply with pendingVersion.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "pendingVersion",
+            "in": "query",
+            "required": false,
+            "description": "Version to preview read-only from the authorized writer. Supply with pendingFrom.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "reviewVersion",
+            "in": "query",
+            "required": false,
+            "description": "A saved or accepted conflict version to review read-only as the Folder owner.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "path",
             "in": "query",
             "required": false,
@@ -18761,6 +18788,33 @@
             "in": "path",
             "required": true,
             "description": "Space Folder id.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "pendingFrom",
+            "in": "query",
+            "required": false,
+            "description": "Computer holding the selected pending version. Supply with pendingVersion.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "pendingVersion",
+            "in": "query",
+            "required": false,
+            "description": "Version to preview read-only from the authorized writer. Supply with pendingFrom.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "reviewVersion",
+            "in": "query",
+            "required": false,
+            "description": "A saved or accepted conflict version to review read-only as the Folder owner.",
             "schema": {
               "type": "string"
             }
@@ -39318,6 +39372,121 @@
         }
       }
     },
+    "/gateway/v1/computers/continuity": {
+      "get": {
+        "tags": [
+          "computers"
+        ],
+        "operationId": "computers.continuity",
+        "description": "Read current network paths, recent route decisions, offline access and pending changes for the signed-in person.",
+        "parameters": [
+          {
+            "name": "taskId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Include progress for one Task the person owns."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "ComputerContinuity",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/ComputerContinuity"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request"
+          },
+          "401": {
+            "description": "Sign in to see this person's connections.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/OuterUnauthorizedError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/OuterRefusedResult"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/OuterForbiddenError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/OuterRefusedResult"
+                    },
+                    {
+                      "$ref": "#/components/schemas/OuterCodedRefusal"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OuterConflictError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "OuterContractRevisionRefused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OuterContractRevisionRefused"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error"
+          },
+          "503": {
+            "description": "Service unavailable"
+          }
+        }
+      }
+    },
     "/gateway/v1/computers/pair": {
       "get": {
         "tags": [
@@ -39767,6 +39936,121 @@
                     },
                     "data": {
                       "$ref": "#/components/schemas/ComputerLeadOrderResult"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request"
+          },
+          "401": {
+            "description": "Reading or changing this person's computers needs their session or a paired computer's token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/OuterUnauthorizedError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/OuterRefusedResult"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The fleet refused the change: not allowed (403) or not possible in its present state (409), with a code and message.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/OuterForbiddenError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/OuterRefusedResult"
+                    },
+                    {
+                      "$ref": "#/components/schemas/OuterCodedRefusal"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "409": {
+            "description": "The fleet refused the change: not allowed (403) or not possible in its present state (409), with a code and message.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OuterConflictError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "OuterContractRevisionRefused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OuterContractRevisionRefused"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error"
+          },
+          "503": {
+            "description": "Service unavailable"
+          }
+        }
+      }
+    },
+    "/gateway/v1/computers/offline": {
+      "post": {
+        "tags": [
+          "computers"
+        ],
+        "operationId": "computers.offline.set",
+        "description": "Allow or withdraw offline collaboration from another of your computers for selected Folders and sandboxed Places in this Space. A grant is valid for at most eight hours.",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ComputerOfflineInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "ComputerOfflineResult",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/ComputerOfflineResult"
                     }
                   },
                   "required": [
@@ -95117,6 +95401,135 @@
                 "additionalProperties": true,
                 "description": "The person's lead computer: order is every computer of the person, lead first, then who takes over in turn; chosen says whether the person set it on the Computers page; on says whether every computer speaks the lead protocol, so the lead decides; acting is the computer leading now, with its term, since when and why, and away names the computer it leads in place of."
               },
+              "offline": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "host": {
+                      "type": "string"
+                    },
+                    "peer": {
+                      "type": "string"
+                    },
+                    "spaceId": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 256
+                    },
+                    "folderIds": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 256
+                      },
+                      "maxItems": 64,
+                      "uniqueItems": true
+                    },
+                    "placeIds": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 256
+                      },
+                      "maxItems": 32,
+                      "uniqueItems": true
+                    },
+                    "expiresAt": {
+                      "anyOf": [
+                        {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "pending",
+                        "active",
+                        "expired",
+                        "withdrawn"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "host",
+                    "peer",
+                    "spaceId",
+                    "folderIds",
+                    "placeIds",
+                    "expiresAt",
+                    "state"
+                  ],
+                  "additionalProperties": true
+                }
+              },
+              "offlineChoices": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "spaceId": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "folders": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name"
+                        ],
+                        "additionalProperties": true
+                      }
+                    },
+                    "places": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name"
+                        ],
+                        "additionalProperties": true
+                      }
+                    }
+                  },
+                  "required": [
+                    "spaceId",
+                    "name",
+                    "folders",
+                    "places"
+                  ],
+                  "additionalProperties": true
+                }
+              },
               "status": {
                 "type": "object",
                 "properties": {
@@ -95501,6 +95914,159 @@
                               "type": "null"
                             }
                           ]
+                        },
+                        "channel": {
+                          "type": "string"
+                        },
+                        "generation": {
+                          "anyOf": [
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "string",
+                              "enum": [
+                                "NaN",
+                                "Infinity",
+                                "-Infinity"
+                              ]
+                            }
+                          ],
+                          "minimum": 0
+                        },
+                        "traffic": {
+                          "type": "string"
+                        },
+                        "candidate": {
+                          "type": "string"
+                        },
+                        "rttMs": {
+                          "anyOf": [
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "string",
+                              "enum": [
+                                "NaN",
+                                "Infinity",
+                                "-Infinity"
+                              ]
+                            }
+                          ],
+                          "minimum": 0
+                        },
+                        "jitterMs": {
+                          "anyOf": [
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "string",
+                              "enum": [
+                                "NaN",
+                                "Infinity",
+                                "-Infinity"
+                              ]
+                            }
+                          ],
+                          "minimum": 0
+                        },
+                        "queueMs": {
+                          "anyOf": [
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "string",
+                              "enum": [
+                                "NaN",
+                                "Infinity",
+                                "-Infinity"
+                              ]
+                            }
+                          ],
+                          "minimum": 0
+                        },
+                        "queuedBytes": {
+                          "anyOf": [
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "string",
+                              "enum": [
+                                "NaN",
+                                "Infinity",
+                                "-Infinity"
+                              ]
+                            }
+                          ],
+                          "minimum": 0
+                        },
+                        "acknowledged": {
+                          "anyOf": [
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "string",
+                              "enum": [
+                                "NaN",
+                                "Infinity",
+                                "-Infinity"
+                              ]
+                            }
+                          ],
+                          "minimum": 0
+                        },
+                        "goodputBps": {
+                          "anyOf": [
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "string",
+                              "enum": [
+                                "NaN",
+                                "Infinity",
+                                "-Infinity"
+                              ]
+                            }
+                          ],
+                          "minimum": 0
+                        },
+                        "retransmitted": {
+                          "anyOf": [
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "string",
+                              "enum": [
+                                "NaN",
+                                "Infinity",
+                                "-Infinity"
+                              ]
+                            }
+                          ],
+                          "minimum": 0
+                        },
+                        "stalls": {
+                          "anyOf": [
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "string",
+                              "enum": [
+                                "NaN",
+                                "Infinity",
+                                "-Infinity"
+                              ]
+                            }
+                          ],
+                          "minimum": 0
                         }
                       },
                       "required": [
@@ -95513,8 +96079,70 @@
                         "resumes",
                         "latencyMs"
                       ],
-                      "additionalProperties": true
+                      "additionalProperties": true,
+                      "description": "One logical channel to this person's computer. The channel stays the same across path changes. latencyMs measures setup. rttMs and jitterMs measure active probes. goodputBps counts acknowledged bytes per second. Retransmissions are reported separately."
                     }
+                  },
+                  "routeDecisions": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "peer": {
+                          "type": "string"
+                        },
+                        "at": {
+                          "anyOf": [
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "string",
+                              "enum": [
+                                "NaN",
+                                "Infinity",
+                                "-Infinity"
+                              ]
+                            }
+                          ]
+                        },
+                        "route": {
+                          "type": "string"
+                        },
+                        "reason": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "peer",
+                        "at",
+                        "route",
+                        "reason"
+                      ],
+                      "additionalProperties": true,
+                      "description": "Why a path was chosen or kept, with the time in milliseconds since the epoch. Recent decisions can outlive the channel."
+                    }
+                  },
+                  "lastSyncedAt": {
+                    "type": "string",
+                    "description": "When this Gateway last reached the host's feed tip during this run."
+                  },
+                  "waitingWrites": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "enum": [
+                          "NaN",
+                          "Infinity",
+                          "-Infinity"
+                        ]
+                      }
+                    ],
+                    "minimum": 0,
+                    "description": "Pending updates to shared objects, in addition to waitingRecords."
                   },
                   "message": {
                     "type": "string"
@@ -96862,6 +97490,135 @@
                         "additionalProperties": true,
                         "description": "The person's lead computer: order is every computer of the person, lead first, then who takes over in turn; chosen says whether the person set it on the Computers page; on says whether every computer speaks the lead protocol, so the lead decides; acting is the computer leading now, with its term, since when and why, and away names the computer it leads in place of."
                       },
+                      "offline": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "host": {
+                              "type": "string"
+                            },
+                            "peer": {
+                              "type": "string"
+                            },
+                            "spaceId": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 256
+                            },
+                            "folderIds": {
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 256
+                              },
+                              "maxItems": 64,
+                              "uniqueItems": true
+                            },
+                            "placeIds": {
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 256
+                              },
+                              "maxItems": 32,
+                              "uniqueItems": true
+                            },
+                            "expiresAt": {
+                              "anyOf": [
+                                {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "state": {
+                              "type": "string",
+                              "enum": [
+                                "pending",
+                                "active",
+                                "expired",
+                                "withdrawn"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "host",
+                            "peer",
+                            "spaceId",
+                            "folderIds",
+                            "placeIds",
+                            "expiresAt",
+                            "state"
+                          ],
+                          "additionalProperties": true
+                        }
+                      },
+                      "offlineChoices": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "spaceId": {
+                              "type": "string"
+                            },
+                            "name": {
+                              "type": "string"
+                            },
+                            "folders": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string"
+                                  },
+                                  "name": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "name"
+                                ],
+                                "additionalProperties": true
+                              }
+                            },
+                            "places": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string"
+                                  },
+                                  "name": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "name"
+                                ],
+                                "additionalProperties": true
+                              }
+                            }
+                          },
+                          "required": [
+                            "spaceId",
+                            "name",
+                            "folders",
+                            "places"
+                          ],
+                          "additionalProperties": true
+                        }
+                      },
                       "status": {
                         "type": "object",
                         "properties": {
@@ -97246,6 +98003,159 @@
                                       "type": "null"
                                     }
                                   ]
+                                },
+                                "channel": {
+                                  "type": "string"
+                                },
+                                "generation": {
+                                  "anyOf": [
+                                    {
+                                      "type": "number"
+                                    },
+                                    {
+                                      "type": "string",
+                                      "enum": [
+                                        "NaN",
+                                        "Infinity",
+                                        "-Infinity"
+                                      ]
+                                    }
+                                  ],
+                                  "minimum": 0
+                                },
+                                "traffic": {
+                                  "type": "string"
+                                },
+                                "candidate": {
+                                  "type": "string"
+                                },
+                                "rttMs": {
+                                  "anyOf": [
+                                    {
+                                      "type": "number"
+                                    },
+                                    {
+                                      "type": "string",
+                                      "enum": [
+                                        "NaN",
+                                        "Infinity",
+                                        "-Infinity"
+                                      ]
+                                    }
+                                  ],
+                                  "minimum": 0
+                                },
+                                "jitterMs": {
+                                  "anyOf": [
+                                    {
+                                      "type": "number"
+                                    },
+                                    {
+                                      "type": "string",
+                                      "enum": [
+                                        "NaN",
+                                        "Infinity",
+                                        "-Infinity"
+                                      ]
+                                    }
+                                  ],
+                                  "minimum": 0
+                                },
+                                "queueMs": {
+                                  "anyOf": [
+                                    {
+                                      "type": "number"
+                                    },
+                                    {
+                                      "type": "string",
+                                      "enum": [
+                                        "NaN",
+                                        "Infinity",
+                                        "-Infinity"
+                                      ]
+                                    }
+                                  ],
+                                  "minimum": 0
+                                },
+                                "queuedBytes": {
+                                  "anyOf": [
+                                    {
+                                      "type": "number"
+                                    },
+                                    {
+                                      "type": "string",
+                                      "enum": [
+                                        "NaN",
+                                        "Infinity",
+                                        "-Infinity"
+                                      ]
+                                    }
+                                  ],
+                                  "minimum": 0
+                                },
+                                "acknowledged": {
+                                  "anyOf": [
+                                    {
+                                      "type": "number"
+                                    },
+                                    {
+                                      "type": "string",
+                                      "enum": [
+                                        "NaN",
+                                        "Infinity",
+                                        "-Infinity"
+                                      ]
+                                    }
+                                  ],
+                                  "minimum": 0
+                                },
+                                "goodputBps": {
+                                  "anyOf": [
+                                    {
+                                      "type": "number"
+                                    },
+                                    {
+                                      "type": "string",
+                                      "enum": [
+                                        "NaN",
+                                        "Infinity",
+                                        "-Infinity"
+                                      ]
+                                    }
+                                  ],
+                                  "minimum": 0
+                                },
+                                "retransmitted": {
+                                  "anyOf": [
+                                    {
+                                      "type": "number"
+                                    },
+                                    {
+                                      "type": "string",
+                                      "enum": [
+                                        "NaN",
+                                        "Infinity",
+                                        "-Infinity"
+                                      ]
+                                    }
+                                  ],
+                                  "minimum": 0
+                                },
+                                "stalls": {
+                                  "anyOf": [
+                                    {
+                                      "type": "number"
+                                    },
+                                    {
+                                      "type": "string",
+                                      "enum": [
+                                        "NaN",
+                                        "Infinity",
+                                        "-Infinity"
+                                      ]
+                                    }
+                                  ],
+                                  "minimum": 0
                                 }
                               },
                               "required": [
@@ -97258,8 +98168,70 @@
                                 "resumes",
                                 "latencyMs"
                               ],
-                              "additionalProperties": true
+                              "additionalProperties": true,
+                              "description": "One logical channel to this person's computer. The channel stays the same across path changes. latencyMs measures setup. rttMs and jitterMs measure active probes. goodputBps counts acknowledged bytes per second. Retransmissions are reported separately."
                             }
+                          },
+                          "routeDecisions": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "peer": {
+                                  "type": "string"
+                                },
+                                "at": {
+                                  "anyOf": [
+                                    {
+                                      "type": "number"
+                                    },
+                                    {
+                                      "type": "string",
+                                      "enum": [
+                                        "NaN",
+                                        "Infinity",
+                                        "-Infinity"
+                                      ]
+                                    }
+                                  ]
+                                },
+                                "route": {
+                                  "type": "string"
+                                },
+                                "reason": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "peer",
+                                "at",
+                                "route",
+                                "reason"
+                              ],
+                              "additionalProperties": true,
+                              "description": "Why a path was chosen or kept, with the time in milliseconds since the epoch. Recent decisions can outlive the channel."
+                            }
+                          },
+                          "lastSyncedAt": {
+                            "type": "string",
+                            "description": "When this Gateway last reached the host's feed tip during this run."
+                          },
+                          "waitingWrites": {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "NaN",
+                                  "Infinity",
+                                  "-Infinity"
+                                ]
+                              }
+                            ],
+                            "minimum": 0,
+                            "description": "Pending updates to shared objects, in addition to waitingRecords."
                           },
                           "message": {
                             "type": "string"
@@ -101453,6 +102425,747 @@
         "additionalProperties": true,
         "description": "What a served port is for the caller asking now: open or closed, whether it is a web page, the address to show, the address to open when it is a web page, the host and port to connect to when it is not, and why it is closed or cannot be reached from here."
       },
+      "ComputerContinuity": {
+        "type": "object",
+        "properties": {
+          "connection": {
+            "type": "object",
+            "properties": {
+              "state": {
+                "type": "string",
+                "enum": [
+                  "leading",
+                  "undecided",
+                  "connecting",
+                  "following",
+                  "away"
+                ]
+              },
+              "lead": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "since": {
+                "type": "string"
+              },
+              "cursor": {
+                "type": "object",
+                "properties": {
+                  "revision": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991,
+                    "description": "A position in one owner's feed. Revision 0 is before the first entry."
+                  },
+                  "term": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "term": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 9007199254740991
+                          },
+                          "lead": {
+                            "type": "string"
+                          },
+                          "from": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991,
+                            "description": "A position in one owner's feed. Revision 0 is before the first entry."
+                          },
+                          "fromChain": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "pattern": "^sha256:[a-f0-9]{64}$",
+                                "description": "A feed's chain digest at a revision: the sha256 of the chain digest before it and the whole entry but its chain: its revision, term, time and item, where a record or write is covered by its id, which is the sha256 of its body, and its signature, so two feeds that hold the same digest at a revision hold the same entries up to it."
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "term",
+                          "lead",
+                          "from",
+                          "fromChain"
+                        ],
+                        "additionalProperties": true
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "chain": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^sha256:[a-f0-9]{64}$",
+                        "description": "A feed's chain digest at a revision: the sha256 of the chain digest before it and the whole entry but its chain: its revision, term, time and item, where a record or write is covered by its id, which is the sha256 of its body, and its signature, so two feeds that hold the same digest at a revision hold the same entries up to it."
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "revision",
+                  "term",
+                  "chain"
+                ],
+                "additionalProperties": true
+              },
+              "caughtUp": {
+                "type": "boolean"
+              },
+              "resumedFrom": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991,
+                    "description": "A position in one owner's feed. Revision 0 is before the first entry."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "received": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "connected": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "channels": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "peer": {
+                      "type": "string"
+                    },
+                    "offer": {
+                      "type": "string"
+                    },
+                    "transport": {
+                      "type": "string",
+                      "enum": [
+                        "direct",
+                        "relay",
+                        "reconnecting"
+                      ]
+                    },
+                    "route": {
+                      "type": "string"
+                    },
+                    "sent": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "NaN",
+                            "Infinity",
+                            "-Infinity"
+                          ]
+                        }
+                      ]
+                    },
+                    "received": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "NaN",
+                            "Infinity",
+                            "-Infinity"
+                          ]
+                        }
+                      ]
+                    },
+                    "resumes": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "NaN",
+                            "Infinity",
+                            "-Infinity"
+                          ]
+                        }
+                      ]
+                    },
+                    "latencyMs": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "NaN",
+                            "Infinity",
+                            "-Infinity"
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "channel": {
+                      "type": "string"
+                    },
+                    "generation": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "NaN",
+                            "Infinity",
+                            "-Infinity"
+                          ]
+                        }
+                      ],
+                      "minimum": 0
+                    },
+                    "traffic": {
+                      "type": "string"
+                    },
+                    "candidate": {
+                      "type": "string"
+                    },
+                    "rttMs": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "NaN",
+                            "Infinity",
+                            "-Infinity"
+                          ]
+                        }
+                      ],
+                      "minimum": 0
+                    },
+                    "jitterMs": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "NaN",
+                            "Infinity",
+                            "-Infinity"
+                          ]
+                        }
+                      ],
+                      "minimum": 0
+                    },
+                    "queueMs": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "NaN",
+                            "Infinity",
+                            "-Infinity"
+                          ]
+                        }
+                      ],
+                      "minimum": 0
+                    },
+                    "queuedBytes": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "NaN",
+                            "Infinity",
+                            "-Infinity"
+                          ]
+                        }
+                      ],
+                      "minimum": 0
+                    },
+                    "acknowledged": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "NaN",
+                            "Infinity",
+                            "-Infinity"
+                          ]
+                        }
+                      ],
+                      "minimum": 0
+                    },
+                    "goodputBps": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "NaN",
+                            "Infinity",
+                            "-Infinity"
+                          ]
+                        }
+                      ],
+                      "minimum": 0
+                    },
+                    "retransmitted": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "NaN",
+                            "Infinity",
+                            "-Infinity"
+                          ]
+                        }
+                      ],
+                      "minimum": 0
+                    },
+                    "stalls": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "NaN",
+                            "Infinity",
+                            "-Infinity"
+                          ]
+                        }
+                      ],
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "peer",
+                    "offer",
+                    "transport",
+                    "route",
+                    "sent",
+                    "received",
+                    "resumes",
+                    "latencyMs"
+                  ],
+                  "additionalProperties": true,
+                  "description": "One logical channel to this person's computer. The channel stays the same across path changes. latencyMs measures setup. rttMs and jitterMs measure active probes. goodputBps counts acknowledged bytes per second. Retransmissions are reported separately."
+                }
+              },
+              "routeDecisions": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "peer": {
+                      "type": "string"
+                    },
+                    "at": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "NaN",
+                            "Infinity",
+                            "-Infinity"
+                          ]
+                        }
+                      ]
+                    },
+                    "route": {
+                      "type": "string"
+                    },
+                    "reason": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "peer",
+                    "at",
+                    "route",
+                    "reason"
+                  ],
+                  "additionalProperties": true,
+                  "description": "Why a path was chosen or kept, with the time in milliseconds since the epoch. Recent decisions can outlive the channel."
+                }
+              },
+              "lastSyncedAt": {
+                "type": "string",
+                "description": "When this Gateway last reached the host's feed tip during this run."
+              },
+              "waitingWrites": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": [
+                      "NaN",
+                      "Infinity",
+                      "-Infinity"
+                    ]
+                  }
+                ],
+                "minimum": 0,
+                "description": "Pending updates to shared objects, in addition to waitingRecords."
+              },
+              "message": {
+                "type": "string"
+              },
+              "syncFaults": {
+                "type": "array",
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "task_sync_stalled"
+                          ]
+                        },
+                        "taskCount": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 9007199254740991
+                        },
+                        "since": {
+                          "type": "string"
+                        },
+                        "tasks": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "taskCount",
+                        "since",
+                        "tasks",
+                        "message"
+                      ],
+                      "additionalProperties": true
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "task_checkpoint_mismatch"
+                          ]
+                        },
+                        "taskCount": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "revision": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991,
+                          "description": "A position in one owner's feed. Revision 0 is before the first entry."
+                        },
+                        "computer": {
+                          "type": "string"
+                        },
+                        "tasks": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "taskCount",
+                        "revision",
+                        "computer",
+                        "tasks",
+                        "message"
+                      ],
+                      "additionalProperties": true
+                    }
+                  ]
+                }
+              },
+              "syncCatchingUp": {
+                "type": "object",
+                "properties": {
+                  "taskCount": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9007199254740991
+                  },
+                  "since": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "taskCount",
+                  "since"
+                ],
+                "additionalProperties": true,
+                "description": "Open Tasks on this computer still catching up on feed history while sync is actively making progress."
+              },
+              "waitingRecords": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "blocked": {
+                "type": "string"
+              },
+              "behind": {
+                "type": "object",
+                "properties": {
+                  "records": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9007199254740991
+                  },
+                  "why": {
+                    "type": "string"
+                  },
+                  "since": {
+                    "type": "string"
+                  },
+                  "updateRequired": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "records",
+                  "why",
+                  "since"
+                ],
+                "additionalProperties": true
+              },
+              "term": {
+                "type": "object",
+                "properties": {
+                  "term": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9007199254740991
+                  },
+                  "lead": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "term",
+                  "lead"
+                ],
+                "additionalProperties": true,
+                "description": "Which term: its number and its lead together, since two computers that each lead alone can both start a term of the same number."
+              },
+              "provisionalUntil": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "state",
+              "lead",
+              "since",
+              "cursor",
+              "caughtUp",
+              "resumedFrom",
+              "received",
+              "connected"
+            ],
+            "additionalProperties": true,
+            "description": "How this computer stands with the asking person's lead: leading (this computer is the lead; connected lists the computers holding a connection to it now), undecided (it does not know yet which computer leads: it neither leads nor sends, and its records wait), connecting, following (a connection to lead is open; caughtUp once it has reached the feed's newest revision) or away (no lead in reach: reads come from this computer's copy and writes are refused until one is). cursor is how far this computer holds the person's feed, resumedFrom the revision its current or last watch started after, and received how many entries that watch has brought. waitingRecords counts this computer's own records the lead has not yet placed in the feed this computer holds, blocked says why the lead refuses them for good until the cause is gone, behind says how many records of the feed this computer holds but has not taken yet, the commonest reason and since when, with updateRequired when this build does not know a held record kind (it tries them again when its lead changes, when its connection returns and on a timer), term is the newest term of the person's feed this computer holds: its number and the computer that leads it, and provisionalUntil, while this computer leads for a person before the grace has passed, is when its term stands: until then it yields to any standing lead it meets."
+          },
+          "offline": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "host": {
+                  "type": "string"
+                },
+                "peer": {
+                  "type": "string"
+                },
+                "spaceId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256
+                },
+                "folderIds": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  },
+                  "maxItems": 64,
+                  "uniqueItems": true
+                },
+                "placeIds": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  },
+                  "maxItems": 32,
+                  "uniqueItems": true
+                },
+                "expiresAt": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "state": {
+                  "type": "string",
+                  "enum": [
+                    "pending",
+                    "active",
+                    "expired",
+                    "withdrawn"
+                  ]
+                }
+              },
+              "required": [
+                "host",
+                "peer",
+                "spaceId",
+                "folderIds",
+                "placeIds",
+                "expiresAt",
+                "state"
+              ],
+              "additionalProperties": true
+            }
+          },
+          "task": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "waiting": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "setAside": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "placeId": {
+                "type": "string"
+              },
+              "computerId": {
+                "type": "string"
+              },
+              "waitingFor": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              },
+              "cancellationPending": {
+                "type": "boolean"
+              },
+              "needsReview": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "id",
+              "waiting",
+              "setAside"
+            ],
+            "additionalProperties": true
+          }
+        },
+        "required": [
+          "connection",
+          "offline"
+        ],
+        "additionalProperties": true,
+        "description": "This person's live routes, host synchronization and offline access. A requested Task this person owns also shows local changes awaiting sync, conflicts and execution status."
+      },
       "ComputerPairingOverview": {
         "type": "object",
         "properties": {
@@ -102511,6 +104224,135 @@
             "additionalProperties": true,
             "description": "The person's lead computer: order is every computer of the person, lead first, then who takes over in turn; chosen says whether the person set it on the Computers page; on says whether every computer speaks the lead protocol, so the lead decides; acting is the computer leading now, with its term, since when and why, and away names the computer it leads in place of."
           },
+          "offline": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "host": {
+                  "type": "string"
+                },
+                "peer": {
+                  "type": "string"
+                },
+                "spaceId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256
+                },
+                "folderIds": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  },
+                  "maxItems": 64,
+                  "uniqueItems": true
+                },
+                "placeIds": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  },
+                  "maxItems": 32,
+                  "uniqueItems": true
+                },
+                "expiresAt": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "state": {
+                  "type": "string",
+                  "enum": [
+                    "pending",
+                    "active",
+                    "expired",
+                    "withdrawn"
+                  ]
+                }
+              },
+              "required": [
+                "host",
+                "peer",
+                "spaceId",
+                "folderIds",
+                "placeIds",
+                "expiresAt",
+                "state"
+              ],
+              "additionalProperties": true
+            }
+          },
+          "offlineChoices": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "spaceId": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "folders": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "name"
+                    ],
+                    "additionalProperties": true
+                  }
+                },
+                "places": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "name"
+                    ],
+                    "additionalProperties": true
+                  }
+                }
+              },
+              "required": [
+                "spaceId",
+                "name",
+                "folders",
+                "places"
+              ],
+              "additionalProperties": true
+            }
+          },
           "status": {
             "type": "object",
             "properties": {
@@ -102895,6 +104737,159 @@
                           "type": "null"
                         }
                       ]
+                    },
+                    "channel": {
+                      "type": "string"
+                    },
+                    "generation": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "NaN",
+                            "Infinity",
+                            "-Infinity"
+                          ]
+                        }
+                      ],
+                      "minimum": 0
+                    },
+                    "traffic": {
+                      "type": "string"
+                    },
+                    "candidate": {
+                      "type": "string"
+                    },
+                    "rttMs": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "NaN",
+                            "Infinity",
+                            "-Infinity"
+                          ]
+                        }
+                      ],
+                      "minimum": 0
+                    },
+                    "jitterMs": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "NaN",
+                            "Infinity",
+                            "-Infinity"
+                          ]
+                        }
+                      ],
+                      "minimum": 0
+                    },
+                    "queueMs": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "NaN",
+                            "Infinity",
+                            "-Infinity"
+                          ]
+                        }
+                      ],
+                      "minimum": 0
+                    },
+                    "queuedBytes": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "NaN",
+                            "Infinity",
+                            "-Infinity"
+                          ]
+                        }
+                      ],
+                      "minimum": 0
+                    },
+                    "acknowledged": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "NaN",
+                            "Infinity",
+                            "-Infinity"
+                          ]
+                        }
+                      ],
+                      "minimum": 0
+                    },
+                    "goodputBps": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "NaN",
+                            "Infinity",
+                            "-Infinity"
+                          ]
+                        }
+                      ],
+                      "minimum": 0
+                    },
+                    "retransmitted": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "NaN",
+                            "Infinity",
+                            "-Infinity"
+                          ]
+                        }
+                      ],
+                      "minimum": 0
+                    },
+                    "stalls": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "NaN",
+                            "Infinity",
+                            "-Infinity"
+                          ]
+                        }
+                      ],
+                      "minimum": 0
                     }
                   },
                   "required": [
@@ -102907,8 +104902,70 @@
                     "resumes",
                     "latencyMs"
                   ],
-                  "additionalProperties": true
+                  "additionalProperties": true,
+                  "description": "One logical channel to this person's computer. The channel stays the same across path changes. latencyMs measures setup. rttMs and jitterMs measure active probes. goodputBps counts acknowledged bytes per second. Retransmissions are reported separately."
                 }
+              },
+              "routeDecisions": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "peer": {
+                      "type": "string"
+                    },
+                    "at": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "NaN",
+                            "Infinity",
+                            "-Infinity"
+                          ]
+                        }
+                      ]
+                    },
+                    "route": {
+                      "type": "string"
+                    },
+                    "reason": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "peer",
+                    "at",
+                    "route",
+                    "reason"
+                  ],
+                  "additionalProperties": true,
+                  "description": "Why a path was chosen or kept, with the time in milliseconds since the epoch. Recent decisions can outlive the channel."
+                }
+              },
+              "lastSyncedAt": {
+                "type": "string",
+                "description": "When this Gateway last reached the host's feed tip during this run."
+              },
+              "waitingWrites": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": [
+                      "NaN",
+                      "Infinity",
+                      "-Infinity"
+                    ]
+                  }
+                ],
+                "minimum": 0,
+                "description": "Pending updates to shared objects, in addition to waitingRecords."
               },
               "message": {
                 "type": "string"
@@ -104136,6 +106193,65 @@
         },
         "required": [
           "lead"
+        ],
+        "additionalProperties": true
+      },
+      "ComputerOfflineInput": {
+        "type": "object",
+        "properties": {
+          "peer": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "spaceId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "folderIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "maxItems": 64,
+            "uniqueItems": true
+          },
+          "placeIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "maxItems": 32,
+            "uniqueItems": true
+          }
+        },
+        "required": [
+          "peer",
+          "enabled",
+          "spaceId",
+          "folderIds",
+          "placeIds"
+        ],
+        "additionalProperties": true
+      },
+      "ComputerOfflineResult": {
+        "type": "object",
+        "properties": {
+          "saved": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          }
+        },
+        "required": [
+          "saved"
         ],
         "additionalProperties": true
       },
@@ -139957,6 +142073,38 @@
       "FolderFilesListResult": {
         "type": "object",
         "properties": {
+          "waitingForSync": {
+            "type": "boolean",
+            "description": "The current Folder has local changes awaiting acceptance by the host."
+          },
+          "pendingVersions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "writer": {
+                  "type": "string"
+                },
+                "versionId": {
+                  "type": "string"
+                },
+                "parentVersionId": {
+                  "type": "string"
+                },
+                "createdAt": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "writer",
+                "versionId",
+                "parentVersionId",
+                "createdAt"
+              ],
+              "additionalProperties": true
+            },
+            "description": "Read-only versions held by authorized offline writers, awaiting acceptance by the lead."
+          },
           "folderId": {
             "type": "string"
           },
@@ -139965,6 +142113,30 @@
           },
           "writable": {
             "type": "boolean"
+          },
+          "conflicts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "savedVersion": {
+                  "type": "string"
+                },
+                "acceptedVersion": {
+                  "type": "string"
+                },
+                "savedAt": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "savedVersion",
+                "acceptedVersion",
+                "savedAt"
+              ],
+              "additionalProperties": true
+            },
+            "description": "Versions kept on this computer after conflicting edits. The Folder owner can review either copy read-only."
           },
           "offlineComputer": {
             "type": "string"

@@ -1030,10 +1030,17 @@ export const leadLayer = Layer.effect(
         if (body.claim !== null && body.task !== null && !bornOf && !founds) {
           const holder = yield* objectNow(owner, leadTaskHolderKey(body.task))
           const held = decodeHolder(holder.value)
+          const provisional =
+            ownersComputer &&
+            body.owner.kind === "context_identity" &&
+            sameFirst &&
+            body.claim === taskBirthStamp(body.task, body.author) &&
+            holder.version === null
           if (
-            holder.version !== body.claim ||
-            Option.isNone(held) ||
-            held.value.computer !== body.author
+            !provisional &&
+            (holder.version !== body.claim ||
+              Option.isNone(held) ||
+              held.value.computer !== body.author)
           ) {
             const self = yield* selfId.pipe(Effect.option)
             const idleHolder =

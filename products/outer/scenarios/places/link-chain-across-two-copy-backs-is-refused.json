@@ -8,7 +8,8 @@
     "shows": "A Task whose place is the Linux VM makes a link there that stays inside its folder, then in a second command a link through it that leaves the folder: the second copy-back is refused with Symbolic link p/q/r/s/a resolves outside its tree root, and the Task's copy on this computer holds the first link and not the second",
     "redOnBase": "On 502ac12f51 both copy-backs are taken, so the Task's copy holds folder/p/q/r/s/a, which resolves to the environment's root, and the unit fails at pe-transcript"
   },
-  "requires": ["space", "harness"],
+  "requires": ["space", "harness", "pv-warm-result"],
+  "setup": "places/attach-the-linux-vm",
   "steps": [
     {
       "id": "pe-task",

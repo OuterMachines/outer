@@ -1,3 +1,4 @@
+import type { OfflineStatement } from "#outer/lead/offline-access"
 import type { FleetInstancePresence } from "@outer/gate/contracts/fleet-fact-sync"
 import {
   FleetEd25519Verifier,
@@ -109,6 +110,7 @@ export type InstanceProof = {
 }
 
 export type ComputerSignedStatement =
+  | OfflineStatement
   | InstanceProof
   | ComputerProofCompactPayload
   | ComputerPairRequestStatement

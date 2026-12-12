@@ -171,6 +171,7 @@ function fileKindOf(entry: {
 
 function buildLoadedAttachment(input: {
   readonly folderId: string
+  readonly version: string | undefined
   readonly entry: FolderFileEntry
   readonly src: string
   readonly mediaType: string
@@ -187,7 +188,7 @@ function buildLoadedAttachment(input: {
     .filter((part) => part !== "")
     .join(" · ")
   const attachment: Types.Mutable<SpaceThreadAttachment> = {
-    id: `explorer:${input.folderId}:${input.entry.path}`,
+    id: `explorer:${input.folderId}:${input.version ?? "current"}:${input.entry.path}`,
     name: input.entry.name,
     description,
   }
@@ -203,6 +204,22 @@ function buildLoadedAttachment(input: {
     attachment.sourceTaskId = input.entry.producerTaskId
   return attachment
 }
+
+type FolderCopy = {
+  readonly folderId: string
+  readonly label: string
+  readonly reviewVersion?: string
+  readonly pendingFrom?: string
+  readonly pendingVersion?: string
+}
+
+const copyTime = (timestamp: string) =>
+  new Date(timestamp).toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  })
 
 export function OuterFolderContentsExplorer({
   variant,
@@ -232,6 +249,15 @@ export function OuterFolderContentsExplorer({
   ) => void
 }) {
   const [currentPath, setCurrentPath] = useState("")
+  const [selected, setSelected] = useState<FolderCopy>()
+  const copy = selected?.folderId === folder.id ? selected : undefined
+  const version = copy?.reviewVersion ?? copy?.pendingVersion
+  const source = {
+    folderId: folder.id,
+    reviewVersion: copy?.reviewVersion,
+    pendingFrom: copy?.pendingFrom,
+    pendingVersion: copy?.pendingVersion,
+  }
   const [internalQuery, setInternalQuery] = useState("")
   const [refreshKey, setRefreshKey] = useState(0)
   const [sortField, setSortField] = useState<FolderExplorerSortField>("name")
@@ -255,7 +281,7 @@ export function OuterFolderContentsExplorer({
   const dirInputRef = useRef<HTMLInputElement>(null)
 
   const listedState = useResource(FolderFilesListResource, {
-    folderId: folder.id,
+    ...source,
     path: currentPath,
     ...(query.trim() === "" ? {} : { query: query.trim() }),
     refreshKey,
@@ -264,7 +290,7 @@ export function OuterFolderContentsExplorer({
     listedState.status === "ready" || listedState.status === "refreshing"
       ? listedState.value
       : undefined
-  const writable = listed?.writable ?? folder.writable
+  const writable = copy === undefined && (listed?.writable ?? folder.writable)
 
   const mutate = useAction(FolderFilesMutateAction)
   const readFile = useAction(FolderFileReadAction)
@@ -347,6 +373,7 @@ export function OuterFolderContentsExplorer({
                     path: handled.entry.path,
                     attachment: buildLoadedAttachment({
                       folderId: folder.id,
+                      version,
                       entry: handled.entry,
                       src: value.src,
                       mediaType: value.mediaType,
@@ -371,6 +398,7 @@ export function OuterFolderContentsExplorer({
     successMessage: string,
     onFailureKind?: "create" | "rename",
   ) => {
+    if (!writable) return
     setPendingMutation({
       before: mutate.state.latest,
       successMessage,
@@ -390,7 +418,7 @@ export function OuterFolderContentsExplorer({
       entry,
       element,
     })
-    readFile.execute({ folderId: folder.id, path: entry.path })
+    readFile.execute({ ...source, path: entry.path })
   }
 
   const segments = currentPath === "" ? [] : currentPath.split("/")
@@ -644,6 +672,43 @@ export function OuterFolderContentsExplorer({
     currentPath === "" ? folder.name : `${folder.name} / ${currentPath}`
 
   const offlineComputer = listed?.offlineComputer
+  const copies: FolderCopy[] = []
+  for (const conflict of listed?.conflicts ?? []) {
+    const at = copyTime(conflict.savedAt)
+    copies.push(
+      {
+        folderId: folder.id,
+        label: `Saved here · ${at}`,
+        reviewVersion: conflict.savedVersion,
+      },
+      {
+        folderId: folder.id,
+        label: `Accepted by host · ${conflict.acceptedVersion.slice(-6)}`,
+        reviewVersion: conflict.acceptedVersion,
+      },
+    )
+  }
+  for (const pending of listed?.pendingVersions ?? []) {
+    copies.push({
+      folderId: folder.id,
+      label: `Waiting for sync · Computer …${pending.writer.slice(-6)} · ${copyTime(pending.createdAt)}`,
+      pendingFrom: pending.writer,
+      pendingVersion: pending.versionId,
+    })
+  }
+  const chooseCopy = (next: FolderCopy | undefined) => {
+    navigateBreadcrumb(1)
+    setSelected(next)
+    setRefreshKey((value) => value + 1)
+  }
+  const reviewNote =
+    copy !== undefined
+      ? `${copy.label} · Read-only. Download files to keep a copy.`
+      : (listed?.conflicts?.length ?? 0) > 0
+        ? "Conflicting edits were kept. Review both copies before making changes."
+        : copies.length > 0
+          ? "Another computer has changes waiting to sync. Review copies to see them."
+          : undefined
 
   return (
     <>
@@ -686,13 +751,23 @@ export function OuterFolderContentsExplorer({
           showSearch={externalQuery === undefined}
           searchLabel={`Search in ${baseNameOf(currentPath) || folder.name}`}
           readOnlyNote={
-            offlineComputer !== undefined
+            reviewNote ??
+            (offlineComputer !== undefined
               ? `${offlineComputer} is offline`
               : writable
                 ? undefined
-                : `${folder.kind} · Browse, preview, and download`
+                : `${folder.kind} · Browse, preview, and download`)
           }
-          statusNotice={notice}
+          statusNotice={
+            listed?.waitingForSync
+              ? [
+                  notice,
+                  "Saved on this computer · Waiting to sync with the host",
+                ]
+                  .filter(Boolean)
+                  .join(" ")
+              : notice
+          }
           dropLabel={
             writable
               ? `Drop files or folders to upload into ${currentLabel}`
@@ -705,13 +780,43 @@ export function OuterFolderContentsExplorer({
           }
           headerActions={
             <>
-              {offlineComputer !== undefined ? (
+              {copy !== undefined ? (
+                <Button
+                  size="card"
+                  variant="ghost"
+                  disabled={!readIdle}
+                  onPress={() => chooseCopy(undefined)}
+                >
+                  Current Folder
+                </Button>
+              ) : null}
+              {copies.length > 0 ? (
+                <PopupMenu
+                  label="Review copies"
+                  triggerContent="Review copies"
+                  presentation="native"
+                  triggerIcon="clock"
+                  disabled={!readIdle || !mutateIdle}
+                  items={copies.map((entry) => ({
+                    id: JSON.stringify([
+                      entry.reviewVersion,
+                      entry.pendingFrom,
+                      entry.pendingVersion,
+                      entry.label,
+                    ]),
+                    label: entry.label,
+                    icon: entry.pendingVersion ? "computers" : "folder",
+                    onPress: () => chooseCopy(entry),
+                  }))}
+                />
+              ) : null}
+              {offlineComputer !== undefined || listed?.waitingForSync ? (
                 <Button
                   variant="ghost"
                   size="card"
                   onPress={() => setRefreshKey((value) => value + 1)}
                 >
-                  Retry
+                  {listed?.waitingForSync ? "Check sync" : "Retry"}
                 </Button>
               ) : null}
               {writable ? (
@@ -822,8 +927,10 @@ export function OuterFolderContentsExplorer({
             listedState.status === "failed"
               ? {
                   icon: "alert",
-                  title: "Could not load folder",
-                  description: "Check your connection and try again.",
+                  title: copy ? "Copy unavailable" : "Could not load folder",
+                  description: copy
+                    ? "Return to the current Folder to refresh available copies."
+                    : "Check your connection and try again.",
                 }
               : offlineComputer !== undefined
                 ? {

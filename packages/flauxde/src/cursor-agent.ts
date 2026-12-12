@@ -1,5 +1,14 @@
 import { BunHttpServer } from "@effect/platform-bun"
-import { Context, Deferred, Effect, Layer, Ref, Schema, Stream } from "effect"
+import {
+  Cause,
+  Context,
+  Deferred,
+  Effect,
+  Layer,
+  Ref,
+  Schema,
+  Stream,
+} from "effect"
 import {
   HttpRouter,
   HttpServer,
@@ -60,8 +69,15 @@ export function serveCursorAgentModel(input: {
         entries.set(id, pending)
         return pending
       })
+    const CURSOR_MAX_BODY_BYTES = 32 * 1024 * 1024
     const bytes = (request: HttpServerRequest.HttpServerRequest) =>
-      request.arrayBuffer.pipe(Effect.map((body) => new Uint8Array(body)))
+      request.arrayBuffer.pipe(
+        Effect.provideService(
+          HttpServerRequest.MaxBodySize,
+          BigInt(CURSOR_MAX_BODY_BYTES),
+        ),
+        Effect.map((body) => new Uint8Array(body)),
+      )
     const answer = Effect.gen(function* () {
       const request = yield* HttpServerRequest.HttpServerRequest
       const path = request.url.split("?")[0] ?? request.url
@@ -98,13 +114,23 @@ export function serveCursorAgentModel(input: {
       }
       if (path === "/agent.v1.AgentService/RunSSE") {
         const id = yield* Effect.tryPromise(() => input.wire.streamId(body))
-        const message = yield* Deferred.await(yield* ready(id)).pipe(
+        const streamReady = yield* ready(id)
+        const message = yield* Deferred.await(streamReady).pipe(
           Effect.timeout("10 seconds"),
+          Effect.ensuring(
+            Effect.sync(() => {
+              if (streams.get(id) === streamReady) streams.delete(id)
+            }),
+          ),
         )
         const plan = yield* Ref.get(reply)
         const frames = yield* Effect.tryPromise(() =>
           input.wire.frames(message, plan),
         )
+        const cleanupRead = (pending: Deferred.Deferred<Schema.Json>) =>
+          Effect.sync(() => {
+            if (reads.get(id) === pending) reads.delete(id)
+          })
         const responseStream =
           plan.hold === true
             ? Stream.never
@@ -113,10 +139,14 @@ export function serveCursorAgentModel(input: {
               : Stream.concat(
                   Stream.fromIterable(frames.slice(0, 1)),
                   Stream.unwrap(
-                    Deferred.await(yield* ready(id, reads)).pipe(
-                      Effect.timeout("10 seconds"),
-                      Effect.as(Stream.fromIterable(frames.slice(1))),
-                    ),
+                    Effect.gen(function* () {
+                      const readReady = yield* ready(id, reads)
+                      return yield* Deferred.await(readReady).pipe(
+                        Effect.timeout("10 seconds"),
+                        Effect.ensuring(cleanupRead(readReady)),
+                        Effect.as(Stream.fromIterable(frames.slice(1))),
+                      )
+                    }),
                   ),
                 )
         return HttpServerResponse.stream(responseStream, {
@@ -134,9 +164,11 @@ export function serveCursorAgentModel(input: {
       )
     }).pipe(
       Effect.catchCause((cause) =>
-        Effect.logError("Scripted Cursor route failed", cause).pipe(
-          Effect.as(HttpServerResponse.empty({ status: 500 })),
-        ),
+        Cause.hasInterruptsOnly(cause)
+          ? Effect.interrupt
+          : Effect.logError("Scripted Cursor route failed", cause).pipe(
+              Effect.as(HttpServerResponse.empty({ status: 500 })),
+            ),
       ),
     )
     const context = yield* Layer.build(

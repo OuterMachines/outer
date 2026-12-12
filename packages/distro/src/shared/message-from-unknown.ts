@@ -19,9 +19,11 @@ export function messageFromUnknown(error: unknown): string {
     if (Option.isSome(decodedMessage) && decodedMessage.value.message.trim()) {
       return decodedMessage.value.message.trim()
     }
-    if (Predicate.isString(error.error) && error.error.trim()) {
-      return error.error.trim()
-    }
+    try {
+      if (Predicate.isString(error.error) && error.error.trim()) {
+        return error.error.trim()
+      }
+    } catch {}
     const seen = new WeakSet<object>()
     try {
       const json = JSON.stringify(error, (_key, nested) => {
@@ -38,6 +40,10 @@ export function messageFromUnknown(error: unknown): string {
       if (json && json !== "{}") return json
     } catch {}
   }
-  const fallback = String(error)
-  return fallback === "[object Object]" ? "Unknown object error" : fallback
+  try {
+    const fallback = String(error)
+    return fallback === "[object Object]" ? "Unknown object error" : fallback
+  } catch {
+    return "Unknown object error"
+  }
 }

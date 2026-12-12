@@ -149,6 +149,7 @@ export const PlacePeerCallActionSchema = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("call"),
     toolCallId: Text,
+    receiptAttemptId: Schema.optionalKey(Text),
     operation: PlaceOperationSchema,
     granted: Schema.optional(Schema.Literal(true)),
     programAttemptId: Schema.optional(Text).annotate({
@@ -193,7 +194,11 @@ export const PlacePeerCallActionSchema = Schema.Union([
     kind: Schema.Literal("content"),
     pieces: Schema.Array(PlacePeerContentPieceSchema),
   }),
-  Schema.Struct({ kind: Schema.Literal("close"), settled: Schema.Boolean }),
+  Schema.Struct({
+    kind: Schema.Literal("close"),
+    settled: Schema.Boolean,
+    terminal: Schema.optionalKey(Schema.Literal(true)),
+  }),
   Schema.Struct({ kind: Schema.Literal("running") }),
   Schema.Struct({
     kind: Schema.Literal("port"),
@@ -288,6 +293,9 @@ export const PlacePeerActionSchema = Schema.Union([
 export type PlacePeerAction = Schema.Schema.Type<typeof PlacePeerActionSchema>
 
 const placePeerRequestFields = {
+  offlineBirth: Schema.optionalKey(
+    Schema.Struct({ spaceId: Text, stamp: Text }),
+  ),
   schemaVersion: Schema.Literal(PLACE_PEER_SCHEMA_VERSION),
   person: ContextIdentityRefSchema,
   taskId: Text,

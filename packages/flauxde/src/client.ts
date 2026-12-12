@@ -124,7 +124,7 @@ export type Flauxde = FlauxdeControl & {
   readonly close: () => Promise<void>
 }
 
-const SERVING_LINE = /is serving (http:\/\/\S+)/
+const SERVING_LINE = /is serving (http:\/\/\S+)\r?\n/
 const POLL_INTERVAL = Duration.millis(50)
 const DEFAULT_WAIT_MS = 10_000
 const DEFAULT_START_MS = 10_000
@@ -431,19 +431,48 @@ const servingUrl = (child: ChildProcess) =>
 
 const stopChild = (child: ChildProcess) =>
   Effect.callback<void>((resume) => {
-    if (child.exitCode !== null || child.signalCode !== null) {
+    if (
+      child.pid === undefined ||
+      child.killed ||
+      child.exitCode !== null ||
+      child.signalCode !== null
+    ) {
       resume(Effect.void)
-      return
+      return undefined
     }
-    const killer = setTimeout(
-      () => child.kill("SIGKILL"),
-      Duration.toMillis(STOP_GRACE),
-    )
-    child.once("exit", () => {
+    let settled = false
+    const done = () => {
+      if (settled) return
+      settled = true
       clearTimeout(killer)
+      child.off("exit", done)
+      child.off("error", done)
       resume(Effect.void)
+    }
+    const killer = setTimeout(() => {
+      if (child.exitCode === null && child.signalCode === null) {
+        try {
+          child.kill("SIGKILL")
+        } catch {}
+      }
+      done()
+    }, Duration.toMillis(STOP_GRACE))
+    child.once("exit", done)
+    child.once("error", done)
+    try {
+      if (!child.kill("SIGTERM")) {
+        done()
+        return undefined
+      }
+    } catch {
+      done()
+      return undefined
+    }
+    return Effect.sync(() => {
+      clearTimeout(killer)
+      child.off("exit", done)
+      child.off("error", done)
     })
-    child.kill("SIGTERM")
   })
 
 const start = (options: FlauxdeOptions) =>

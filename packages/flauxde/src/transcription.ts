@@ -33,6 +33,22 @@ export type ScriptedTranscriptionServer = {
 
 const WebRequestSchema = Schema.instanceOf(Request)
 const BlobSchema = Schema.instanceOf(Blob)
+const TRANSCRIPTION_MAX_BODY_BYTES = 32 * 1024 * 1024
+const MAX_REALTIME_AUDIO_BYTES = 32 * 1024 * 1024
+
+function assertWithinBodyLimit(
+  request: HttpServerRequest.HttpServerRequest,
+  maxBytes: number,
+) {
+  const lengthHeader = request.headers["content-length"]
+  if (lengthHeader !== undefined) {
+    const parsed = Number(lengthHeader)
+    if (Number.isFinite(parsed) && parsed > maxBytes) {
+      return Effect.fail(new Error("Request body exceeds maximum size."))
+    }
+  }
+  return Effect.void
+}
 
 const RealtimeTranscriptionSettingsSchema = Schema.Struct({
   model: Schema.optional(Schema.String),
@@ -140,11 +156,17 @@ export const answerAudioTranscription = (
   request: HttpServerRequest.HttpServerRequest,
 ) =>
   Effect.gen(function* () {
+    yield* assertWithinBodyLimit(request, TRANSCRIPTION_MAX_BODY_BYTES)
     const source = yield* Schema.decodeUnknownEffect(WebRequestSchema)(
       request.source,
     )
     const form = yield* Effect.tryPromise(() => source.formData())
     const file = Schema.decodeUnknownOption(BlobSchema)(form.get("file"))
+    if (Option.isSome(file) && file.value.size > TRANSCRIPTION_MAX_BODY_BYTES) {
+      return yield* Effect.fail(
+        new Error("Uploaded audio exceeds maximum size."),
+      )
+    }
     const bytes = Option.isSome(file)
       ? new Uint8Array(yield* Effect.tryPromise(() => file.value.arrayBuffer()))
       : new Uint8Array()
@@ -180,7 +202,7 @@ export const answerRealtimeTranscription = (
         readonly type: string
         readonly rate: number | null
       }>({ type: "unstated", rate: null })
-      const audio = yield* Ref.make<ReadonlyArray<Uint8Array>>([])
+      const audioBytes = yield* Ref.make(0)
       let sequence = 0
       const eventId = () => {
         sequence += 1
@@ -188,9 +210,23 @@ export const answerRealtimeTranscription = (
       }
       yield* runSocketString(socket, (message) =>
         Effect.gen(function* () {
-          const event = yield* Schema.decodeUnknownEffect(
-            RealtimeClientEventSchema,
-          )(message)
+          const decoded = Schema.decodeUnknownOption(RealtimeClientEventSchema)(
+            message,
+          )
+          if (Option.isNone(decoded)) {
+            return yield* write(
+              JSON.stringify({
+                event_id: eventId(),
+                type: "error",
+                error: {
+                  type: "invalid_request_error",
+                  message:
+                    "Unsupported or malformed realtime transcription event.",
+                },
+              }),
+            )
+          }
+          const event = decoded.value
           if (event.type === "session.update") {
             const stated = event.session.audio.input.format
             yield* Ref.set(format, {
@@ -212,13 +248,41 @@ export const answerRealtimeTranscription = (
             return yield* write(JSON.stringify(updated))
           }
           if (event.type === "input_audio_buffer.append") {
-            const chunk = yield* Effect.fromResult(Base64.decode(event.audio))
-            return yield* Ref.update(audio, (chunks) => [...chunks, chunk])
+            const chunk = Base64.decode(event.audio)
+            if (chunk._tag === "Failure") {
+              return yield* write(
+                JSON.stringify({
+                  event_id: eventId(),
+                  type: "error",
+                  error: {
+                    type: "invalid_request_error",
+                    message: "Invalid base64 audio payload.",
+                  },
+                }),
+              )
+            }
+            const nextBytes =
+              (yield* Ref.get(audioBytes)) + chunk.success.byteLength
+            if (nextBytes > MAX_REALTIME_AUDIO_BYTES) {
+              return yield* write(
+                JSON.stringify({
+                  event_id: eventId(),
+                  type: "error",
+                  error: {
+                    type: "invalid_request_error",
+                    message: "Audio buffer exceeds maximum size.",
+                  },
+                }),
+              )
+            }
+            return yield* Ref.set(audioBytes, nextBytes)
           }
           const stated = yield* Ref.get(format)
-          const bytes = concatenate(yield* Ref.get(audio)).byteLength
+          const bytes = yield* Ref.getAndSet(audioBytes, 0)
           const millis =
-            stated.rate === null
+            stated.rate === null ||
+            !Number.isFinite(stated.rate) ||
+            stated.rate <= 0
               ? 0
               : Math.round((bytes / 2 / stated.rate) * 1000)
           const completed: ConversationItemInputAudioTranscriptionCompletedEvent =
@@ -249,11 +313,20 @@ export function serveScriptedTranscription(options: {
 
     const transcribeFile = (request: HttpServerRequest.HttpServerRequest) =>
       Effect.gen(function* () {
+        yield* assertWithinBodyLimit(request, TRANSCRIPTION_MAX_BODY_BYTES)
         const source = yield* Schema.decodeUnknownEffect(WebRequestSchema)(
           request.source,
         )
         const form = yield* Effect.tryPromise(() => source.formData())
         const file = Schema.decodeUnknownOption(BlobSchema)(form.get("file"))
+        if (
+          Option.isSome(file) &&
+          file.value.size > TRANSCRIPTION_MAX_BODY_BYTES
+        ) {
+          return yield* Effect.fail(
+            new Error("Uploaded audio exceeds maximum size."),
+          )
+        }
         const audio = Option.isSome(file)
           ? new Uint8Array(
               yield* Effect.tryPromise(() => file.value.arrayBuffer()),
@@ -290,7 +363,10 @@ export function serveScriptedTranscription(options: {
             readonly model: string | null
             readonly prompt: string | null
           }>({ model: null, prompt: null })
-          const audio = yield* Ref.make<ReadonlyArray<Uint8Array>>([])
+          const audio = yield* Ref.make<{
+            readonly chunks: ReadonlyArray<Uint8Array>
+            readonly bytes: number
+          }>({ chunks: [], bytes: 0 })
           let sequence = 0
           const eventId = () => {
             sequence += 1
@@ -298,9 +374,23 @@ export function serveScriptedTranscription(options: {
           }
           yield* runSocketString(socket, (message) =>
             Effect.gen(function* () {
-              const event = yield* Schema.decodeUnknownEffect(
+              const decoded = Schema.decodeUnknownOption(
                 RealtimeClientEventSchema,
               )(message)
+              if (Option.isNone(decoded)) {
+                return yield* write(
+                  JSON.stringify({
+                    event_id: eventId(),
+                    type: "error",
+                    error: {
+                      type: "invalid_request_error",
+                      message:
+                        "Unsupported or malformed realtime transcription event.",
+                    },
+                  }),
+                )
+              }
+              const event = decoded.value
               if (event.type === "session.update") {
                 const transcription = event.session.audio.input.transcription
                 yield* Ref.set(session, {
@@ -318,12 +408,45 @@ export function serveScriptedTranscription(options: {
                 return yield* write(JSON.stringify(updated))
               }
               if (event.type === "input_audio_buffer.append") {
-                const chunk = yield* Effect.fromResult(
-                  Base64.decode(event.audio),
-                )
-                return yield* Ref.update(audio, (chunks) => [...chunks, chunk])
+                const chunk = Base64.decode(event.audio)
+                if (chunk._tag === "Failure") {
+                  return yield* write(
+                    JSON.stringify({
+                      event_id: eventId(),
+                      type: "error",
+                      error: {
+                        type: "invalid_request_error",
+                        message: "Invalid base64 audio payload.",
+                      },
+                    }),
+                  )
+                }
+                const current = yield* Ref.get(audio)
+                if (
+                  current.bytes + chunk.success.byteLength >
+                  MAX_REALTIME_AUDIO_BYTES
+                ) {
+                  return yield* write(
+                    JSON.stringify({
+                      event_id: eventId(),
+                      type: "error",
+                      error: {
+                        type: "invalid_request_error",
+                        message: "Audio buffer exceeds maximum size.",
+                      },
+                    }),
+                  )
+                }
+                return yield* Ref.set(audio, {
+                  chunks: [...current.chunks, chunk.success],
+                  bytes: current.bytes + chunk.success.byteLength,
+                })
               }
               const settings = yield* Ref.get(session)
+              const buffered = yield* Ref.getAndSet(audio, {
+                chunks: [],
+                bytes: 0,
+              })
               yield* record({
                 transport: "websocket",
                 path: new URL(request.url, "http://scripted").pathname,
@@ -331,7 +454,7 @@ export function serveScriptedTranscription(options: {
                 accountId: header(request, "chatgpt-account-id"),
                 model: settings.model,
                 prompt: settings.prompt,
-                audio: concatenate(yield* Ref.get(audio)),
+                audio: concatenate(buffered.chunks),
               })
               const completed: ConversationItemInputAudioTranscriptionCompletedEvent =
                 {

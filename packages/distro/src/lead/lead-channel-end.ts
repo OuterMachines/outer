@@ -1,4 +1,25 @@
 import {
+  channelMigration,
+  type ChannelMigration,
+} from "#outer/lead/channel-migration"
+import type { SignedComputerAddresses } from "@outer/gate/contracts/computer-addresses"
+import {
+  makeOfflineAccess,
+  type OfflineScope,
+} from "#outer/lead/offline-access"
+import {
+  makeEgress,
+  trafficOf,
+  type ChannelEgress,
+  type Traffic,
+} from "#outer/lead/channel-traffic"
+import {
+  makeChannelQuality,
+  type ChannelQuality,
+  type LinkQuality,
+  type RouteDecision,
+} from "#outer/lead/channel-quality"
+import {
   leadDigest,
   leadOwnerId,
   leadSignedText,
@@ -62,6 +83,7 @@ import {
 import {
   Cause,
   Clock,
+  Config,
   Context,
   Data,
   Deferred,
@@ -126,14 +148,20 @@ export class LeadChannelLost extends Data.TaggedError("LeadChannelLost")<{
 }> {}
 
 export type LeadChannel = {
+  readonly offline?: OfflineScope
   readonly channel: string
   readonly owner: LeadOwner
   readonly peer: string
   readonly protocol: number
   readonly peerAhead: number
+  readonly offer: LeadChannelOffer
   readonly canImprove: Effect.Effect<boolean>
   readonly stillMember: Effect.Effect<boolean>
-  readonly send: (frame: Uint8Array) => Effect.Effect<void, LeadChannelLost>
+  readonly mayStart: Effect.Effect<boolean>
+  readonly send: (
+    frame: Uint8Array,
+    traffic?: Traffic,
+  ) => Effect.Effect<void, LeadChannelLost>
   readonly sendStamped: (
     build: (heldAt: number, ahead: number) => Effect.Effect<Uint8Array>,
   ) => Effect.Effect<void, LeadChannelLost>
@@ -151,6 +179,7 @@ export type LeadChannel = {
 }
 
 export type Wire = {
+  readonly open?: () => boolean
   readonly directRoute?: string
   readonly send: (message: Uint8Array<ArrayBuffer>) => Effect.Effect<void>
   readonly take: Effect.Effect<Uint8Array>
@@ -176,14 +205,27 @@ type ThroughLead = {
 }
 
 type LeadChannelEndpointApi = {
-  readonly claim: (token: string) => DirectReceiver | undefined
+  readonly offline: Effect.Success<typeof makeOfflineAccess>
+  readonly claim: (token: string) => Effect.Effect<DirectReceiver | undefined>
   readonly snapshots: (owner: LeadOwner) => ReadonlyArray<ChannelSnapshot>
   readonly networkRevision: () => number
+  readonly rank: (channel: LeadChannel) => number
+  readonly probe: (
+    channel: LeadChannel,
+    now: number,
+  ) => (() => void) | undefined
+  readonly quality: (
+    owner: LeadOwner,
+    computer: string,
+  ) => LinkQuality | undefined
+  readonly decisions: (owner: LeadOwner) => ReadonlyArray<RouteDecision>
   readonly open: (
     owner: LeadOwner,
     address: LeadChannelAddress,
     use: LeadOpen["use"],
     directOnly?: boolean,
+    noticesOnly?: boolean,
+    pendingFolderId?: string,
   ) => Effect.Effect<LeadChannel, LeadChannelLost, Scope.Scope>
   readonly serve: (
     offer: LeadChannelOffer,
@@ -272,6 +314,7 @@ const socketWire = (
   incoming: Queue.Queue<Uint8Array>,
   ended: Deferred.Deferred<LeadChannelClose>,
 ): Wire => ({
+  open: () => socket.readyState === WebSocket.OPEN,
   send: (message) =>
     Effect.sync(() => {
       if (socket.readyState === WebSocket.OPEN) socket.send(message.slice())
@@ -474,7 +517,11 @@ const localDial =
       } satisfies Wire
     })
 
-type Piece = { readonly offset: number; readonly bytes: Uint8Array }
+type Piece = {
+  readonly offset: number
+  readonly bytes: Uint8Array
+  readonly release?: () => void
+}
 
 type Outcome =
   | { readonly kind: "synced_then_dropped"; readonly why: string }
@@ -517,6 +564,12 @@ type LastWords = {
 }
 
 const runStream = (input: {
+  readonly owner: LeadOwner
+  readonly offer: LeadChannelOffer
+  readonly quality: ChannelQuality
+  readonly egress: ChannelEgress
+  readonly migration: ChannelMigration | undefined
+  readonly revision: () => number
   readonly dial: Dial
   readonly ticket: string
   readonly channel: string
@@ -547,6 +600,64 @@ const runStream = (input: {
       resumeWithin: LEAD_CHANNEL_RESUME_WITHIN_MILLIS,
     }
     let resumes = 0
+    let peerReceived = 0
+    const peerKey = leadOwnerId(input.owner) + "|" + input.peer
+    const quality = input.quality
+    let traffic: Traffic = trafficOf(input.offer, 0)
+    let queueMs = 0
+    let retransmitted = 0
+    let highWater = 0
+    let stalls = 0
+    let consecutiveStalls = 0
+    let rttMs: number | null = null
+    let jitterMs = 0
+    let goodputBps: number | null = null
+    let samplingAt = 0
+    let acknowledgedAt = 0
+    let receivedAt = 0
+    let lastTraffic = 0
+    let ping: number | null = null
+    let measurements = 0
+    let incomingBulk = false
+    const observe = (wire: Wire, now: number) => {
+      const elapsed = now - samplingAt
+      const delivered = Math.max(
+        state.acked - acknowledgedAt,
+        state.received - receivedAt,
+      )
+      if (elapsed >= 500) {
+        const rate = Math.round((delivered * 1000) / elapsed)
+        incomingBulk = state.received - receivedAt > 8192
+        if (delivered > 0)
+          goodputBps =
+            goodputBps === null ? rate : Math.round((goodputBps * 3 + rate) / 4)
+        else if (now - lastTraffic > 5000) goodputBps = null
+        if (state.sent > state.acked && state.acked === acknowledgedAt) {
+          stalls++
+          consecutiveStalls++
+        } else consecutiveStalls = 0
+        if (delivered > 0) lastTraffic = now
+        acknowledgedAt = state.acked
+        receivedAt = state.received
+        samplingAt = now
+        quality.record(
+          input.owner,
+          input.peer,
+          wire.directRoute ?? "lead",
+          input.revision(),
+          now,
+          {
+            rttMs,
+            jitterMs,
+            goodputBps,
+            queuedBytes: state.sent - state.acked,
+            queueMs,
+          },
+        )
+      }
+    }
+    const note = (route: string, reason: string, now: number) =>
+      quality.note(input.owner, input.peer, route, reason, now)
     let latencyMs: number | null = null
     const windowBytes = Math.min(
       LEAD_CHANNEL_WINDOW_BYTES,
@@ -572,6 +683,7 @@ const runStream = (input: {
         if (first === undefined || first.offset + first.bytes.byteLength > upTo)
           return
         state.buffer.shift()
+        first.release?.()
       }
     }
     const flush = lock.withPermits(1)(
@@ -582,6 +694,11 @@ const runStream = (input: {
           const until = piece.offset + piece.bytes.byteLength
           if (until <= state.wireSent) continue
           const from = Math.max(0, state.wireSent - piece.offset)
+          retransmitted += Math.max(
+            0,
+            Math.min(until, highWater) - (piece.offset + from),
+          )
+          highWater = Math.max(highWater, until)
           yield* wire.send(dataOf(piece.bytes.subarray(from)))
           state.wireSent = until
           state.lastSent = yield* Clock.currentTimeMillis
@@ -601,6 +718,7 @@ const runStream = (input: {
     )
     const settle = (cause: LeadChannelLost | null) =>
       Effect.gen(function* () {
+        trim(Infinity)
         if (cause === null) yield* Deferred.succeed(closed, undefined)
         else yield* Deferred.fail(closed, cause)
         yield* Deferred.fail(
@@ -656,7 +774,28 @@ const runStream = (input: {
           yield* Queue.offer(inbound, null)
           return
         }
-        if (kind === LEAD_CHANNEL_PING) return
+        if (kind === LEAD_CHANNEL_PING) {
+          if (message.length === 39) input.migration?.receive(message)
+          if (input.direct?.stream?.probes && message.length === 10) {
+            const stamp = countOf(message)
+            if (message[9] === 0) {
+              const reply = message.slice()
+              reply[9] = 1
+              yield* wire.send(reply)
+            } else if (message[9] === 1 && ping === stamp) {
+              const lag = Math.max(0, state.lastHeard - stamp)
+              jitterMs =
+                rttMs === null
+                  ? 0
+                  : Math.round((3 * jitterMs + Math.abs(lag - rttMs)) / 4)
+              rttMs = rttMs === null ? lag : Math.round((3 * rttMs + lag) / 4)
+              ping = null
+              measurements++
+              observe(wire, state.lastHeard)
+            }
+          }
+          return
+        }
         yield* wire.close(LEAD_CHANNEL_CLOSE.protocol)
       })
     const readLoop = (wire: Wire) =>
@@ -672,7 +811,9 @@ const runStream = (input: {
         Effect.gen(function* () {
           yield* Effect.sleep(
             Duration.millis(
-              wire.directRoute ? 1000 : LEAD_CHANNEL_PING_EVERY_MILLIS,
+              wire.directRoute || input.direct?.stream?.probes
+                ? 1000
+                : LEAD_CHANNEL_PING_EVERY_MILLIS,
             ),
           )
           const now = yield* Clock.currentTimeMillis
@@ -689,6 +830,18 @@ const runStream = (input: {
             state.ackedOut = state.consumed
             yield* wire.send(counted(LEAD_CHANNEL_ACK, state.consumed))
           }
+          observe(wire, now)
+          if (
+            input.direct?.stream?.probes &&
+            (now - lastTraffic < 10000 || measurements < 3) &&
+            (ping === null || now - ping >= 4000)
+          ) {
+            const probe = new Uint8Array(10)
+            probe.set(counted(LEAD_CHANNEL_PING, now))
+            ping = now
+            state.lastSent = now
+            yield* wire.send(probe)
+          }
           if (
             now - state.lastSent >=
             (wire.directRoute ? 2000 : LEAD_CHANNEL_PING_EVERY_MILLIS)
@@ -698,11 +851,12 @@ const runStream = (input: {
           }
         }),
       )
+    const clock = yield* Clock.Clock
     let viaRelay = false
     const connectOnce = (first: Uint8Array) =>
       Effect.scoped(
         Effect.gen(function* () {
-          const wire = yield* input.dial(first, viaRelay)
+          let wire = yield* input.dial(first, viaRelay)
           if (!wire.directRoute) {
             const welcome = yield* takeBefore(
               wire,
@@ -715,6 +869,21 @@ const runStream = (input: {
                 why: "the lead did not join the channel",
               } satisfies Outcome
             const opened = welcome.value
+            if (
+              opened[0] === LEAD_CHANNEL_REJECT &&
+              opened[1] === LEAD_CHANNEL_REJECTS.unknown &&
+              state.everSynced &&
+              input.migration &&
+              first[0] === LEAD_CHANNEL_RESUME
+            ) {
+              state.token = null
+              viaRelay = false
+              yield* input.migration.restore
+              return {
+                kind: "dropped",
+                why: "The current lead no longer has this relay.",
+              } satisfies Outcome
+            }
             if (opened[0] === LEAD_CHANNEL_REJECT)
               return {
                 kind: "gone",
@@ -745,97 +914,174 @@ const runStream = (input: {
               LEAD_CHANNEL_RESUME_WITHIN_MILLIS,
             )
           }
-          const now = yield* Clock.currentTimeMillis
-          state.lastHeard = now
-          state.lastSent = now
-          yield* wire.send(counted(LEAD_CHANNEL_SYNC, state.received))
-          const theirs = yield* takeBefore(
-            wire,
-            wire.directRoute ? 2000 : SYNC_WITHIN_MILLIS,
-          )
-          if (Option.isNone(theirs) || theirs.value[0] !== LEAD_CHANNEL_SYNC)
-            return {
-              kind:
-                wire.directRoute && (state.everSynced || !input.direct?.only)
-                  ? "relay"
-                  : "dropped",
-              why: "the other computer did not say how far it had read",
-            } satisfies Outcome
-          const upTo = countOf(theirs.value)
-          if (upTo < state.acked || upTo > state.sent)
-            return {
-              kind: "gone",
-              why: `the other computer said it had read ${upTo} bytes of ${state.sent}`,
-            } satisfies Outcome
-          latencyMs = (yield* Clock.currentTimeMillis) - now
-          if (state.everSynced) {
-            resumes++
-            yield* Effect.logInfo("A channel resumed.", {
-              channel: input.channel,
-              peer: input.peer,
-              from: upTo,
-              sent: state.sent,
-              received: state.received,
-            })
-          }
-          state.acked = upTo
-          trim(upTo)
-          yield* wakeWriters
-          yield* lock.withPermits(1)(
-            Effect.sync(() => {
-              state.wire = wire
-              state.wireSent = upTo
-              state.endOnWire = false
-              state.synced = true
-              state.everSynced = true
-              state.ackedOut = state.consumed
-            }),
-          )
-          return yield* Effect.gen(function* () {
-            yield* flush
-            yield* Deferred.succeed(firstSync, undefined)
-            const why = yield* Effect.raceFirst(
-              Effect.all([readLoop(wire), keepAlive(wire)], {
-                concurrency: "unbounded",
-                discard: true,
-              }).pipe(Effect.as(LEAD_CHANNEL_CLOSE.protocol)),
-              Deferred.await(wire.ended),
+          let previous: Wire | undefined
+          for (;;) {
+            const now = yield* Clock.currentTimeMillis
+            state.lastHeard = now
+            state.lastSent = now
+            yield* wire.send(counted(LEAD_CHANNEL_SYNC, state.received))
+            const theirs = yield* takeBefore(
+              wire,
+              wire.directRoute ? 2000 : SYNC_WITHIN_MILLIS,
             )
-            for (const message of yield* wire.rest) yield* handle(wire, message)
-            if (why.code === LEAD_CHANNEL_CLOSE.ended.code)
+            if (Option.isNone(theirs) || theirs.value[0] !== LEAD_CHANNEL_SYNC)
               return {
-                kind: "ended",
-                why: why.reason,
+                kind:
+                  wire.directRoute && (state.everSynced || !input.direct?.only)
+                    ? "relay"
+                    : "dropped",
+                why: "the other computer did not say how far it had read",
               } satisfies Outcome
-            if (why.code === LEAD_CHANNEL_CLOSE.stopping.code)
-              return {
-                kind: "gone",
-                why: "the lead stopped, so the channel through it ended",
-              } satisfies Outcome
-            if (why.code === LEAD_CHANNEL_CLOSE.gone.code)
+            const upTo = countOf(theirs.value)
+            if (upTo < Math.max(state.acked, peerReceived) || upTo > state.sent)
               return {
                 kind: "gone",
-                why: why.reason === "" ? "the channel ended" : why.reason,
+                why: `the other computer said it had read ${upTo} bytes of ${state.sent}`,
               } satisfies Outcome
-            return {
-              kind: "synced_then_dropped",
-              why:
-                why.reason === ""
-                  ? `the link dropped (${why.code})`
-                  : why.reason,
-            } satisfies Outcome
-          }).pipe(
-            Effect.ensuring(
-              lock.withPermits(1)(
-                Effect.sync(() => {
-                  if (state.wire === wire) {
-                    state.synced = false
-                    state.wire = null
-                  }
-                }),
+            if (previous) {
+              yield* previous.close(LEAD_CHANNEL_CLOSE.ended)
+              previous = undefined
+            }
+            latencyMs = Math.max(0, (yield* Clock.currentTimeMillis) - now)
+            samplingAt = now
+            receivedAt = state.received
+            acknowledgedAt = upTo
+            ping = null
+            rttMs = null
+            goodputBps = null
+            jitterMs = 0
+            measurements = 0
+            consecutiveStalls = 0
+            lastTraffic = now
+            note(
+              wire.directRoute ?? "lead",
+              state.everSynced
+                ? "Channel resumed"
+                : wire.directRoute
+                  ? "Direct channel opened"
+                  : input.direct
+                    ? "Direct route unavailable, using the lead"
+                    : "Connected through the lead",
+              now,
+            )
+            if (state.everSynced) {
+              resumes++
+              yield* Effect.logInfo("A channel resumed.", {
+                channel: input.channel,
+                peer: input.peer,
+                from: upTo,
+                sent: state.sent,
+                received: state.received,
+              })
+            }
+            peerReceived = upTo
+            if (input.direct?.stream?.probes) {
+              state.ackedOut = state.consumed
+              yield* wire.send(counted(LEAD_CHANNEL_ACK, state.ackedOut))
+            } else {
+              state.acked = upTo
+              state.ackedOut = state.consumed
+              trim(upTo)
+              yield* wakeWriters
+            }
+            yield* lock.withPermits(1)(
+              Effect.sync(() => {
+                state.wire = wire
+                state.wireSent = upTo
+                state.endOnWire = false
+                state.synced = true
+                state.everSynced = true
+              }),
+            )
+            const leg = wire
+            const outcome = yield* Effect.gen(function* () {
+              yield* flush
+              yield* Deferred.succeed(firstSync, undefined)
+              const transport = Effect.raceFirst(
+                Effect.all([readLoop(wire), keepAlive(wire)], {
+                  concurrency: "unbounded",
+                  discard: true,
+                }).pipe(Effect.as(LEAD_CHANNEL_CLOSE.protocol)),
+                Deferred.await(wire.ended),
+              )
+              const moving = input.migration
+              const why = moving
+                ? yield* Effect.raceFirst(
+                    transport,
+                    moving.run(leg, () => ({
+                      recent:
+                        clock.currentTimeMillisUnsafe() - lastTraffic < 3500 &&
+                        (input.direct?.use === "port" ||
+                          state.received + state.sent > 262144),
+                      finished: state.sentEnd || state.gotEnd,
+                      samples: measurements,
+                      traffic: incomingBulk ? "bulk" : traffic,
+                      stalled:
+                        consecutiveStalls >= 2 && state.sent > state.acked,
+                    })),
+                  )
+                : yield* transport
+              if ("wire" in why) return { kind: "move" as const, move: why }
+              for (const message of yield* wire.rest)
+                yield* handle(wire, message)
+              if (why.code === LEAD_CHANNEL_CLOSE.ended.code)
+                return {
+                  kind: "ended",
+                  why: why.reason,
+                } satisfies Outcome
+              if (
+                why.code === LEAD_CHANNEL_CLOSE.stopping.code &&
+                moving &&
+                !wire.directRoute
+              ) {
+                state.token = null
+                viaRelay = false
+                yield* moving.restore
+                return {
+                  kind: "synced_then_dropped",
+                  why: "Looking for the peer after a lead change.",
+                } satisfies Outcome
+              }
+              if (why.code === LEAD_CHANNEL_CLOSE.stopping.code)
+                return {
+                  kind: "gone",
+                  why: "the lead stopped, so the channel through it ended",
+                } satisfies Outcome
+              if (why.code === LEAD_CHANNEL_CLOSE.gone.code)
+                return {
+                  kind: "gone",
+                  why: why.reason === "" ? "the channel ended" : why.reason,
+                } satisfies Outcome
+              return {
+                kind: "synced_then_dropped",
+                why:
+                  why.reason === ""
+                    ? `the link dropped (${why.code})`
+                    : why.reason,
+              } satisfies Outcome
+            }).pipe(
+              Effect.ensuring(
+                lock.withPermits(1)(
+                  Effect.sync(() => {
+                    if (state.wire === wire) {
+                      state.synced = false
+                      state.wire = null
+                    }
+                  }),
+                ),
               ),
-            ),
-          )
+            )
+            if (outcome.kind !== "move") return outcome
+            previous = wire
+            wire = outcome.move.wire
+            const candidate = wire
+            yield* Effect.addFinalizer(() =>
+              candidate.close(LEAD_CHANNEL_CLOSE.resume),
+            )
+            state.token = null
+            viaRelay = false
+            if (input.migration) yield* input.migration.commit(outcome.move)
+          }
         }),
       ).pipe(
         Effect.catch((failure) =>
@@ -885,6 +1131,7 @@ const runStream = (input: {
           )
         if (state.token === null && input.direct && state.everSynced) {
           const now = yield* Clock.currentTimeMillis
+          droppedAt ??= now
           if (outcome.kind === "synced_then_dropped") {
             droppedAt = now
             tries = 0
@@ -931,7 +1178,7 @@ const runStream = (input: {
         if (now - progressedAt > state.resumeWithin) return
       }
     })
-    const write = (bytes: Uint8Array) =>
+    const write = (bytes: Uint8Array, lane?: Traffic) =>
       Effect.gen(function* () {
         for (let at = 0; at < bytes.byteLength; at += messageBytes) {
           const piece = bytes.subarray(at, at + messageBytes)
@@ -946,7 +1193,31 @@ const runStream = (input: {
             yield* Deferred.await(closed)
             yield* lostUnknown("The channel has ended.")
           }
-          state.buffer.push({ offset: state.sent, bytes: piece })
+          traffic =
+            lane ??
+            trafficOf(
+              input.offer,
+              bytes.byteLength,
+              input.offer === "content" && !input.direct,
+            )
+          const reserved = yield* input.egress.reserve(
+            peerKey,
+            traffic,
+            piece.byteLength,
+            closed,
+          )
+          if (yield* Deferred.isDone(closed)) {
+            reserved.release()
+            yield* lostUnknown(
+              "The channel closed while waiting for bandwidth.",
+            )
+          }
+          queueMs = Math.round((queueMs * 3 + reserved.ms) / 4)
+          state.buffer.push({
+            offset: state.sent,
+            bytes: piece,
+            release: reserved.release,
+          })
           state.sent += piece.byteLength
           yield* flush
         }
@@ -1082,6 +1353,12 @@ const runStream = (input: {
       ),
     )
     yield* Deferred.await(firstSync)
+    const joined = () =>
+      state.synced &&
+      state.wire !== null &&
+      !Deferred.isDoneUnsafe(state.wire.ended) &&
+      (state.wire.open?.() ?? true) &&
+      !Deferred.isDoneUnsafe(closed)
     return {
       write,
       writeLast,
@@ -1095,21 +1372,33 @@ const runStream = (input: {
         acked: state.acked,
         unacked: state.sent - state.acked,
       }),
-      joined: () => state.synced,
+      joined,
       acknowledged: () => state.acked,
       snapshot: (offer: LeadChannelOffer): ChannelSnapshot => ({
         peer: input.peer,
         offer,
-        transport: !state.synced
+        transport: !joined()
           ? "reconnecting"
           : state.wire?.directRoute
             ? "direct"
             : "relay",
-        route: state.wire?.directRoute ?? "lead",
+        route: !joined() ? "unknown" : (state.wire?.directRoute ?? "lead"),
         sent: state.sent,
         received: state.received,
         resumes,
         latencyMs,
+        channel: input.channel,
+        generation: Math.max(input.migration?.generation() ?? 0, resumes),
+        candidate: input.migration?.candidate(),
+        traffic,
+        rttMs: rttMs ?? undefined,
+        jitterMs: rttMs === null ? undefined : jitterMs,
+        queueMs,
+        acknowledged: state.acked,
+        queuedBytes: state.sent - state.acked,
+        goodputBps: goodputBps ?? undefined,
+        retransmitted,
+        stalls,
       }),
     }
   })
@@ -1386,7 +1675,15 @@ const makeLeadChannelEndpoint = Effect.gen(function* () {
   const identity = yield* LocalComputerIdentity
   const channels = yield* LeadChannels
   const dialing = { peerDial: yield* PeerDial, keys }
-  const network = yield* directNetwork(dialDirect)
+  const adaptive = yield* Config.Boolean("OUTER_ADAPTIVE_ROUTING").pipe(
+    Config.withDefault(true),
+    Effect.orElseSucceed(() => false),
+  )
+  const quality = makeChannelQuality(adaptive)
+  const egress = yield* makeEgress
+  const clock = yield* Clock.Clock
+  const network = yield* directNetwork(dialDirect, quality)
+  const offline = yield* makeOfflineAccess
   const active = new Map<
     string,
     LeadChannel & { readonly cut: (why: string) => Effect.Effect<void> }
@@ -1409,6 +1706,10 @@ const makeLeadChannelEndpoint = Effect.gen(function* () {
   const revalidate = Effect.gen(function* () {
     const seen = new Set<string>()
     for (const channel of active.values()) {
+      if (channel.offline && !(yield* channel.offline.valid)) {
+        yield* channel.cut("Offline permission expired or changed.")
+        continue
+      }
       const owner = leadOwnerId(channel.owner)
       const id = owner + "|" + channel.peer
       if (seen.has(id)) continue
@@ -1498,6 +1799,10 @@ const makeLeadChannelEndpoint = Effect.gen(function* () {
       ),
     )
   const meet = (input: {
+    readonly firstWire?: Wire
+    readonly addresses?: SignedComputerAddresses
+    readonly offlineToken?: string
+    readonly offline?: OfflineScope
     readonly channel: string
     readonly owner: LeadOwner
     readonly peer: string
@@ -1525,6 +1830,7 @@ const makeLeadChannelEndpoint = Effect.gen(function* () {
           "The channel has no active member or is already in use.",
         )
       let authenticated: ((key: string) => void) | undefined
+      let migration: ChannelMigration | undefined
       let dial = input.dial
       if (plan) {
         const owner = leadOwnerId(input.owner)
@@ -1564,8 +1870,73 @@ const makeLeadChannelEndpoint = Effect.gen(function* () {
         let relayDial: Dial | undefined
         let forced = false
         let current: Wire | undefined
-        const requested = yield* Deferred.make<void>()
+        let requested = yield* Deferred.make<void>()
+        let generation = 1
         const provider = computer === input.opener ? input.peer : computer
+        const relayOffer = () =>
+          clients
+            .of(input.owner)
+            .open({
+              address: { computer: provider, offer: input.offer },
+              use: plan.use,
+              relay: {
+                channel: input.channel,
+                opener: input.opener,
+                generation,
+              },
+            })
+            .pipe(Effect.mapError((cause) => lostNo(cause.message)))
+        if (!input.offline && plan.stream?.migration && plan.stream.probes) {
+          migration = channelMigration({
+            owner: input.owner,
+            peer: input.peer,
+            network,
+            quality,
+            opener: computer === input.opener,
+            dialer: computer === plan.dialer,
+            allowed: Effect.gen(function* () {
+              const channel = active.get(input.channel)
+              return channel !== undefined && (yield* channel.stillMember)
+            }),
+            relay: (wire) =>
+              Effect.gen(function* () {
+                if (plan.only || current !== wire || forced || relayDial)
+                  return false
+                const link = yield* connections.linkOf(input.owner)
+                if (Option.isNone(link) || link.value.welcome.protocol < 7)
+                  return false
+                const response = yield* relayOffer().pipe(Effect.option)
+                if (
+                  Option.isNone(response) ||
+                  response.value.outcome !== "opened" ||
+                  response.value.channel !== input.channel ||
+                  response.value.direct ||
+                  current !== wire
+                )
+                  return false
+                forced = true
+                yield* Deferred.succeed(requested, undefined)
+                yield* wire.close(LEAD_CHANNEL_CLOSE.resume)
+                return true
+              }),
+            restore: Effect.gen(function* () {
+              current = undefined
+              relayDial = undefined
+              forced = false
+              requested = yield* Deferred.make<void>()
+              generation++
+            }),
+            moved: (wire, sequence, key) =>
+              Effect.gen(function* () {
+                current = wire
+                generation = Math.max(generation + 1, sequence + 1)
+                forced = false
+                relayDial = undefined
+                requested = yield* Deferred.make<void>()
+                direct.promoted(key, sequence)
+              }),
+          })
+        }
         fallbacks.set(input.channel, (from, forOwner, offer, signal) =>
           Effect.gen(function* () {
             if (
@@ -1580,7 +1951,7 @@ const makeLeadChannelEndpoint = Effect.gen(function* () {
                 yield* Deferred.succeed(reverse, undefined)
               return
             }
-            if (signal !== 1) return
+            if (signal !== generation) return
             forced = true
             yield* Deferred.succeed(requested, undefined)
             if (current) yield* current.close(LEAD_CHANNEL_CLOSE.resume)
@@ -1608,6 +1979,21 @@ const makeLeadChannelEndpoint = Effect.gen(function* () {
                 reached: "unknown",
                 terminal: true,
               })
+            if (input.offline) {
+              if (!(yield* input.offline.valid))
+                return yield* new LeadChannelLost({
+                  message: "Offline permission expired or changed.",
+                  reached: "no",
+                  terminal: true,
+                })
+              const wire = yield* direct.open
+              if (!wire)
+                return yield* lostNo(
+                  "No reachable address for this authorized computer.",
+                )
+              current = wire
+              return wire
+            }
             if (relayDial && first[0] === LEAD_CHANNEL_RESUME)
               return yield* relayDial(first)
             if (viaRelay) forced = true
@@ -1638,18 +2024,7 @@ const makeLeadChannelEndpoint = Effect.gen(function* () {
                 reached: "unknown",
                 terminal: true,
               })
-            const answer = yield* clients
-              .of(input.owner)
-              .open({
-                address: { computer: provider, offer: input.offer },
-                use: plan.use,
-                relay: {
-                  channel: input.channel,
-                  opener: input.opener,
-                  generation: 1,
-                },
-              })
-              .pipe(Effect.mapError((cause) => lostNo(cause.message)))
+            const answer = yield* relayOffer()
             if (
               answer.outcome !== "opened" ||
               answer.channel !== input.channel ||
@@ -1667,6 +2042,12 @@ const makeLeadChannelEndpoint = Effect.gen(function* () {
           })
       }
       const stream = yield* runStream({
+        owner: input.owner,
+        offer: input.offer,
+        quality,
+        egress,
+        revision: network.revision,
+        migration,
         direct: plan,
         dial,
         ticket: input.ticket,
@@ -1750,6 +2131,10 @@ const makeLeadChannelEndpoint = Effect.gen(function* () {
           `Update Outer on the older computer: ${input.peer} seals channels with ${said.suite} and this computer with ${LEAD_CHANNEL_SUITE}.`,
         )
       const protocol = Math.min(said.protocol.newest, PEER_PROTOCOL_VERSION)
+      if (input.offline && protocol < 105)
+        return yield* lostNo(
+          "Update both computers to use offline permissions.",
+        )
       if (protocol < Math.max(said.protocol.oldest, PEER_PROTOCOL_OLDEST)) {
         yield* noteChannelGap(database, input.peer, said.protocol)
         return yield* new LeadChannelLost({
@@ -1772,6 +2157,7 @@ const makeLeadChannelEndpoint = Effect.gen(function* () {
         privateKey: fresh.privateKey,
       })
       authenticated?.(sealing.resumeKey)
+      migration?.authenticate(sealing.resumeKey)
       const sending = yield* Semaphore.make(1)
       const receiving = yield* Semaphore.make(1)
       const ending: Ending = {
@@ -1795,18 +2181,23 @@ const makeLeadChannelEndpoint = Effect.gen(function* () {
         `${input.peer} stopped the channel before it finished, so what it sent is incomplete.`,
       )
       let confirmed = false
-      const sealedSend = (frame: Uint8Array) =>
+      const sealedSend = (frame: Uint8Array, lane?: Traffic) =>
         Effect.uninterruptible(
-          Effect.flatMap(sealing.sealFrame(SEALED_FRAME, frame), stream.write),
+          Effect.flatMap(sealing.sealFrame(SEALED_FRAME, frame), (bytes) =>
+            stream.write(bytes, lane),
+          ),
         )
       const channel = {
+        ...(input.offline ? { offline: input.offline } : {}),
         channel: input.channel,
         snapshot: () => stream.snapshot(input.offer),
+        offer: input.offer,
         owner: input.owner,
         peer: input.peer,
         protocol,
         peerAhead: said.at - heardAt,
         canImprove: Effect.gen(function* () {
+          if (input.offline || migration?.candidate()) return false
           const link = yield* connections.linkOf(input.owner)
           if (
             Option.isNone(link) ||
@@ -1815,13 +2206,34 @@ const makeLeadChannelEndpoint = Effect.gen(function* () {
           )
             return false
           const view = stream.snapshot(input.offer)
-          if (view.transport === "relay") return true
-          if (view.transport !== "direct" || view.route === "local")
-            return false
-          return (yield* network.routes(input.owner, input.peer)).some(
-            (r) => r.label === "local",
+          if (view.transport === "reconnecting") return false
+          if (view.transport === "relay" && !migration) return true
+          const routes = yield* network.routes(input.owner, input.peer)
+          const now = yield* Clock.currentTimeMillis
+          const score = (route: string) =>
+            quality.score(
+              input.owner,
+              input.peer,
+              route,
+              network.revision(),
+              now,
+              trafficOf(input.offer, view.queuedBytes ?? 0),
+            )
+          return routes.some(
+            (r) =>
+              r.label !== view.route &&
+              (view.transport === "relay" ||
+                score(r.label) < 0.8 * score(view.route)),
           )
         }),
+        mayStart:
+          input.offline?.valid ??
+          Effect.gen(function* () {
+            return (
+              (yield* connections.leads(input.owner)) ||
+              Option.isSome(yield* connections.linkOf(input.owner))
+            )
+          }),
         stillMember: Effect.gen(function* () {
           const peer = { owner: input.owner, computer: input.peer }
           const removed = yield* members.removedComputers(input.owner)
@@ -1836,7 +2248,7 @@ const makeLeadChannelEndpoint = Effect.gen(function* () {
           )
         }),
         progress: stream.progress,
-        send: (frame) => sending.withPermits(1)(sealedSend(frame)),
+        send: (frame, lane) => sending.withPermits(1)(sealedSend(frame, lane)),
         sendStamped: (build) =>
           sending.withPermits(1)(
             Effect.flatMap(Clock.currentTimeMillis, (heldAt) =>
@@ -1905,6 +2317,22 @@ const makeLeadChannelEndpoint = Effect.gen(function* () {
         fallbacks.delete(input.channel)
       })
       yield* Effect.addFinalizer(() => release)
+      if (input.offline) {
+        if (!(yield* input.offline.valid))
+          return yield* lostNo(
+            "The offline permission changed while the channel opened.",
+          )
+        const remaining =
+          input.offline.expiresAt - (yield* Clock.currentTimeMillis)
+        if (remaining <= 0)
+          return yield* lostNo(
+            "The offline permission expired while the channel opened.",
+          )
+        yield* Effect.sleep(Duration.millis(remaining)).pipe(
+          Effect.andThen(channel.cut("The offline permission expired.")),
+          Effect.forkScoped,
+        )
+      }
       yield* Deferred.await(channel.closed).pipe(
         Effect.ignore,
         Effect.andThen(release),
@@ -1942,13 +2370,79 @@ const makeLeadChannelEndpoint = Effect.gen(function* () {
             `This computer cannot reach its lead now, so it did not ask ${address.computer}: ${answer.message}`,
           )
         : lostNo(answer.message)
+  const offlinePlan = (opener: string): LeadDirect => ({
+    version: 1,
+    dialer: opener,
+    use: "calls",
+    only: true,
+    reverse: false,
+  })
+  const noRelay: Dial = () =>
+    Effect.fail(lostNo("An offline channel cannot use the relay."))
+  const claim: LeadChannelEndpointApi["claim"] = (token) =>
+    Effect.gen(function* () {
+      const pending = network.claim(token)
+      if (pending) return pending
+      const accepted = yield* offline.accept(token)
+      if (!accepted) return undefined
+      const handler = handlers.get(accepted.offer)
+      if (!handler) return undefined
+      const receive: DirectReceiver = (wire) =>
+        Effect.gen(function* () {
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const channel = yield* meet({
+                ...accepted,
+                ticket: accepted.channel.slice(3),
+                dial: noRelay,
+                direct: offlinePlan(accepted.opener),
+                firstWire: wire,
+              })
+              yield* handler(channel)
+            }),
+          ).pipe(
+            Effect.catch(() => wire.close(LEAD_CHANNEL_CLOSE.gone)),
+            Effect.forkIn(scope),
+          )
+          return true
+        })
+      return receive
+    })
   const open: LeadChannelEndpointApi["open"] = (
     owner,
     address,
     use,
     directOnly = false,
+    noticesOnly = false,
+    pendingFolderId,
   ) =>
     Effect.gen(function* () {
+      if (
+        use === "calls" &&
+        (address.offer === "content" || address.offer === "places") &&
+        Option.isNone(yield* connections.linkOf(owner)) &&
+        !(yield* connections.leads(owner))
+      ) {
+        const granted = yield* offline.outgoing(
+          owner,
+          address.computer,
+          address.offer,
+          noticesOnly,
+          pendingFolderId,
+        )
+        if (granted)
+          return yield* meet({
+            ...granted,
+            ticket: granted.channel.slice(3),
+            offlineToken: granted.ticket,
+            dial: noRelay,
+            direct: offlinePlan(granted.opener),
+          })
+      }
+      if (pendingFolderId !== undefined)
+        return yield* lostNo(
+          "A pending Folder version needs current offline access to its writer.",
+        )
       const reached =
         address.offer === "history" &&
         Option.isSome(yield* connections.linkOf(owner))
@@ -2128,8 +2622,44 @@ const makeLeadChannelEndpoint = Effect.gen(function* () {
     LeadChannelEndpoint.of({
       open,
       serve,
-      claim: network.claim,
+      claim,
+      offline: {
+        ...offline,
+        configure: (owner, request) =>
+          offline
+            .configure(owner, request)
+            .pipe(
+              Effect.tap((error) =>
+                error === undefined && !request.enabled
+                  ? revalidate
+                  : Effect.void,
+              ),
+            ),
+      },
       networkRevision: network.revision,
+      probe: (channel, now) =>
+        quality.startProbe(channel.owner, channel.peer, now),
+      rank: (channel) => {
+        const view = channel.snapshot()
+        if (view.transport === "reconnecting") return Infinity
+        return quality.score(
+          channel.owner,
+          channel.peer,
+          view.route,
+          network.revision(),
+          clock.currentTimeMillisUnsafe(),
+          trafficOf(channel.offer, view.queuedBytes ?? 0),
+        )
+      },
+      decisions: (owner) =>
+        quality.decisions(owner, clock.currentTimeMillisUnsafe()),
+      quality: (owner, computer) =>
+        quality.quality(
+          owner,
+          computer,
+          network.revision(),
+          clock.currentTimeMillisUnsafe(),
+        ),
       snapshots: (owner) =>
         [...active.values()]
           .filter((c) => leadOwnerId(c.owner) === leadOwnerId(owner))

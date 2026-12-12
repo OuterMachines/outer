@@ -1,3 +1,7 @@
+import {
+  LEAD_CHANNEL_WINDOW_BYTES,
+  LEAD_CHANNEL_MESSAGE_BYTES,
+} from "@outer/gate/contracts/lead-channel"
 import { gatewayStandsDown } from "#outer/lead/stand-down"
 import type { GatewayUnknownValue } from "@outer/gate"
 import {
@@ -466,7 +470,27 @@ export const serveLeadConnection = (input: {
       yield* (yield* LeadChannels).listen(
         hello.owner,
         auth.computerId,
-        agreed >= 6 ? hello.direct : undefined,
+        agreed >= 7
+          ? hello.direct
+          : agreed === 6 && hello.direct
+            ? {
+                version: hello.direct.version,
+                dial: hello.direct.dial,
+                listen: hello.direct.listen,
+                ...(hello.direct.stream
+                  ? {
+                      stream: {
+                        receiveWindowBytes:
+                          hello.direct.stream.receiveWindowBytes ??
+                          LEAD_CHANNEL_WINDOW_BYTES,
+                        maxMessageBytes:
+                          hello.direct.stream.maxMessageBytes ??
+                          LEAD_CHANNEL_MESSAGE_BYTES,
+                      },
+                    }
+                  : {}),
+              }
+            : undefined,
         (invite) =>
           sendNow(
             JSON.stringify({

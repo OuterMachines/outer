@@ -135,6 +135,27 @@ export const outerLeadObjects = sqliteTable(
   (table) => [primaryKey({ columns: [table.owner, table.key] })],
 )
 
+export const outerOfflineWithdrawals = sqliteTable(
+  "outer_offline_withdrawals",
+  {
+    owner: text("owner").notNull(),
+    host: text("host").notNull(),
+    peer: text("peer").notNull(),
+    spaceId: text("space_id").notNull(),
+  },
+  (table) => [
+    primaryKey({
+      columns: [table.owner, table.host, table.peer, table.spaceId],
+    }),
+  ],
+)
+
+export const outerOfflineClocks = sqliteTable("outer_offline_clocks", {
+  owner: text("owner").primaryKey(),
+  observedAt: integer("observed_at").notNull(),
+  invalidBefore: integer("invalid_before"),
+})
+
 export const outerLeadTerms = sqliteTable(
   "outer_lead_terms",
   {
@@ -192,6 +213,8 @@ export const leadTables = {
   outerLeadTaskHeads,
   outerLeadTaskLag,
   outerLeadObjects,
+  outerOfflineClocks,
+  outerOfflineWithdrawals,
   outerLeadTerms,
   outerLeadContent,
   outerLeadContentUploads,

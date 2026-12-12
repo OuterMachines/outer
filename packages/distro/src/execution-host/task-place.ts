@@ -146,6 +146,7 @@ const provisioningProgress = (entry: ComputerPlaceProvisioningEntry) => {
 export type TaskExecutorKind = "agent" | "program"
 
 export type LaunchOrder = {
+  readonly automatic?: "ordered" | "ranked" | undefined
   readonly pinned: TaskPlaceChoice | null
   readonly refusal: PlaceCheckRefusal | null
   readonly needs: ReadonlyArray<PlaceFeature>
@@ -247,6 +248,22 @@ export type TaskPlaceAuthorityApi = {
     TaskPlaceLookupError | SpacePlaceLookupError
   >
 }
+
+export type ApprovedOfflinePlace = {
+  readonly taskId: string
+  readonly personId: string
+  readonly fromComputer: string
+  readonly spaceId: string
+  readonly placeId: string
+  readonly fresh: boolean
+  readonly check: TaskPlaceCheck
+  readonly valid: Effect.Effect<boolean>
+}
+
+export const OfflinePlace = Context.Reference<ApprovedOfflinePlace | undefined>(
+  "@outer/distro/OfflinePlace",
+  { defaultValue: () => undefined },
+)
 
 export class TaskPlaceAuthority extends Context.Service<
   TaskPlaceAuthority,
@@ -1192,7 +1209,17 @@ export const taskPlaceAuthorityLayer = Layer.effect(
     ) =>
       Effect.gen(function* () {
         const task = yield* readTask(taskId)
-        if (Option.isNone(task)) return null
+        if (Option.isNone(task)) {
+          const grant = yield* OfflinePlace
+          return grant?.fresh &&
+            taskId === grant.taskId &&
+            choice?.placeId === grant.placeId &&
+            choice.host?.computerId ===
+              grant.check.declaration?.host.computerId &&
+            (yield* grant.valid)
+            ? grant.check
+            : null
+        }
         const offered = yield* declarations
         const writer = personRef(task.value.identity.personId)
         const listed = Effect.gen(function* () {
@@ -1547,6 +1574,13 @@ export const taskPlaceAuthorityLayer = Layer.effect(
             }),
         )
         return {
+          automatic:
+            pinned.source === "default" &&
+            task.value.place?.parentWorkspace === undefined
+              ? current.chosen[spaceList] === null
+                ? "ranked"
+                : "ordered"
+              : undefined,
           pinned,
           refusal: null,
           needs,

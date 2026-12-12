@@ -1,3 +1,6 @@
+import type { SignedComputerAddresses } from "@outer/gate/contracts/computer-addresses"
+import type { ChannelQuality } from "#outer/lead/channel-quality"
+import { trafficOf } from "#outer/lead/channel-traffic"
 import { createHmac } from "node:crypto"
 import { leadOwnerId, type LeadOwner } from "@outer/gate/contracts/lead"
 import {
@@ -44,6 +47,9 @@ type Channel = {
   readonly channel: string
   readonly ticket: string
   readonly plan: LeadDirect
+  readonly offlineToken?: string
+  readonly firstWire?: Wire
+  readonly addresses?: SignedComputerAddresses
   readonly reverse: Deferred.Deferred<void>
   readonly computer: string
 }
@@ -75,6 +81,7 @@ export const directNetwork = (
     target: PeerTarget,
     token: string,
   ) => Effect.Effect<Wire, PeerTransportFailed>,
+  quality: ChannelQuality,
 ) =>
   Effect.gen(function* () {
     const listeners = new Map<string, DirectReceiver>()
@@ -98,16 +105,25 @@ export const directNetwork = (
       listeners.delete(token)
       return listener
     }
-    const routes = (owner: LeadOwner, computer: string) =>
+    const routes = (
+      owner: LeadOwner,
+      computer: string,
+      saved?: SignedComputerAddresses,
+    ) =>
       Effect.gen(function* () {
-        const answer = yield* clients
-          .of(owner)
-          .read({ keys: [leadComputerStatusKey(computer)] })
-          .pipe(Effect.option)
-        if (Option.isNone(answer) || answer.value.outcome !== "read") return []
-        const read = status(answer.value.objects[0]?.value)
-        if (Option.isNone(read) || !read.value.addresses) return []
-        const document = read.value.addresses
+        let document = saved
+        if (!document) {
+          const answer = yield* clients
+            .of(owner)
+            .read({ keys: [leadComputerStatusKey(computer)] })
+            .pipe(Effect.option)
+          if (Option.isNone(answer) || answer.value.outcome !== "read")
+            return []
+          const read = status(answer.value.objects[0]?.value)
+          if (Option.isNone(read) || !read.value.addresses) return []
+          document = read.value.addresses
+        }
+        const verifiedDocument = document
         const key = yield* members.keyOf({ owner, computer })
         if (
           Option.isNone(key) ||
@@ -122,6 +138,7 @@ export const directNetwork = (
           if (generations.has(id)) changed()
           generations.set(id, document.payload.generation)
         }
+        const now = yield* Clock.currentTimeMillis
         return dial
           .directTargets(document)
           .flatMap((target): Route[] => {
@@ -130,7 +147,7 @@ export const directNetwork = (
               !target.origin.startsWith("https://")
             )
               return []
-            const entry = document.payload.addresses.find(
+            const entry = verifiedDocument.payload.addresses.find(
               (a) =>
                 a.optionId === target.optionId &&
                 new URL(a.url).origin === target.origin,
@@ -141,7 +158,22 @@ export const directNetwork = (
           })
           .sort(
             (a, b) =>
-              Number(b.label === "local") - Number(a.label === "local") ||
+              quality.score(
+                owner,
+                computer,
+                a.label,
+                revision,
+                now,
+                "interactive",
+              ) -
+                quality.score(
+                  owner,
+                  computer,
+                  b.label,
+                  revision,
+                  now,
+                  "interactive",
+                ) ||
               Number(b.target.origin === preferred.get(id)) -
                 Number(a.target.origin === preferred.get(id)),
           )
@@ -155,22 +187,42 @@ export const directNetwork = (
       Effect.gen(function* () {
         const backwards = round % 2 === 1
         const dialing = (input.plan.dialer === input.computer) !== backwards
-        const token = tokenOf(
-          input,
-          dialing ? input.computer : input.peer,
-          round,
-          secret,
-        )
+        if (round === 0 && input.firstWire)
+          return { wire: input.firstWire, route: undefined, label: "incoming" }
+        const token =
+          round === 0 && input.offlineToken
+            ? input.offlineToken
+            : tokenOf(
+                input,
+                dialing ? input.computer : input.peer,
+                round,
+                secret,
+              )
         const candidates =
-          round >= 2
-            ? previous
+          round >= 2 && !dialing
+            ? []
+            : round >= 2 && previous
               ? [previous]
-              : []
-            : yield* routes(input.owner, dialing ? input.peer : input.computer)
+              : yield* routes(
+                  input.owner,
+                  dialing ? input.peer : input.computer,
+                  input.addresses,
+                )
+        const now = yield* Clock.currentTimeMillis
+        const score = (route: Route) =>
+          quality.score(
+            input.owner,
+            input.peer,
+            route.label,
+            revision,
+            now,
+            trafficOf(input.offer, 0),
+          )
+        candidates.sort((a, b) => score(a) - score(b))
         const budget =
           round >= 2
             ? 500
-            : input.plan.only
+            : input.plan.only && !input.offlineToken
               ? 450
               : candidates.some((r) => r.label !== "local")
                 ? 1600
@@ -225,6 +277,13 @@ export const directNetwork = (
               )
               return { wire: opened.value, route, label: route.label }
             }
+            quality.failure(
+              input.owner,
+              input.peer,
+              route.label,
+              revision,
+              yield* Clock.currentTimeMillis,
+            )
           }
           const now = yield* Clock.currentTimeMillis
           if (now >= deadline || (round < 2 && now - start > 120))
@@ -245,7 +304,6 @@ export const directNetwork = (
           : input.plan.reverse
             ? [0, 1]
             : [0]
-        if (established) next += 2
         for (const round of rounds) {
           const result = yield* attempt(input, round, last, secret)
           if (!result) {
@@ -267,6 +325,7 @@ export const directNetwork = (
           yield* Effect.addFinalizer(() =>
             result.wire.close(LEAD_CHANNEL_CLOSE.resume),
           )
+          if (established) next += 2
           established = true
           direction = round % 2
           last = result.route
@@ -276,10 +335,30 @@ export const directNetwork = (
       })
       return {
         open,
+        promoted: (key: string, sequence: number) => {
+          secret = createHmac("sha256", key)
+            .update("outer-resume-moved-v1|" + sequence)
+            .digest("base64url")
+          established = true
+          direction = 0
+          last = undefined
+          next = 2
+        },
         authenticated: (key: string) => {
           secret = key
         },
       }
     }
-    return { claim, direct, revision: () => revision, routes }
+    return {
+      claim,
+      direct,
+      revision: () => revision,
+      routes,
+      listen: (token: string, receiver: DirectReceiver) =>
+        Effect.acquireRelease(
+          Effect.sync(() => listeners.set(token, receiver)),
+          () => Effect.sync(() => listeners.delete(token)),
+        ).pipe(Effect.asVoid),
+      connect,
+    }
   })

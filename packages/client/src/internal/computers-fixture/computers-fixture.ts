@@ -261,6 +261,8 @@ const pairFixture = (
           (computer) => computer.id !== command.computerId,
         ),
       }
+    case "offline":
+      return record
     case "resync":
       return {
         ...record,

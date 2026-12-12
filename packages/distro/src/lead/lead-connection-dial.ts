@@ -25,6 +25,7 @@ import {
 } from "@outer/gate/contracts/lead-verbs"
 import {
   Clock,
+  Config,
   Data,
   Deferred,
   Duration,
@@ -271,6 +272,10 @@ export const dialLead = (input: {
     const peerDial = yield* PeerDial
     const keys = yield* ComputerKeyService
     const invites = yield* Effect.serviceOption(LeadChannelInvites)
+    const migration = yield* Config.Boolean("OUTER_STREAM_MIGRATION").pipe(
+      Config.withDefault(true),
+      Effect.orElseSucceed(() => false),
+    )
     const { pair } = input
     if (!peerDial.known(pair))
       return yield* new LeadLinkClosed({
@@ -311,6 +316,8 @@ export const dialLead = (input: {
                 dial: true,
                 listen: true,
                 stream: {
+                  migration,
+                  probes: true,
                   receiveWindowBytes: LEAD_CHANNEL_WINDOW_BYTES,
                   maxMessageBytes: LEAD_CHANNEL_MESSAGE_BYTES,
                 },

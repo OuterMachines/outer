@@ -136,7 +136,9 @@ export const GATEWAY_API_OPERATION_IDS = [
   "composer.query",
   "computer.outerNames.change",
   "computer.outerNames.get",
+  "computers.continuity",
   "computers.lead.order.set",
+  "computers.offline.set",
   "computers.pair.check",
   "computers.pair.info",
   "computers.pair.infoForCode",
@@ -1816,6 +1818,22 @@ export const GATEWAY_API_OPERATION_INVENTORY = [
     },
   },
   {
+    operationId: "computers.continuity",
+    method: "GET",
+    path: "/gateway/v1/computers/continuity",
+    pathParameters: [],
+    family: "computers",
+    consequenceClass: "read",
+    receipt: "none",
+    request: {
+      kind: "none",
+    },
+    response: {
+      kind: "component",
+      component: "ComputerContinuity",
+    },
+  },
+  {
     operationId: "computers.lead.order.set",
     method: "POST",
     path: "/gateway/v1/computers/lead",
@@ -1830,6 +1848,23 @@ export const GATEWAY_API_OPERATION_INVENTORY = [
     response: {
       kind: "component",
       component: "ComputerLeadOrderResult",
+    },
+  },
+  {
+    operationId: "computers.offline.set",
+    method: "POST",
+    path: "/gateway/v1/computers/offline",
+    pathParameters: [],
+    family: "computers",
+    consequenceClass: "mutation",
+    receipt: "domain",
+    request: {
+      kind: "component",
+      component: "ComputerOfflineInput",
+    },
+    response: {
+      kind: "component",
+      component: "ComputerOfflineResult",
     },
   },
   {

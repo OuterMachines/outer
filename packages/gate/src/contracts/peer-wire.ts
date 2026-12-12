@@ -706,7 +706,24 @@ export type PeerMustUnderstand = {
   readonly withheld: "field" | "unit"
 }
 
-export const PEER_MUST_UNDERSTAND: ReadonlyArray<PeerMustUnderstand> = []
+export const PEER_MUST_UNDERSTAND: ReadonlyArray<PeerMustUnderstand> = [
+  {
+    id: "offline-place-birth",
+    message: "place.request",
+    peerProtocol: 105,
+    at: ["offlineBirth"],
+    what: "an offline Task running under its original computer's authority",
+    withheld: "unit",
+  },
+  {
+    id: "offline-place-copy-birth",
+    message: "place-copy.request",
+    peerProtocol: 105,
+    at: ["offlineBirth"],
+    what: "an offline Task's scoped workspace",
+    withheld: "unit",
+  },
+]
 
 function presentAt(
   value: GatewayUnknownValue,

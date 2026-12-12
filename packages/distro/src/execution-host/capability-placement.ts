@@ -785,3 +785,101 @@ export function planCapabilityPlacement(
     )
   })
 }
+
+type PlacementRoute = {
+  readonly rttMs: number | null
+  readonly goodputBps: number | null
+  readonly queuedBytes: number
+}
+type PlacementSample = {
+  executionMs: number
+  requestBytes: number
+  responseBytes: number
+  observedAt: number
+}
+type Executor = {
+  readonly personId: string
+  readonly spaceId: string
+  readonly computerId: string
+  readonly placeId: string
+}
+
+export function makePlacementEstimates() {
+  const measurements = new Map<string, PlacementSample>()
+  const key = (target: Executor) =>
+    JSON.stringify([
+      target.personId,
+      target.spaceId,
+      target.computerId,
+      target.placeId,
+    ])
+  const current = (target: Executor, now: number) => {
+    const value = measurements.get(key(target))
+    return value &&
+      now - value.observedAt < 15 * 60 * 1000 &&
+      now >= value.observedAt
+      ? value
+      : undefined
+  }
+  const networkMs = (bytes: number, route: PlacementRoute | undefined) =>
+    route?.goodputBps && route.goodputBps > 0
+      ? (bytes * 1000) / route.goodputBps
+      : bytes / 1024
+  const observe = (
+    target: Executor,
+    sample: PlacementSample,
+    route: PlacementRoute | undefined,
+  ) => {
+    const old = current(target, sample.observedAt)
+    const duration = Math.max(
+      1,
+      sample.executionMs -
+        (route
+          ? (route.rttMs ?? 0) +
+            networkMs(sample.requestBytes + sample.responseBytes, route)
+          : 0),
+    )
+    const id = key(target)
+    measurements.delete(id)
+    const first = measurements.keys().next()
+    if (measurements.size >= 1024 && !first.done)
+      measurements.delete(first.value)
+    const blend = (prev: number, next: number) => 0.75 * prev + 0.25 * next
+    measurements.set(
+      id,
+      old
+        ? {
+            executionMs: blend(old.executionMs, duration),
+            requestBytes: blend(old.requestBytes, sample.requestBytes),
+            responseBytes: blend(old.responseBytes, sample.responseBytes),
+            observedAt: sample.observedAt,
+          }
+        : { ...sample, executionMs: duration },
+    )
+  }
+  const estimate = (
+    target: Executor,
+    now: number,
+    local: boolean,
+    inFlight: number,
+    route: PlacementRoute | undefined,
+  ) => {
+    const prior = current(target, now)
+    const run = prior?.executionMs ?? 1000
+    const queue = inFlight * run
+    const transfer = local
+      ? 0
+      : (route?.rttMs ?? 150) +
+        networkMs(
+          (route?.queuedBytes ?? 0) +
+            (prior?.requestBytes ?? 4096) +
+            (prior?.responseBytes ?? 16384),
+          route,
+        )
+    return {
+      expectedMs: queue + run + transfer,
+      measured: prior !== undefined || route !== undefined,
+    }
+  }
+  return { observe, estimate }
+}

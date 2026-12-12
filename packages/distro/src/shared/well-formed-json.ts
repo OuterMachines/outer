@@ -11,8 +11,27 @@ const decodeJsonText = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Unknown),
 )
 
+function hasLoneSurrogate(text: string): boolean {
+  for (let index = 0; index < text.length; index += 1) {
+    const code = text.charCodeAt(index)
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = index + 1 < text.length ? text.charCodeAt(index + 1) : 0
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        index += 1
+      } else {
+        return true
+      }
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      return true
+    }
+  }
+  return false
+}
+
 export function mayHoldLoneSurrogate(json: string) {
-  return json.includes("\\ud") || json.includes("\\uD")
+  return (
+    json.includes("\\ud") || json.includes("\\uD") || hasLoneSurrogate(json)
+  )
 }
 
 export function wellFormedJsonValue(value: CanonicalJsonInput): WellFormedJson {

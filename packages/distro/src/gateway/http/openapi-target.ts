@@ -742,6 +742,18 @@ const spaceFolderPaths = {
       summary: "List files and directories inside a Space Folder",
       parameters: [
         pathParameter("folderId", "Space Folder id."),
+        optionalQueryParameter(
+          "pendingFrom",
+          "Computer holding the selected pending version. Supply with pendingVersion.",
+        ),
+        optionalQueryParameter(
+          "pendingVersion",
+          "Version to preview read-only from the authorized writer. Supply with pendingFrom.",
+        ),
+        optionalQueryParameter(
+          "reviewVersion",
+          "A saved or accepted conflict version to review read-only as the Folder owner.",
+        ),
         optionalQueryParameter("path", "Optional relative directory path."),
         optionalQueryParameter("query", "Optional recursive filename search."),
         optionalQueryParameter(
@@ -765,6 +777,18 @@ const spaceFolderPaths = {
       summary: "Stream a file's bytes from inside a Space Folder",
       parameters: [
         pathParameter("folderId", "Space Folder id."),
+        optionalQueryParameter(
+          "pendingFrom",
+          "Computer holding the selected pending version. Supply with pendingVersion.",
+        ),
+        optionalQueryParameter(
+          "pendingVersion",
+          "Version to preview read-only from the authorized writer. Supply with pendingFrom.",
+        ),
+        optionalQueryParameter(
+          "reviewVersion",
+          "A saved or accepted conflict version to review read-only as the Folder owner.",
+        ),
         optionalQueryParameter("path", "Relative path to the file."),
         optionalQueryParameter(
           "download",

@@ -114,12 +114,16 @@ export function PopupMenu({
           {...stylex.props(
             presentation !== "profile" && s0.button,
             presentation !== "profile" && presentation !== "native" && s0.ghost,
-            presentation !== "profile" && s1.iconButton,
+            presentation !== "profile" &&
+              (presentation !== "native" || triggerContent === undefined) &&
+              s1.iconButton,
             presentation === "default" && s1.round,
             (presentation === "compact" || presentation === "row") &&
               s1.smallButton,
             presentation === "native" && s3.native,
-            presentation === "native" && s2.nativeTrigger,
+            presentation === "native" &&
+              triggerContent === undefined &&
+              s2.nativeTrigger,
             presentation === "profile" && s2.profileTrigger,
           )}
           type="button"

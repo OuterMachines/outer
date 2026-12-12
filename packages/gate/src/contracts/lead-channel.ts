@@ -71,6 +71,8 @@ export const LeadChannelOfferSchema = Schema.Literals([
 export type LeadChannelOffer = Schema.Schema.Type<typeof LeadChannelOfferSchema>
 
 export const LeadChannelStreamLimitsSchema = Schema.Struct({
+  probes: Schema.optionalKey(Schema.Boolean),
+  migration: Schema.optionalKey(Schema.Boolean),
   receiveWindowBytes: Schema.optionalKey(
     Schema.Int.check(Schema.isGreaterThanOrEqualTo(LEAD_CHANNEL_MESSAGE_BYTES)),
   ),

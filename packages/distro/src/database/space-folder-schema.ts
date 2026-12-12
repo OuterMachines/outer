@@ -230,6 +230,7 @@ export const outerSpaceFolderVersions = sqliteTable(
     producerRootId: text("producer_root_id"),
     settlementReceiptId: text("settlement_receipt_id").notNull(),
     restoredFromVersionId: text("restored_from_version_id"),
+    conflictWith: text("conflict_with"),
     rulesDigest: text("rules_digest"),
     rulesRevision: integer("rules_revision"),
     rulesText: text("rules_text"),

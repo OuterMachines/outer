@@ -45,6 +45,7 @@ export type ScriptedSignIn = {
 }
 
 const AUTH_CLAIM = "https://api.openai.com/auth"
+const SIGN_IN_MAX_BODY_BYTES = 1 * 1024 * 1024
 
 const DeviceTokenRequestSchema = Schema.Struct({
   device_auth_id: Schema.String,
@@ -140,8 +141,8 @@ export const makeScriptedSignIn = Effect.gen(function* () {
   ) =>
     Effect.gen(function* () {
       const receivedAt = yield* Clock.currentTimeMillis
-      const grant = grants.get(refreshToken)
-      const account = grant?.account ?? "unknown"
+      const initialGrant = grants.get(refreshToken)
+      const initialAccount = initialGrant?.account ?? "unknown"
       const gate = yield* Ref.get(holding)
       const held = gate !== null
       if (gate !== null) {
@@ -151,15 +152,23 @@ export const makeScriptedSignIn = Effect.gen(function* () {
           disconnected(request),
         ).pipe(
           Effect.onInterrupt(() =>
-            note({ account, outcome: "dropped", held }, receivedAt),
+            note(
+              { account: initialAccount, outcome: "dropped", held },
+              receivedAt,
+            ),
           ),
           Effect.ensuring(Effect.sync(() => (waiting -= 1))),
         )
         if (answer === "dropped") {
-          yield* note({ account, outcome: "dropped", held }, receivedAt)
+          yield* note(
+            { account: initialAccount, outcome: "dropped", held },
+            receivedAt,
+          )
           return HttpServerResponse.empty({ status: 499 })
         }
       }
+      const grant = grants.get(refreshToken)
+      const account = grant?.account ?? "unknown"
       if (grant === undefined) {
         yield* note({ account, outcome: "unknown", held }, receivedAt)
         return refused("The refresh token was never issued.")
@@ -219,13 +228,13 @@ export const makeScriptedSignIn = Effect.gen(function* () {
       }),
     hold: (enabled) =>
       Effect.gen(function* () {
-        const current = yield* Ref.get(holding)
-        if (enabled && current === null)
-          yield* Ref.set(holding, yield* Deferred.make<void>())
-        if (!enabled && current !== null) {
-          yield* Ref.set(holding, null)
-          yield* Deferred.succeed(current, undefined)
+        if (enabled) {
+          const fresh = yield* Deferred.make<void>()
+          yield* Ref.update(holding, (current) => current ?? fresh)
+          return
         }
+        const previous = yield* Ref.getAndSet(holding, null)
+        if (previous !== null) yield* Deferred.succeed(previous, undefined)
       }),
     userCode: () =>
       Effect.sync(() => {
@@ -241,6 +250,10 @@ export const makeScriptedSignIn = Effect.gen(function* () {
       }),
     deviceToken: (request) =>
       request.text.pipe(
+        Effect.provideService(
+          HttpServerRequest.MaxBodySize,
+          BigInt(SIGN_IN_MAX_BODY_BYTES),
+        ),
         Effect.map((text) =>
           Option.flatMap(decodeDeviceToken(text), (body) =>
             Option.fromNullishOr(devices.get(body.device_auth_id)),
@@ -267,6 +280,10 @@ export const makeScriptedSignIn = Effect.gen(function* () {
       ),
     token: (request) =>
       request.text.pipe(
+        Effect.provideService(
+          HttpServerRequest.MaxBodySize,
+          BigInt(SIGN_IN_MAX_BODY_BYTES),
+        ),
         Effect.flatMap((text) => {
           const refreshing = decodeRefresh(text)
           if (Option.isSome(refreshing))

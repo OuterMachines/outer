@@ -5,6 +5,7 @@ import {
   Context,
   Data,
   Deferred,
+  Duration,
   Effect,
   Fiber,
   Latch,
@@ -17,6 +18,7 @@ import {
   Scope,
   Stream,
 } from "effect"
+import * as Socket from "effect/socket/Socket"
 import {
   HttpRouter,
   HttpServer,
@@ -582,7 +584,11 @@ export type ScriptedModelOptions = {
 }
 
 function reachableHost(hostname: string) {
-  return hostname === "0.0.0.0" || hostname === "::" ? "127.0.0.1" : hostname
+  const resolved =
+    hostname === "0.0.0.0" || hostname === "::" ? "127.0.0.1" : hostname
+  return resolved.includes(":") && !resolved.startsWith("[")
+    ? `[${resolved}]`
+    : resolved
 }
 
 export function serveScriptedModel(options: ScriptedModelOptions = {}) {
@@ -754,6 +760,8 @@ export function serveScriptedModel(options: ScriptedModelOptions = {}) {
             { discard: true },
           ),
         ),
+        Effect.andThen(modelListsAnswer.open),
+        Effect.andThen(signIn.hold(false)),
       ),
     )
     const holdUntilReleased = (
@@ -845,7 +853,9 @@ export function serveScriptedModel(options: ScriptedModelOptions = {}) {
         ? request.arrayBuffer.pipe(
             Effect.flatMap((bytes) =>
               Effect.try(() =>
-                zstdDecompressSync(new Uint8Array(bytes)).toString("utf8"),
+                zstdDecompressSync(new Uint8Array(bytes), {
+                  maxOutputLength: PROVIDER_REQUEST_MAX_BYTES,
+                }).toString("utf8"),
               ),
             ),
             Effect.flatMap(
@@ -982,7 +992,7 @@ export function serveScriptedModel(options: ScriptedModelOptions = {}) {
           return yield* error
         }
         if (planned.delayMs > 0)
-          yield* Effect.sleep(`${planned.delayMs} millis`).pipe(
+          yield* Effect.sleep(Duration.millis(planned.delayMs)).pipe(
             Effect.onInterrupt(() =>
               stepped === undefined
                 ? Effect.void
@@ -1286,6 +1296,7 @@ export function serveScriptedModel(options: ScriptedModelOptions = {}) {
     }
 
     const heldInOpenStream = <Body>(
+      request: HttpServerRequest.HttpServerRequest,
       wire: WireFormat<Body>,
       keepalive: WireKeepalive,
       body: Body,
@@ -1312,10 +1323,20 @@ export function serveScriptedModel(options: ScriptedModelOptions = {}) {
             ).pipe(Effect.map(steppedStringStream))
           }),
           Effect.catchTag("ScriptedModelServerError", (error) =>
-            Effect.succeed(
-              Stream.make(
-                keepalive.error(
-                  wire.invalid(id("req_scripted_"), error.message),
+            record(request, {
+              api: wire.api,
+              model: wire.model(body),
+              stream: true,
+              maxOutputTokens: wire.maxOutputTokens(body),
+              conversation: wire.conversation(body),
+              status: 400,
+              reply: [],
+            }).pipe(
+              Effect.as(
+                Stream.make(
+                  keepalive.error(
+                    wire.invalid(id("req_scripted_"), error.message),
+                  ),
                 ),
               ),
             ),
@@ -1355,22 +1376,23 @@ export function serveScriptedModel(options: ScriptedModelOptions = {}) {
               const keepalive = wire.keepalive
               if (keepalive === undefined || !wire.stream(body))
                 return yield* answered(wire, body, yield* planning)
+              let handedOff = false
               const planned = yield* Effect.forkDetach(planning)
-              const early = yield* Fiber.join(planned).pipe(
-                Effect.timeoutOption(HELD_STREAM_OPENS_AFTER),
-                Effect.onInterrupt(() => Fiber.interrupt(planned)),
-              )
-              if (Option.isSome(early))
-                return yield* answered(wire, body, early.value)
-              if (yield* Ref.get(holdingSilently))
-                return yield* answered(
-                  wire,
-                  body,
-                  yield* Fiber.join(planned).pipe(
-                    Effect.onInterrupt(() => Fiber.interrupt(planned)),
-                  ),
+              return yield* Effect.gen(function* () {
+                const early = yield* Fiber.join(planned).pipe(
+                  Effect.timeoutOption(HELD_STREAM_OPENS_AFTER),
                 )
-              return heldInOpenStream(wire, keepalive, body, planned)
+                if (Option.isSome(early))
+                  return yield* answered(wire, body, early.value)
+                if (yield* Ref.get(holdingSilently))
+                  return yield* answered(wire, body, yield* Fiber.join(planned))
+                handedOff = true
+                return heldInOpenStream(request, wire, keepalive, body, planned)
+              }).pipe(
+                Effect.onInterrupt(() =>
+                  handedOff ? Effect.void : Fiber.interrupt(planned),
+                ),
+              )
             }),
           ),
           Effect.catchTag("ScriptedModelServerError", (error) =>
@@ -1473,7 +1495,11 @@ export function serveScriptedModel(options: ScriptedModelOptions = {}) {
                 )
                 return yield* steppedStringStream(entry).pipe(
                   Stream.runForEach((frame) => write(frame)),
-                  Effect.catch(() => Effect.void),
+                  Effect.catch(() =>
+                    write(new Socket.CloseEvent(1011, "stream cut")).pipe(
+                      Effect.ignore,
+                    ),
+                  ),
                 )
               }
               return yield* Effect.forEach(

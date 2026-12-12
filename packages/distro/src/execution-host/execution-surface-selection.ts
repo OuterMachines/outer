@@ -16,6 +16,7 @@ import {
   launchRefusal,
   ownerWaitOf,
   type LaunchOrder,
+  OfflinePlace,
   TaskPlaceAuthority,
   type TaskPlaceAuthorityApi,
   type TaskPlaceCheck,
@@ -569,8 +570,18 @@ function makeExecutionSurfaceSelectionService(input: {
         at: requestedAt,
       })
       const hostRules = input.distribution.executionHostPolicy.rules
+      const grant = yield* OfflinePlace
+      const offlineCheck =
+        grant?.fresh &&
+        preparation &&
+        placement.checkPlace &&
+        placement.spaceId === grant.spaceId &&
+        operationRef.taskId === grant.taskId &&
+        placement.place?.placeId === grant.placeId
+          ? grant.check
+          : undefined
       const launchOrder =
-        input.places === undefined
+        offlineCheck !== undefined || input.places === undefined
           ? null
           : yield* input.places
               .launchOrder(operationRef.taskId)
@@ -585,21 +596,23 @@ function makeExecutionSurfaceSelectionService(input: {
               )
       const attemptPlace = placement.place
       const placeCheck =
-        placement.checkPlace === true &&
-        attemptPlace !== undefined &&
-        input.places !== undefined
-          ? yield* input.places
-              .checkTask(operationRef.taskId, attemptPlace)
-              .pipe(
-                Effect.mapError((cause) =>
-                  selectionError(
-                    "policy_unavailable",
-                    "The place this Task's call names could not be checked.",
-                    cause,
+        offlineCheck !== undefined
+          ? offlineCheck
+          : placement.checkPlace === true &&
+              attemptPlace !== undefined &&
+              input.places !== undefined
+            ? yield* input.places
+                .checkTask(operationRef.taskId, attemptPlace)
+                .pipe(
+                  Effect.mapError((cause) =>
+                    selectionError(
+                      "policy_unavailable",
+                      "The place this Task's call names could not be checked.",
+                      cause,
+                    ),
                   ),
-                ),
-              )
-          : null
+                )
+            : null
       const order =
         launchOrder === null || placeCheck === null
           ? launchOrder
@@ -644,8 +657,9 @@ function makeExecutionSurfaceSelectionService(input: {
             },
           }),
         )
-      const candidates: ReadonlyArray<LaunchCandidate> =
-        order === null || order.entries.length === 0
+      const candidates: ReadonlyArray<LaunchCandidate> = offlineCheck
+        ? [offlineCheck]
+        : order === null || order.entries.length === 0
           ? attemptPlace === undefined
             ? []
             : [

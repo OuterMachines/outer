@@ -65,10 +65,9 @@ const logger = Logger.make((options) => {
   }
 
   const service = decodeService(extra.service)
-  if (Option.isSome(service)) delete extra.service
-  const log = Option.isSome(service)
-    ? Log.create({ service: service.value })
-    : Log.Default
+  const fields: Fields = Option.isSome(service)
+    ? { service: service.value, ...extra }
+    : { service: "default", ...extra }
   const message = Array.isArray(options.message)
     ? options.message
         .map((item) => Inspectable.toStringUnknown(item, 0))
@@ -80,14 +79,14 @@ const logger = Logger.make((options) => {
   switch (options.logLevel) {
     case "Trace":
     case "Debug":
-      return log.debug(message, extra)
+      return Log.writeUnfiltered("DEBUG", message, fields)
     case "Warn":
-      return log.warn(message, extra)
+      return Log.writeUnfiltered("WARN", message, fields)
     case "Error":
     case "Fatal":
-      return log.error(message, extra)
+      return Log.writeUnfiltered("ERROR", message, fields)
     default:
-      return log.info(message, extra)
+      return Log.writeUnfiltered("INFO", message, fields)
   }
 })
 

@@ -46,12 +46,16 @@ const levelPriority = {
   ERROR: 3,
 } satisfies Record<Level, number>
 
-let level: Level =
-  process.env.LOG_LEVEL?.trim().toLowerCase() === "debug" ? "DEBUG" : "INFO"
 const format = logFormatFromEnv(process.env.OUTER_LOG_FORMAT)
 
+function configuredLevel(): Level {
+  return process.env.LOG_LEVEL?.trim().toLowerCase() === "debug"
+    ? "DEBUG"
+    : "INFO"
+}
+
 function shouldLog(input: Level): boolean {
-  return levelPriority[input] >= levelPriority[level]
+  return levelPriority[input] >= levelPriority[configuredLevel()]
 }
 
 type Logger = {
@@ -70,14 +74,10 @@ type Logger = {
   }
 }
 
-const loggers = new Map<string, Logger>()
-
 let write = (message: string) => {
   process.stderr.write(message)
   return message.length
 }
-
-export const Default = create({ service: "default" })
 
 export function logFormatFromEnv(value: string | undefined): Format {
   return value?.trim().toLowerCase() === "json" ? "json" : "text"
@@ -90,12 +90,31 @@ function formatError(error: Error, depth = 0): string {
     : result
 }
 
+function sanitizeTextToken(value: string): string {
+  return value.replace(/[\r\n\u0000-\u001f\u007f]/gu, (ch) =>
+    ch === "\n"
+      ? "\\n"
+      : ch === "\r"
+        ? "\\r"
+        : ch === "\t"
+          ? "\\t"
+          : `\\u${ch.charCodeAt(0).toString(16).padStart(4, "0")}`,
+  )
+}
+
 function formatValue(value: unknown): string {
-  if (Schema.is(Schema.String)(value)) return value
-  if (value instanceof Error) return formatError(value)
-  if (Predicate.isObjectKeyword(value))
-    return JSON.stringify(value) ?? "[Unserializable]"
-  return String(value)
+  if (Schema.is(Schema.String)(value)) return sanitizeTextToken(value)
+  if (value instanceof Error) return sanitizeTextToken(formatError(value))
+  if (Predicate.isObjectKeyword(value)) {
+    try {
+      return sanitizeTextToken(
+        JSON.stringify(serializeJsonValue(value)) ?? "[Unserializable]",
+      )
+    } catch {
+      return "[Unserializable]"
+    }
+  }
+  return sanitizeTextToken(String(value))
 }
 
 function serializeError(error: Error, depth = 0) {
@@ -116,7 +135,10 @@ function serializeJsonValue(
 ): SerializedLogValue {
   if (Schema.is(Schema.String)(value)) return value
   if (value instanceof Error) return serializeError(value, depth)
-  if (value instanceof Date) return value.toISOString()
+  if (value instanceof Date)
+    return Number.isFinite(value.getTime())
+      ? value.toISOString()
+      : "Invalid Date"
   if (Predicate.isBigInt(value)) return value.toString()
   if (Predicate.isFunction(value) || Schema.is(Schema.Symbol)(value)) {
     return String(value)
@@ -134,8 +156,18 @@ function serializeJsonValue(
   }
 
   const serialized: Record<string, SerializedLogValue> = {}
-  for (const [key, entry] of Object.entries(value)) {
-    serialized[key] = serializeJsonValue(entry, depth + 1, seen)
+  let entries: Array<[string, unknown]>
+  try {
+    entries = Object.entries(value)
+  } catch {
+    return "[Unserializable]"
+  }
+  for (const [key, entry] of entries) {
+    try {
+      serialized[key] = serializeJsonValue(entry, depth + 1, seen)
+    } catch {
+      serialized[key] = "[Unserializable]"
+    }
   }
   return serialized
 }
@@ -150,13 +182,13 @@ function cleanFields(fields: LogFields): LogFields {
 
 function formatTextLogLine(input: LogLineInput): string {
   const prefix = Object.entries(cleanFields(input.fields))
-    .map(([key, value]) => `${key}=${formatValue(value)}`)
+    .map(([key, value]) => `${sanitizeTextToken(key)}=${formatValue(value)}`)
     .join(" ")
   const body = [
     input.timestamp.toISOString().slice(0, -1),
     `+${input.elapsedMs}ms`,
     prefix,
-    input.message,
+    input.message === undefined ? undefined : sanitizeTextToken(input.message),
   ]
     .filter(Boolean)
     .join(" ")
@@ -188,6 +220,26 @@ function formatLogLine(input: LogLineInput): string {
 
 let last = Date.now()
 
+export function writeUnfiltered(
+  level: Level,
+  message: string | undefined,
+  fields: LogFields,
+): void {
+  const next = new Date()
+  const diff = next.getTime() - last
+  last = next.getTime()
+  write(
+    `${formatLogLine({
+      format,
+      level,
+      timestamp: next,
+      elapsedMs: diff,
+      fields,
+      message,
+    })}\n`,
+  )
+}
+
 export function create(tags?: LogFields): Logger {
   const normalizedTags: LogFields = {}
   for (const [key, value] of Object.entries(
@@ -196,29 +248,11 @@ export function create(tags?: LogFields): Logger {
     normalizedTags[key] = value
   }
 
-  const service = normalizedTags.service
-  if (Schema.is(Schema.String)(service)) {
-    const cached = loggers.get(service)
-    if (cached) return cached
-  }
-
   function emit(level: Level, message: string | undefined, extra?: LogFields) {
-    const next = new Date()
-    const diff = next.getTime() - last
-    last = next.getTime()
-    write(
-      `${formatLogLine({
-        format,
-        level,
-        timestamp: next,
-        elapsedMs: diff,
-        fields: {
-          ...normalizedTags,
-          ...extra,
-        },
-        message,
-      })}\n`,
-    )
+    writeUnfiltered(level, message, {
+      ...normalizedTags,
+      ...extra,
+    })
   }
 
   const result: Logger = {
@@ -258,10 +292,6 @@ export function create(tags?: LogFields): Logger {
         },
       }
     },
-  }
-
-  if (Schema.is(Schema.String)(service)) {
-    loggers.set(service, result)
   }
 
   return result

@@ -1,3 +1,5 @@
+import { LeadChannelEndpoint } from "#outer/lead/lead-channel-end"
+import { activeOfflineBirth } from "#outer/lead/offline-task"
 import { personRef } from "@outer/gate/contracts/context-identity"
 import {
   leadOwnerId,
@@ -115,6 +117,8 @@ export class PlacePeerFailure extends Data.TaggedError("PlacePeerFailure")<{
 }> {}
 
 type PlacesPeerLinkApi = {
+  readonly quality: LeadChannelEndpoint["Service"]["quality"]
+  readonly offline: LeadChannelEndpoint["Service"]["offline"]["view"]
   readonly send: (input: {
     readonly computerId: string
     readonly computer: string
@@ -276,6 +280,7 @@ export const placesPeerLinkLayer = Layer.effect(
   PlacesPeerLink,
   Effect.gen(function* () {
     const channels = yield* PlacesChannels
+    const endpoint = yield* LeadChannelEndpoint
     const pairings = yield* OuterComputerPairingRepository
     const database = yield* SqliteGatewayDatabase
     const identity = yield* LocalComputerIdentity
@@ -329,13 +334,10 @@ export const placesPeerLinkLayer = Layer.effect(
         placeId: input.placeId,
       } as const
       const changes = changesWork(input.action)
-      const claimed =
-        changes || input.action.kind === "tools"
-          ? holderClaim(
-              input.taskId,
-              input.action.kind === "close" && input.action.settled,
-            )
-          : Effect.succeed(undefined)
+      const claimed = holderClaim(
+        input.taskId,
+        input.action.kind === "close" && input.action.settled,
+      )
       const notHeld = Effect.succeed({
         kind: "refused",
         message: `This computer no longer holds Task ${input.taskId}, so it asked ${input.computer} to change nothing.`,
@@ -358,31 +360,55 @@ export const placesPeerLinkLayer = Layer.effect(
         slowAfterMs: longWait ? LONG_WAIT_SLOW_AFTER_MS : undefined,
       } as const
       const action = input.action
-      const asked = isCopyChange(action)
-        ? Effect.flatMap(claimed, (claim) =>
-            claim === undefined && changes
-              ? notHeld
-              : channels.ask({
-                  ...target,
-                  name: "place-copy.request",
-                  value:
-                    claim === undefined
-                      ? { ...fields, action }
-                      : { ...fields, claim, action },
-                }),
+      const asked = Effect.gen(function* () {
+        const claim = yield* claimed
+        const self =
+          claim === undefined
+            ? yield* identity.current().pipe(Effect.option)
+            : Option.none()
+        const birth = Option.isSome(self)
+          ? yield* activeOfflineBirth(
+              database,
+              input.personId,
+              input.taskId,
+              self.value.computerId,
+            ).pipe(Effect.orElseSucceed(() => undefined))
+          : undefined
+        if (claim === undefined && birth === undefined && changes) {
+          if (
+            action.kind !== "close" ||
+            !action.settled ||
+            !action.terminal ||
+            Option.isNone(self)
           )
-        : Effect.flatMap(claimed, (claim) =>
-            claim === undefined && changes
-              ? notHeld
-              : channels.ask({
-                  ...target,
-                  name: "place.request",
-                  value:
-                    claim === undefined
-                      ? { ...fields, action }
-                      : { ...fields, claim, action },
-                }),
-          )
+            return yield* notHeld
+          const confirmed = yield* activeOfflineBirth(
+            database,
+            input.personId,
+            input.taskId,
+            self.value.computerId,
+            "confirmed",
+          ).pipe(Effect.orElseSucceed(() => undefined))
+          if (!confirmed) return yield* notHeld
+        }
+        const authority =
+          claim !== undefined
+            ? { claim }
+            : birth !== undefined
+              ? { offlineBirth: birth }
+              : {}
+        return yield* isCopyChange(action)
+          ? channels.ask({
+              ...target,
+              name: "place-copy.request",
+              value: { ...fields, ...authority, action },
+            })
+          : channels.ask({
+              ...target,
+              name: "place.request",
+              value: { ...fields, ...authority, action },
+            })
+      })
       return asked.pipe(
         Effect.mapError((failure) => peerFailureOf(input.computer, failure)),
         Effect.tapError((failure) =>
@@ -463,6 +489,8 @@ export const placesPeerLinkLayer = Layer.effect(
           Effect.orElseSucceed(() => false),
         )
     return PlacesPeerLink.of({
+      quality: endpoint.quality,
+      offline: endpoint.offline.view,
       send,
       tell,
       dialPort: channels.dialPort,

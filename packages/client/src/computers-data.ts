@@ -1,5 +1,9 @@
+import { channelDetailOf } from "#internal/computer-continuity"
 import type { ResourceObserverPublisher } from "@outer/constellation"
-import { ComputerLeadOrderResultSchema } from "@outer/gate/contracts/computer-lead"
+import {
+  ComputerLeadOrderResultSchema,
+  ComputerOfflineResultSchema,
+} from "@outer/gate/contracts/computer-lead"
 import {
   type AppConnection,
   AppUserConnectionRevokedResultSchema,
@@ -13,6 +17,7 @@ import {
 } from "@outer/gate/contracts/users-auth"
 import {
   compareReleaseVersions,
+  ComputerContinuitySchema,
   ComputerRemoveResultSchema,
   ComputerResyncResultSchema,
   ComputerPairingOverviewSchema,
@@ -89,6 +94,10 @@ import {
 export { computersUnavailable } from "#internal/computers"
 
 export const ComputersCommandSchema = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("continuity"),
+    taskId: Schema.optional(Schema.NonEmptyString),
+  }),
   Schema.Struct({ kind: Schema.Literal("read") }),
   Schema.Struct({
     kind: Schema.Literal("pair"),
@@ -110,6 +119,10 @@ export const ComputersCommandSchema = Schema.Union([
 export type ComputersCommand = typeof ComputersCommandSchema.Type
 
 export const ComputersResultSchema = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("continuity"),
+    value: ComputerContinuitySchema,
+  }),
   Schema.Struct({
     kind: Schema.Literal("success"),
     record: ComputersRecordSchema,
@@ -170,8 +183,13 @@ export const makeComputersLayer = (
     OuterClientComputers,
     Effect.gen(function* () {
       const watchers = new Set<Queue.Queue<void>>()
+      const continuity = new Set<Queue.Queue<void>>()
+      const wakeContinuity = () => {
+        for (const watcher of continuity) Queue.offerUnsafe(watcher, undefined)
+      }
       const changed = () => {
         for (const watcher of watchers) Queue.offerUnsafe(watcher, undefined)
+        wakeContinuity()
       }
       const releaseEvents = live.subscribe((event) => {
         if (computersMayHaveChanged(event)) changed()
@@ -251,6 +269,45 @@ export const makeComputersLayer = (
             ? followReads(CHECKING_READS_AT_MOST)
             : Effect.void
       return {
+        observeContinuity: ({ taskId, publish }) =>
+          Effect.gen(function* () {
+            const wake = yield* Effect.acquireRelease(
+              Queue.dropping<void>(1).pipe(
+                Effect.tap((queue) => Effect.sync(() => continuity.add(queue))),
+              ),
+              (queue) => Effect.sync(() => continuity.delete(queue)),
+            )
+            const read = request({ kind: "continuity", taskId }).pipe(
+              Effect.map((result) =>
+                result.kind === "continuity" ? result.value : null,
+              ),
+              Effect.orElseSucceed(() => null),
+            )
+            let current = yield* read
+            yield* publish.initial(current)
+            yield* publish.drain
+            for (;;) {
+              const active =
+                current !== null &&
+                ((current.connection.channels?.length ?? 0) > 0 ||
+                  current.offline.some((grant) => grant.state === "pending") ||
+                  (current.task?.waiting ?? 0) > 0 ||
+                  current.task?.cancellationPending === true)
+              yield* Queue.take(wake).pipe(
+                Effect.timeoutOption(
+                  current === null
+                    ? "1 minute"
+                    : active
+                      ? "3 seconds"
+                      : "10 seconds",
+                ),
+              )
+              const next = yield* read
+              if (JSON.stringify(next) === JSON.stringify(current)) continue
+              current = next
+              yield* publish.live(next)
+            }
+          }),
         observe: ({ publish }) =>
           Effect.gen(function* () {
             const changes = yield* Effect.acquireRelease(
@@ -295,6 +352,11 @@ export const makeComputersLayer = (
           Effect.fail(computersUnavailable("computers-unavailable")),
         pair: (command) =>
           changeToTheEnd({ kind: "pair", command }).pipe(
+            Effect.tap(() =>
+              command._tag === "offline"
+                ? Effect.sync(wakeContinuity)
+                : Effect.void,
+            ),
             Effect.ensuring(
               command._tag === "check-outer-all"
                 ? followReads(CHECKING_READS_AT_MOST)
@@ -559,35 +621,6 @@ const isReachableHost = (hostname: string) =>
   !loopbackHosts.has(hostname) &&
   !hostname.endsWith(".localhost") &&
   !hostname.startsWith("127.")
-
-const transferSize = (bytes: number) => {
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1048576) return `${(bytes / 1024).toFixed(1)} KiB`
-  return `${(bytes / 1048576).toFixed(1)} MiB`
-}
-
-const channelDetailOf = (
-  overview: typeof ComputerPairingOverviewSchema.Type,
-  peer: string,
-) => {
-  const paths = new Set<string>()
-  let sent = 0
-  let received = 0
-  for (const channel of overview.leadConnection?.channels ?? []) {
-    if (channel.peer !== peer) continue
-    sent += channel.sent
-    received += channel.received
-    if (channel.transport === "reconnecting") paths.add("Reconnecting")
-    else if (channel.transport === "relay")
-      paths.add(overview.lead?.acting === peer ? "Host connection" : "Via host")
-    else if (channel.route === "local") paths.add("Direct over LAN")
-    else if (channel.route === "tailnet" || channel.route === "tailscale")
-      paths.add("Direct over Tailscale")
-    else paths.add("Direct")
-  }
-  if (!paths.size) return undefined
-  return `${[...paths].join(", ")} · ${transferSize(sent)} sent · ${transferSize(received)} received`
-}
 
 const originOf = (text: string) => {
   if (!URL.canParse(text)) return undefined
@@ -872,7 +905,7 @@ export const makeComputersGatewayCommand = (input: {
       return {
         ...computer,
         readiness: "unreachable",
-        detail: `${computer.detail} · No access to this computer for ${lastedSince(unreachableSince, now)}`,
+        detail: `${computer.detail} · Unreachable through the host for ${lastedSince(unreachableSince, now)}`,
       }
     const exchange = paired.exchange
     if (exchange?.state === "out_of_step")
@@ -941,6 +974,8 @@ export const makeComputersGatewayCommand = (input: {
       const ownOptions = Option.getOrUndefined(options)
       const record: Types.Mutable<ComputersRecord> = {
         version: 1,
+        offline: overview.offline,
+        offlineChoices: overview.offlineChoices,
         computers: [
           computerOf(overview.computer, {
             status: "available",
@@ -963,7 +998,10 @@ export const makeComputersGatewayCommand = (input: {
           ),
         ].map((computer) => {
           const outerName = overview.outerNames[computer.id]
-          const channelDetail = channelDetailOf(overview, computer.id)
+          const channelDetail = channelDetailOf(
+            overview.leadConnection,
+            computer.id,
+          )
           const row: Types.Mutable<ComputerRecord> = { ...computer }
           if (channelDetail) row.channelDetail = channelDetail
           if (outerName) row.outerName = `${outerName}.outer`
@@ -1150,6 +1188,13 @@ export const makeComputersGatewayCommand = (input: {
         return call(computerLeadPath, ComputerLeadOrderResultSchema, "POST", {
           order: command.order,
         }).pipe(Effect.asVoid)
+      case "offline":
+        return call(
+          "/gateway/v1/computers/offline",
+          ComputerOfflineResultSchema,
+          "POST",
+          command.access,
+        ).pipe(Effect.asVoid)
       default:
         return command satisfies never
     }
@@ -1165,6 +1210,19 @@ export const makeComputersGatewayCommand = (input: {
       )(value).pipe(
         Effect.mapError(() => computersUnavailable("computers-unavailable")),
       )
+      if (command.kind === "continuity") {
+        const query =
+          command.taskId === undefined
+            ? ""
+            : `?taskId=${encodeURIComponent(command.taskId)}`
+        return {
+          kind: "continuity" as const,
+          value: yield* call(
+            `/gateway/v1/computers/continuity${query}`,
+            ComputerContinuitySchema,
+          ),
+        }
+      }
       if (command.kind === "make-pairing")
         return {
           kind: "pairing" as const,
